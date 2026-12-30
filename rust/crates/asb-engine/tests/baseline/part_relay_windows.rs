@@ -6,7 +6,6 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use asb_core::js::Lossless;
 use asb_core::machine_group::AsbVersion;
 use asb_core::machine_update::{program_archive, sha256_hex, write_update_state};
 use asb_core::platform::{Platform, current_env};
@@ -76,7 +75,7 @@ fn updater(folder: &Path) -> (MachineUpdate, String) {
 }
 
 async fn start(update: &MachineUpdate, package: Value) -> Result<(), GroupError> {
-    update.start(Box::pin(async { Ok(Lossless::from(package)) })).await
+    update.start(Box::pin(async { Ok(package) })).await
 }
 
 #[test]

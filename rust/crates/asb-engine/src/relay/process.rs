@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use asb_bridge::relay::receipts::ForwardError;
 use asb_bridge::relay::server::{EngineCall, Relay, RelayConfig};
-use asb_core::js::Lossless;
 use asb_core::program::caught;
+use serde_json::Value;
 use tokio::sync::{mpsc::unbounded_channel, oneshot};
 use tokio::task::{LocalSet, spawn_local};
 
@@ -15,7 +15,7 @@ use crate::usage::LocalFuture;
 
 /// One call to the relay. It goes on when its caller goes away: a session must not get half a message. `None`: refused before any write. An error is
 /// no proof that nothing went out.
-pub type RelayCall = Box<dyn Fn(&'static str, Option<Lossless>) -> LocalFuture<io::Result<Option<Lossless>>>>;
+pub type RelayCall = Box<dyn Fn(&'static str, Option<Value>) -> LocalFuture<io::Result<Option<Value>>>>;
 
 /// A relay that started. Its end is the end of `ended`, or the drop of all three.
 pub struct RunningRelay {
@@ -91,8 +91,8 @@ mod tests {
     const MACHINE: &str = "aaaaaaaaaaaaaaaa";
     const SESSION: &str = "11111111-1111-4111-8111-111111111111";
 
-    pub(super) fn panic_when_planted(body: Option<&Lossless>) {
-        let is_planted = body.is_some_and(|body| js::stringify_lossless(body).contains("made-up panic"));
+    pub(super) fn panic_when_planted(body: Option<&Value>) {
+        let is_planted = body.is_some_and(|body| js::stringify(body).contains("made-up panic"));
         assert!(!is_planted, "planted in a call");
     }
 
@@ -151,7 +151,7 @@ mod tests {
                 "/api/relay/homes" => json!({ "machineId": MACHINE, "machineName": "made-up", "homes": [] }),
                 _ => json!({ "peers": [] }),
             };
-            Box::pin(async { Ok(answer.into()) })
+            Box::pin(async { Ok(answer) })
         });
         let for_answers = Box::new(|| -> LocalFuture<bool> { Box::pin(async { true }) });
         let (client, registry) = (Rc::new(NetworkClient::default()), Arc::default());
@@ -178,7 +178,7 @@ mod tests {
             let target = json!({ "sourceId": "codex", "scopeTag": "c".repeat(32), "type": "codex", "appId": SESSION });
             let body = json!({ "api": 2, "target": target, "sender": sender, "remainingMs": 9000,
                 "message": { "msgId": SESSION, "text": text, "hopChain": [] } });
-            relay.peer_deliver_exact(body.into(), &MACHINE.repeat(4)).await.body.to_value()["outcome"].clone()
+            relay.peer_deliver_exact(body, &MACHINE.repeat(4)).await.body["outcome"].clone()
         };
         assert_eq!(deliver("a made-up panic").await, "unknown");
         // The relay goes on: this binding has no home.
@@ -206,7 +206,7 @@ mod tests {
                     start.notify_one();
                     wait.notified().await;
                     finish.send(()).unwrap();
-                    Ok(Lossless::Null)
+                    Ok(Value::Null)
                 })
             }));
             let relay = LocalSet::new();

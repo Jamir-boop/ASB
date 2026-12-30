@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::platform::{Env, Platform};
 use asb_engine::HttpError;
 use asb_engine::gateway::*;

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use asb_core::agy::request::KeyOutcome;
 use asb_core::agy::screen::AGY_NO_FORM;
 use asb_core::js::{Lossless, Units};
-use asb_core::machine_group::{object, text_of};
+use asb_core::machine_group::text_of;
 use asb_core::process::random_uuid;
 use asb_core::requests::{
     REPLACED_ERROR, RequestKind, answers_for, checked_approval, checked_decision, checked_questions,
@@ -13,6 +13,7 @@ use asb_core::requests::{
 use asb_core::row::{Row, key};
 use asb_core::uri::decode_component;
 use indexmap::IndexMap;
+use serde_json::json;
 
 use crate::HttpError;
 use crate::gateway::{PeerReply, Right};
@@ -38,7 +39,7 @@ pub(super) struct Answers {
 }
 
 fn answered() -> PeerReply {
-    PeerReply { status: 200, body: object([("answered", Lossless::Bool(true))]) }
+    PeerReply::new(200, json!({ "answered": true }))
 }
 
 /// `/^m:[a-f0-9]{16}:/`

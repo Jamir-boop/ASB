@@ -439,7 +439,7 @@ fn binding() -> Binding {
 }
 
 fn peer_reply(reply: Value) -> PeerReply {
-    PeerReply { status: reply["status"].as_u64().unwrap().try_into().unwrap(), body: reply["body"].clone().into() }
+    PeerReply { status: reply["status"].as_u64().unwrap().try_into().unwrap(), body: reply["body"].clone() }
 }
 
 struct AgyWatch(Rc<Fakes>, String);
@@ -568,7 +568,7 @@ impl GroupActions for Services {
                 ..GroupMember::default()
             };
             let members = json["members"].as_array().unwrap().iter().map(member).collect();
-            GroupStatus { members, json: json.into() }
+            GroupStatus { members, json }
         })
     }
 
@@ -603,7 +603,7 @@ impl GroupActions for Services {
     }
 
     fn answer_member(&self, row: Row, answer: Lossless, device: Option<PeerDevice>) -> LocalFuture<PeerReply> {
-        let device = device.map(|device| js::stringify_lossless(&device.to_json()));
+        let device = device.map(|device| js::stringify(&device.to_json()));
         self.peer("answerMember", json!([row.text(key::ID), js::stringify_lossless(&answer), device]), "answered")
     }
 
@@ -614,7 +614,7 @@ impl GroupActions for Services {
         let call = json!([
             row.text(key::ID),
             js::stringify_lossless(&Lossless::Object(body.into_iter().collect())),
-            js::stringify_lossless(&message.device.to_json()),
+            js::stringify(&message.device.to_json()),
             message.files.iter().map(file).collect::<Vec<_>>(),
             message.is_from_board,
         ]);
@@ -663,7 +663,7 @@ impl RelayActions for Services {
     ) -> LocalFuture<Result<SendOutcome, RelayError>> {
         let texts = [&sender, &message, &phone_input.into()].map(js::stringify_lossless);
         let call = json!([binding.msg_id, texts[0], texts[1], texts[2]]);
-        self.run("deliver", call, json!({ "outcome": "submitted" }), |reply| bound_reply(&reply.into()).unwrap())
+        self.run("deliver", call, json!({ "outcome": "submitted" }), |reply| bound_reply(&reply).unwrap())
     }
 }
 

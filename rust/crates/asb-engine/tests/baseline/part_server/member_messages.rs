@@ -25,7 +25,7 @@ async fn start() -> Engine {
 impl Engine {
     /// A message that another machine sends to a row here.
     async fn member_say(&self, row: &str, body: &Value, device_id: &str) -> (u16, Value) {
-        let field = |name: &str| body.get(name).map(|value| Lossless::from(value.clone()));
+        let field = |name: &str| body.get(name).cloned();
         let message = MemberMessage {
             thread_id: row.to_owned(),
             message_id: field("messageId"),
@@ -36,7 +36,7 @@ impl Engine {
             is_from_board: false,
         };
         let reply = self.server.message_member(message).await.unwrap();
-        (reply.status, reply.body.to_value())
+        (reply.status, reply.body)
     }
 }
 

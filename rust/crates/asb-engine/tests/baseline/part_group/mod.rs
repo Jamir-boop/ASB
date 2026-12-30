@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::machine_group::{
     AsbVersion, GroupSettings, PairedPhone, group_settings_path, load_group, valid_peer_address,
 };
@@ -204,8 +204,8 @@ pub(crate) fn down(code: &str) -> ClientError {
     ClientError { code: code.to_owned(), message: "down".to_owned(), handed_off: false }
 }
 
-pub(crate) fn reply(status: u16, body: impl Into<Lossless>) -> ClientReply {
-    ClientReply { status, etag: String::new(), body: body.into(), address: String::new() }
+pub(crate) fn reply(status: u16, body: Value) -> ClientReply {
+    ClientReply { status, etag: String::new(), body, address: String::new() }
 }
 
 impl TestClient {
@@ -433,7 +433,7 @@ impl World {
 }
 
 async fn status(group: &MachineGroup) -> Value {
-    group.status().await.unwrap().json.to_value()
+    group.status().await.unwrap().json
 }
 
 /// These fields of each member of the status.
@@ -451,12 +451,12 @@ fn poller(group: &MachineGroup, letter: &str) -> Poller {
 fn network_of(group: &MachineGroup, letter: &str) -> Value {
     let poller = poller(group, letter);
     let state = poller.state();
-    json!([state.member.addresses.to_value(), state.member.port])
+    json!([state.member.addresses, state.member.port])
 }
 
 fn refused<T>(result: Result<T, impl Into<GroupError>>) -> (u16, String) {
     let error: GroupError = result.err().expect("an error").into();
-    (error.status_code, error.message.to_string_lossy())
+    (error.status_code, error.message)
 }
 
 fn refusal(status: u16, message: &str) -> (u16, String) {
@@ -466,7 +466,7 @@ fn refusal(status: u16, message: &str) -> (u16, String) {
 /// `[status, body]`
 fn both(reply: Result<PeerReply, HttpError>) -> Value {
     let reply = reply.unwrap();
-    json!([reply.status, reply.body.to_value()])
+    json!([reply.status, reply.body])
 }
 
 fn failure(status: u16, message: &str) -> Value {
@@ -479,7 +479,7 @@ struct TestServer {
     board: RefCell<Rc<dyn Fn() -> Board>>,
     calls: RefCell<Vec<Value>>,
     /// The open requests of the row with this ID.
-    requests: RefCell<Vec<(String, Lossless)>>,
+    requests: RefCell<Vec<(String, Value)>>,
     has_wake: Cell<bool>,
     was_seen: Cell<bool>,
     /// The next answer to an answer of a phone.
@@ -510,7 +510,7 @@ impl TestServer {
     }
 
     fn opens(&self, row_id: &str, request: Value) {
-        self.requests.borrow_mut().push((row_id.to_owned(), request.into()));
+        self.requests.borrow_mut().push((row_id.to_owned(), request));
     }
 
     fn call(&self, call: Value, done: &str) -> PeerReply {
@@ -524,7 +524,7 @@ impl TestServer {
 }
 
 fn device_json(device: Option<PeerDevice>) -> Value {
-    device.map(|device| device.to_json().to_value()).unwrap_or_default()
+    device.map(|device| device.to_json()).unwrap_or_default()
 }
 
 impl GroupServer for TestServer {
@@ -545,15 +545,15 @@ impl GroupServer for TestServer {
         self.has_wake.get()
     }
 
-    fn open_requests(&self, row: &Row) -> Vec<Lossless> {
+    fn open_requests(&self, row: &Row) -> Vec<Value> {
         let requests = self.requests.borrow();
         requests.iter().filter(|(id, _)| id == row.text("id")).map(|(_, request)| request.clone()).collect()
     }
 
-    fn answer_local_thread(&self, thread_id: &str, answer: Lossless, device: Option<PeerDevice>) -> Option<Reply> {
+    fn answer_local_thread(&self, thread_id: &str, answer: Value, device: Option<PeerDevice>) -> Option<Reply> {
         let reply = match self.refusal.take() {
             Some(refusal) => PeerReply::new(409, json!({ "error": refusal })),
-            None => self.call(json!([thread_id, answer.to_value(), device_json(device)]), "answered"),
+            None => self.call(json!([thread_id, answer, device_json(device)]), "answered"),
         };
         Some(ready(Ok(reply)))
     }
@@ -565,13 +565,12 @@ impl GroupServer for TestServer {
     }
 
     fn message_member(&self, message: MemberMessage) -> Option<Reply> {
-        let value = |value: Option<Lossless>| value.map(|value| value.to_value());
         let call = json!([
             message.thread_id,
-            value(message.message_id),
-            value(message.text),
-            value(message.files),
-            message.device.to_json().to_value(),
+            message.message_id,
+            message.text,
+            message.files,
+            message.device.to_json(),
             message.file_device_id,
             message.is_from_board
         ]);

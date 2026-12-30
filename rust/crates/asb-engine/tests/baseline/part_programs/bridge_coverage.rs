@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
-use asb_core::js::{Lossless, Units};
 use asb_core::platform::Platform;
 use asb_core::sources::AppSource;
 use asb_engine::board::Board;
@@ -69,7 +68,7 @@ fn all_sources() -> Value {
 
 fn apps_of(status: &Value, list: &Value, threads: &[Value], platform: Platform, home: &str) -> Vec<CoverageApp> {
     let threads: Vec<_> = threads.iter().map(row).collect();
-    coverage_apps(&status.clone().into(), &sources(list), &threads, platform, home).unwrap()
+    coverage_apps(status, &sources(list), &threads, platform, home).unwrap()
 }
 
 fn only(status: &Value, source: &Value, threads: &[Value]) -> CoverageApp {
@@ -106,7 +105,7 @@ fn codex_rules_1_to_8_match_in_order() {
     let wanted = json!({ "sourceId": "codex", "label": "Codex", "provider": "codex", "state": "ready", "version": "1.2.0", "live": 0,
         "install": { "args": ["--codex-home", CODEX], "env": {} }, "command": "asb bridge install --codex-home ~/.codex", "canInstall": false });
     assert_eq!(text_of(&app.to_json()), wanted.to_string());
-    assert_eq!(only(&report(json!({ "codex": [] })), &codex(), &[]).version, Some(Lossless::Null));
+    assert_eq!(only(&report(json!({ "codex": [] })), &codex(), &[]).version, Value::Null);
 }
 
 #[test]
@@ -125,7 +124,7 @@ fn claude_rules_1_to_5_match_in_order_for_the_default_and_an_extra_home() {
             let app = only(&report(change), &source, &[]);
             let version = if state == "ready" { "1.2.0".into() } else { Value::Null };
             assert_eq!(app.state, state, "{home} {name}");
-            assert_eq!((app.version, app.live), (Some(version.into()), Some(Lossless::Null)));
+            assert_eq!((app.version, app.live), (version, Value::Null));
         }
     }
     let (main, work) = (only(&report(json!({})), &claude(), &[]), only(&report(json!({})), &work(), &[]));
@@ -158,23 +157,13 @@ fn opencode_rules_1_to_5_match_in_order() {
         assert_eq!(only(&status, &opencode_source(), &[]).state, state, "{name}");
     }
     let app = only(&report(json!({})), &opencode_source(), &[]);
-    assert_eq!((app.version, app.live), (Some("1.2.0".into_lossless()), Some(Lossless::Number(2.0))));
+    assert_eq!((app.version, app.live), (json!("1.2.0"), json!(2)));
     assert_eq!(app.install, Install { args: vec!["--opencode".into()], claude_config_dir: None });
     assert_eq!(app.command.as_deref(), Some("asb bridge install --opencode"));
     let mut status = opencode(json!({}));
     status.as_object_mut().unwrap().retain(|name, _| name != "version" && name != "liveReceiverSessions");
     let app = only(&report(json!({ "opencode": status })), &opencode_source(), &[]);
-    assert_eq!((app.version, app.live), (Some(Lossless::Null), Some(Lossless::Number(0.0))));
-}
-
-trait IntoLossless {
-    fn into_lossless(self) -> Lossless;
-}
-
-impl IntoLossless for &str {
-    fn into_lossless(self) -> Lossless {
-        Lossless::String(self.into())
-    }
+    assert_eq!((app.version, app.live), (Value::Null, json!(0)));
 }
 
 #[test]
@@ -187,8 +176,8 @@ fn disabled_sources_and_other_providers_are_left_out_labels_fall_back_to_name_an
         with(&work(), json!({ "label": "", "name": "" })),
     ]);
     let apps = apps_of(&report(json!({})), &list, &[], LINUX, HOME);
-    let names: Vec<_> = apps.iter().map(|app| (app.source_id.to_string_lossy(), app.label.to_string_lossy())).collect();
-    assert_eq!(names, [("opencode".into(), "Named".into()), ("claude-work".into(), "claude-work".into())]);
+    let names: Vec<_> = apps.iter().map(|app| (&*app.source_id, &*app.label)).collect();
+    assert_eq!(names, [("opencode", "Named"), ("claude-work", "claude-work")]);
 }
 
 #[test]
@@ -202,12 +191,12 @@ fn live_counts_codex_only_its_own_receiver_threads_claude_null_opencode_all_its_
         json!({ "id": "row-b2", "externalId": "row-b", "provider": "codex", "sourceId": "codex" }),
     ];
     let status = report(json!({ "liveReceiverSessions": ["a", "b", "c", "d", "e", "row-b", "zzz"] }));
-    let live = |source: &Value| only(&status, source, &threads).live.unwrap();
+    let live = |source: &Value| only(&status, source, &threads).live;
     // a, b, row-b match; d belongs to source id "codex" through its provider fallback.
-    assert_eq!(live(&codex()), Lossless::Number(4.0));
-    assert_eq!(live(&with(&codex(), json!({ "id": "codex-personal" }))), Lossless::Number(1.0));
-    assert_eq!([live(&claude()), live(&work())], [Lossless::Null, Lossless::Null]);
-    assert_eq!(live(&opencode_source()), Lossless::Number(2.0));
+    assert_eq!(live(&codex()), 4);
+    assert_eq!(live(&with(&codex(), json!({ "id": "codex-personal" }))), 1);
+    assert_eq!([live(&claude()), live(&work())], [Value::Null, Value::Null]);
+    assert_eq!(live(&opencode_source()), 2);
 }
 
 #[test]
@@ -310,11 +299,11 @@ impl Service {
     }
 
     async fn status(&self, is_forced: bool) -> Value {
-        self.coverage.status(is_forced).await.to_value()
+        self.coverage.status(is_forced).await
     }
 
     async fn install(&self, body: Value) -> (u16, Value) {
-        both(self.coverage.install(&body.into()).await.unwrap())
+        both(self.coverage.install(&body).await.unwrap())
     }
 
     async fn report(&self) -> (u16, Value) {
@@ -330,7 +319,7 @@ impl Service {
 }
 
 fn both(reply: PeerReply) -> (u16, Value) {
-    (reply.status, reply.body.to_value())
+    (reply.status, reply.body)
 }
 
 fn error(status: u16, text: &str) -> (u16, Value) {
@@ -379,7 +368,7 @@ fn the_check_runs_the_cli_once_per_ttl_again_with_force_and_once_for_parallel_ca
         let wanted = CliCall { args: status_args(&[CLAUDE, EXTRA]), timeout: STATUS_TIMEOUT, env: Vec::new() };
         assert_eq!(service.calls.borrow()[0], wanted);
         let found = first.found.as_ref().unwrap();
-        assert_eq!(found.expected_version, Some("1.2.0".into_lossless()));
+        assert_eq!(found.expected_version, "1.2.0");
         assert_eq!((first.checked_at_ms, states(&first)), (1_000, vec!["ready"; 4]));
         service.advance(59_999);
         assert!(Rc::ptr_eq(&service.coverage.local(false).await, &first));
@@ -390,7 +379,7 @@ fn the_check_runs_the_cli_once_per_ttl_again_with_force_and_once_for_parallel_ca
         let (a, b) = tokio::join!(service.coverage.local(false), service.coverage.local(true));
         assert!(Rc::ptr_eq(&a, &b));
         assert_eq!(service.count(), 3);
-        let apps: Vec<_> = a.apps().iter().map(|app| app.to_json().to_value()).collect();
+        let apps: Vec<_> = a.apps().iter().map(|app| app.to_json()).collect();
         let wanted = json!({ "api": 1, "expectedVersion": "1.2.0", "machines": [{ "machineId": "m1", "name": "Desk", "isSelf": true,
             "online": true, "lastOkAtMs": 120_999, "asbVersion": "1.12.0", "expectedVersion": "1.2.0", "state": "ok", "checking": false,
             "checkedAtMs": 120_999, "apps": apps, "live": null }] });
@@ -578,7 +567,6 @@ fn a_second_install_while_one_runs_gets_409_and_output_keeps_the_last_4000_chara
     run(async {
         let gate = Gate::default();
         let gates = gate.clone();
-        // Half an emoji at the cut stays, as in the JSON of Node.js.
         let output = format!("{}😀{}END \n", "a".repeat(5000), "b".repeat(3996));
         let run_cli: RunCli = Box::new(move |call| {
             if call.args[0] == "status" {
@@ -588,7 +576,7 @@ fn a_second_install_while_one_runs_gets_409_and_output_keeps_the_last_4000_chara
             gated(&gates, move || done(output))
         });
         let service = Service::new(|_| {}, &all_sources(), run_cli);
-        let body: Lossless = json!({ "sourceId": "codex" }).into();
+        let body = json!({ "sourceId": "codex" });
         let first = service.coverage.install(&body);
         let busy = error(409, "An install is running. Wait for it to end.");
         assert_eq!(service.install(json!({ "sourceId": "codex" })).await, busy);
@@ -596,9 +584,10 @@ fn a_second_install_while_one_runs_gets_409_and_output_keeps_the_last_4000_chara
         assert_eq!(service.install(json!({})).await.0, 400);
         until("the install", || gate.borrow().is_some()).await;
         open(&gate);
-        let Some(Lossless::String(output)) = first.await.unwrap().body.get("output").cloned() else { panic!() };
-        assert_eq!((output.len(), output.as_slice()[0]), (4000, 0xde00));
-        assert!(output.as_slice().ends_with(Units::from("END").as_slice()));
+        let output = first.await.unwrap().body["output"].as_str().unwrap().to_owned();
+        // The cut is inside an emoji, which goes whole.
+        assert_eq!(output.encode_utf16().count(), 3999);
+        assert!(output.ends_with("END"));
         let again = spawn_local(service.coverage.install(&body));
         until("the next install", || gate.borrow().is_some()).await;
         open(&gate);
@@ -618,7 +607,7 @@ fn an_install_ends_also_without_its_caller_and_after_an_error() {
             _ => gated(&gates, || done("ok")),
         });
         let service = Service::new(|_| {}, &all_sources(), run_cli);
-        let body: Lossless = json!({ "sourceId": "codex" }).into();
+        let body = json!({ "sourceId": "codex" });
         let failed = service.coverage.install(&body).await;
         assert_eq!(failed.err().unwrap().to_string(), "no command");
         drop(service.coverage.install(&body));
@@ -649,7 +638,7 @@ fn check_after_an_install(is_status_first: bool) {
             if runs.get() == 2 { gated(&checks, move || done(state)) } else { ready(Ok(done(state))) }
         });
         let service = Service::new(|_| {}, &all_sources(), run_cli);
-        let install = service.coverage.install(&json!({ "sourceId": "codex" }).into());
+        let install = service.coverage.install(&json!({ "sourceId": "codex" }));
         until("the install", || install_gate.borrow().is_some()).await;
         let coverage = service.coverage.clone();
         let during = spawn_local(async move { coverage.status(true).await });
@@ -723,7 +712,7 @@ fn report_gives_the_member_body_without_install_data_or_paths() {
         let reply = service.coverage.report().await;
         let check = service.coverage.local(false).await;
         let app = |app: &CoverageApp| {
-            let mut app = app.to_json().to_value();
+            let mut app = app.to_json();
             app.as_object_mut().unwrap().retain(|name, _| name != "install" && name != "canInstall");
             app
         };
@@ -775,7 +764,7 @@ fn report_is_503_while_the_first_check_runs_and_the_error_body_after_a_failed_ch
     });
 }
 
-type Answer = Box<dyn Fn(&str, usize) -> LocalFuture<Option<(u16, Lossless)>>>;
+type Answer = Box<dyn Fn(&str, usize) -> LocalFuture<Option<(u16, Value)>>>;
 
 /// A group whose members answer with a function of their ID and the number of the call.
 struct FakeGroup {
@@ -785,13 +774,13 @@ struct FakeGroup {
 }
 
 impl CoverageGroup for FakeGroup {
-    fn members(&self) -> LocalFuture<Option<Vec<Lossless>>> {
+    fn members(&self) -> LocalFuture<Option<Vec<Value>>> {
         let own = json!({ "machineId": "m1", "name": "Desk", "online": true, "lastOkAtMs": 1, "isSelf": true, "asbVersion": "1.12.0" });
         let members = self.members.borrow();
-        ready(Some([&own].into_iter().chain(&*members).map(|member| member.clone().into()).collect()))
+        ready(Some([&own].into_iter().chain(&*members).cloned().collect()))
     }
 
-    fn bridge_of(&self, machine_id: &str) -> LocalFuture<Option<(u16, Lossless)>> {
+    fn bridge_of(&self, machine_id: &str) -> LocalFuture<Option<(u16, Value)>> {
         self.calls.borrow_mut().push(machine_id.to_owned());
         (self.answer)(machine_id, self.calls.borrow().len())
     }
@@ -806,7 +795,7 @@ fn member(id: &str, name: &str) -> Value {
 }
 
 fn answers(status: u16, body: Value) -> Answer {
-    Box::new(move |_, _| ready(Some((status, body.clone().into()))))
+    Box::new(move |_, _| ready(Some((status, body.clone()))))
 }
 
 fn member_app(change: Value) -> Value {
@@ -823,19 +812,15 @@ fn member_body(change: Value) -> Value {
 #[test]
 fn status_adds_offline_and_ok_members_after_this_machine_in_group_order() {
     run(async {
-        let mut body: Lossless = member_body(json!({})).into();
+        let mut body = member_body(json!({}));
         // A label that another program cut inside an emoji.
-        let half = read_json(r#""Codex \ud800""#);
-        let Lossless::Object(fields) = &mut body else { panic!() };
-        let Some(Lossless::Array(apps)) = fields.get_mut(&Units::from("apps")) else { panic!() };
-        let Lossless::Object(app) = &mut apps[0] else { panic!() };
-        app.insert("label".into(), half);
+        body["apps"][0]["label"] = read_json(r#""Codex \ud800""#);
         let answer: Answer = Box::new(move |_, _| ready(Some((200, body.clone()))));
         let members = [with(&member("off", "Off"), json!({ "online": false })), member("lap", "Lap")];
         let group = group(&members, answer);
         let service = Service::with_group(&group);
         let reply = service.coverage.status(false).await;
-        let machines = reply.to_value()["machines"].as_array().unwrap().clone();
+        let machines = reply["machines"].as_array().unwrap().clone();
         let list: Vec<_> =
             machines.iter().map(|item| json!([item["machineId"], item["isSelf"], item["state"]])).collect();
         assert_eq!(list, [json!(["m1", true, "ok"]), json!(["off", false, "offline"]), json!(["lap", false, "ok"])]);
@@ -880,10 +865,7 @@ fn a_member_body_that_asb_cannot_read_is_an_error_with_the_exact_text() {
             let wanted = json!(["error", "Lap sent a bridge state that ASB cannot read.", [], null]);
             assert_eq!(json!([lap["state"], lap["error"], lap["apps"], lap["live"]]), wanted, "{body}");
         }
-        let mut infinite: Lossless = member_body(json!({})).into();
-        let Lossless::Object(fields) = &mut infinite else { panic!() };
-        fields.insert("checkedAtMs".into(), Lossless::Number(f64::INFINITY));
-        assert!(!valid_report(&infinite));
+        assert!(!valid_report(&member_body(json!({ "checkedAtMs": "900" }))));
     });
 }
 
@@ -898,7 +880,7 @@ fn member_replies_map_to_error_checking_and_error_texts() {
 
         let answer: Answer = Box::new(|_, call| {
             let (status, body) = if call == 1 { error(503, CHECKING) } else { (200, member_body(json!({}))) };
-            ready(Some((status, body.into())))
+            ready(Some((status, body)))
         });
         let checking = group(&lap, answer);
         let busy = Service::with_group(&checking);
@@ -948,7 +930,7 @@ fn one_request_per_member_at_a_time_and_a_slow_member_is_checking_after_the_shar
         let lap_calls = Cell::new(0);
         let answer: Answer = Box::new(move |id, _| {
             if id == "fast" {
-                return ready(Some((200, member_body(json!({})).into())));
+                return ready(Some((200, member_body(json!({})))));
             }
             lap_calls.set(lap_calls.get() + 1);
             let body = member_body(json!({ "checkedAtMs": 950 + lap_calls.get() }));
@@ -956,7 +938,7 @@ fn one_request_per_member_at_a_time_and_a_slow_member_is_checking_after_the_shar
             kept.borrow_mut().push(sender);
             Box::pin(async move {
                 receiver.await.unwrap();
-                Some((200, body.into()))
+                Some((200, body))
             })
         });
         let group = group(&[member("lap", "Lap"), member("fast", "Fast")], answer);
@@ -1016,7 +998,7 @@ fn each_bridge_machine_has_its_own_expected_version_cleared_when_offline_old_che
         let next = reply.clone();
         let answer: Answer = Box::new(move |_, _| {
             let (status, body) = next.borrow().clone();
-            ready(Some((status, body.into())))
+            ready(Some((status, body)))
         });
         let group = group(&[member("studio", "studio")], answer);
         let service = Service::with_group(&group);
@@ -1073,7 +1055,7 @@ fn an_install_that_waits_for_the_same_check_does_not_stop_the_update_of_each_old
         let (update, install) = (service.coverage.clone(), service.coverage.clone());
         let update = spawn_local(async move { update.update_old().await });
         until("the check", || gate.borrow().is_some()).await;
-        let body = json!({ "sourceId": "made-up" }).into();
+        let body = json!({ "sourceId": "made-up" });
         let install = spawn_local(async move { install.install(&body).await });
         settle().await;
         assert_eq!(service.kinds(), ["status"]);

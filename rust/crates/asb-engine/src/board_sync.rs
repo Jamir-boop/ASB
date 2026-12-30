@@ -5,10 +5,12 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::limits::BOARD_SYNC_MAX_ENTRIES;
+use asb_core::local_http::exact_keys;
 use asb_core::row::{Row, key};
 use asb_core::runtime_text::read_text;
+use serde_json::{Value, json};
 use tokio::sync::OnceCell;
 use tokio::task::{JoinHandle, spawn_local};
 
@@ -58,21 +60,23 @@ impl Group {
         Self::ALL.into_iter().find(|group| group.name() == name)
     }
 
-    fn is_valid(self, value: &Lossless) -> bool {
-        let is_flag = || matches!(value.get("value"), Some(Lossless::Bool(_)));
-        let is_time = |name| value.get(name).is_some_and(is_time);
+    fn is_valid(self, value: &Value) -> bool {
+        let state = &value["value"];
         match self {
-            Self::Pin => has_keys(value, &["value", "atMs", "origin"]) && is_flag(),
-            Self::Drawer => has_keys(value, &["value", "untilMs", "atMs", "origin"]) && is_flag() && is_time("untilMs"),
+            Self::Pin => exact_keys(value, &["value", "atMs", "origin"], &[]) && state.is_boolean(),
+            Self::Drawer => {
+                exact_keys(value, &["value", "untilMs", "atMs", "origin"], &[])
+                    && state.is_boolean()
+                    && is_time(&value["untilMs"])
+            }
             Self::Mute => {
-                has_keys(value, &["value", "untilMs", "mutedAtMs", "atMs", "origin"])
-                    && is_flag()
-                    && is_time("untilMs")
-                    && is_time("mutedAtMs")
+                exact_keys(value, &["value", "untilMs", "mutedAtMs", "atMs", "origin"], &[])
+                    && state.is_boolean()
+                    && is_time(&value["untilMs"])
+                    && is_time(&value["mutedAtMs"])
             }
             Self::Read => {
-                let is_text = |text: &str| value.get("value") == Some(&Lossless::String(text.into()));
-                has_keys(value, &["value", "atMs", "origin"]) && (is_text("read") || is_text("unread"))
+                exact_keys(value, &["value", "atMs", "origin"], &[]) && (state == "read" || state == "unread")
             }
         }
     }
@@ -99,58 +103,33 @@ impl SyncMark {
 
     /// `{ ...mark, atMs, origin, storedAtMs }`
     fn stored(self, at_ms: f64, origin: &str, stored_at_ms: f64) -> SyncValue {
-        let time = |name, ms| (name, Lossless::Number(ms));
-        let mut fields = match self {
-            Self::Pin { is_pinned } => vec![("value", Lossless::Bool(is_pinned))],
-            Self::Drawer { is_in, until_ms } => vec![("value", Lossless::Bool(is_in)), time("untilMs", until_ms)],
+        let state = match self {
+            Self::Pin { is_pinned } => json!({ "value": is_pinned }),
+            Self::Drawer { is_in, until_ms } => json!({ "value": is_in, "untilMs": js::number(until_ms) }),
             Self::Mute { is_on, until_ms, muted_at_ms } => {
-                vec![("value", Lossless::Bool(is_on)), time("untilMs", until_ms), time("mutedAtMs", muted_at_ms)]
+                json!({ "value": is_on, "untilMs": js::number(until_ms), "mutedAtMs": js::number(muted_at_ms) })
             }
-            Self::Read { is_unread } => {
-                vec![("value", Lossless::String(if is_unread { "unread" } else { "read" }.into()))]
-            }
+            Self::Read { is_unread } => json!({ "value": if is_unread { "unread" } else { "read" } }),
         };
-        fields.extend(stamp(at_ms, origin, stored_at_ms));
-        SyncValue(object(fields))
+        SyncValue(state).stamped(at_ms, origin, stored_at_ms)
     }
 }
 
-fn stamp(at_ms: f64, origin: &str, stored_at_ms: f64) -> [(&'static str, Lossless); 3] {
-    [
-        ("atMs", Lossless::Number(at_ms)),
-        ("origin", Lossless::String(origin.into())),
-        (STORED_AT_MS, Lossless::Number(stored_at_ms)),
-    ]
-}
-
-fn object(entries: impl IntoIterator<Item = (&'static str, Lossless)>) -> Lossless {
-    Lossless::Object(entries.into_iter().map(|(key, value)| (key.into(), value)).collect())
-}
-
 /// `Number.isSafeInteger(value) && value >= 0`
-fn is_time(value: &Lossless) -> bool {
-    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
-    matches!(value, Lossless::Number(time) if time.fract() == 0.0 && (0.0..=MAX_SAFE_INTEGER).contains(time))
-}
-
-/// The value is an object with exactly these keys.
-fn has_keys(value: &Lossless, names: &[&str]) -> bool {
-    matches!(value, Lossless::Object(entries) if entries.len() == names.len())
-        && names.iter().all(|name| value.get(name).is_some())
+fn is_time(value: &Value) -> bool {
+    value.as_u64().is_some_and(|time| time <= 9_007_199_254_740_991)
 }
 
 /// The time and the origin of a value.
-fn has_source(value: &Lossless) -> bool {
+fn has_source(value: &Value) -> bool {
     // `HEX16.test` takes the text of any value. A number of 16 digits passes, but it is the ID of no machine.
-    let origin = value.get("origin").map(Lossless::to_value).unwrap_or_default();
-    value.get("atMs").is_some_and(is_time) && is_machine_id(&js::string_of(&origin))
+    is_time(&value["atMs"]) && is_machine_id(&js::string_of(&value["origin"]))
 }
 
-fn is_valid_pin_order(value: &Lossless) -> bool {
-    let Some(Lossless::Array(keys)) = value.get("value") else { return false };
-    let known: HashSet<&Units> =
-        keys.iter().filter_map(|key| if let Lossless::String(key) = key { Some(key) } else { None }).collect();
-    has_keys(value, &["value", "atMs", "origin"])
+fn is_valid_pin_order(value: &Value) -> bool {
+    let Some(keys) = value["value"].as_array() else { return false };
+    let known: HashSet<&str> = keys.iter().filter_map(Value::as_str).collect();
+    exact_keys(value, &["value", "atMs", "origin"], &[])
         && has_source(value)
         && keys.len() <= BOARD_SYNC_MAX_ENTRIES
         && known.len() == keys.len()
@@ -159,15 +138,11 @@ fn is_valid_pin_order(value: &Lossless) -> bool {
 
 /// A value that this machine stored, or one from another machine: the JSON object with its keys in the order of the machine that made it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct SyncValue(pub Lossless);
+pub struct SyncValue(pub Value);
 
 impl SyncValue {
-    fn time(&self, name: &str) -> Option<f64> {
-        if let Some(Lossless::Number(time)) = self.0.get(name) { Some(*time) } else { None }
-    }
-
     fn ms(&self, name: &str) -> f64 {
-        self.time(name).unwrap_or_default()
+        self.0[name].as_f64().unwrap_or_default()
     }
 
     fn at_ms(&self) -> f64 {
@@ -175,107 +150,91 @@ impl SyncValue {
     }
 
     /// Empty for an origin that is no text.
-    fn origin(&self) -> String {
-        if let Some(Lossless::String(origin)) = self.0.get("origin") { origin.to_string_lossy() } else { String::new() }
+    fn origin(&self) -> &str {
+        self.0["origin"].as_str().unwrap_or_default()
     }
 
     /// `this.origin > other.origin`. A damaged file can hold an origin that is no text (`has_source`): JavaScript compares a number as a number, and a list
     /// by its text.
     fn has_larger_origin(&self, other: &Self) -> bool {
-        let [own, other] = [self, other].map(|value| value.0.get("origin").map(Lossless::to_value).unwrap_or_default());
+        let [own, other] = [self, other].map(|value| &value.0["origin"]);
         if own.is_number() || other.is_number() {
-            js::number_of(&own) > js::number_of(&other)
+            js::number_of(own) > js::number_of(other)
         } else {
-            js::string_of(&own) > js::string_of(&other)
+            js::string_of(own) > js::string_of(other)
         }
     }
 
     /// The mark is there: pinned, in the drawer, muted, or unread.
     fn is_on(&self) -> bool {
-        match self.0.get("value") {
-            Some(Lossless::Bool(is_on)) => *is_on,
-            Some(Lossless::String(state)) => *state == Units::from("unread"),
-            _ => false,
-        }
+        self.0["value"] == true || self.0["value"] == "unread"
     }
 
     /// The keys of a pin order.
-    fn keys(&self) -> Vec<Units> {
-        let Some(Lossless::Array(keys)) = self.0.get("value") else { return Vec::new() };
-        keys.iter().filter_map(|key| if let Lossless::String(key) = key { Some(key.clone()) } else { None }).collect()
+    fn keys(&self) -> Vec<String> {
+        self.0["value"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
     }
 
     /// A pin order of this machine.
-    fn of_keys(keys: Vec<Units>, at_ms: f64, origin: &str, stored_at_ms: f64) -> Self {
-        let mut fields = vec![("value", list_of(keys))];
-        fields.extend(stamp(at_ms, origin, stored_at_ms));
-        Self(object(fields))
+    fn of_keys(keys: Vec<String>, at_ms: f64, origin: &str, stored_at_ms: f64) -> Self {
+        Self(json!({ "value": keys })).stamped(at_ms, origin, stored_at_ms)
     }
 
-    /// `{ ...value, [name]: field }`
-    fn with(mut self, name: &str, field: Lossless) -> Self {
-        if let Lossless::Object(fields) = &mut self.0 {
-            fields.insert(name.into(), field);
-        }
+    fn stamped(mut self, at_ms: f64, origin: &str, stored_at_ms: f64) -> Self {
+        self.0["atMs"] = js::number(at_ms);
+        self.0["origin"] = origin.into();
+        self.with_time(STORED_AT_MS, stored_at_ms)
+    }
+
+    /// `{ ...value, [name]: ms }`
+    fn with_time(mut self, name: &str, ms: f64) -> Self {
+        self.0[name] = js::number(ms);
         self
     }
 
-    fn with_time(self, name: &str, ms: f64) -> Self {
-        self.with(name, Lossless::Number(ms))
-    }
-
     /// The value for the other machines, without the local fields.
-    fn wire(&self) -> Lossless {
+    fn wire(&self) -> Value {
         let mut value = self.0.clone();
-        if let Lossless::Object(fields) = &mut value {
-            fields.shift_remove(&Units::from(STORED_AT_MS));
-            fields.shift_remove(&Units::from(RAW_AT_MS));
+        if let Some(fields) = value.as_object_mut() {
+            fields.shift_remove(STORED_AT_MS);
+            fields.shift_remove(RAW_AT_MS);
         }
         value
     }
 
     /// The value of the file, when it is good.
-    fn stored(value: &Lossless, is_valid: impl Fn(&Lossless) -> bool) -> Option<Self> {
+    fn stored(value: &Value, is_valid: impl Fn(&Value) -> bool) -> Option<Self> {
         let value = Self(value.clone());
-        let is_good = is_valid(&value.wire())
-            && value.0.get(STORED_AT_MS).is_some_and(is_time)
-            && value.0.get(RAW_AT_MS).is_none_or(is_time);
+        let is_good =
+            is_valid(&value.wire()) && is_time(&value.0[STORED_AT_MS]) && value.0.get(RAW_AT_MS).is_none_or(is_time);
         is_good.then_some(value)
     }
 }
 
-fn list_of(keys: Vec<Units>) -> Lossless {
-    Lossless::Array(keys.into_iter().map(Lossless::String).collect())
-}
-
 /// `<machine ID>:<session ID>`: the session ID is a row ID of the owning machine (the export rule, at most 512 characters), never one of its member
 /// rows (`m:`).
-fn parse_key(key: &Units) -> Option<(String, Units)> {
-    let machine = key.slice(0, Some(16)).to_string_lossy();
-    let session = key.slice(17, None);
-    let is_good = is_machine_id(&machine)
-        && key.slice(16, Some(17)) == Units::from(":")
-        && session.slice(0, Some(2)) != Units::from("m:")
-        && (1..=512).contains(&session.len())
-        && !session.to_string_lossy().contains(|char: char| char.is_ascii_control());
+fn parse_key(key: &str) -> Option<(&str, &str)> {
+    let (machine, session) = key.split_once(':')?;
+    let is_good = is_machine_id(machine)
+        && !session.starts_with("m:")
+        && (1..=512).contains(&js::utf16_len(session))
+        && !session.contains(|char: char| char.is_ascii_control());
     is_good.then_some((machine, session))
 }
 
 /// The canonical key of a row: a local row `X` of machine M is `M:X`, a member row `m:A:X` is `A:X`.
-pub fn board_key(row_id: &str, self_id: &str) -> Option<Units> {
+pub fn board_key(row_id: &str, self_id: &str) -> Option<String> {
     let key = match member_of(row_id) {
         Some((machine, session)) if !session.is_empty() => format!("{machine}:{session}"),
         _ => format!("{self_id}:{row_id}"),
     };
-    let key = Units::from(key.as_str());
     (is_machine_id(self_id) && parse_key(&key).is_some()).then_some(key)
 }
 
-/// `None` also for a key with a lone surrogate: no row here has such an ID.
-pub fn board_row_id(key: &Units, self_id: &str) -> Option<String> {
-    let (machine, session) = parse_key(key).filter(|(_, session)| session.is_well_formed())?;
-    let session = session.to_string_lossy();
-    Some(if machine == self_id { session } else { format!("m:{machine}:{session}") })
+/// `None` also for a key with U+FFFD: it can be half an emoji of another ID.
+pub fn board_row_id(key: &str, self_id: &str) -> Option<String> {
+    let (machine, session) = parse_key(key).filter(|(_, session)| !session.contains('\u{fffd}'))?;
+    Some(if machine == self_id { session.to_owned() } else { format!("m:{machine}:{session}") })
 }
 
 /// A1: at atMs 0 (the state of a machine at its first sync) the on value wins, so the first sync is a union of the machines.
@@ -306,17 +265,18 @@ fn set_value(values: &mut Values, group: Group, value: SyncValue) {
 
 /// The JSON of the cards. `value_json` gives the one of each value.
 fn cards_json<'a>(
-    cards: impl IntoIterator<Item = (&'a Units, &'a Values)>,
-    value_json: impl Fn(&SyncValue) -> Lossless,
-) -> Lossless {
-    let card = |values: &Values| object(values.iter().map(|(group, value)| (group.name(), value_json(value))));
-    Lossless::Object(cards.into_iter().map(|(key, values)| (key.clone(), card(values))).collect())
+    cards: impl IntoIterator<Item = (&'a String, &'a Values)>,
+    value_json: impl Fn(&SyncValue) -> Value,
+) -> Value {
+    let card =
+        |values: &Values| values.iter().map(|(group, value)| (group.name(), value_json(value))).collect::<Value>();
+    cards.into_iter().map(|(key, values)| (key.as_str(), card(values))).collect()
 }
 
 /// A push body, or a pull reply.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoardBody {
-    entries: Vec<(Units, Values)>,
+    entries: Vec<(String, Values)>,
     pin_order: Option<SyncValue>,
     /// The clock of the sender; 0 in a push body.
     now_ms: f64,
@@ -324,45 +284,34 @@ pub struct BoardBody {
 
 impl BoardBody {
     /// `{ api, entries, pinOrder? }`, or a pull reply (with `nowMs`), checked strictly: an unknown field refuses it all.
-    pub fn of(value: &Lossless, is_pull: bool) -> Option<Self> {
-        let mut names = vec!["api", "entries"];
-        if is_pull {
-            names.push("nowMs");
-        }
+    pub fn of(value: &Value, is_pull: bool) -> Option<Self> {
+        let names: &[&str] = if is_pull { &["api", "entries", "nowMs"] } else { &["api", "entries"] };
         let pin_order = value.get(PIN_ORDER);
-        if pin_order.is_some() {
-            names.push(PIN_ORDER);
-        }
-        let now_ms = value.get("nowMs");
-        if !has_keys(value, &names)
-            || value.get("api") != Some(&Lossless::Number(1.0))
-            || now_ms.is_some_and(|time| !is_time(time))
+        if !exact_keys(value, names, &[PIN_ORDER])
+            || value["api"] != 1
+            || (is_pull && !is_time(&value["nowMs"]))
             || pin_order.is_some_and(|value| !is_valid_pin_order(value))
         {
             return None;
         }
-        let Some(Lossless::Object(cards)) = value.get("entries") else { return None };
-        if cards.len() > BOARD_SYNC_MAX_ENTRIES {
-            return None;
-        }
+        let cards = value["entries"].as_object().filter(|cards| cards.len() <= BOARD_SYNC_MAX_ENTRIES)?;
         let entries = cards.iter().map(|(key, card)| {
             parse_key(key)?;
-            let Lossless::Object(values) = card else { return None };
-            let value = |(name, value): (&Units, &Lossless)| {
-                let group = Group::of(&name.to_string_lossy())?;
+            let value = |(name, value): (&String, &Value)| {
+                let group = Group::of(name)?;
                 (group.is_valid(value) && has_source(value)).then(|| (group, SyncValue(value.clone())))
             };
-            let values: Values = values.iter().map(value).collect::<Option<_>>()?;
+            let values: Values = card.as_object()?.iter().map(value).collect::<Option<_>>()?;
             (!values.is_empty()).then(|| (key.clone(), values))
         });
         Some(Self {
             entries: entries.collect::<Option<_>>()?,
             pin_order: pin_order.cloned().map(SyncValue),
-            now_ms: SyncValue(value.clone()).ms("nowMs"),
+            now_ms: value["nowMs"].as_f64().unwrap_or_default(),
         })
     }
 
-    fn origins(&self) -> impl Iterator<Item = String> {
+    fn origins(&self) -> impl Iterator<Item = &str> {
         let values = self.entries.iter().flat_map(|(_, values)| values).map(|(_, value)| value);
         values.chain(&self.pin_order).map(SyncValue::origin)
     }
@@ -372,7 +321,7 @@ impl BoardBody {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemberCall {
     /// `None` is a GET, else the body of a POST.
-    pub body: Option<Lossless>,
+    pub body: Option<Value>,
     pub timeout_ms: u64,
     /// `None`: the usual limit of a reply.
     pub max_bytes: Option<usize>,
@@ -382,12 +331,12 @@ pub struct MemberCall {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoardReply {
     pub status: u16,
-    pub body: Lossless,
+    pub body: Value,
 }
 
 impl BoardReply {
     fn error(status: u16, error: &str) -> Self {
-        Self { status, body: object([("error", Lossless::String(error.into()))]) }
+        Self { status, body: json!({ "error": error }) }
     }
 }
 
@@ -418,39 +367,33 @@ pub struct BoardSyncOptions {
 
 #[derive(Default)]
 struct Store {
-    entries: OrderedMap<Units, Values>,
+    entries: OrderedMap<String, Values>,
     pin_order: Option<SyncValue>,
     /// What waits for its row: `<key>\n<group>`, or `pinOrder`. The file can also have other texts.
-    waiting: OrderedMap<Units, ()>,
+    waiting: OrderedMap<String, ()>,
     is_dirty: bool,
     imported_for: String,
     /// The reply time of each member's last pull, in that member's clock: the next pull asks only for what it stored later.
     since: HashMap<String, f64>,
 }
 
-fn waiting_item(key: &Units, group: Group) -> Units {
-    key.between("", &format!("\n{}", group.name()))
+fn waiting_item(key: &str, group: Group) -> String {
+    format!("{key}\n{}", group.name())
 }
 
 /// `const [key, name] = item.split('\n')`
-fn split_item(item: &Units) -> (Units, Option<Group>) {
-    let text = item.to_string_lossy();
-    let Some((key, rest)) = text.split_once('\n') else { return (item.clone(), None) };
-    // A lone surrogate and its U+FFFD are one unit.
-    let length = js::utf16_len(key).cast_signed();
-    (item.slice(0, Some(length)), rest.split('\n').next().and_then(Group::of))
+fn split_item(item: &str) -> (&str, Option<Group>) {
+    let mut parts = item.split('\n');
+    (parts.next().unwrap_or_default(), parts.next().and_then(Group::of))
 }
 
 impl Store {
     fn read(file: &str) -> Self {
         let mut store = Self::default();
-        let value = read_text(file).ok().and_then(|text| js::parse_lossless(&text).ok()).unwrap_or(Lossless::Null);
-        let Some(Lossless::Object(cards)) = value.get("entries") else { return store };
-        if value.get("version") != Some(&Lossless::Number(1.0)) {
-            return store;
-        }
+        let value = read_text(file).ok().and_then(|text| js::parse(&text).ok()).unwrap_or_default();
+        let Some(cards) = value["entries"].as_object().filter(|_| value["version"] == 1) else { return store };
         for (key, card) in cards {
-            let is_valid = |group: Group| move |value: &Lossless| group.is_valid(value) && has_source(value);
+            let is_valid = |group: Group| move |value: &Value| group.is_valid(value) && has_source(value);
             let stored = |group: Group| Some((group, SyncValue::stored(card.get(group.name())?, is_valid(group))?));
             let values: Values = Group::ALL.into_iter().filter_map(stored).collect();
             if parse_key(key).is_some() && !values.is_empty() {
@@ -458,25 +401,21 @@ impl Store {
             }
         }
         store.pin_order = value.get(PIN_ORDER).and_then(|value| SyncValue::stored(value, is_valid_pin_order));
-        if let Some(Lossless::Array(items)) = value.get("waiting") {
-            for item in items {
-                if let Lossless::String(item) = item {
-                    store.wait_for(item.clone());
-                }
-            }
+        for item in value["waiting"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            store.wait_for(item.to_owned());
         }
         store
     }
 
-    fn wait_for(&mut self, item: Units) {
+    fn wait_for(&mut self, item: String) {
         self.waiting.get_or_insert_with(item, || ());
     }
 
-    fn set(&mut self, key: &Units, group: Group, value: SyncValue) {
-        set_value(self.entries.get_or_insert_with(key.clone(), Vec::new), group, value);
+    fn set(&mut self, key: &str, group: Group, value: SyncValue) {
+        set_value(self.entries.get_or_insert_with(key.to_owned(), Vec::new), group, value);
     }
 
-    fn get(&self, key: &Units, group: Group) -> Option<&SyncValue> {
+    fn get(&self, key: &str, group: Group) -> Option<&SyncValue> {
         value_of(self.entries.get(key)?, group)
     }
 
@@ -484,7 +423,7 @@ impl Store {
     fn drop_old(&mut self, members: &HashSet<String>, now_ms: f64) {
         // An unknown member list (before the group loads) drops nothing.
         let is_kept = |value: &SyncValue| {
-            value.ms(STORED_AT_MS) >= now_ms - KEEP_MS && (members.is_empty() || members.contains(&value.origin()))
+            value.ms(STORED_AT_MS) >= now_ms - KEEP_MS && (members.is_empty() || members.contains(value.origin()))
         };
         let mut dropped = Vec::new();
         self.entries.retain(|key, values| {
@@ -508,11 +447,13 @@ impl Store {
     }
 
     fn text(&self) -> String {
-        let mut fields =
-            vec![("version", Lossless::Number(1.0)), ("entries", cards_json(self.entries.ordered(), |v| v.0.clone()))];
-        fields.extend(self.pin_order.as_ref().map(|value| (PIN_ORDER, value.0.clone())));
-        fields.push(("waiting", list_of(self.waiting.ordered().into_iter().map(|(item, ())| item.clone()).collect())));
-        js::stringify_lossless(&object(fields))
+        let waiting: Vec<&String> = self.waiting.ordered().into_iter().map(|(item, ())| item).collect();
+        let entries = cards_json(self.entries.ordered(), |value| value.0.clone());
+        let mut json = json!({ "version": 1, "entries": entries, "waiting": waiting });
+        if let Some(value) = &self.pin_order {
+            json[PIN_ORDER] = value.0.clone();
+        }
+        js::stringify(&json)
     }
 
     /// A1: the pins and marks that this machine has, as entries at atMs 0, only where no entry exists. The pin order keeps the local
@@ -545,7 +486,7 @@ impl Store {
         let own = pinned_order.iter().filter_map(|id| board_key(id, self_id));
         let mut known = HashSet::new();
         let keys = own.chain(old.iter().flatten().cloned()).filter(|key| known.insert(key.clone()));
-        let keys: Vec<Units> = keys.take(BOARD_SYNC_MAX_ENTRIES).collect();
+        let keys: Vec<String> = keys.take(BOARD_SYNC_MAX_ENTRIES).collect();
         if old.as_ref() != Some(&keys) {
             self.pin_order = Some(SyncValue::of_keys(keys, 0.0, self_id, now_ms));
             self.is_dirty = true;
@@ -558,7 +499,7 @@ impl Store {
         for (key, values) in &body.entries {
             for (group, raw) in values {
                 let current = self.get(key, *group);
-                if !members.contains(&raw.origin()) || is_same(raw, current) {
+                if !members.contains(raw.origin()) || is_same(raw, current) {
                     continue;
                 }
                 let incoming = clamped(raw, now_ms);
@@ -570,7 +511,7 @@ impl Store {
             }
         }
         let raw = body.pin_order.as_ref();
-        let raw = raw.filter(|raw| members.contains(&raw.origin()) && !is_same(raw, self.pin_order.as_ref()));
+        let raw = raw.filter(|raw| members.contains(raw.origin()) && !is_same(raw, self.pin_order.as_ref()));
         if let Some(value) = raw.and_then(|raw| self.merged_pin_order(clamped(raw, now_ms))) {
             self.pin_order = Some(value.with_time(STORED_AT_MS, now_ms));
             self.wait_for(PIN_ORDER.into());
@@ -591,24 +532,26 @@ impl Store {
             return None;
         }
         let mut keys = current.keys();
-        let known: HashSet<Units> = keys.iter().cloned().collect();
+        let known: HashSet<String> = keys.iter().cloned().collect();
         keys.extend(incoming.keys().into_iter().filter(|key| !known.contains(key)));
         let has_new = keys.len() > known.len();
         keys.truncate(BOARD_SYNC_MAX_ENTRIES);
-        has_new.then(|| current.clone().with("value", list_of(keys)))
+        let mut merged = current.clone();
+        merged.0["value"] = keys.into();
+        has_new.then_some(merged)
     }
 
     /// The entries that this machine stored after `since_ms` (its own clock), of current members only.
-    fn pull_body(&self, members: &HashSet<String>, since_ms: f64, now_ms: f64) -> Lossless {
-        let is_new = |value: &&SyncValue| value.ms(STORED_AT_MS) > since_ms && members.contains(&value.origin());
-        let mut values: Vec<(&Units, Group, &SyncValue)> = Vec::new();
+    fn pull_body(&self, members: &HashSet<String>, since_ms: f64, now_ms: f64) -> Value {
+        let is_new = |value: &&SyncValue| value.ms(STORED_AT_MS) > since_ms && members.contains(value.origin());
+        let mut values: Vec<(&String, Group, &SyncValue)> = Vec::new();
         for (key, card) in self.entries.ordered() {
             values.extend(card.iter().map(|(group, value)| (key, *group, value)).filter(|(.., value)| is_new(value)));
         }
         values.sort_by(|(.., left), (.., right)| left.ms(STORED_AT_MS).total_cmp(&right.ms(STORED_AT_MS)));
         // One millisecond back: an entry stored later in this millisecond comes with the next pull (a repeat changes nothing).
         let mut end_ms = (now_ms - 1.0).max(0.0);
-        let mut cards: OrderedMap<Units, Values> = OrderedMap::default();
+        let mut cards: OrderedMap<String, Values> = OrderedMap::default();
         for (key, group, value) in values {
             // shortcut: a reply ends before the entry that makes 5001 keys and the next pull starts at its time; more than 5000 keys
             // stored in the same millisecond would repeat, which needs a sequence number if it ever happens.
@@ -618,13 +561,12 @@ impl Store {
             }
             set_value(cards.get_or_insert_with(key.clone(), Vec::new), group, value.clone());
         }
-        let mut fields = vec![
-            ("api", Lossless::Number(1.0)),
-            ("nowMs", Lossless::Number(end_ms)),
-            ("entries", cards_json(cards.ordered(), SyncValue::wire)),
-        ];
-        fields.extend(self.pin_order.as_ref().filter(is_new).map(|value| (PIN_ORDER, value.wire())));
-        object(fields)
+        let entries = cards_json(cards.ordered(), SyncValue::wire);
+        let mut body = json!({ "api": 1, "nowMs": js::number(end_ms), "entries": entries });
+        if let Some(value) = self.pin_order.as_ref().filter(is_new) {
+            body[PIN_ORDER] = value.wire();
+        }
+        body
     }
 }
 
@@ -643,7 +585,7 @@ fn clamped(value: &SyncValue, now_ms: f64) -> SyncValue {
 /// A clamped entry that comes again is the same entry: its clamp limit is later now, but it is not newer.
 fn is_same(incoming: &SyncValue, current: Option<&SyncValue>) -> bool {
     current.is_some_and(|current| {
-        let at_ms = current.time(RAW_AT_MS).unwrap_or_else(|| current.at_ms());
+        let at_ms = current.0[RAW_AT_MS].as_f64().unwrap_or_else(|| current.at_ms());
         current.origin() == incoming.origin() && at_ms == incoming.at_ms()
     })
 }
@@ -739,12 +681,12 @@ impl BoardSync {
         let rows: HashMap<String, usize> = indexes.collect();
         let now_ms = self.now();
         let (mut has_applied, mut has_pins) = (false, false);
-        let waiting: Vec<Units> =
+        let waiting: Vec<String> =
             self.0.store.borrow().waiting.ordered().into_iter().map(|(item, ())| item.clone()).collect();
         for item in waiting {
             // The item of the pin order is no key.
             let (key, group) = split_item(&item);
-            let index = board_row_id(&key, &self_id).and_then(|id| rows.get(&id));
+            let index = board_row_id(key, &self_id).and_then(|id| rows.get(&id));
             let Some(row) = index.and_then(|index| board.threads.get_mut(*index)) else { continue };
             if !tracker.has_record(row.text(key::ID)) {
                 continue;
@@ -753,7 +695,7 @@ impl BoardSync {
                 let mut store = self.0.store.borrow_mut();
                 store.waiting.remove(&item);
                 store.is_dirty = true;
-                group.and_then(|group| Some((group, store.get(&key, group)?.clone())))
+                group.and_then(|group| Some((group, store.get(key, group)?.clone())))
             };
             let Some((group, value)) = value else { continue };
             has_applied = true;
@@ -764,7 +706,7 @@ impl BoardSync {
         }
         let pin_order = {
             let mut store = self.0.store.borrow_mut();
-            let is_waiting = store.waiting.remove(&Units::from(PIN_ORDER));
+            let is_waiting = store.waiting.remove(PIN_ORDER);
             let pin_order = store.pin_order.as_ref().filter(|_| is_waiting || has_pins).map(SyncValue::keys);
             store.is_dirty |= pin_order.is_some();
             pin_order
@@ -819,7 +761,7 @@ impl BoardSync {
     }
 
     /// The order of the pins that this machine has, by the synced order; pins that it does not list keep their order after them.
-    async fn order_pins(&self, keys: &[Units], self_id: &str) -> Result<(), HttpError> {
+    async fn order_pins(&self, keys: &[String], self_id: &str) -> Result<(), HttpError> {
         let tracker = &self.0.options.tracker;
         let pinned_order = tracker.pinned_order();
         let known: HashSet<&String> = pinned_order.iter().collect();
@@ -853,34 +795,32 @@ impl BoardSync {
         let self_id = self.0.options.group.self_id();
         let key = board_key(row_id, &self_id)?;
         let at_ms = self.now();
-        let mut body = vec![("api", Lossless::Number(1.0))];
+        let mut body = json!({ "api": 1, "entries": {} });
         {
             let mut store = self.0.store.borrow_mut();
-            let mut entries = object([]);
             if let Some(mark) = mark {
                 let value = mark.stored(at_ms, &self_id, at_ms);
-                entries = cards_json([(&key, &vec![(mark.group(), value.clone())])], SyncValue::wire);
+                body["entries"] = cards_json([(&key, &vec![(mark.group(), value.clone())])], SyncValue::wire);
                 store.set(&key, mark.group(), value);
                 store.waiting.remove(&waiting_item(&key, mark.group()));
             }
-            body.push(("entries", entries));
             if with_pin_order {
                 let pins = self.0.options.tracker.pinned_order();
                 let keys = pins.iter().filter_map(|id| board_key(id, &self_id)).take(BOARD_SYNC_MAX_ENTRIES);
                 let value = SyncValue::of_keys(keys.collect(), at_ms, &self_id, at_ms);
                 store.pin_order = Some(value);
-                store.waiting.remove(&Units::from(PIN_ORDER));
+                store.waiting.remove(PIN_ORDER);
             }
             store.is_dirty = true;
         }
         self.save().await;
         if with_pin_order {
-            body.push((PIN_ORDER, self.0.store.borrow().pin_order.as_ref()?.wire()));
+            body[PIN_ORDER] = self.0.store.borrow().pin_order.as_ref()?.wire();
         }
-        Some(self.push(object(body)))
+        Some(self.push(body))
     }
 
-    fn push(&self, body: Lossless) -> JoinHandle<()> {
+    fn push(&self, body: Value) -> JoinHandle<()> {
         let group = &self.0.options.group;
         let call = MemberCall { body: Some(body), timeout_ms: 4_000, max_bytes: Some(4_096) };
         let push = |machine_id: String| group.fetch_member(&machine_id, "/peer/v2/board", call.clone());
@@ -919,18 +859,18 @@ impl BoardSync {
     }
 
     /// `POST /peer/v2/board`: the gateway already proved a member certificate and limited the body.
-    pub async fn peer_push(&self, value: &Lossless, caller_id: &str) -> BoardReply {
+    pub async fn peer_push(&self, value: &Value, caller_id: &str) -> BoardReply {
         if !self.is_active() {
             return BoardReply::error(409, BOARD_SYNC_OFF);
         }
         let members = self.0.options.group.member_ids();
         // A5: each origin is the sender or a current member; a member that left gets nothing and its entries count for nothing.
-        let is_known = |body: &BoardBody| body.origins().all(|origin| members.contains(&origin));
+        let is_known = |body: &BoardBody| body.origins().all(|origin| members.contains(origin));
         let body = BoardBody::of(value, false).filter(|body| members.contains(caller_id) && is_known(body));
         let Some(body) = body else { return BoardReply::error(400, "Invalid board state.") };
         self.ready().await;
         self.take(&body).await;
-        BoardReply { status: 200, body: object([("api", Lossless::Number(1.0))]) }
+        BoardReply { status: 200, body: json!({ "api": 1 }) }
     }
 
     /// `GET /peer/v2/board?since=<ms>`

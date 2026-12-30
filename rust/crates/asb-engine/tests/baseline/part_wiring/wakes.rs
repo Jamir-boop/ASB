@@ -313,15 +313,15 @@ fn a_member_send_to_a_closed_desktop_row_wakes_it_and_sends() {
         wakes.world.scan().await;
         let reply = wakes.world.board.message_member(MemberMessage {
             thread_id: wakes.row_id.clone(),
-            message_id: Some(json!("ab".repeat(16)).into()),
-            text: Some(json!("Made-up member text").into()),
+            message_id: Some(json!("ab".repeat(16))),
+            text: Some(json!("Made-up member text")),
             files: None,
             device: PeerDevice { id: "phone-1".into(), name: "Pixel 9".into() },
             file_device_id: None,
             is_from_board: true,
         });
         let reply = reply.unwrap().await.unwrap();
-        assert_eq!((reply.status, reply.body.to_value()), SENT());
+        assert_eq!((reply.status, reply.body), SENT());
         assert_eq!(wakes.messages(), [(wakes.runs()[0], "Made-up member text".to_owned())]);
         assert_eq!(wakes.runs().len(), 1);
         wakes.stop().await;
@@ -480,9 +480,9 @@ fn identity_of(row: &Value) -> Identity {
 
 /// `/peer/v2/resolve-session` of another machine.
 async fn resolve(peer: &StandIn, row: &Value) -> Value {
-    let reply = peer.relay.peer_resolve_exact(json!({ "api": 2, "target": target_of(row) }).into()).await;
+    let reply = peer.relay.peer_resolve_exact(json!({ "api": 2, "target": target_of(row) })).await;
     assert_eq!(reply.status, 200);
-    reply.body.to_value()
+    reply.body
 }
 
 /// The caller of the member routes: the certificate of the machine `a`.
@@ -496,8 +496,8 @@ async fn deliver(peer: &StandIn, row: &Value, text: &str, remaining_ms: i64) -> 
     let body = json!({ "api": 2, "target": target_of(row), "message": { "msgId": message_id, "text": text, "hopChain": [] },
         "remainingMs": remaining_ms, "sender": { "machineId": A, "sessionId": random_uuid(), "name": "made-up-codex", "mode": "prompting",
             "agent": "codex" } });
-    let reply = peer.relay.peer_deliver_exact(body.into(), &caller()).await;
-    let mut body = reply.body.to_value();
+    let reply = peer.relay.peer_deliver_exact(body, &caller()).await;
+    let mut body = reply.body;
     assert_eq!(body.as_object_mut().unwrap().shift_remove("msgId"), Some(message_id.into()));
     body
 }
@@ -615,7 +615,7 @@ impl Sender {
     }
 
     fn peers(&self) -> Vec<Value> {
-        self.relay.relay.remote_peers().to_value()["peers"].as_array().unwrap().clone()
+        self.relay.relay.remote_peers()["peers"].as_array().unwrap().clone()
     }
 
     /// `POST /api/relay/send` of the relay program for a native message to the proxy row.

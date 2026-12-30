@@ -103,10 +103,10 @@ impl Machine {
         let address = asb_engine::http::Address { address: LOOPBACK.into(), kind: "lan".into() };
         let tls = self.group.tls().await.unwrap();
         let call = PeerCall::new(vec![address], settings.port, &other.fingerprint().await, path, tls);
-        let call = body.map(|body| call.clone().post(body.into())).unwrap_or(call);
+        let call = body.map(|body| call.clone().post(body)).unwrap_or(call);
         let call = PeerCall { max_bytes: MAX_PACKAGE_BYTES, ..call };
         let reply = NetworkClient::default().request(call).await.unwrap();
-        (reply.status, reply.body.to_value())
+        (reply.status, reply.body)
     }
 }
 
@@ -254,8 +254,8 @@ fn a_member_installs_the_asb_of_another_member_over_the_member_connection() {
         assert!(updaters.iter().all(|updater| updater.started.borrow().is_empty()));
 
         let newest = a.group.update(&a.id).await.map(drop).unwrap_err();
-        assert_eq!((newest.status_code, newest.message), (409, units("This machine has the newest version.")));
-        let status = a.group.update(&b.id).await.map(|status| status.json.to_value()).unwrap();
+        assert_eq!((newest.status_code, newest.message), (409, "This machine has the newest version.".into()));
+        let status = a.group.update(&b.id).await.map(|status| status.json).unwrap();
         let shown = status["members"].as_array().unwrap().iter();
         let shown: Value = shown.map(|member| json!([member["canUpdate"], member["update"]["state"]])).collect();
         assert_eq!(shown, json!([[true, "idle"], [true, "running"]]));
@@ -268,7 +268,7 @@ fn a_member_installs_the_asb_of_another_member_over_the_member_connection() {
             let (written, sent) = (format!("{folder}/package/{file}"), format!("{root}/{file}"));
             assert!(fs::read(written).unwrap() == fs::read(sent).unwrap(), "{file}");
         }
-        let status = b.group.status().await.map(|status| status.json.to_value()).unwrap();
+        let status = b.group.status().await.map(|status| status.json).unwrap();
         assert_eq!(status["self"]["update"]["state"], "running");
         assert_eq!(a.ask(&b, "/peer/v1/hello", None).await.1["update"]["state"], "running");
         assert_eq!((a.logs.take(), b.logs.take()), (vec![], vec![]));

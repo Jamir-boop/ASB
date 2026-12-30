@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use asb_bridge::relay::receipts::ForwardError;
 use asb_bridge::relay::server::{EngineCall, RelayConfig};
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::path::join;
 use asb_core::platform::{Env, Platform};
 use asb_core::references::{ReferenceType, parse_reference};
@@ -79,17 +79,17 @@ fn ready<T: 'static>(value: T) -> LocalFuture<T> {
     Box::pin(async { value })
 }
 
-fn text_of(value: &Lossless) -> String {
-    js::stringify_lossless(value)
+fn text_of(value: &Value) -> String {
+    js::stringify(value)
 }
 
-fn read_json(text: &str) -> Lossless {
-    js::parse_lossless(text).unwrap_or_else(|error| panic!("{error}: {text}"))
+fn read_json(text: &str) -> Value {
+    js::parse(text).unwrap_or_else(|error| panic!("{error}: {text}"))
 }
 
 /// `[status, body]`
 fn both(reply: PeerReply) -> Value {
-    json!([reply.status, reply.body.to_value()])
+    json!([reply.status, reply.body])
 }
 
 fn member(machine_id: &str, name: &str) -> PollerState {
@@ -98,7 +98,7 @@ fn member(machine_id: &str, name: &str) -> PollerState {
             machine_id: machine_id.into(),
             name: name.into(),
             fingerprint: pin(machine_id),
-            addresses: json!([{ "kind": "lan", "address": "10.0.0.2" }]).into(),
+            addresses: json!([{ "kind": "lan", "address": "10.0.0.2" }]),
             port: 4630,
             version: None,
             can_update: false,
@@ -176,12 +176,12 @@ fn lost(handed_off: bool) -> ClientError {
 }
 
 fn reply(status: u16, body: Value) -> Result<ClientReply, ClientError> {
-    Ok(ClientReply { status, etag: String::new(), body: body.into(), address: "10.0.0.9".into() })
+    Ok(ClientReply { status, etag: String::new(), body, address: "10.0.0.9".into() })
 }
 
 fn body_of(call: &PeerCall) -> Value {
     match &call.body {
-        Some(asb_engine::group::PeerBody::Json(body)) => body.to_value(),
+        Some(asb_engine::group::PeerBody::Json(body)) => body.clone(),
         _ => Value::Null,
     }
 }
@@ -428,11 +428,11 @@ impl FakeRelay {
         self.routes.borrow_mut().insert(route.into(), (status, body.clone()));
     }
 
-    fn answer(&self, path: &'static str, body: Option<Lossless>) -> LocalFuture<io::Result<Option<Lossless>>> {
+    fn answer(&self, path: &'static str, body: Option<Value>) -> LocalFuture<io::Result<Option<Value>>> {
         self.calls.borrow_mut().push(RelayCall { path, body: body.as_ref().map(text_of).unwrap_or_default() });
         let routes = self.routes.borrow();
         match routes.get(path).or_else(|| routes.get("*")) {
-            Some((200, body)) => ready(Ok(Some(body.clone().into()))),
+            Some((200, body)) => ready(Ok(Some(body.clone()))),
             None | Some((400 | 401 | 404, _)) => ready(Ok(None)),
             Some((NO_ANSWER, _)) => Box::pin(pending()),
             Some(_) => ready(Err(io::Error::other("Made up."))),
@@ -490,8 +490,8 @@ fn exact_message(message_id: &str) -> Value {
 fn exact_send(message_id: &str) -> ExactSend {
     ExactSend {
         identity: identity_of(B, &target()),
-        sender: exact_sender().into(),
-        message: exact_message(message_id).into(),
+        sender: exact_sender(),
+        message: exact_message(message_id),
         remaining_ms: 10_000,
         return_to: return_to(4242),
         receipt_reference: None,
@@ -515,10 +515,6 @@ fn receipt_of(message_id: &str, fields: Value) -> Value {
     json!({ "api": 2, "control": control })
 }
 
-fn units(text: &str) -> Units {
-    text.into()
-}
-
 fn joined(parts: &[&str]) -> String {
     join(parts)
 }
@@ -538,14 +534,14 @@ impl StandIn {
         [own, other]: [&'static str; 2],
         clock: asb_engine::usage::Clock,
         binder: Option<Rc<dyn TargetBinder>>,
-        answer: impl Fn(String, Lossless) -> LocalFuture<Option<PeerReply>> + 'static,
+        answer: impl Fn(String, Value) -> LocalFuture<Option<PeerReply>> + 'static,
     ) -> Self {
         let mut world = World::new(&[]);
         world.group = Rc::new(TestGroup { own_id: own.into(), members: vec![member(other, "test")].into() });
         world.client.answer.replace(Rc::new(move |call: PeerCall| {
             let body = match call.body {
                 Some(asb_engine::group::PeerBody::Json(body)) => body,
-                _ => Lossless::Null,
+                _ => Value::Null,
             };
             let reply = answer(call.path, body);
             Box::pin(async move {

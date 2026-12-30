@@ -127,7 +127,7 @@ impl TestRelay {
 }
 
 async fn relay_call(relay: &Relay, path: &str, body: Value) -> Option<Value> {
-    relay.call(path, Some(&body.into())).await.unwrap().map(|reply| reply.to_value())
+    relay.call(path, Some(&body)).await.unwrap()
 }
 
 /// An engine whose reply to each call is the one of `answer`. The body of a GET is `null`.
@@ -135,10 +135,7 @@ fn engine<F>(answer: impl Fn(&'static str, Value) -> F + 'static) -> EngineCall
 where
     F: Future<Output = Result<Value, ForwardError>> + 'static,
 {
-    Rc::new(move |path, body| {
-        let reply = answer(path, body.map_or(Value::Null, |body| body.to_value()));
-        Box::pin(async move { reply.await.map(Into::into) })
-    })
+    Rc::new(move |path, body| Box::pin(answer(path, body.unwrap_or_default())))
 }
 
 fn homes_reply(machine_id: &str, machine_name: &str, homes: &[String]) -> Value {
@@ -1779,7 +1776,7 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_error_refusal_rename_an
                 "sender": { "machineId": MACHINE_B, "sessionId": random_uuid(), "name": "codex", "mode": "prompting", "agent": "codex" },
                 "message": { "msgId": mid2, "text": "x", "hopChain": [] }
             });
-            let reply = rel.relay.call("/deliver-bound", Some(&body.into())).await;
+            let reply = rel.relay.call("/deliver-bound", Some(&body)).await;
             fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
             assert!(reply.is_err(), "no proof that nothing went out");
 

@@ -76,7 +76,7 @@ fn an_invite_after_a_port_or_address_change_saves_them_in_the_entry_of_this_mach
         let join = async |name: &str, letter: &str, address: &str, port: u16| {
             let code = values().await.code;
             let body = json!({ "code": code, "name": name, "addresses": [lan(address)], "port": port });
-            machine.join(body.into(), pin(letter)).await.unwrap()
+            machine.join(body, pin(letter)).await.unwrap()
         };
         // The first invite makes the group with the current values.
         assert_eq!(values().await.addresses.to_value(), json!([lan("192.168.1.10")]));
@@ -103,7 +103,7 @@ fn an_invite_after_a_port_or_address_change_saves_them_in_the_entry_of_this_mach
         );
         assert_eq!(saved["members"][0]["addedAtMs"], first["addedAtMs"]);
         // A machine that joins now gets the new values in the group that this machine sends.
-        let joined = join("workLP", "c", "192.168.1.40", 4632).await.body.to_value();
+        let joined = join("workLP", "c", "192.168.1.40", 4632).await.body;
         let inviter = &joined["group"]["members"][0];
         assert_eq!(
             [&inviter["machineId"], &inviter["addresses"], &inviter["port"]],
@@ -369,7 +369,7 @@ fn group_status_and_hello_carry_asb_builds_with_empty_builds_before_a_member_hel
         assert_eq!(of_members(&before, &NAMES), json!([own, ["", "", 0]]));
         let fields = |value: &Value| NAMES.iter().map(|name| value[*name].clone()).collect::<Value>();
         assert_eq!(fields(&before["self"]), own);
-        assert_eq!(fields(&machine.hello().await.unwrap().to_value()), own);
+        assert_eq!(fields(&machine.hello().await.unwrap()), own);
         let remote =
             json!({ "machineId": id("b"), "asbVersion": "1.15.0", "asbBuild": "b".repeat(40), "asbBuildAtMs": 1000 });
         send.send(reply(200, remote)).unwrap();
@@ -389,7 +389,7 @@ fn an_ungrouped_machine_reports_its_own_build_without_adding_members() {
             options.host_name = "studio".into();
         });
         let status = status(&machine).await;
-        let update = UpdateStatus::default().to_json().to_value();
+        let update = UpdateStatus::default().to_json();
         assert_eq!(
             status["self"],
             json!({ "machineId": id("a"), "name": "studio", "asbVersion": "1.15.0", "asbBuild": "a".repeat(40), "asbBuildAtMs": 2000,
@@ -479,8 +479,8 @@ fn a_refused_join_tells_why_and_leaves_both_machines_as_they_were() {
             (json!({ "code": "wrong" }), 401, "This join code is not valid. Make a new invite."),
         ] {
             let body = with(&json!({ "code": code, "name": "laptop", "addresses": lan, "port": 4630 }), change);
-            let answer = inviter.join(body.into(), pin("b")).await.unwrap();
-            assert_eq!((answer.status, &answer.body.to_value()["error"]), (status_code, &json!(text)));
+            let answer = inviter.join(body, pin("b")).await.unwrap();
+            assert_eq!((answer.status, &answer.body["error"]), (status_code, &json!(text)));
             assert_eq!(desk.saved()["members"].as_array().unwrap().len(), 1);
         }
         inviter.stop().await;

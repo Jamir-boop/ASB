@@ -42,8 +42,8 @@ fn edited(value: &Value, pointer: &str, change: Value) -> Value {
 
 #[test]
 fn the_relay_body_has_exactly_the_plan_9_7_keys_and_types() {
-    let is_valid = |value: &Value| valid_relay_body(&value.clone().into(), false);
-    let with_machine = |value: &Value| valid_relay_body(&value.clone().into(), true);
+    let is_valid = |value: &Value| valid_relay_body(value, false);
+    let with_machine = |value: &Value| valid_relay_body(value, true);
     assert!(is_valid(&message()) && is_valid(&control()));
     for name in ["Phone", "Phone-2", "user", "user-12"] {
         assert!(!is_valid(&edited(&message(), "/sender/name", json!(name))), "{name}");
@@ -113,7 +113,7 @@ fn the_relay_body_has_exactly_the_plan_9_7_keys_and_types() {
 
 #[test]
 fn relay_replies_and_member_peer_lists_are_checked_strictly() {
-    let is_reply = |value: Value| valid_relay_reply(&value.into());
+    let is_reply = |value: Value| valid_relay_reply(&value);
     assert!(is_reply(json!({ "ok": true, "outcome": "socket-written" })));
     for reason in ["machine-offline", "target-unavailable", "too-large", "rate-limited", "refused"] {
         assert!(is_reply(json!({ "ok": false, "reason": reason })));
@@ -128,7 +128,7 @@ fn relay_replies_and_member_peer_lists_are_checked_strictly() {
         assert!(!is_reply(value));
     }
     let good = json!({ "sessionId": ID, "name": "task", "agent": "codex", "status": "idle", "remoteControl": false });
-    let list = |value: Value| peer_list(&value.into());
+    let list = |value: Value| peer_list(&value);
     let bad = [
         ("extra", json!(1)),
         ("name", json!("")),
@@ -231,9 +231,8 @@ fn the_member_routes_use_the_relay_check_the_sender_machine_and_answer_without_a
         let world = World::new(&[]);
         let relay = world.relay();
         let caller = pin(B);
-        let deliver = async |relay: &RelaySupervisor, value: &Value| {
-            both(relay.peer_deliver(value.clone().into(), &caller).await)
-        };
+        let deliver =
+            async |relay: &RelaySupervisor, value: &Value| both(relay.peer_deliver(value.clone(), &caller).await);
         assert_eq!(both(relay.peer_peers().await), json!([200, { "peers": [] }]));
         assert_eq!(deliver(&relay, &edited(&message(), "/extra", json!(1))).await, invalid());
         assert_eq!(deliver(&relay, &message()).await, wrong_machine());
@@ -263,7 +262,7 @@ fn the_member_routes_use_the_relay_check_the_sender_machine_and_answer_without_a
 }
 
 fn peers(relay: &RelaySupervisor) -> Value {
-    relay.remote_peers().to_value()["peers"].clone()
+    relay.remote_peers()["peers"].clone()
 }
 
 #[test]
@@ -291,7 +290,7 @@ fn send_and_remote_peers_use_the_member_lists_offline_at_once_and_errors_map_to_
 
         let send = async |pointer: &str, change: Value| {
             let body = edited(&edited(&message(), "/machineId", json!(B)), pointer, change);
-            both(relay.send(body.into()).await)
+            both(relay.send(body).await)
         };
         let usual = async || send("/targetSessionId", json!(ID)).await;
         let ok = json!([200, written]);
@@ -404,7 +403,7 @@ fn send_exact_resolves_first_then_makes_at_most_one_deliver_to_the_reference_mac
         let not_sent = Outcome::NotSent;
 
         let sent = send();
-        let message = sent.message.to_value();
+        let message = sent.message.clone();
         assert_eq!(relay.send_exact(sent).await, Outcome::Submitted);
         let [resolved, delivered] = &world.client.take()[..] else { panic!("two requests") };
         assert_eq!((&*resolved.path, resolved.method, machine_of(resolved)), (RESOLVE, "POST", B));
@@ -430,8 +429,8 @@ fn send_exact_resolves_first_then_makes_at_most_one_deliver_to_the_reference_mac
         for (send, reason) in [
             (ExactSend { remaining_ms: 1000, ..send() }, "binding-expired"),
             (ExactSend { remaining_ms: 0, ..send() }, "binding-expired"),
-            (ExactSend { sender: with(&exact_sender(), "name", "").into(), ..send() }, "invalid-request"),
-            (ExactSend { message: with(&exact_message(&new_id()), "text", "").into(), ..send() }, "invalid-request"),
+            (ExactSend { sender: with(&exact_sender(), "name", ""), ..send() }, "invalid-request"),
+            (ExactSend { message: with(&exact_message(&new_id()), "text", ""), ..send() }, "invalid-request"),
         ] {
             assert_eq!(relay.send_exact(send).await, not_sent(reason));
             assert_eq!(world.client.take_paths(), [RESOLVE]);
@@ -511,10 +510,9 @@ fn the_member_routes_of_an_exact_send_bind_first_clamp_the_deadline_and_never_an
         let request = json!({ "api": 2, "target": target() });
         let caller = pin(B);
         let resolve =
-            async |relay: &RelaySupervisor, value: &Value| both(relay.peer_resolve_exact(value.clone().into()).await);
-        let deliver = async |relay: &RelaySupervisor, value: &Value| {
-            both(relay.peer_deliver_exact(value.clone().into(), &caller).await)
-        };
+            async |relay: &RelaySupervisor, value: &Value| both(relay.peer_resolve_exact(value.clone()).await);
+        let deliver =
+            async |relay: &RelaySupervisor, value: &Value| both(relay.peer_deliver_exact(value.clone(), &caller).await);
         let binds = |world: &World| {
             let now = world.now();
             world.binder.answers(move |request| Ok(binding(&request.message_id, now + 10_000)));
@@ -684,7 +682,7 @@ impl Sender {
 }
 
 async fn receipt_at(relay: &RelaySupervisor, value: Value) -> Value {
-    both(relay.peer_deliver_exact(value.into(), &pin(B)).await)
+    both(relay.peer_deliver_exact(value, &pin(B)).await)
 }
 
 fn no_receipt(message_id: &str) -> Value {
@@ -805,7 +803,7 @@ fn a_receipt_checks_the_shape_then_the_attempt_the_caller_the_time_and_the_count
         let unknown = new_id();
         assert_eq!(sender.receipt(receipt_of(&unknown, json!({}))).await, no_receipt(&unknown));
         for caller in [pin(C), B.to_owned() + &"e".repeat(48)] {
-            let reply = sender.relay.peer_deliver_exact(receipt_of(&one, json!({})).into(), &caller).await;
+            let reply = sender.relay.peer_deliver_exact(receipt_of(&one, json!({})), &caller).await;
             assert_eq!(both(reply), no_receipt(&one));
         }
         assert_eq!(*sender.writes.borrow(), []);
@@ -927,9 +925,8 @@ fn send_receipt_makes_one_control_post_to_the_sending_member_only_and_none_for_a
         let drops: Rc<RefCell<Vec<(String, String)>>> = Rc::default();
         let send = async |body: Value| {
             let drops = drops.clone();
-            let on_drop =
-                move |id: &str, reason: &Units| drops.borrow_mut().push((id.into(), reason.to_string_lossy()));
-            both(relay.send_receipt(body.into(), on_drop).await)
+            let on_drop = move |id: &str, reason: &str| drops.borrow_mut().push((id.into(), reason.into()));
+            both(relay.send_receipt(body, on_drop).await)
         };
         let control = json!({ "action": "peer_message_status", "orig_msg_id": ID, "status": "dropped", "drop_reason": "queue-full", "dropped_msg_ids": [ID] });
         let to = |machine_id: &str| json!({ "machineId": machine_id, "control": control });
@@ -990,7 +987,7 @@ fn write_outbox_writes_one_line_to_the_private_outbox_next_to_the_inbox_and_read
                 }
             }
         });
-        let request: Lossless = json!({ "exactReceipt": { "msgIds": [ID] } }).into();
+        let request = json!({ "exactReceipt": { "msgIds": [ID] } });
         let write = async |inbox: &str, ms| write_outbox(inbox, &request, Duration::from_millis(ms)).await;
         let inbox = part("77.sock");
         assert_eq!(write(&inbox, 2000).await, Ok(2));
@@ -1080,7 +1077,7 @@ impl OnDemand {
     async fn open_as(&self, app_id: &str, session_ids: &[&str], name: &str) -> bool {
         let identity = identity_of(B, &desktop_target(app_id));
         let session_ids = session_ids.iter().map(|id| (*id).to_owned()).collect();
-        self.relay.open_on_demand(OnDemandSession { identity, session_ids, name: units(name) }).await
+        self.relay.open_on_demand(OnDemandSession { identity, session_ids, name: name.into() }).await
     }
 
     async fn open(&self, app_id: &str) -> bool {
@@ -1096,7 +1093,7 @@ impl OnDemand {
         let sender = json!({ "machineId": A, "sessionId": ID2, "name": "made-up-sender", "mode": "prompting", "agent": "claude" });
         let message = json!({ "msgId": new_id(), "text": "Made-up text", "hopChain": [] });
         let body = json!({ "machineId": B, "targetSessionId": session_id, "sender": sender, "message": message });
-        let reply = both(self.relay.send(body.into()).await);
+        let reply = both(self.relay.send(body).await);
         assert_eq!(reply[0], 200);
         reply[1].clone()
     }
@@ -1301,7 +1298,7 @@ fn open_session_and_a_send_to_a_member_whose_wake_is_too_slow_for_the_first_writ
         let sender = World::new(&[B]);
         let other = member_relay.clone();
         sender.client.answer.replace(Rc::new(move |call| {
-            let (relay, body) = (other.clone(), body_of(&call).into());
+            let (relay, body) = (other.clone(), body_of(&call));
             Box::pin(async move {
                 let reply = match &*call.path {
                     RESOLVE => relay.peer_resolve_exact(body).await,
@@ -1316,14 +1313,14 @@ fn open_session_and_a_send_to_a_member_whose_wake_is_too_slow_for_the_first_writ
         let session = OnDemandSession {
             identity: identity_of(B, &desktop_target(&session_id)),
             session_ids: vec![session_id.clone()],
-            name: units("Made-up wake task"),
+            name: "Made-up wake task".into(),
         };
         assert!(relay.open_on_demand(session).await);
         assert_eq!((sender.client.take_paths(), binds.get()), (vec![RESOLVE.to_owned()], 0), "nothing starts there");
         let from = json!({ "machineId": A, "sessionId": ID2, "name": "made-up-claude", "mode": "prompting", "agent": "claude" });
         let message = json!({ "msgId": ID, "text": "Made-up slow wake text", "hopChain": [] });
         let body = json!({ "machineId": B, "targetSessionId": session_id, "sender": from, "message": message });
-        assert_eq!(both(relay.send(body.into()).await), json!([200, is_written()]));
+        assert_eq!(both(relay.send(body).await), json!([200, is_written()]));
         assert_eq!(sender.client.take_paths(), [RESOLVE, DELIVER, RESOLVE, DELIVER]);
         assert_eq!((binds.get(), server.count()), (2, 1));
         assert_eq!(js::parse(&server.last().body).unwrap()["message"], message);
@@ -1340,11 +1337,13 @@ fn resolve_and_deliver_require_a_v2_target_and_delivery_has_a_bounded_deadline()
         ("/target/appId", Value::Null, false),
         ("/target/sourceId", json!("a/b"), false),
     ] {
-        assert_eq!(valid_resolve_request(&edited(&resolve, path, value.clone()).into(), A), valid, "{path}");
-        assert_eq!(valid_deliver_request(&edited(&deliver_body(), path, value).into(), A), valid, "{path}");
+        assert_eq!(valid_resolve_request(&edited(&resolve, path, value.clone()), A), valid, "{path}");
+        assert_eq!(valid_deliver_request(&edited(&deliver_body(), path, value), A), valid, "{path}");
     }
-    for (ms, valid) in [(0., true), (10000., true), (-1., false), (10001., false), (0.5, false)] {
-        assert_eq!(valid_deliver_request(&with(&deliver_body(), "remainingMs", ms).into(), A), valid);
+    for (ms, valid) in
+        [(json!(0), true), (json!(10000), true), (json!(-1), false), (json!(10001), false), (json!(0.5), false)]
+    {
+        assert_eq!(valid_deliver_request(&with(&deliver_body(), "remainingMs", ms), A), valid);
     }
 }
 
@@ -1359,8 +1358,8 @@ fn receipts_carry_only_status_control_and_the_local_or_peer_envelope() {
         ("/reason", json!("x".repeat(1001)), false),
     ] {
         let control = edited(&control()["control"], path, value);
-        let local = json!({"machineId":A,"control":control}).into();
-        let peer = json!({"api":2,"control":control}).into();
+        let local = json!({"machineId":A,"control":control});
+        let peer = json!({"api":2,"control":control});
         assert_eq!(valid_receipt_body(&local), valid);
         assert_eq!(valid_receipt_request(&peer), valid);
         assert!(!valid_receipt_body(&peer));
@@ -1377,7 +1376,7 @@ fn exact_replies_distinguish_refusals_from_invalid_replies() {
         (json!({"api":2,"outcome":"unavailable","reason":"bad"}), None),
         (json!({"api":1,"outcome":"ready"}), None),
     ] {
-        assert_eq!(resolve_reply(&body.into()), expected);
+        assert_eq!(resolve_reply(&body), expected);
     }
     for (id, outcome, reason, expected) in [
         (ID, "submitted", "", Some(Outcome::Submitted)),
@@ -1388,7 +1387,7 @@ fn exact_replies_distinguish_refusals_from_invalid_replies() {
         ("bad", "submitted", "", None),
     ] {
         let body = exact_reply(id, outcome, reason)[1].clone();
-        assert_eq!(deliver_reply(&body.into()), expected.map(|outcome| (outcome, ID.to_owned())));
+        assert_eq!(deliver_reply(&body), expected.map(|outcome| (outcome, ID)));
     }
 }
 
@@ -1404,6 +1403,6 @@ fn a_member_refusal_is_unknown_unless_the_reply_proves_nothing_was_sent() {
         (500, "too-large", "unknown"),
     ] {
         let response = reply(status, json!({"ok":false,"reason":reason})).unwrap();
-        assert_eq!(member_outcome(response).to_value(), json!({"ok":false,"reason":expected}));
+        assert_eq!(member_outcome(response), json!({"ok":false,"reason":expected}));
     }
 }

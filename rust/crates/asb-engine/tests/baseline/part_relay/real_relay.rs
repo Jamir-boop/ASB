@@ -83,7 +83,7 @@ impl Place {
             "status": "idle", "remoteControl": false });
         let engine: EngineCall = Rc::new(move |path, _| {
             let answer = if path == "/api/relay/homes" { homes.clone() } else { json!({ "peers": [peer] }) };
-            ready(Ok(answer.into()))
+            ready(Ok(answer))
         });
         let path = std::env::var("PATH").unwrap();
         let env = env(&[("PATH", &path), ("XDG_RUNTIME_DIR", &self.runtime), ("ASB_SOURCE_TOKEN", "made-up")]);
@@ -128,7 +128,7 @@ fn a_stop_leaves_no_row_socket_or_placeholder_and_the_next_start_in_this_process
             let text = format!("Made-up text {round}");
             let message = json!({ "msgId": new_id(), "text": text, "hopChain": [] });
             let body = json!({ "targetSessionId": ID, "sender": sender, "message": message });
-            let reply = both(relay.peer_deliver(body.into(), &pin(B)).await);
+            let reply = both(relay.peer_deliver(body, &pin(B)).await);
             assert_eq!(reply, json!([200, { "ok": true, "outcome": "socket-written" }]));
             until("the message", || !session.lines.borrow().is_empty()).await;
             assert!(session.lines.take().concat().contains(&text));
@@ -162,7 +162,7 @@ fn a_call_that_takes_longer_than_its_limit_is_unknown_and_the_session_still_gets
         let target = json!({ "sourceId": "codex", "scopeTag": SCOPE_TAG, "type": "codex", "appId": ID });
         let body = json!({ "api": 2, "target": target, "sender": with(&exact_sender(), "machineId", B), "remainingMs": 9000,
             "message": with(&exact_message(ID), "text", &*text) });
-        let reply = both(relay.peer_deliver_exact(body.into(), &pin(B)).await);
+        let reply = both(relay.peer_deliver_exact(body, &pin(B)).await);
         assert_eq!(reply, json!([200, { "api": 2, "msgId": ID, "outcome": "unknown" }]));
         session.reads.store(true, Ordering::Relaxed);
         until("the line", || !session.lines.borrow().is_empty()).await;
@@ -191,11 +191,11 @@ fn a_hidden_claude_that_does_not_read_its_input_does_not_stop_the_engine() {
         let sender = json!({ "machineId": A, "sessionId": ID2, "name": "user", "mode": "unknown", "agent": "phone" });
         const MESSAGES: usize = 12;
         for _ in 0..MESSAGES {
-            let (id, text) = (new_id(), Lossless::from(json!("x".repeat(32_000))));
-            let message = json!({ "msgId": id, "text": text.to_value(), "hopChain": [] });
+            let (id, text) = (new_id(), "x".repeat(32_000));
+            let message = json!({ "msgId": id, "text": text, "hopChain": [] });
             let bound = place.binding(&session, &id);
             let started = Instant::now();
-            let send = relay.deliver_bound_phone(bound, sender.clone().into(), message.into(), Some(text));
+            let send = relay.deliver_bound_phone(bound, sender.clone(), message, Some(text.into()));
             let other = async {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 assert_eq!(both(relay.peer_peers().await)[0], 200);

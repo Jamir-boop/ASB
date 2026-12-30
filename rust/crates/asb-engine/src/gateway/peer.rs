@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use asb_core::js::Lossless;
 use asb_core::limits::BOARD_SYNC_MAX_BYTES;
 use asb_core::local_http::{DEFAULT_BODY_LIMIT, exact_keys};
 use asb_core::phone_files::{FILE_IN_FLIGHT, INVALID_FILE, MAX_FILE_BYTES, PhoneFileError};
@@ -23,12 +22,12 @@ const NOT_IN_GROUP: &str = "This machine is not in the group.";
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeerReply {
     pub status: u16,
-    pub body: Lossless,
+    pub body: Value,
 }
 
 impl PeerReply {
     pub fn new(status: u16, body: Value) -> Self {
-        Self { status, body: body.into() }
+        Self { status, body }
     }
 }
 
@@ -98,27 +97,27 @@ pub trait PeerRoutes {
     fn seen(&self, _caller: String, _query: Vec<(String, String)>) -> LocalFuture<()> {
         Box::pin(async {})
     }
-    fn hello(&self) -> Answer<Lossless>;
-    fn group(&self) -> Answer<Lossless>;
+    fn hello(&self) -> Answer<Value>;
+    fn group(&self) -> Answer<Value>;
     fn sessions(&self, if_none_match: Option<String>) -> Answer<TextReply>;
     fn peers(&self) -> Answer<PeerReply>;
     /// The value has the four keys, and `code` and `name` are texts.
-    fn join(&self, value: Lossless, caller: String) -> Answer<PeerReply>;
+    fn join(&self, value: Value, caller: String) -> Answer<PeerReply>;
     fn leave(&self, caller: String) -> Answer<PeerReply>;
-    fn deliver(&self, value: Option<Lossless>, caller: String) -> Answer<PeerReply>;
+    fn deliver(&self, value: Option<Value>, caller: String) -> Answer<PeerReply>;
 
     fn bridge(&self) -> Answer<PeerReply>;
     fn activity(&self, _period: Period) -> Answer<TextReply>;
     fn chat(&self, _request: ChatRequest) -> Answer<PeerReply>;
-    fn message(&self, _value: Option<Lossless>, _caller: String) -> Answer<PeerReply>;
+    fn message(&self, _value: Option<Value>, _caller: String) -> Answer<PeerReply>;
     /// Its `answer` has a valid form.
-    fn answer(&self, _value: Lossless) -> Answer<PeerReply>;
+    fn answer(&self, _value: Value) -> Answer<PeerReply>;
     /// The query can name the system of the caller.
     fn package(&self, _query: Vec<(String, String)>) -> Answer<TextReply>;
     fn update(&self, _caller: String) -> Answer<PeerReply>;
-    fn resolve_exact(&self, _value: Option<Lossless>, _caller: String) -> Answer<PeerReply>;
-    fn deliver_exact(&self, _value: Option<Lossless>, _caller: String) -> Answer<PeerReply>;
-    fn board(&self, _value: Option<Lossless>, _caller: String) -> Answer<PeerReply>;
+    fn resolve_exact(&self, _value: Option<Value>, _caller: String) -> Answer<PeerReply>;
+    fn deliver_exact(&self, _value: Option<Value>, _caller: String) -> Answer<PeerReply>;
+    fn board(&self, _value: Option<Value>, _caller: String) -> Answer<PeerReply>;
     fn board_pull(&self, _since_ms: i64, _caller: String) -> Answer<PeerReply>;
 }
 
@@ -216,8 +215,8 @@ impl From<TextReply> for End {
     }
 }
 
-impl From<Lossless> for End {
-    fn from(body: Lossless) -> Self {
+impl From<Value> for End {
+    fn from(body: Value) -> Self {
         Self::Json(PeerReply { status: 200, body })
     }
 }
@@ -274,9 +273,9 @@ impl Gateway {
         match end {
             Ok(End::Text(TextReply { status, etag, body })) => exchange.tagged(status, &etag, body).await,
             Ok(End::Json(PeerReply { status: 401, body })) => {
-                exchange.refuse(401, body.to_value()["error"].as_str().unwrap_or_default());
+                exchange.refuse(401, body["error"].as_str().unwrap_or_default());
             }
-            Ok(End::Json(PeerReply { status, body })) => drop(exchange.json(status, &body.to_value())),
+            Ok(End::Json(PeerReply { status, body })) => drop(exchange.json(status, &body)),
             Ok(End::Refused(status, message)) => exchange.refuse(status, message),
             Err(HttpError { status_code: 408, message, .. }) => exchange.refuse(408, &message),
             Err(HttpError { status_code: 413, .. }) => exchange.refuse_body(BodyFault::TooLarge),
@@ -346,7 +345,7 @@ async fn peer_answer(
                     && value["name"].is_string()
             };
             match value.filter(is_valid) {
-                Some(value) => peer.join(value.into(), caller).await?.into(),
+                Some(value) => peer.join(value, caller).await?.into(),
                 None => End::Refused(400, "Invalid join request."),
             }
         }
@@ -356,9 +355,9 @@ async fn peer_answer(
         PeerRoute::Update => peer.update(caller).await?.into(),
         PeerRoute::Peers => peer.peers().await?.into(),
         PeerRoute::Bridge => peer.bridge().await?.into(),
-        PeerRoute::Deliver => peer.deliver(value.map(Into::into), caller).await?.into(),
+        PeerRoute::Deliver => peer.deliver(value, caller).await?.into(),
         PeerRoute::Answer => match value.filter(|value| value.get("answer").is_some_and(is_valid_answer)) {
-            Some(value) => peer.answer(value.into()).await?.into(),
+            Some(value) => peer.answer(value).await?.into(),
             None => End::Refused(400, "Invalid answer."),
         },
         // The member checks its own switch and row. The chat query has the same limits as the phone route.
@@ -367,10 +366,10 @@ async fn peer_answer(
             None => INVALID_QUERY,
         },
         // The exact body is the check of the server.
-        PeerRoute::Message => peer.message(value.map(Into::into), caller).await?.into(),
-        PeerRoute::ResolveExact => peer.resolve_exact(value.map(Into::into), caller).await?.into(),
-        PeerRoute::DeliverExact => peer.deliver_exact(value.map(Into::into), caller).await?.into(),
-        PeerRoute::Board if method == "POST" => peer.board(value.map(Into::into), caller).await?.into(),
+        PeerRoute::Message => peer.message(value, caller).await?.into(),
+        PeerRoute::ResolveExact => peer.resolve_exact(value, caller).await?.into(),
+        PeerRoute::DeliverExact => peer.deliver_exact(value, caller).await?.into(),
+        PeerRoute::Board if method == "POST" => peer.board(value, caller).await?.into(),
         PeerRoute::Board => {
             const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
             let since = match query {

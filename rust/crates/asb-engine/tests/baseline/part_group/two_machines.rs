@@ -113,13 +113,13 @@ impl Port {
             || PeerDevice { id: str(&step["device"]["id"]).to_owned(), name: str(&step["device"]["name"]).into() };
         let refused = |error: HttpError, suggestion: Option<String>| json!({ "error": [error.status_code, error.message, suggestion] });
         let of = |result: Result<Value, HttpError>| result.unwrap_or_else(|error| refused(error, None));
-        let reply = |reply: PeerReply| json!({ "status": reply.status, "body": reply.body.to_value() });
+        let reply = |reply: PeerReply| json!({ "status": reply.status, "body": reply.body });
         match text("do") {
             "invite" => of(self.group.invite().await.map(|invitation| invitation.link.into())),
             "join" => match self.group.join_group(text("link"), text("name")).await {
                 Ok(group_id) => group_id.into(),
                 Err(GroupError { status_code, message, suggestion }) => {
-                    refused(HttpError::new(status_code, message.to_string_lossy()), suggestion)
+                    refused(HttpError::new(status_code, message), suggestion)
                 }
             },
             "poll" => {
@@ -149,7 +149,7 @@ impl Port {
             }
             "answer" => {
                 let row = row(&self.server.scan());
-                reply(self.group.answer_member(&row, step["answer"].clone().into(), Some(device())).await)
+                reply(self.group.answer_member(&row, step["answer"].clone(), Some(device())).await)
             }
             "message" => {
                 let row = row(&self.server.scan());
@@ -163,7 +163,7 @@ impl Port {
                 reply(self.group.send_phone_message(&row, id, message, device(), files.collect(), false).await)
             }
             "fetch" => match self.group.fetch_from(text("machineId"), text("route"), |call| call).await {
-                Ok(reply) => json!({ "status": reply.status, "body": reply.body.to_value() }),
+                Ok(reply) => json!({ "status": reply.status, "body": reply.body }),
                 Err(error) => refused(HttpError::new(500, error.message), None),
             },
             "activity" => {
@@ -175,7 +175,7 @@ impl Port {
                 members.iter().map(member).collect()
             }
             "move" => self.listen(step["port"].as_u64().unwrap() as u16).await.into(),
-            "remove" => of(self.group.remove(text("machineId")).await.map(|status| status.json.to_value())),
+            "remove" => of(self.group.remove(text("machineId")).await.map(|status| status.json)),
             "leave" => of(self.group.leave_group().await.map(|()| Value::Null)),
             "calls" => self.server.calls.take().into(),
             "logs" => self.logs.take().into(),
@@ -585,7 +585,7 @@ fn a_group_phone_token_works_on_the_phone_routes_and_pairing_and_revoking_follow
         // The members get the entry of the phone only, never a switch or its file.
         let settings = json!({ "enabled": true, "bindAddresses": [LOOPBACK], "port": machine.port, "message": false });
         machine.machine.gateway.update_settings(settings).await.unwrap();
-        let group = PeerRoutes::group(&machine.machine.group).await.unwrap().to_value();
+        let group = PeerRoutes::group(&machine.machine.group).await.unwrap();
         let phone = &group["phones"][0];
         assert_eq!(
             phone.as_object().unwrap().keys().collect::<Vec<_>>(),

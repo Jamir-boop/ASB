@@ -301,7 +301,7 @@ impl BoardRelay for TestRelay {
 
     fn open_on_demand(&self, session: OnDemandSession) -> LocalFuture<bool> {
         let OnDemandSession { identity, session_ids, name } = session;
-        let session = json!({ "identity": identity, "sessionIds": session_ids, "name": name.to_string_lossy() });
+        let session = json!({ "identity": identity, "sessionIds": session_ids, "name": name });
         self.calls.borrow_mut().push(json!(["openOnDemand", session]));
         ready(self.opens_on_demand.get())
     }
@@ -314,7 +314,7 @@ impl BoardRelay for TestRelay {
             receiver["messagingSocketPath"] = socket.into();
         }
         receiver["configDir"] = return_to.config_dir.into();
-        let mut call = json!({ "identity": identity, "sender": sender.to_value(), "message": message.to_value(),
+        let mut call = json!({ "identity": identity, "sender": sender, "message": message,
             "remainingMs": remaining_ms, "returnTo": receiver });
         if let Some(reference) = receipt_reference {
             call["receiptReference"] = reference.into();

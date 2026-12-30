@@ -9,14 +9,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use asb_core::claude::desktop::default_claude_projects_dir;
-use asb_core::js::{self, Lossless, Units};
-use asb_core::machine_group::{object, text, text_of};
+use asb_core::js;
+use asb_core::local_http::exact_keys;
 use asb_core::path::{self, posix, win32};
 use asb_core::platform::Platform;
 use asb_core::reader::LoadError;
 use asb_core::row::{Row, key};
 use asb_core::sources::AppSource;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::task::{JoinSet, spawn_local};
 use tokio::time::timeout;
 
@@ -47,48 +47,17 @@ const MAX_OUTPUT: isize = 4_000;
 pub struct CheckFailed;
 
 /// `value[key]`, which fails for `null` and for an absent value.
-fn field<'a>(value: Option<&'a Lossless>, key: &str) -> Result<Option<&'a Lossless>, CheckFailed> {
-    match value {
-        None | Some(Lossless::Null) => Err(CheckFailed),
-        Some(value) => Ok(value.get(key)),
-    }
-}
-
-/// `value?.[key]`
-fn optional<'a>(value: Option<&'a Lossless>, key: &str) -> Option<&'a Lossless> {
-    value?.get(key)
-}
-
-fn truthy(value: Option<&Lossless>) -> bool {
-    match value {
-        None | Some(Lossless::Null) => false,
-        Some(Lossless::Bool(value)) => *value,
-        Some(Lossless::Number(value)) => *value != 0.0 && !value.is_nan(),
-        Some(Lossless::String(text)) => !text.is_empty(),
-        Some(Lossless::Array(_) | Lossless::Object(_)) => true,
-    }
-}
-
-fn is_text(value: Option<&Lossless>, wanted: &str) -> bool {
-    matches!(value, Some(Lossless::String(text)) if *text == Units::from(wanted))
-}
-
-fn is_true(value: Option<&Lossless>) -> bool {
-    value == Some(&Lossless::Bool(true))
+fn field<'a>(value: &'a Value, key: &str) -> Result<&'a Value, CheckFailed> {
+    if value.is_null() { Err(CheckFailed) } else { Ok(&value[key]) }
 }
 
 /// `value || []` as a list; it fails for another type.
-fn list_or_empty(value: Option<&Lossless>) -> Result<&[Lossless], CheckFailed> {
+fn list_or_empty(value: &Value) -> Result<&[Value], CheckFailed> {
     match value {
-        Some(Lossless::Array(items)) => Ok(items),
-        value if truthy(value) => Err(CheckFailed),
+        Value::Array(items) => Ok(items),
+        value if js::truthy(value) => Err(CheckFailed),
         _ => Ok(&[]),
     }
-}
-
-/// `value ?? null`
-fn or_null(value: Option<&Lossless>) -> Lossless {
-    value.cloned().unwrap_or(Lossless::Null)
 }
 
 /// `path.resolve(value)` with the rules of the platform.
@@ -102,24 +71,24 @@ fn resolve(value: &str, platform: Platform) -> Result<String, CheckFailed> {
     Ok(posix::resolve(&folder, &[value]))
 }
 
-fn is_same_path(a: Option<&Lossless>, b: &str, platform: Platform) -> Result<bool, CheckFailed> {
-    let Some(a) = text_of(a) else { return Ok(false) };
-    let (a, b) = (resolve(&a, platform)?, resolve(b, platform)?);
+fn is_same_path(a: &Value, b: &str, platform: Platform) -> Result<bool, CheckFailed> {
+    let Some(a) = a.as_str() else { return Ok(false) };
+    let (a, b) = (resolve(a, platform)?, resolve(b, platform)?);
     Ok(if platform.is_windows() { a.to_lowercase() == b.to_lowercase() } else { a == b })
 }
 
-fn is_conflict(state: Option<&Lossless>) -> bool {
-    is_text(state, "foreign") || is_text(state, "modified")
+fn is_conflict(state: &Value) -> bool {
+    state == "foreign" || state == "modified"
 }
 
-/// The entry of a list whose `home` is this folder.
-fn entry_of<'a>(list: &'a [Lossless], home: &str, platform: Platform) -> Result<Option<&'a Lossless>, CheckFailed> {
+/// The entry of a list whose `home` is this folder, or `null`.
+fn entry_of<'a>(list: &'a [Value], home: &str, platform: Platform) -> Result<&'a Value, CheckFailed> {
     for entry in list {
-        if is_same_path(field(Some(entry), "home")?, home, platform)? {
-            return Ok(Some(entry));
+        if is_same_path(field(entry, "home")?, home, platform)? {
+            return Ok(entry);
         }
     }
-    Ok(None)
+    Ok(&Value::Null)
 }
 
 /// The Claude config folder of a source.
@@ -146,24 +115,23 @@ impl Install {
         self.claude_config_dir.iter().map(|folder| (CLAUDE_CONFIG_DIR.to_owned(), folder.clone())).collect()
     }
 
-    fn to_json(&self) -> Lossless {
-        let args = self.args.iter().map(|arg| text(arg)).collect();
-        let env = self.claude_config_dir.iter().map(|folder| (CLAUDE_CONFIG_DIR, text(folder)));
-        object([("args", Lossless::Array(args)), ("env", object(env))])
+    fn to_json(&self) -> Value {
+        let env = self.claude_config_dir.as_ref().map_or(json!({}), |folder| json!({ CLAUDE_CONFIG_DIR: folder }));
+        json!({ "args": self.args, "env": env })
     }
 }
 
 /// The coverage of one profile of this machine.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CoverageApp {
-    pub source_id: Units,
-    pub label: Units,
+    pub source_id: String,
+    pub label: String,
     pub provider: String,
     /// One of `BRIDGE_STATES`.
     pub state: &'static str,
-    /// These two are what `asb bridge status` gives. `None` has no key in the JSON.
-    pub version: Option<Lossless>,
-    pub live: Option<Lossless>,
+    /// These two are what `asb bridge status` gives.
+    pub version: Value,
+    pub live: Value,
     pub install: Install,
     pub command: Option<String>,
     pub can_install: bool,
@@ -171,66 +139,51 @@ pub struct CoverageApp {
 
 impl CoverageApp {
     /// Without install data and paths, for the members.
-    fn report_json(&self) -> Lossless {
-        self.fields(None)
+    fn report_json(&self) -> Value {
+        let mut json = self.to_json();
+        if let Some(fields) = json.as_object_mut() {
+            fields.shift_remove("install");
+            fields.shift_remove("canInstall");
+        }
+        json
     }
 
-    pub fn to_json(&self) -> Lossless {
-        self.fields(Some(&self.install))
-    }
-
-    fn fields(&self, install: Option<&Install>) -> Lossless {
-        let command = self.command.as_deref().map_or(Lossless::Null, text);
-        let entries = [
-            Some(("sourceId", self.source_id.clone().into())),
-            Some(("label", self.label.clone().into())),
-            Some(("provider", text(&self.provider))),
-            Some(("state", text(self.state))),
-            self.version.clone().map(|version| ("version", version)),
-            self.live.clone().map(|live| ("live", live)),
-            install.map(|install| ("install", install.to_json())),
-            Some(("command", command)),
-            install.map(|_| ("canInstall", Lossless::Bool(self.can_install))),
-        ];
-        object(entries.into_iter().flatten())
+    pub fn to_json(&self) -> Value {
+        json!({ "sourceId": self.source_id, "label": self.label, "provider": self.provider, "state": self.state,
+            "version": self.version, "live": self.live, "install": self.install.to_json(), "command": self.command,
+            "canInstall": self.can_install })
     }
 }
 
 struct AppState {
     state: &'static str,
-    version: Option<Lossless>,
-    live: Option<Lossless>,
+    version: Value,
+    live: Value,
     install: Install,
 }
 
-fn codex_app(
-    status: Option<&Lossless>,
-    source: &AppSource,
-    threads: &[Row],
-    platform: Platform,
-) -> Result<AppState, CheckFailed> {
+fn codex_app(status: &Value, source: &AppSource, threads: &[Row], platform: Platform) -> Result<AppState, CheckFailed> {
     let home = source.data_dir();
-    let Some(Lossless::Array(list)) = field(status, "codex")? else { return Err(CheckFailed) };
-    let item = entry_of(list, &home, platform)?;
-    let plugin = optional(item, "plugin");
-    let state = if item.is_none() {
+    let item = entry_of(field(status, "codex")?.as_array().ok_or(CheckFailed)?, &home, platform)?;
+    let plugin = &item["plugin"];
+    let state = if item.is_null() {
         "missing"
-    } else if truthy(optional(item, "oldPlugin")) || is_conflict(optional(item, "skill")) {
+    } else if js::truthy(&item["oldPlugin"]) || is_conflict(&item["skill"]) {
         "conflict"
-    } else if !truthy(field(plugin, "installed")?) {
+    } else if !js::truthy(field(plugin, "installed")?) {
         "missing"
-    } else if !truthy(optional(plugin, "enabled")) {
+    } else if !js::truthy(&plugin["enabled"]) {
         "off"
-    } else if !truthy(optional(plugin, "versionMatches")) || !is_true(optional(item, "skillCurrent")) {
+    } else if !js::truthy(&plugin["versionMatches"]) || item["skillCurrent"] != true {
         "update"
     } else {
-        let hooks = optional(item, "hooks");
-        let has_hooks = truthy(field(hooks, "session_start")?) && truthy(optional(hooks, "session_end"));
+        let hooks = &item["hooks"];
+        let has_hooks = js::truthy(field(hooks, "session_start")?) && js::truthy(&hooks["session_end"]);
         if has_hooks { "ready" } else { "hooks" }
     };
     let source_id = source.id();
-    let is_live = |id: &Lossless| {
-        let Some(id) = text_of(Some(id)) else { return false };
+    let is_live = |id: &Value| {
+        let Some(id) = id.as_str() else { return false };
         let first = |row: &Row, names: [&str; 2]| {
             names.into_iter().map(|name| row.text(name)).find(|text| !text.is_empty()).unwrap_or("").to_owned()
         };
@@ -241,80 +194,69 @@ fn codex_app(
         })
     };
     let live = list_or_empty(field(status, "liveReceiverSessions")?)?.iter().filter(|id| is_live(id)).count();
-    let version = if item.is_some() { field(plugin, "version")? } else { None };
+    let version = if item.is_null() { &Value::Null } else { field(plugin, "version")? };
     Ok(AppState {
         state,
-        version: Some(or_null(version)),
-        live: Some(Lossless::Number(live as f64)),
+        version: version.clone(),
+        live: live.into(),
         install: Install::new(&["--codex-home", &resolve(&home, platform)?]),
     })
 }
 
 fn claude_app(
-    status: Option<&Lossless>,
+    status: &Value,
     source: &AppSource,
     platform: Platform,
     home_folder: &str,
 ) -> Result<AppState, CheckFailed> {
     let home = claude_home(source, platform, home_folder);
     let item = entry_of(list_or_empty(field(status, "claudeHomes")?)?, &home, platform)?;
-    let skill = optional(item, "skill");
-    let state = if item.is_none() {
+    let skill = &item["skill"];
+    let state = if item.is_null() {
         "unknown"
     } else if is_conflict(skill) {
         "conflict"
-    } else if is_text(skill, "missing") {
+    } else if skill == "missing" {
         "missing"
-    } else if !is_true(optional(item, "skillCurrent")) {
+    } else if item["skillCurrent"] != true {
         "update"
     } else {
         "ready"
     };
     let version = match state {
-        "ready" => field(field(status, "opencode")?, "expectedVersion")?.cloned(),
-        _ => Some(Lossless::Null),
+        "ready" => field(field(status, "opencode")?, "expectedVersion")?.clone(),
+        _ => Value::Null,
     };
     let default_home = field(field(status, "claude")?, "home")?;
     let mut install = Install::new(&["--claude"]);
     if !is_same_path(default_home, &home, platform)? {
         install.claude_config_dir = Some(resolve(&home, platform)?);
     }
-    Ok(AppState { state, version, live: Some(Lossless::Null), install })
+    Ok(AppState { state, version, live: Value::Null, install })
 }
 
-fn opencode_app(status: Option<&Lossless>) -> Result<AppState, CheckFailed> {
+fn opencode_app(status: &Value) -> Result<AppState, CheckFailed> {
     let app = field(status, "opencode")?;
     let plugin = field(app, "plugin")?;
     let state = if is_conflict(plugin) {
         "conflict"
-    } else if is_text(plugin, "missing") {
+    } else if plugin == "missing" {
         "missing"
-    } else if truthy(optional(app, "warning")) {
+    } else if js::truthy(&app["warning"]) {
         "old-app"
-    } else if !truthy(optional(app, "versionMatches")) || !is_true(optional(app, "skillCurrent")) {
+    } else if !js::truthy(&app["versionMatches"]) || app["skillCurrent"] != true {
         "update"
     } else {
         "ready"
     };
-    // `(sessions || []).length`
-    let live = match optional(app, "liveReceiverSessions") {
-        sessions if !truthy(sessions) => Some(Lossless::Number(0.0)),
-        Some(Lossless::Array(sessions)) => Some(Lossless::Number(sessions.len() as f64)),
-        Some(Lossless::String(text)) => Some(Lossless::Number(text.len() as f64)),
-        sessions => optional(sessions, "length").cloned(),
-    };
-    Ok(AppState {
-        state,
-        version: Some(or_null(optional(app, "version"))),
-        live,
-        install: Install::new(&["--opencode"]),
-    })
+    let live = app["liveReceiverSessions"].as_array().map_or(0, Vec::len).into();
+    Ok(AppState { state, version: app["version"].clone(), live, install: Install::new(&["--opencode"]) })
 }
 
-fn agy_app(status: Option<&Lossless>) -> Result<AppState, CheckFailed> {
+fn agy_app(status: &Value) -> Result<AppState, CheckFailed> {
     let app = field(status, "agy")?;
-    let has = |name: &str| truthy(optional(app, name));
-    let files = optional(app, "files");
+    let has = |name: &str| js::truthy(&app[name]);
+    let files = &app["files"];
     let state = if !has("detected") {
         "missing"
     } else if !has("listOk") {
@@ -324,9 +266,9 @@ fn agy_app(status: Option<&Lossless>) -> Result<AppState, CheckFailed> {
     } else if !has("bun") {
         // The program of the entry is gone.
         "missing"
-    } else if !is_text(optional(app, "hook"), "installed") {
+    } else if app["hook"] != "installed" {
         "hooks"
-    } else if !has("registered") || is_text(files, "missing") {
+    } else if !has("registered") || files == "missing" {
         "missing"
     } else if !has("enabled") {
         "off"
@@ -335,24 +277,18 @@ fn agy_app(status: Option<&Lossless>) -> Result<AppState, CheckFailed> {
     } else {
         "ready"
     };
-    let live = optional(app, "liveReceivers").filter(|live| **live != Lossless::Null);
-    Ok(AppState {
-        state,
-        version: Some(or_null(optional(app, "version"))),
-        live: Some(live.cloned().unwrap_or(Lossless::Number(0.0))),
-        install: Install::new(&["--agy"]),
-    })
+    let live = if app["liveReceivers"].is_null() { 0.into() } else { app["liveReceivers"].clone() };
+    Ok(AppState { state, version: app["version"].clone(), live, install: Install::new(&["--agy"]) })
 }
 
 /// The coverage of the enabled sources. `status` is the JSON of `asb bridge status --json`, which can have any form.
 pub fn coverage_apps(
-    status: &Lossless,
+    status: &Value,
     sources: &[AppSource],
     threads: &[Row],
     platform: Platform,
     home: &str,
 ) -> Result<Vec<CoverageApp>, CheckFailed> {
-    let status = Some(status);
     let mut apps = Vec::new();
     for source in sources.iter().filter(|source| source.is_enabled()) {
         let provider = source.provider();
@@ -363,11 +299,11 @@ pub fn coverage_apps(
             AGY if platform == Platform::Linux => agy_app(status)?,
             _ => continue,
         };
-        let names = ["label", "name", "id"].map(|name| source.units(name));
-        let label = names.into_iter().find(|name| !name.is_empty()).unwrap_or_else(|| "".into());
-        let is_detected = provider != AGY || is_true(optional(optional(status, "agy"), "detected"));
+        let names = ["label", "name", "id"].map(|name| source.units(name).to_string_lossy());
+        let label = names.into_iter().find(|name| !name.is_empty()).unwrap_or_default();
+        let is_detected = provider != AGY || status["agy"]["detected"] == true;
         apps.push(CoverageApp {
-            source_id: source.units("id"),
+            source_id: source.id(),
             label,
             state: app.state,
             version: app.version,
@@ -434,66 +370,42 @@ pub fn install_command(
 /// The body of an install request.
 enum Choice<'a> {
     All,
-    Source(&'a Units),
+    Source(&'a str),
 }
 
-fn install_choice(body: &Lossless) -> Option<Choice<'_>> {
-    let Lossless::Object(fields) = body else { return None };
-    if fields.len() != 1 {
-        return None;
-    }
-    if is_true(body.get("all")) {
+fn install_choice(body: &Value) -> Option<Choice<'_>> {
+    if exact_keys(body, &["all"], &[]) && body["all"] == true {
         return Some(Choice::All);
     }
-    match body.get("sourceId") {
-        Some(Lossless::String(id)) if (1..=80).contains(&id.len()) => Some(Choice::Source(id)),
-        _ => None,
-    }
+    let id = body["sourceId"].as_str().filter(|id| (1..=80).contains(&js::utf16_len(id)))?;
+    exact_keys(body, &["sourceId"], &[]).then_some(Choice::Source(id))
 }
 
 /// The body of `GET /peer/v1/bridge` from a member.
-pub fn valid_report(body: &Lossless) -> bool {
-    let is_short =
-        |value: Option<&Lossless>, max: usize| matches!(value, Some(Lossless::String(text)) if text.len() <= max);
-    let is_one_of =
-        |value: Option<&Lossless>, names: &[&str]| text_of(value).is_some_and(|text| names.contains(&&*text));
-    let is_null = |value: Option<&Lossless>| value == Some(&Lossless::Null);
-    let is_live = |value: Option<&Lossless>| matches!(value, Some(Lossless::Number(live)) if live.fract() == 0.0 && (0.0..=10_000.0).contains(live));
-    let has_control = |value: Option<&Lossless>| {
-        let is_control = |unit: &u16| matches!(unit, 0..=0x1f | 0x7f..=0x9f);
-        matches!(value, Some(Lossless::String(text)) if text.as_slice().iter().any(is_control))
+pub fn valid_report(body: &Value) -> bool {
+    const KEYS: [&str; 7] = ["sourceId", "label", "provider", "state", "version", "live", "command"];
+    let is_short = |value: &Value, max: usize| value.as_str().is_some_and(|text| js::utf16_len(text) <= max);
+    let is_one_of = |value: &Value, names: &[&str]| value.as_str().is_some_and(|text| names.contains(&text));
+    let is_command = |command: &Value| {
+        is_short(command, 300) && command.as_str().is_some_and(|text| !text.contains(char::is_control))
     };
-    let is_app = |app: &Lossless| {
-        // Each check below fails for an absent field, so this also excludes other fields.
-        matches!(app, Lossless::Object(fields) if fields.len() == 7)
-            && is_short(app.get("sourceId"), 80)
-            && truthy(app.get("sourceId"))
-            && is_short(app.get("label"), 80)
-            && is_one_of(app.get("provider"), &MEMBER_PROVIDERS)
-            && is_one_of(app.get("state"), &BRIDGE_STATES)
-            && (is_null(app.get("version")) || is_short(app.get("version"), 40))
-            && (is_null(app.get("live")) || is_live(app.get("live")))
-            && (is_null(app.get("command")) || is_short(app.get("command"), 300) && !has_control(app.get("command")))
+    let is_app = |app: &Value| {
+        exact_keys(app, &KEYS, &[])
+            && is_short(&app["sourceId"], 80)
+            && app["sourceId"] != ""
+            && is_short(&app["label"], 80)
+            && is_one_of(&app["provider"], &MEMBER_PROVIDERS)
+            && is_one_of(&app["state"], &BRIDGE_STATES)
+            && (app["version"].is_null() || is_short(&app["version"], 40))
+            && (app["live"].is_null() || app["live"].as_u64().is_some_and(|live| live <= 10_000))
+            && (app["command"].is_null() || is_command(&app["command"]))
     };
-    body.get("api") == Some(&Lossless::Number(1.0))
-        && is_short(body.get("asbVersion"), 40)
-        && is_short(body.get("expectedVersion"), 40)
-        && matches!(body.get("checkedAtMs"), Some(Lossless::Number(at)) if at.is_finite())
-        && (body.get("error").is_none() || is_text(body.get("error"), "check"))
-        && matches!(body.get("apps"), Some(Lossless::Array(apps)) if apps.len() <= 32 && apps.iter().all(is_app))
-}
-
-/// An app of a member for the board: no half emoji, and no install.
-fn member_app(app: &Lossless) -> Lossless {
-    let Lossless::Object(fields) = app else { return app.clone() };
-    let mut fields = fields.clone();
-    for value in fields.values_mut() {
-        if let Lossless::String(units) = value {
-            *units = units.to_string_lossy().as_str().into();
-        }
-    }
-    fields.insert("canInstall".into(), Lossless::Bool(false));
-    Lossless::Object(fields)
+    body["api"] == 1
+        && is_short(&body["asbVersion"], 40)
+        && is_short(&body["expectedVersion"], 40)
+        && body["checkedAtMs"].is_number()
+        && body.get("error").is_none_or(|error| error == "check")
+        && body["apps"].as_array().is_some_and(|apps| apps.len() <= 32 && apps.iter().all(is_app))
 }
 
 /// The end of one run of the `asb bridge` command.
@@ -524,23 +436,18 @@ pub struct OwnMachine {
 /// What the coverage needs of the machine group.
 pub trait CoverageGroup {
     /// The `members` of the status of the group, with this machine; `None` when the status fails.
-    fn members(&self) -> LocalFuture<Option<Vec<Lossless>>>;
+    fn members(&self) -> LocalFuture<Option<Vec<Value>>>;
     /// The status and the body of `GET /peer/v1/bridge` of a member; `None` for no reply.
-    fn bridge_of(&self, machine_id: &str) -> LocalFuture<Option<(u16, Lossless)>>;
+    fn bridge_of(&self, machine_id: &str) -> LocalFuture<Option<(u16, Value)>>;
 }
 
 impl CoverageGroup for MachineGroup {
-    fn members(&self) -> LocalFuture<Option<Vec<Lossless>>> {
+    fn members(&self) -> LocalFuture<Option<Vec<Value>>> {
         let group = self.clone();
-        Box::pin(async move {
-            match group.status().await.ok()?.json.get("members") {
-                Some(Lossless::Array(members)) => Some(members.clone()),
-                _ => None,
-            }
-        })
+        Box::pin(async move { group.status().await.ok()?.json["members"].as_array().cloned() })
     }
 
-    fn bridge_of(&self, machine_id: &str) -> LocalFuture<Option<(u16, Lossless)>> {
+    fn bridge_of(&self, machine_id: &str) -> LocalFuture<Option<(u16, Value)>> {
         let (group, machine_id) = (self.clone(), machine_id.to_owned());
         Box::pin(async move {
             let change = |call| PeerCall { timeout: MEMBER_TIMEOUT, ..call };
@@ -605,7 +512,7 @@ pub struct Check {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     /// As `asb bridge status` gives it.
-    pub expected_version: Option<Lossless>,
+    pub expected_version: Value,
     pub apps: Vec<CoverageApp>,
 }
 
@@ -615,9 +522,9 @@ impl Check {
     }
 
     /// `result.expectedVersion || ''`
-    fn version_text(&self) -> Lossless {
-        let version = self.found.as_ref().and_then(|found| found.expected_version.as_ref());
-        version.filter(|version| truthy(Some(version))).cloned().unwrap_or_else(|| text(""))
+    fn version_text(&self) -> Value {
+        let version = self.found.as_ref().map(|found| &found.expected_version);
+        version.filter(|version| js::truthy(version)).cloned().unwrap_or_else(|| "".into())
     }
 }
 
@@ -625,27 +532,19 @@ impl Check {
 struct MemberValue {
     state: &'static str,
     /// These come from the member.
-    checked_at_ms: Lossless,
-    expected_version: Lossless,
-    apps: Lossless,
-    live: Lossless,
-    error: Option<Units>,
+    checked_at_ms: Value,
+    expected_version: Value,
+    apps: Vec<Value>,
+    error: Option<String>,
 }
 
 impl MemberValue {
     fn new(state: &'static str) -> Self {
-        Self {
-            state,
-            checked_at_ms: Lossless::Null,
-            expected_version: text(""),
-            apps: Lossless::Array(Vec::new()),
-            live: Lossless::Null,
-            error: None,
-        }
+        Self { state, checked_at_ms: Value::Null, expected_version: "".into(), apps: Vec::new(), error: None }
     }
 
-    fn error(name: &Units, before: &str, after: &str) -> Self {
-        Self { error: Some(name.between(before, after)), ..Self::new("error") }
+    fn error(error: String) -> Self {
+        Self { error: Some(error), ..Self::new("error") }
     }
 }
 
@@ -683,15 +582,8 @@ impl Drop for Installing {
 }
 
 /// The ID of a member of the group.
-fn id_of(member: &Lossless) -> String {
-    text_of(member.get("machineId")).unwrap_or_default()
-}
-
-fn name_of(member: &Lossless) -> Units {
-    match member.get("name") {
-        Some(Lossless::String(name)) => name.clone(),
-        _ => "".into(),
-    }
+fn id_of(member: &Value) -> String {
+    member["machineId"].as_str().unwrap_or_default().to_owned()
 }
 
 fn error_reply(status: u16, error: &str) -> PeerReply {
@@ -729,10 +621,10 @@ impl Coverage {
         if run.code != Some(0) {
             return None;
         }
-        let status = js::parse_lossless(&run.stdout).ok()?;
+        let status = js::parse(&run.stdout).ok()?;
         let checked_at_ms = self.now();
-        let opencode = field(Some(&status), "opencode").ok()?;
-        let expected_version = field(opencode, "expectedVersion").ok()?.cloned();
+        let opencode = field(&status, "opencode").ok()?;
+        let expected_version = field(opencode, "expectedVersion").ok()?.clone();
         let board = (options.read_board)().await.ok()?;
         let board = board.borrow();
         let apps = coverage_apps(&status, &sources, &board.threads, options.platform, &options.home).ok()?;
@@ -784,32 +676,31 @@ impl Coverage {
         Err(running)
     }
 
-    fn member_value(&self, reply: Option<(u16, Lossless)>, member: &Lossless) -> MemberValue {
-        let name = name_of(member);
+    fn member_value(&self, reply: Option<(u16, Value)>, member: &Value) -> MemberValue {
+        let name = member["name"].as_str().unwrap_or_default();
         match reply {
             Some((200, body)) if !valid_report(&body) => {
-                MemberValue::error(&name, "", " sent a bridge state that ASB cannot read.")
+                MemberValue::error(format!("{name} sent a bridge state that ASB cannot read."))
             }
             Some((200, body)) => {
-                let checked_at_ms = or_null(body.get("checkedAtMs"));
+                let checked_at_ms = body["checkedAtMs"].clone();
                 if body.get("error").is_some() {
-                    let error = MemberValue::error(&name, "ASB on ", " cannot check ASB Bridge.");
+                    let error = MemberValue::error(format!("ASB on {name} cannot check ASB Bridge."));
                     return MemberValue { checked_at_ms, ..error };
                 }
-                let Some(Lossless::Array(apps)) = body.get("apps") else { return MemberValue::new("ok") };
-                MemberValue {
-                    checked_at_ms,
-                    expected_version: or_null(body.get("expectedVersion")),
-                    apps: Lossless::Array(apps.iter().map(member_app).collect()),
-                    ..MemberValue::new("ok")
+                let mut apps = body["apps"].as_array().cloned().unwrap_or_default();
+                for app in &mut apps {
+                    app["canInstall"] = false.into();
                 }
+                let expected_version = body["expectedVersion"].clone();
+                MemberValue { checked_at_ms, expected_version, apps, ..MemberValue::new("ok") }
             }
             Some((503, _)) => MemberValue::new("checking"),
-            _ => MemberValue::error(&name, "ASB cannot get the bridge state of ", "."),
+            _ => MemberValue::error(format!("ASB cannot get the bridge state of {name}.")),
         }
     }
 
-    fn fetch_member(&self, group: &Rc<dyn CoverageGroup>, member: &Lossless) -> Shared<Rc<MemberValue>> {
+    fn fetch_member(&self, group: &Rc<dyn CoverageGroup>, member: &Value) -> Shared<Rc<MemberValue>> {
         let id = id_of(member);
         if let Some(running) = self.0.state.borrow().in_flight.get(&id) {
             return running.clone();
@@ -836,20 +727,20 @@ impl Coverage {
     }
 
     /// `GET /api/bridge`: this machine and the members, in the order of the group.
-    pub async fn status(&self, is_forced: bool) -> Lossless {
+    pub async fn status(&self, is_forced: bool) -> Value {
         let options = &self.0.options;
         // With no member list: this machine only.
         let mut members = match &options.group {
             Some(group) => group.members().await.unwrap_or_default(),
             None => Vec::new(),
         };
-        members.retain(|member| !truthy(member.get("isSelf")));
+        members.retain(|member| !js::truthy(&member["isSelf"]));
         let ids: Vec<String> = members.iter().map(id_of).collect();
         self.0.state.borrow_mut().cache.retain(|id, _| ids.contains(id));
 
         let finished = Rc::new(RefCell::new(HashMap::new()));
         let mut waits = JoinSet::new();
-        let is_offline = |member: &Lossless| member.get("online") == Some(&Lossless::Bool(false));
+        let is_offline = |member: &Value| member["online"] == false;
         for (member, id) in members.iter().zip(&ids) {
             let Some(group) = options.group.as_ref().filter(|_| !is_offline(member)) else { continue };
             let is_kept = {
@@ -876,27 +767,18 @@ impl Coverage {
         let last_ok_at_ms = self.now();
         let state = self.0.state.borrow();
         let result = state.result.as_deref();
-        let version = result.map_or_else(|| text(""), Check::version_text);
-        let (name, error) = match result {
-            None => ("checking", None),
-            Some(Check { found: None, .. }) => ("error", Some(("error", text(CHECK_ERROR)))),
-            Some(_) => ("ok", None),
-        };
-        let fields = [
-            ("machineId", text(&own.machine_id)),
-            ("name", text(&own.name)),
-            ("isSelf", Lossless::Bool(true)),
-            ("online", Lossless::Bool(true)),
-            ("lastOkAtMs", Lossless::Number(last_ok_at_ms as f64)),
-            ("asbVersion", text(&own.asb_version)),
-            ("expectedVersion", version.clone()),
-            ("state", text(name)),
-            ("checking", Lossless::Bool(state.running.is_some())),
-            ("checkedAtMs", result.map_or(Lossless::Null, |result| Lossless::Number(result.checked_at_ms as f64))),
-            ("apps", Lossless::Array(result.map_or(&[][..], Check::apps).iter().map(CoverageApp::to_json).collect())),
-            ("live", Lossless::Null),
-        ];
-        let mut machines = vec![object(fields.into_iter().chain(error))];
+        let version = result.map_or_else(|| "".into(), Check::version_text);
+        let has_failed = result.is_some_and(|result| result.found.is_none());
+        let state_name = if has_failed { "error" } else { result.map_or("checking", |_| "ok") };
+        let apps: Vec<Value> = result.map_or(&[][..], Check::apps).iter().map(CoverageApp::to_json).collect();
+        let mut own = json!({ "machineId": own.machine_id, "name": own.name, "isSelf": true, "online": true,
+            "lastOkAtMs": last_ok_at_ms, "asbVersion": own.asb_version, "expectedVersion": version,
+            "state": state_name, "checking": state.running.is_some(),
+            "checkedAtMs": result.map(|result| result.checked_at_ms), "apps": apps, "live": null });
+        if has_failed {
+            own["error"] = CHECK_ERROR.into();
+        }
+        let mut machines = vec![own];
         let finished = finished.borrow();
         for (member, id) in members.iter().zip(&ids) {
             let cached = state.cache.get(id).map(|cached| &cached.value);
@@ -910,7 +792,7 @@ impl Coverage {
                 },
             });
         }
-        object([("api", Lossless::Number(1.0)), ("expectedVersion", version), ("machines", Lossless::Array(machines))])
+        json!({ "api": 1, "expectedVersion": version, "machines": machines })
     }
 
     /// `GET /peer/v1/bridge`: no install data and no paths.
@@ -920,30 +802,27 @@ impl Coverage {
             return error_reply(503, "ASB is checking ASB Bridge.");
         };
         let own = (self.0.options.machine)();
-        let start = [
-            ("api", Lossless::Number(1.0)),
-            ("asbVersion", text(&own.asb_version)),
-            ("checkedAtMs", Lossless::Number(result.checked_at_ms as f64)),
-        ];
-        let Some(found) = &result.found else {
-            let error =
-                [("expectedVersion", text("")), ("apps", Lossless::Array(Vec::new())), ("error", text("check"))];
-            return PeerReply { status: 200, body: object(start.into_iter().chain(error)) };
-        };
-        let version = found.expected_version.clone().map(|version| ("expectedVersion", version));
-        let apps = found.apps.iter().filter(|app| MEMBER_PROVIDERS.contains(&&*app.provider));
-        let apps = [("apps", Lossless::Array(apps.map(CoverageApp::report_json).collect()))];
-        PeerReply { status: 200, body: object(start.into_iter().chain(version).chain(apps)) }
+        let mut body = json!({ "api": 1, "asbVersion": own.asb_version, "checkedAtMs": result.checked_at_ms });
+        if let Some(found) = &result.found {
+            let apps = found.apps.iter().filter(|app| MEMBER_PROVIDERS.contains(&&*app.provider));
+            body["expectedVersion"] = found.expected_version.clone();
+            body["apps"] = apps.map(CoverageApp::report_json).collect();
+        } else {
+            body["expectedVersion"] = "".into();
+            body["apps"] = json!([]);
+            body["error"] = "check".into();
+        }
+        PeerReply::new(200, body)
     }
 
     /// `POST /api/bridge/install`. The install runs to its end, also when the caller goes away. An error is one of `run_cli`.
-    pub fn install(&self, body: &Lossless) -> LocalFuture<io::Result<PeerReply>> {
+    pub fn install(&self, body: &Value) -> LocalFuture<io::Result<PeerReply>> {
         let Some(choice) = install_choice(body) else {
             return Box::pin(async { Ok(error_reply(400, "Invalid install request.")) });
         };
         let source_id = match choice {
             Choice::All => None,
-            Choice::Source(id) => Some(id.clone()),
+            Choice::Source(id) => Some(id.to_owned()),
         };
         {
             let mut state = self.0.state.borrow_mut();
@@ -956,7 +835,7 @@ impl Coverage {
         run_to_end(async move { installing.0.run_install(source_id).await })
     }
 
-    async fn run_install(&self, source_id: Option<Units>) -> io::Result<PeerReply> {
+    async fn run_install(&self, source_id: Option<String>) -> io::Result<PeerReply> {
         let result = self.local(false).await;
         let is_chosen =
             |app: &&CoverageApp| app.can_install && source_id.as_ref().is_none_or(|id| app.source_id == *id);
@@ -985,16 +864,17 @@ impl Coverage {
         }
         self.local(true).await;
         let texts = runs.iter().flat_map(|run| [&*run.stdout, &*run.stderr]).filter(|text| !text.is_empty());
-        let output = Units::from(&*texts.collect::<Vec<_>>().join("\n")).trim().slice(-MAX_OUTPUT, None);
+        let output = texts.collect::<Vec<_>>().join("\n");
+        let output = js::utf16_slice(js::trim(&output), -MAX_OUTPUT, None);
         let is_ok = runs.iter().all(|run| run.code == Some(0));
-        Ok(PeerReply { status: 200, body: object([("ok", Lossless::Bool(is_ok)), ("output", output.into())]) })
+        Ok(PeerReply::new(200, json!({ "ok": is_ok, "output": output })))
     }
 
     /// After a machine update: the same install as the Update button of the board, only for the apps that have an old ASB Bridge.
     pub async fn update_old(&self) -> io::Result<()> {
         let result = self.local(true).await;
         for app in result.apps().iter().filter(|app| app.state == "update" && app.can_install) {
-            self.install(&object([("sourceId", app.source_id.clone().into())])).await?;
+            self.install(&json!({ "sourceId": app.source_id })).await?;
             // The reply of a running install is ready at once. Another install that waited for the same check can end now, as at the `await` of Node.js.
             tokio::task::yield_now().await;
         }
@@ -1002,22 +882,13 @@ impl Coverage {
     }
 }
 
-fn machine_json(member: &Lossless, value: &MemberValue, is_checking: bool) -> Lossless {
-    let own = |name: &'static str| member.get(name).map(|field| (name, field.clone()));
-    let entries = [
-        own("machineId"),
-        own("name"),
-        Some(("isSelf", Lossless::Bool(false))),
-        own("online"),
-        own("lastOkAtMs"),
-        own("asbVersion"),
-        Some(("expectedVersion", value.expected_version.clone())),
-        Some(("state", text(value.state))),
-        Some(("checking", Lossless::Bool(is_checking))),
-        Some(("checkedAtMs", value.checked_at_ms.clone())),
-        Some(("apps", value.apps.clone())),
-        Some(("live", value.live.clone())),
-        value.error.clone().map(|error| ("error", error.into())),
-    ];
-    object(entries.into_iter().flatten())
+fn machine_json(member: &Value, value: &MemberValue, is_checking: bool) -> Value {
+    let mut json = json!({ "machineId": member["machineId"], "name": member["name"], "isSelf": false,
+        "online": member["online"], "lastOkAtMs": member["lastOkAtMs"], "asbVersion": member["asbVersion"],
+        "expectedVersion": value.expected_version, "state": value.state, "checking": is_checking,
+        "checkedAtMs": value.checked_at_ms, "apps": value.apps, "live": null });
+    if let Some(error) = &value.error {
+        json["error"] = error.as_str().into();
+    }
+    json
 }

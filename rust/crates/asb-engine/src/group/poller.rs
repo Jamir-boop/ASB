@@ -5,8 +5,9 @@ use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use asb_core::js::Lossless;
-use asb_core::machine_group::{AddressOk, AsbVersion, Member, port_of, text_of, valid_addresses};
+use asb_core::js::{self, Lossless};
+use asb_core::machine_group::{AddressOk, AsbVersion, Member, port_of, valid_addresses};
+use serde_json::Value;
 use tokio::task::spawn_local;
 
 use super::export::MemberSessions;
@@ -28,7 +29,7 @@ pub struct PeerMember {
     pub name: String,
     pub fingerprint: String,
     /// The list of `{ kind, address }`.
-    pub addresses: Lossless,
+    pub addresses: Value,
     pub port: u16,
     /// `None` until the first hello, when no file has a version either.
     pub version: Option<AsbVersion>,
@@ -43,7 +44,7 @@ impl PeerMember {
             machine_id: member.machine_id.clone(),
             name: member.name.clone(),
             fingerprint: member.fingerprint.clone(),
-            addresses: member.addresses().clone(),
+            addresses: member.addresses().to_value(),
             port: member.port,
             version,
             can_update: false,
@@ -62,11 +63,11 @@ impl PeerMember {
 }
 
 /// The checked addresses of a list.
-pub(super) fn address_list(addresses: &Lossless) -> Vec<Address> {
-    let Lossless::Array(items) = addresses else { return Vec::new() };
-    let address =
-        |item| Some(Address { kind: text_of(Lossless::get(item, "kind"))?, address: text_of(item.get("address"))? });
-    items.iter().filter_map(address).collect()
+pub(super) fn address_list(addresses: &Value) -> Vec<Address> {
+    let address = |item: &Value| {
+        Some(Address { kind: item["kind"].as_str()?.to_owned(), address: item["address"].as_str()?.to_owned() })
+    };
+    addresses.as_array().into_iter().flatten().filter_map(address).collect()
 }
 
 /// The state of a member as the last polls gave it.
@@ -98,7 +99,7 @@ pub struct PollerOptions {
     pub tls: Box<dyn Fn() -> LocalFuture<Result<GroupTls, HttpError>>>,
     pub address_ok: AddressOk,
     /// The group that the member sent.
-    pub on_group: Box<dyn Fn(Lossless) -> LocalFuture<()>>,
+    pub on_group: Box<dyn Fn(Value) -> LocalFuture<()>>,
     /// The state changed.
     pub on_change: Box<dyn Fn()>,
     /// The member removed this machine.
@@ -130,7 +131,7 @@ impl PollerOptions {
             on_catch_up: Box::new(|| Box::pin(async {})),
             hello_query: Box::new(|| Box::pin(async { String::new() })),
             hello_ms: Box::new(|_| 60_000),
-            now: std::sync::Arc::new(asb_core::js::now_ms),
+            now: std::sync::Arc::new(js::now_ms),
             timers: Rc::new(super::services::SystemTimers),
         }
     }
@@ -158,18 +159,15 @@ fn error_text(error: ClientError) -> String {
 }
 
 /// The update state of a hello: `{ state: 'idle' | 'running' | 'failed', error }`.
-fn update_of(value: Option<&Lossless>) -> UpdateStatus {
-    let state = match text_of(value.and_then(|value| value.get("state"))).as_deref() {
+fn update_of(value: &Value) -> UpdateStatus {
+    let state = match value["state"].as_str() {
         Some("running") => UpdateState::Running,
         Some("failed") => UpdateState::Failed,
         _ => return UpdateStatus::default(),
     };
-    let error = match value.and_then(|value| value.get("error")) {
-        Some(Lossless::String(error)) if error.len() <= 200 => error.to_string_lossy(),
-        _ => String::new(),
-    };
-    let error = if error.contains(char::is_control) { "" } else { &*error };
-    UpdateStatus { state, error: error.into() }
+    let error =
+        value["error"].as_str().filter(|error| js::utf16_len(error) <= 200 && !error.contains(char::is_control));
+    UpdateStatus { state, error: error.unwrap_or_default().to_owned() }
 }
 
 impl Poller {
@@ -377,17 +375,18 @@ impl Poller {
     fn keep_hello(&self, reply: &ClientReply) -> bool {
         let value = &reply.body;
         let member = &mut self.state_mut().member;
-        if reply.status != 200 || text_of(value.get("machineId")).as_deref() != Some(&*member.machine_id) {
+        if reply.status != 200 || value["machineId"] != member.machine_id {
             return false;
         }
-        member.version = Some(AsbVersion::of(Some(value)));
-        member.can_update = value.get("canUpdate") == Some(&Lossless::Bool(true));
-        member.update = update_of(value.get("update"));
+        member.can_update = value["canUpdate"] == true;
+        member.update = update_of(&value["update"]);
+        let value = Lossless::from(value.clone());
+        member.version = Some(AsbVersion::of(Some(&value)));
         // The addresses stay in memory only, until the saved entry of the member changes.
         let addresses =
             value.get("addresses").filter(|addresses| valid_addresses(Some(addresses), self.0.options.address_ok));
         if let Some((addresses, port)) = addresses.zip(port_of(value.get("port"))) {
-            member.addresses = addresses.clone();
+            member.addresses = addresses.to_value();
             member.port = port;
         }
         true

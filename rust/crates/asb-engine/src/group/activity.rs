@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use asb_core::activity::messages::{ActivityRecord, Body, MemberActivity};
 use asb_core::activity::{Direction, MessageStatus};
-use asb_core::js::{Lossless, Units};
+use asb_core::js;
 use asb_core::limits::MAX_ACTIVITY_MESSAGES;
-use asb_core::machine_group::text_of;
 use asb_core::usage::Tokens;
 use asb_core::usage::buckets::{HourRecord, SessionUsage, valid_sessions};
 use asb_core::usage::report::{Member, ScanState};
+use serde_json::Value;
 
 const MAX_ACTIVITY_USAGE: usize = 50_000;
 /// A member with no scan state counts as complete.
@@ -27,83 +27,69 @@ pub struct ActivityReply {
     pub sessions: Arc<Vec<SessionUsage>>,
 }
 
-fn number_of(value: Option<&Lossless>) -> Option<f64> {
-    match value {
-        Some(Lossless::Number(number)) if number.is_finite() => Some(*number),
-        _ => None,
-    }
-}
-
-fn count_of(value: Option<&Lossless>) -> Option<f64> {
-    number_of(value).filter(|count| *count >= 0.0)
+fn count_of(value: &Value) -> Option<f64> {
+    value.as_f64().filter(|count| *count >= 0.0)
 }
 
 /// The text of a value with `min` to `max` UTF-16 units.
-fn limited_text(value: Option<&Lossless>, min: usize, max: usize) -> Option<String> {
-    match value {
-        Some(Lossless::String(text)) if (min..=max).contains(&text.len()) => Some(Units::to_string_lossy(text)),
-        _ => None,
-    }
+fn limited_text(value: &Value, min: usize, max: usize) -> Option<String> {
+    value.as_str().filter(|text| (min..=max).contains(&js::utf16_len(text))).map(str::to_owned)
 }
 
-fn message_of(item: &Lossless) -> Option<ActivityRecord> {
-    let reason = text_of(item.get("reason"))?;
-    let is_hash =
-        |hash: &String| hash.len() == 16 && hash.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+fn message_of(item: &Value) -> Option<ActivityRecord> {
+    let reason = item["reason"].as_str()?;
+    let is_hash = |hash: &&str| hash.len() == 16 && hash.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
     Some(ActivityRecord {
-        id: limited_text(item.get("id"), 1, 128)?,
-        from: limited_text(item.get("from"), 1, 300)?.into(),
-        to: limited_text(item.get("to"), 1, 300)?.into(),
-        at_ms: number_of(item.get("atMs"))?,
-        status: MessageStatus::from_name(&text_of(item.get("status"))?)?,
+        id: limited_text(&item["id"], 1, 128)?,
+        from: limited_text(&item["from"], 1, 300)?.into(),
+        to: limited_text(&item["to"], 1, 300)?.into(),
+        at_ms: item["atMs"].as_f64()?,
+        status: MessageStatus::from_name(item["status"].as_str()?)?,
         reason: REASONS.into_iter().find(|known| *known == reason)?,
-        direction: Direction::from_name(&text_of(item.get("direction"))?)?,
-        label: limited_text(item.get("label"), 0, 120).unwrap_or_default(),
+        direction: Direction::from_name(item["direction"].as_str()?)?,
+        label: limited_text(&item["label"], 0, 120).unwrap_or_default(),
         body: Body {
-            text: text_of(item.get("text")).filter(|text| text.chars().count() <= 2001),
-            hash: text_of(item.get("hash")).filter(is_hash),
+            text: item["text"].as_str().filter(|text| text.chars().count() <= 2001).map(str::to_owned),
+            hash: item["hash"].as_str().filter(is_hash).map(str::to_owned),
             ..Body::default()
         },
     })
 }
 
-fn usage_of(item: &Lossless) -> Option<HourRecord> {
-    let tokens = item.get("tokens")?;
+fn usage_of(item: &Value) -> Option<HourRecord> {
+    let tokens = &item["tokens"];
     Some(HourRecord {
-        app: limited_text(item.get("app"), 0, 200)?.into(),
-        model: limited_text(item.get("model"), 0, 200)?.into(),
-        hour_ms: number_of(item.get("hourMs"))?,
+        app: limited_text(&item["app"], 0, 200)?.into(),
+        model: limited_text(&item["model"], 0, 200)?.into(),
+        hour_ms: item["hourMs"].as_f64()?,
         tokens: Tokens {
-            uncached: count_of(tokens.get("uncached"))?,
-            cache_read: count_of(tokens.get("cacheRead"))?,
-            cache_write: count_of(tokens.get("cacheWrite"))?,
-            output: count_of(tokens.get("output"))?,
+            uncached: count_of(&tokens["uncached"])?,
+            cache_read: count_of(&tokens["cacheRead"])?,
+            cache_write: count_of(&tokens["cacheWrite"])?,
+            output: count_of(&tokens["output"])?,
         },
     })
 }
 
-fn scan_of(scan: &Lossless) -> Option<ScanState> {
-    let Some(Lossless::Bool(complete)) = scan.get("complete") else { return None };
-    let (files, scanned_files) = (count_of(scan.get("files"))?, count_of(scan.get("scannedFiles"))?);
-    Some(ScanState { complete: *complete, files, scanned_files })
+fn scan_of(scan: &Value) -> Option<ScanState> {
+    Some(ScanState {
+        complete: scan["complete"].as_bool()?,
+        files: count_of(&scan["files"])?,
+        scanned_files: count_of(&scan["scannedFiles"])?,
+    })
 }
 
 impl ActivityReply {
     /// `validActivity`
-    pub fn read(value: &Lossless) -> Option<Self> {
-        let list = |name: &str| match value.get(name) {
-            Some(Lossless::Array(items)) => Some(items),
-            _ => None,
-        };
-        let mut messages: Vec<ActivityRecord> = list("messages")?.iter().filter_map(message_of).collect();
+    pub fn read(value: &Value) -> Option<Self> {
+        let mut messages: Vec<ActivityRecord> = value["messages"].as_array()?.iter().filter_map(message_of).collect();
         messages.drain(..messages.len().saturating_sub(MAX_ACTIVITY_MESSAGES));
-        let usage = list("usage")?.iter().filter_map(usage_of).take(MAX_ACTIVITY_USAGE).collect();
-        let scan = value.get("scan").and_then(scan_of);
-        let sessions = value.get("sessions").map(|sessions| valid_sessions(&sessions.to_value()));
+        let usage = value["usage"].as_array()?.iter().filter_map(usage_of).take(MAX_ACTIVITY_USAGE).collect();
+        let sessions = value.get("sessions").map(valid_sessions);
         Some(Self {
             messages: Arc::new(messages),
             usage: Arc::new(usage),
-            scan: scan.unwrap_or(NO_SCAN),
+            scan: scan_of(&value["scan"]).unwrap_or(NO_SCAN),
             sessions: Arc::new(sessions.unwrap_or_default()),
         })
     }

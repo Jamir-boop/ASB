@@ -50,7 +50,7 @@ impl Group {
         self.answers(call, self.reply.borrow().clone())
     }
 
-    fn body(&self, call: Value) -> LocalFuture<Result<Lossless, HttpError>> {
+    fn body(&self, call: Value) -> LocalFuture<Result<Value, HttpError>> {
         self.answers(call, self.reply.borrow().clone().map(|reply| reply.body))
     }
 
@@ -68,8 +68,8 @@ impl Group {
     }
 }
 
-fn plain(value: Option<Lossless>) -> Value {
-    value.map_or(json!("no JSON"), |value| value.to_value())
+fn plain(value: Option<Value>) -> Value {
+    value.unwrap_or(json!("no JSON"))
 }
 
 type Json = LocalFuture<Result<PeerReply, HttpError>>;
@@ -94,10 +94,10 @@ impl PeerRoutes for Group {
     fn seen(&self, caller: String, query: Vec<(String, String)>) -> LocalFuture<()> {
         self.answers(json!(["seen", caller, query]), ())
     }
-    fn hello(&self) -> LocalFuture<Result<Lossless, HttpError>> {
+    fn hello(&self) -> LocalFuture<Result<Value, HttpError>> {
         self.body(json!(["hello"]))
     }
-    fn group(&self) -> LocalFuture<Result<Lossless, HttpError>> {
+    fn group(&self) -> LocalFuture<Result<Value, HttpError>> {
         self.body(json!(["group"]))
     }
     fn sessions(&self, if_none_match: Option<String>) -> Text {
@@ -106,13 +106,13 @@ impl PeerRoutes for Group {
     fn peers(&self) -> Json {
         self.plain(json!(["peers"]))
     }
-    fn join(&self, value: Lossless, caller: String) -> Json {
-        self.plain(json!(["join", value.to_value(), caller]))
+    fn join(&self, value: Value, caller: String) -> Json {
+        self.plain(json!(["join", value, caller]))
     }
     fn leave(&self, caller: String) -> Json {
         self.plain(json!(["leave", caller]))
     }
-    fn deliver(&self, value: Option<Lossless>, caller: String) -> Json {
+    fn deliver(&self, value: Option<Value>, caller: String) -> Json {
         self.plain(json!(["deliver", plain(value), caller]))
     }
     fn bridge(&self) -> Json {
@@ -124,11 +124,11 @@ impl PeerRoutes for Group {
     fn chat(&self, request: ChatRequest) -> Json {
         self.plain(json!(["chat", request.thread_id, request.tools, request.before, request.limit, request.board]))
     }
-    fn message(&self, value: Option<Lossless>, caller: String) -> Json {
+    fn message(&self, value: Option<Value>, caller: String) -> Json {
         self.plain(json!(["message", plain(value), caller]))
     }
-    fn answer(&self, value: Lossless) -> Json {
-        self.plain(json!(["answer", value.to_value()]))
+    fn answer(&self, value: Value) -> Json {
+        self.plain(json!(["answer", value]))
     }
     fn package(&self, query: Vec<(String, String)>) -> Text {
         self.long(json!(["package", query]))
@@ -136,13 +136,13 @@ impl PeerRoutes for Group {
     fn update(&self, caller: String) -> Json {
         self.plain(json!(["update", caller]))
     }
-    fn resolve_exact(&self, value: Option<Lossless>, caller: String) -> Json {
+    fn resolve_exact(&self, value: Option<Value>, caller: String) -> Json {
         self.plain(json!(["resolve", plain(value), caller]))
     }
-    fn deliver_exact(&self, value: Option<Lossless>, caller: String) -> Json {
+    fn deliver_exact(&self, value: Option<Value>, caller: String) -> Json {
         self.plain(json!(["deliver exact", plain(value), caller]))
     }
-    fn board(&self, value: Option<Lossless>, caller: String) -> Json {
+    fn board(&self, value: Option<Value>, caller: String) -> Json {
         self.plain(json!(["board", plain(value), caller]))
     }
     fn board_pull(&self, since_ms: i64, caller: String) -> Json {

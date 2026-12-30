@@ -6,7 +6,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use asb_core::js::{self, Lossless};
 use asb_core::platform::Env;
 use asb_engine::http::{
     Address, Call, ClientError, ClientReply, KeptConnections, Limits, MemberCall, Reply, Request, Response, Server,
@@ -226,7 +225,7 @@ fn the_peer_client_pins_the_server_certificate_sends_its_own_and_limits_replies(
         let reply =
             request(&kept, "/peer/v1/hello", None, &Options { etag: "\"e0\"", ..options.clone() }).await.unwrap();
         assert_eq!((reply.status, &*reply.etag, &*reply.address), (200, "\"e1\"", "127.0.0.1"));
-        assert_eq!(reply.body.to_value(), json!({ "path": "/peer/v1/hello" }));
+        assert_eq!(reply.body, json!({ "path": "/peer/v1/hello" }));
         {
             let records = server.records.borrow();
             assert_eq!(records[0].client, pin_of("member"));
@@ -246,23 +245,23 @@ fn the_peer_client_pins_the_server_certificate_sends_its_own_and_limits_replies(
         assert_eq!(tried.address, "127.0.0.1");
         assert_eq!(request(&kept, "/post", Some(json!({ "left": 1 })), &options).await.unwrap().status, 200);
         assert_eq!(server.records.borrow().last().unwrap().headers[2].as_deref(), Some("application/json"));
-        assert_eq!(request(&kept, "/gzip", None, &options).await.unwrap().body.to_value(), json!({ "zipped": true }));
+        assert_eq!(request(&kept, "/gzip", None, &options).await.unwrap().body, json!({ "zipped": true }));
         assert_eq!(request(&kept, "/bomb", None, &options).await.unwrap_err().code, "too-large");
         assert_eq!(request(&kept, "/large", None, &options).await.unwrap_err().code, "too-large");
         // The activity request takes more: a reply of 5 MiB after gunzip passes there and is too large for the default.
         let activity = "/peer/v1/activity?period=7d";
         let large = Options { max_bytes: 16 * 1024 * 1024, ..options.clone() };
         let body = request(&kept, activity, None, &large).await.unwrap().body;
-        assert_eq!(body.to_value().as_str().unwrap().len(), 5 * 1024 * 1024);
+        assert_eq!(body.as_str().unwrap().len(), 5 * 1024 * 1024);
         assert_eq!(request(&kept, activity, None, &options).await.unwrap_err().code, "too-large");
         let slow = request(&kept, "/slow", None, &Options { timeout: MS(200), ..options.clone() }).await.unwrap_err();
         assert_eq!((&*slow.code, slow.handed_off), ("timeout", true));
-        // Two labels with half an emoji, a body that is no JSON, no body, and no address.
+        // Two labels with half an emoji (each comes as U+FFFD), a body that is no JSON, no body, and no address.
         let half = request(&kept, "/half", None, &options).await.unwrap().body;
-        assert_eq!(js::stringify_lossless(&half), r#"["a\ud83d","a\ud83e"]"#);
+        assert_eq!(half, json!(["a\u{fffd}", "a\u{fffd}"]));
         assert_eq!(request(&kept, "/text", None, &options).await.unwrap_err().message, "invalid-json");
         let none = request(&kept, "/none", None, &options).await.unwrap();
-        assert_eq!((none.status, none.body, &*none.etag), (304, Lossless::Null, "\"e1\""));
+        assert_eq!((none.status, none.body, &*none.etag), (304, Value::Null, "\"e1\""));
         let nowhere = request(&kept, "/", None, &Options { addresses: Vec::new(), ..options }).await.unwrap_err();
         assert_eq!((&*nowhere.code, &*nowhere.message), ("", "no-address"));
     });
@@ -485,7 +484,7 @@ fn a_get_that_fails_on_a_kept_socket_before_any_reply_byte_goes_again_one_time_o
         get().await.unwrap();
         // The member closes the kept socket as the request arrives: the retry on a new connection answers.
         behavior.set(Behavior::DropFirst);
-        assert_eq!((get().await.unwrap().body.to_value(), server.counts()), (json!({ "ok": true }), (3, 2)));
+        assert_eq!((get().await.unwrap().body, server.counts()), (json!({ "ok": true }), (3, 2)));
         // The retry connection is not kept: the next GET opens a kept one. Now every request is dropped.
         get().await.unwrap();
         assert_eq!(server.counts(), (4, 3));

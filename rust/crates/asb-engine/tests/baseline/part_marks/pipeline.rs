@@ -89,7 +89,7 @@ impl Engine {
 
     async fn push(&self, entry: Value) {
         let body = json!({ "api": 1, "entries": { format!("{A}:one"): entry } });
-        assert_eq!(self.sync.peer_push(&Lossless::from(body), B).await.status, 200);
+        assert_eq!(self.sync.peer_push(&body, B).await.status, 200);
     }
 }
 

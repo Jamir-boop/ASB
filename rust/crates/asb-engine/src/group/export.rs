@@ -2,13 +2,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js::{self, Lossless};
 use asb_core::limits::MAX_MEMBER_REPLY_BYTES;
-use asb_core::machine_group::{Own, has_fields, object, text, text_of};
+use asb_core::local_http::exact_keys;
+use asb_core::machine_group::Own;
 use asb_core::references::valid_scope_tag;
 use asb_core::requests::{checked_approval, checked_questions};
 use asb_core::row::{Row, key, row_effort_value, row_model_value};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 
 use crate::board::{Board, SessionMessage};
@@ -19,7 +20,7 @@ const MAX_EXPORT_ROWS: usize = 5000;
 const MAX_EXPORT_INCOMING: usize = 500;
 const MAX_EXPORT_BYTES: usize = MAX_MEMBER_REPLY_BYTES - 512 * 1024;
 const MAX_TEXT_UNITS: usize = 4096;
-const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 /// The type of a row field that goes to group members.
 #[derive(Clone, Copy, PartialEq)]
@@ -87,20 +88,20 @@ impl Kind {
         matches!(self, Self::Model | Self::Effort)
     }
 
-    fn is_valid(self, value: &Lossless) -> bool {
+    fn is_valid(self, value: &Value) -> bool {
         match (self, value) {
-            (Self::Flag, Lossless::Bool(_))
-            | (Self::True, Lossless::Bool(true))
-            | (Self::NullOrFlag, Lossless::Null | Lossless::Bool(_))
-            | (Self::NullOrText, Lossless::Null) => true,
-            (Self::Number, Lossless::Number(number)) => number.is_finite(),
-            (Self::PositiveCount, Lossless::Number(number)) => {
-                number.fract() == 0.0 && *number > 0.0 && *number <= MAX_SAFE_INTEGER
+            (Self::Flag, Value::Bool(_))
+            | (Self::True, Value::Bool(true))
+            | (Self::NullOrFlag, Value::Null | Value::Bool(_))
+            | (Self::NullOrText, Value::Null)
+            | (Self::Number, Value::Number(_)) => true,
+            (Self::PositiveCount, Value::Number(number)) => {
+                number.as_u64().is_some_and(|number| (1..=MAX_SAFE_INTEGER).contains(&number))
             }
-            (Self::Text | Self::NullOrText, Lossless::String(text)) => text.len() <= MAX_TEXT_UNITS,
-            (Self::OneOf(texts), Lossless::String(text)) => texts.contains(&&*text.to_string_lossy()),
-            (Self::ScopeTag, Lossless::String(text)) => valid_scope_tag(&text.to_string_lossy()),
-            (Self::Model | Self::Effort, Lossless::String(text)) => self.is_known_text(&text.to_string_lossy()),
+            (Self::Text | Self::NullOrText, Value::String(text)) => js::utf16_len(text) <= MAX_TEXT_UNITS,
+            (Self::OneOf(texts), Value::String(text)) => texts.contains(&&**text),
+            (Self::ScopeTag, Value::String(text)) => valid_scope_tag(text),
+            (Self::Model | Self::Effort, Value::String(text)) => self.is_known_text(text),
             _ => false,
         }
     }
@@ -222,7 +223,7 @@ impl LocalExport {
     ///
     /// A member drops a reply of more than `MAX_EXPORT_ROWS` rows or `MAX_MEMBER_REPLY_BYTES` bytes whole and shows this machine offline, so a longer list
     /// sends only its newest rows.
-    pub fn body(&self, flags: &Lossless, more: impl Fn(&str) -> String) -> ExportBody {
+    pub fn body(&self, flags: &Value, more: impl Fn(&str) -> String) -> ExportBody {
         let rows: Vec<(&ExportRow, String)> = self.rows.iter().map(|row| (row, row.with(&more(&row.id)))).collect();
         let whole = self.text(
             &rows.iter().collect::<Vec<_>>(),
@@ -261,7 +262,7 @@ impl LocalExport {
         rows: &[&(&ExportRow, String)],
         keys: &[&(String, Vec<String>)],
         incoming: impl Iterator<Item = &'a SessionMessage>,
-        flags: &Lossless,
+        flags: &Value,
     ) -> ExportBody {
         let Own { machine_id, name } = &self.own;
         let start = format!(r#"{{"api":1,"machineId":{},"name":{}"#, text_json(machine_id), text_json(name));
@@ -279,7 +280,7 @@ impl LocalExport {
         end.push_str(&js::stringify(&Value::Object(keys)));
         end.push_str(r#","incoming":"#);
         end.push_str(&js::stringify(&Value::Array(incoming.map(incoming_json).collect())));
-        match js::stringify_lossless(flags).strip_prefix('{') {
+        match js::stringify(flags).strip_prefix('{') {
             Some(flags) if flags != "}" => {
                 end.push(',');
                 end.push_str(flags);
@@ -300,8 +301,8 @@ pub struct PhoneAnswerFlags {
 }
 
 impl PhoneAnswerFlags {
-    pub fn to_json(self) -> Lossless {
-        object([("approve", Lossless::Bool(self.can_approve)), ("recent", Lossless::Bool(self.is_recent))])
+    pub fn to_json(self) -> Value {
+        json!({ "approve": self.can_approve, "recent": self.is_recent })
     }
 }
 
@@ -314,13 +315,8 @@ pub struct PhoneMessageFlags {
 }
 
 impl PhoneMessageFlags {
-    pub fn to_json(self) -> Lossless {
-        object([
-            ("api", Lossless::Number(1.0)),
-            ("device", Lossless::Bool(true)),
-            ("chat", Lossless::Bool(self.has_chat)),
-            ("message", Lossless::Bool(self.takes_messages)),
-        ])
+    pub fn to_json(self) -> Value {
+        json!({ "api": 1, "device": true, "chat": self.has_chat, "message": self.takes_messages })
     }
 }
 
@@ -332,10 +328,10 @@ pub struct MemberRow {
     pub can_message: Option<bool>,
     pub message_reason: Option<String>,
     pub has_chat: bool,
-    /// The open request, or the next-step card. The texts keep a lone surrogate: the answer must have the same label (C-13).
-    pub phone_request: Option<Lossless>,
+    /// The open request, or the next-step card.
+    pub phone_request: Option<Value>,
     /// The open question of the same session, only beside an approval.
-    pub phone_question: Option<Lossless>,
+    pub phone_question: Option<Value>,
 }
 
 /// The last good session list of a member (`validExport`).
@@ -351,62 +347,45 @@ pub struct MemberSessions {
     pub phone_files: bool,
 }
 
-fn flag_of(value: Option<&Lossless>) -> Option<bool> {
-    if let Some(Lossless::Bool(value)) = value { Some(*value) } else { None }
-}
-
-fn request_id(value: &Lossless) -> Option<Lossless> {
-    let id = value.get("requestId").filter(|id| text_of(Some(id)).is_some_and(|id| valid_scope_tag(&id)))?;
-    Some(id.clone())
-}
-
-fn questions_json(value: &Lossless) -> Option<Lossless> {
-    let questions = checked_questions(value.get("questions")?)?;
-    Some(Lossless::Array(questions.iter().map(|question| question.to_json()).collect()))
+fn questions_json(value: &Value) -> Option<Value> {
+    let questions = checked_questions(&Lossless::from(value["questions"].clone()))?;
+    Some(questions.iter().map(|question| question.to_json().to_value()).collect())
 }
 
 /// The next-step card of a member row: the same fields as a local card, strict. A bad field drops only the card.
-fn checked_next_step(value: &Lossless, id: Lossless) -> Option<Lossless> {
-    let is_live = flag_of(value.get("live"))?;
-    let unavailable = match value.get("unavailable") {
-        Some(Lossless::String(text)) if text.len() <= 200 => Some(text.clone()),
-        Some(_) => return None,
-        None => None,
-    };
-    let Some(Lossless::Array(actions)) = value.get("appActions") else { return None };
-    let is_label =
-        |label: &Lossless| text_of(Some(label)).is_some_and(|label| (1..=200).contains(&label.chars().count()));
+fn checked_next_step(value: &Value, id: &str) -> Option<Value> {
+    let is_live = value["live"].as_bool()?;
+    let actions = value["appActions"].as_array()?;
+    let is_label = |label: &Value| label.as_str().is_some_and(|label| (1..=200).contains(&label.chars().count()));
     if actions.len() > 8 || !actions.iter().all(is_label) {
         return None;
     }
-    let questions = questions_json(value)?;
-    let fields = [
-        ("kind", text("next-step")),
-        ("requestId", id),
-        ("questions", questions),
-        ("live", Lossless::Bool(is_live)),
-        ("appActions", Lossless::Array(actions.clone())),
-    ];
-    Some(object(fields.into_iter().chain(unavailable.map(|text| ("unavailable", text.into())))))
+    let mut card = json!({ "kind": "next-step", "requestId": id, "questions": questions_json(value)?, "live": is_live,
+        "appActions": actions });
+    if let Some(unavailable) = value.get("unavailable") {
+        card["unavailable"] = unavailable.as_str().filter(|text| js::utf16_len(text) <= 200)?.into();
+    }
+    Some(card)
 }
 
 /// Optional content from newer members. A bad request does not drop the row.
-fn checked_phone_request(value: &Lossless) -> Option<Lossless> {
-    let id = request_id(value)?;
-    let kind = text_of(value.get("kind"))?;
-    let (name, content) = match &*kind {
-        "question" => ("questions", questions_json(value)?),
-        "approval" => ("approval", checked_approval(value.get("approval")?)?.to_json()),
+fn checked_phone_request(value: &Value) -> Option<Value> {
+    let id = value["requestId"].as_str().filter(|id| valid_scope_tag(id))?;
+    match value["kind"].as_str()? {
+        "question" => Some(json!({ "kind": "question", "requestId": id, "questions": questions_json(value)? })),
+        "approval" => {
+            let approval = checked_approval(&Lossless::from(value["approval"].clone()))?;
+            Some(json!({ "kind": "approval", "requestId": id, "approval": approval.to_json().to_value() }))
+        }
         // The request ID of a card must be the next-step ID of a card, not any 32 hexadecimal characters.
-        "next-step" => return checked_next_step(value, id),
-        _ => return None,
-    };
-    Some(object([("kind", text(&kind)), ("requestId", id), (name, content)]))
+        "next-step" => checked_next_step(value, id),
+        _ => None,
+    }
 }
 
-fn checked_row(row: &Lossless) -> Option<MemberRow> {
-    let Some(Lossless::String(id)) = row.get(key::ID) else { return None };
-    if id.is_empty() || id.len() > 512 || text_of(row.get(key::PROVIDER)).as_deref() == Some("claude-duet") {
+fn checked_row(row: &Value) -> Option<MemberRow> {
+    let id = row[key::ID].as_str()?;
+    if !(1..=512).contains(&js::utf16_len(id)) || row[key::PROVIDER] == "claude-duet" {
         return None;
     }
     let mut fields = Map::new();
@@ -414,24 +393,23 @@ fn checked_row(row: &Lossless) -> Option<MemberRow> {
         let Some(value) = row.get(name) else { continue };
         // A bad message, model, or effort field drops only that field, never the row.
         match kind.is_valid(value) {
-            true => drop(fields.insert(name.to_owned(), value.to_value())),
+            true => drop(fields.insert(name.to_owned(), value.clone())),
             false if kind.is_optional() => {}
             false => return None,
         }
     }
-    let kind_of = |request: Option<&Lossless>| request.and_then(|request| text_of(request.get("kind")));
-    let phone_request = row.get(key::PHONE_REQUEST).and_then(checked_phone_request);
+    let phone_request = checked_phone_request(&row[key::PHONE_REQUEST]);
     // A second request goes only with an approval: the open question of the same session.
-    let is_approval = kind_of(phone_request.as_ref()).as_deref() == Some("approval");
-    let question = row
-        .get(key::PHONE_QUESTION)
-        .filter(|question| is_approval && kind_of(Some(question)).as_deref() == Some("question"));
-    let reason = text_of(row.get(key::MESSAGE_REASON));
+    let is_approval = phone_request.as_ref().is_some_and(|request| request["kind"] == "approval");
+    let question = Some(&row[key::PHONE_QUESTION]).filter(|question| is_approval && question["kind"] == "question");
+    let reason = row[key::MESSAGE_REASON].as_str();
     Some(MemberRow {
         fields,
-        can_message: flag_of(row.get(key::CAN_MESSAGE)),
-        message_reason: reason.filter(|reason| ["unsupported", "not-live", "relay"].contains(&&**reason)),
-        has_chat: flag_of(row.get(key::CHAT)) == Some(true),
+        can_message: row[key::CAN_MESSAGE].as_bool(),
+        message_reason: reason
+            .filter(|reason| ["unsupported", "not-live", "relay"].contains(reason))
+            .map(str::to_owned),
+        has_chat: row[key::CHAT] == true,
         phone_question: question.and_then(checked_phone_request),
         phone_request,
     })
@@ -439,63 +417,39 @@ fn checked_row(row: &Lossless) -> Option<MemberRow> {
 
 impl MemberSessions {
     /// A reply from a member: only valid rows and the listed fields.
-    pub fn read(value: &Lossless, machine_id: &str) -> Option<Self> {
-        let list = |name: &str| match value.get(name) {
-            Some(Lossless::Array(items)) => Some(items),
-            _ => None,
-        };
-        let is_of_member = value.get("api") == Some(&Lossless::Number(1.0))
-            && text_of(value.get("machineId")).as_deref() == Some(machine_id);
-        let rows = list("rows").filter(|rows| is_of_member && rows.len() <= MAX_EXPORT_ROWS)?;
-        let Some(Lossless::Object(keys)) = value.get("keys") else { return None };
-        let incoming = list("incoming")?;
+    pub fn read(value: &Value, machine_id: &str) -> Option<Self> {
+        let is_of_member = value["api"] == 1 && value["machineId"] == machine_id;
+        let rows = value["rows"].as_array().filter(|rows| is_of_member && rows.len() <= MAX_EXPORT_ROWS)?;
+        let (keys, incoming) = (value["keys"].as_object()?, value["incoming"].as_array()?);
         let rows: Vec<MemberRow> = rows.iter().filter_map(checked_row).collect();
         let ids: HashSet<&str> = rows.iter().filter_map(|row| row.fields.get(key::ID)?.as_str()).collect();
-        // The ID of a row is well formed after its check, so a raw ID with half an emoji is the ID of no row.
-        let row_id = |id: &Units| {
-            Some(id).filter(|id| id.is_well_formed()).map(Units::to_string_lossy).filter(|id| ids.contains(&**id))
-        };
-        let message_key = |key: &Lossless| match key {
-            Lossless::String(key) if (1..=300).contains(&key.len()) => Some(key.to_string_lossy()),
-            _ => None,
-        };
+        // U+FFFD can be half an emoji of another ID, so an ID with it is the ID of no row.
+        let row_id = |id: &str| (!id.contains('\u{fffd}') && ids.contains(id)).then(|| id.to_owned());
+        let message_key =
+            |key: &Value| key.as_str().filter(|key| (1..=300).contains(&js::utf16_len(key))).map(str::to_owned);
         let keys = keys.iter().filter_map(|(id, keys)| {
-            let Lossless::Array(keys) = keys else { return None };
-            Some((row_id(id)?, keys.iter().filter_map(message_key).take(64).collect()))
+            Some((row_id(id)?, keys.as_array()?.iter().filter_map(message_key).take(64).collect()))
         });
         let incoming = incoming.iter().filter_map(|message| {
-            let Some(Lossless::String(to)) = message.get("to") else { return None };
-            let at_ms = match message.get("atMs") {
-                Some(Lossless::Number(at_ms)) if at_ms.is_finite() => *at_ms,
-                _ => return None,
-            };
-            Some(SessionMessage { from: message_key(message.get("from")?)?, to: row_id(to)?, at_ms })
-        });
-        let answers = value.get("phoneAnswers");
-        let answer = |name: &str| flag_of(answers.and_then(|answers| answers.get(name)));
-        let phone_answers = answer("approve").zip(answer("recent"));
-        let messages = value
-            .get("phoneMessages")
-            .filter(|messages| has_fields(messages, &["api", "device", "chat", "message"]))
-            .filter(|messages| messages.get("api") == Some(&Lossless::Number(1.0)));
-        let phone_messages = messages.and_then(|messages| {
-            Some(PhoneMessageFlags {
-                has_chat: flag_of(messages.get("chat"))?,
-                takes_messages: flag_of(messages.get("message"))?,
+            Some(SessionMessage {
+                from: message_key(&message["from"])?,
+                to: row_id(message["to"].as_str()?)?,
+                at_ms: message["atMs"].as_f64()?,
             })
         });
+        let (answers, messages) = (&value["phoneAnswers"], &value["phoneMessages"]);
+        let phone_answers = answers["approve"].as_bool().zip(answers["recent"].as_bool());
+        let is_known = messages["api"] == 1 && exact_keys(messages, &["api", "device", "chat", "message"], &[]);
+        let phone_messages = messages["chat"].as_bool().zip(messages["message"].as_bool()).filter(|_| is_known);
         Some(Self {
-            refresh_interval_ms: if value.get("refreshIntervalMs") == Some(&Lossless::Number(2_000.0)) {
-                2_000
-            } else {
-                5_000
-            },
+            refresh_interval_ms: if value["refreshIntervalMs"] == 2_000 { 2_000 } else { 5_000 },
             keys: keys.collect(),
             incoming: incoming.take(MAX_EXPORT_INCOMING).collect(),
             rows,
             phone_answers: phone_answers.map(|(can_approve, is_recent)| PhoneAnswerFlags { can_approve, is_recent }),
-            phone_messages,
-            phone_files: value.get("phoneFiles") == Some(&Lossless::Bool(true)),
+            phone_messages: phone_messages
+                .map(|(has_chat, takes_messages)| PhoneMessageFlags { has_chat, takes_messages }),
+            phone_files: value["phoneFiles"] == true,
         })
     }
 }

@@ -219,7 +219,7 @@ fn an_updater_that_cannot_start_is_a_failure_with_a_plain_text() {
         let options = UpdateOptions { start: Box::new(start_updater), ..updater.options(updater.asb.clone()) };
         let update = MachineUpdate::new(options);
         let error = update.start(ready(Ok(read_json(&body)))).await.unwrap_err();
-        assert_eq!(error.message, units("ASB cannot save or start the new version."));
+        assert_eq!(error.message, "ASB cannot save or start the new version.");
         let [line] = &updater.logs.take()[..] else { panic!("one line") };
         assert!(line.starts_with("ASB cannot start its update: Cannot start "), "{line}");
         assert_eq!(crate::support::names(&updater.directory), ["state.json", "update.log"]);

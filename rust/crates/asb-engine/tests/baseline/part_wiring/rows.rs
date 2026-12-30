@@ -585,7 +585,7 @@ fn the_switchboard_gives_the_bridge_coverage_the_rows_and_the_machine() {
         assert_eq!(fields(codex, ["state", "live"]), json!(["missing", 1]));
         // The report to a member.
         let report = world.board.coverage().report().await;
-        let body = report.body.to_value();
+        let body = report.body;
         assert_eq!(
             (report.status, fields(&body, ["api", "asbVersion", "expectedVersion"])),
             (200, json!([1, "1.26.0", "1.2.0"]))

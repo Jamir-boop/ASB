@@ -5,13 +5,12 @@ use std::{fs, io};
 
 use asb_core::claude::registry::{ClaudeRegistry, RegistryIo};
 use asb_core::folder::is_folder;
-use asb_core::js::Lossless;
-use asb_core::machine_group::{object, text};
 use asb_core::path::{dirname, is_absolute, join};
 use asb_core::platform::{Env, env_text};
 use asb_core::platform_paths::strip_windows_verbatim_path;
 use asb_core::runtime_text::{SystemCall as _, uninterrupted};
 use asb_core::sources::AppSource;
+use serde_json::{Value, json};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelayHome {
@@ -23,12 +22,8 @@ pub struct RelayHome {
 }
 
 impl RelayHome {
-    pub(super) fn to_json(&self) -> Lossless {
-        object([
-            ("path", text(&self.path)),
-            ("remoteClaude", text(&self.remote_claude)),
-            ("hasRemoteControl", Lossless::Bool(self.has_remote_control)),
-        ])
+    pub(super) fn to_json(&self) -> Value {
+        json!({ "path": self.path, "remoteClaude": self.remote_claude, "hasRemoteControl": self.has_remote_control })
     }
 }
 

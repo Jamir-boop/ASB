@@ -3,7 +3,7 @@
 
 use asb_core::activity::messages::Machine;
 use asb_core::limits::MAX_MEMBER_REPLY_BYTES;
-use asb_core::machine_group::{Own, object};
+use asb_core::machine_group::Own;
 use asb_core::row::key;
 use asb_core::thread::Thread;
 use asb_engine::board::{BuildOptions, RowState, build_switchboard_dashboard};
@@ -90,7 +90,7 @@ fn export_of(letter: &str, board: &Board) -> LocalExport {
 }
 
 fn body(export: &LocalExport) -> ExportBody {
-    export.body(&object([]), |_| String::new())
+    export.body(&json!({}), |_| String::new())
 }
 
 /// The reply of the machine `b` as JSON.
@@ -100,7 +100,7 @@ pub fn exported(board: &Board) -> Value {
 
 /// `validExport(value, B)`
 pub fn received(value: &Value) -> Option<MemberSessions> {
-    MemberSessions::read(&value.clone().into(), &id("b"))
+    MemberSessions::read(value, &id("b"))
 }
 
 pub fn good(value: &Value) -> MemberSessions {
@@ -650,7 +650,7 @@ fn peer(addresses: Value) -> PeerMember {
         machine_id: id("b"),
         name: name_of("b"),
         fingerprint: pin("b"),
-        addresses: addresses.into(),
+        addresses,
         port: 4630,
         version: None,
         can_update: false,
@@ -716,7 +716,7 @@ fn the_poller_backs_off_after_failures_goes_offline_after_3_and_comes_back_after
             let (changes, groups) = (changes.clone(), groups.clone());
             options.on_change = Box::new(move || changes.set(changes.get() + 1));
             options.on_group = Box::new(move |group| {
-                groups.borrow_mut().push(group.to_value());
+                groups.borrow_mut().push(group);
                 Box::pin(async {})
             });
         });
@@ -727,7 +727,7 @@ fn the_poller_backs_off_after_failures_goes_offline_after_3_and_comes_back_after
         {
             let state = poller.state();
             assert_eq!((state.is_online, state.last_ok_at_ms, changes.get()), (true, NOW, 1));
-            assert_eq!((state.member.addresses.to_value(), state.member.port), (json!([lan("10.0.0.3")]), 4700));
+            assert_eq!((state.member.addresses.clone(), state.member.port), (json!([lan("10.0.0.3")]), 4700));
             assert_eq!(state.last_address, "10.0.0.2");
         }
         assert_eq!(row_count(&poller), Some(1));
@@ -765,7 +765,7 @@ fn the_poller_backs_off_after_failures_goes_offline_after_3_and_comes_back_after
 #[test]
 fn member_text_with_a_lone_surrogate_comes_out_well_formed() {
     let export = js::stringify(&exported(&board("b", &[claude(1, json!({ "title": "Task ?" }))])));
-    let value = js::parse_lossless(&export.replace("Task ?", "Task \\ud83d")).unwrap();
+    let value = js::parse(&export.replace("Task ?", "Task \\ud83d")).unwrap();
     let row = MemberSessions::read(&value, &id("b")).unwrap().rows.remove(0);
     assert_eq!(field(&row, key::TITLE), "Task \u{fffd}");
 }

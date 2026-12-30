@@ -9,7 +9,7 @@ use asb_core::machine_group::{object, text, text_of};
 use asb_core::sources::{AppSource, SourceError};
 use asb_core::usage::buckets::Period;
 use asb_core::usage::ledger::ExportDocument;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
 
 use super::{Switchboard, export_all, session_titles};
@@ -337,17 +337,13 @@ impl AgentActions for Switchboard {
                     return Ok(reply(outcome, code));
                 }
             };
-            let sender = object([
-                ("sessionId", text(&caller.runtime_session_id)),
-                ("name", Lossless::String(target.name)),
-                ("mode", text(&mode)),
-                ("agent", text("codex")),
-            ]);
+            let sender = json!({ "sessionId": caller.runtime_session_id, "name": target.name.to_string_lossy(),
+                "mode": mode, "agent": "codex" });
             let used_ms = (js::now_ms() - started_at_ms) as f64;
             let send = ExactSend {
                 identity: target.identity,
                 sender,
-                message,
+                message: message.to_value(),
                 remaining_ms: (remaining_ms - used_ms).max(0.0) as i64,
                 return_to: target.return_to,
                 receipt_reference: Some(reference),
@@ -378,12 +374,12 @@ impl GroupServer for Switchboard {
         self.wake().is_running()
     }
 
-    fn open_requests(&self, row: &asb_core::row::Row) -> Vec<Lossless> {
-        self.server().open_requests(row)
+    fn open_requests(&self, row: &asb_core::row::Row) -> Vec<Value> {
+        self.server().open_requests(row).iter().map(Lossless::to_value).collect()
     }
 
-    fn answer_local_thread(&self, thread_id: &str, answer: Lossless, device: Option<PeerDevice>) -> Option<Reply> {
-        self.server().answer_local_thread(thread_id, answer, device)
+    fn answer_local_thread(&self, thread_id: &str, answer: Value, device: Option<PeerDevice>) -> Option<Reply> {
+        self.server().answer_local_thread(thread_id, answer.into(), device)
     }
 
     fn chat_member(&self, chat: MemberChat) -> Option<Reply> {
@@ -409,7 +405,7 @@ impl GroupServer for Switchboard {
         Box::pin(async move { sync.resume().await })
     }
 
-    fn board_peer_push(&self, value: Lossless, caller_id: &str) -> Option<LocalFuture<BoardReply>> {
+    fn board_peer_push(&self, value: Value, caller_id: &str) -> Option<LocalFuture<BoardReply>> {
         let (sync, caller_id) = (self.board_sync().clone(), caller_id.to_owned());
         Some(Box::pin(async move { sync.peer_push(&value, &caller_id).await }))
     }

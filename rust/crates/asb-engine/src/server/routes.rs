@@ -58,7 +58,7 @@ impl Answer {
 
 impl From<PeerReply> for Answer {
     fn from(reply: PeerReply) -> Self {
-        Self::lossless(reply.status, &reply.body)
+        Self::json(reply.status, &reply.body)
     }
 }
 

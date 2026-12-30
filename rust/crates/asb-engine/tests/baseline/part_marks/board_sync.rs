@@ -4,7 +4,6 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Weak;
 
-use asb_core::js::Units;
 use asb_core::limits::BOARD_SYNC_MAX_ENTRIES;
 use asb_engine::board_sync::{
     BoardBody, BoardReply, BoardSync, BoardSyncOptions, MemberCall, SyncGroup, SyncMark, SyncValue, board_key,
@@ -151,8 +150,8 @@ impl Machine {
     }
 
     async fn push(&self, body: Value) -> (u16, Value) {
-        let reply = self.sync.peer_push(&Lossless::from(body), A).await;
-        (reply.status, reply.body.to_value())
+        let reply = self.sync.peer_push(&body, A).await;
+        (reply.status, reply.body)
     }
 
     /// A push of one entry of `A`.
@@ -161,7 +160,7 @@ impl Machine {
     }
 
     async fn pulled(&self) -> Value {
-        self.sync.peer_pull(0.0).await.body.to_value()
+        self.sync.peer_pull(0.0).await.body
     }
 }
 
@@ -187,8 +186,8 @@ fn pin(is_pinned: bool, at_ms: i64, origin: &str) -> Value {
 
 #[test]
 fn a_card_key_is_the_owning_machine_and_its_row_id_both_ways_for_local_and_member_rows() {
-    let key = |row_id: &str, self_id: &str| board_key(row_id, self_id).map(|key| key.to_string_lossy());
-    let row_id = |key: &str, self_id: &str| board_row_id(&Units::from(key), self_id);
+    let key = |row_id: &str, self_id: &str| board_key(row_id, self_id);
+    let row_id = |key: &str, self_id: &str| board_row_id(key, self_id);
     let (local, member) = (format!("{A}:claude-desktop-code:local_1"), format!("{B}:codex:019"));
     assert_eq!(key("claude-desktop-code:local_1", A).unwrap(), local);
     assert_eq!(key(&format!("m:{B}:codex:019"), A).unwrap(), member);
@@ -204,9 +203,8 @@ fn a_card_key_is_the_owning_machine_and_its_row_id_both_ways_for_local_and_membe
 
 #[test]
 fn last_writer_wins_per_field_group_a_later_time_then_the_larger_origin_and_at_time_0_an_on_value_wins() {
-    let value = |at_ms: i64, origin: &str, is_on: bool| {
-        SyncValue(Lossless::from(json!({ "value": is_on, "atMs": at_ms, "origin": origin })))
-    };
+    let value =
+        |at_ms: i64, origin: &str, is_on: bool| SyncValue(json!({ "value": is_on, "atMs": at_ms, "origin": origin }));
     assert!(wins(&value(5, A, true), None));
     assert!(!wins(&value(4, B, false), Some(&value(5, A, true))));
     assert!(wins(&value(6, A, false), Some(&value(5, B, true))));
@@ -214,8 +212,7 @@ fn last_writer_wins_per_field_group_a_later_time_then_the_larger_origin_and_at_t
     assert!(!wins(&value(5, A, false), Some(&value(5, B, true))));
     assert!(!wins(&value(0, B, false), Some(&value(0, A, true))));
     assert!(wins(&value(0, A, true), Some(&value(0, B, false))));
-    let read =
-        |state: &str, origin: &str| SyncValue(Lossless::from(json!({ "value": state, "atMs": 0, "origin": origin })));
+    let read = |state: &str, origin: &str| SyncValue(json!({ "value": state, "atMs": 0, "origin": origin }));
     assert!(wins(&read("unread", A), Some(&read("read", B))));
 }
 
@@ -421,7 +418,7 @@ fn sync_off_the_peer_route_answers_409_no_pull_or_apply_the_local_state_stays_an
         assert_eq!(*network.posts.borrow(), [(A.to_owned(), B.to_owned(), 409)]);
         assert_eq!(b.push(json!({})).await, off());
         let reply = b.sync.peer_pull(0.0).await;
-        assert_eq!((reply.status, reply.body.to_value()), off());
+        assert_eq!((reply.status, reply.body), off());
         assert!(b.sync.record("own", Some(SyncMark::Pin { is_pinned: true }), true).await.is_none());
         b.sync.pull(A).await;
         b.scan().await;
@@ -437,7 +434,7 @@ fn sync_off_the_peer_route_answers_409_no_pull_or_apply_the_local_state_stays_an
 #[test]
 fn the_peer_body_is_schema_checked_size_keys_fields_and_origins_of_current_members_only() {
     run(async {
-        let is_valid = |body: &Value| BoardBody::of(&Lossless::from(body.clone()), false).is_some();
+        let is_valid = |body: &Value| BoardBody::of(body, false).is_some();
         let cards = |count: usize| {
             let entries: Value = (0..count)
                 .map(|index| (format!("{A}:s{index}"), pin(true, T0, A)))

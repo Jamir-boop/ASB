@@ -70,7 +70,7 @@ impl Engine {
     async fn member_chat(&self, row: &str, tools: bool) -> (u16, Value) {
         let chat = MemberChat { thread_id: row.to_owned(), tools, before: None, limit: None };
         let reply = self.server.chat_member(chat).await.unwrap();
-        (reply.status, reply.body.to_value())
+        (reply.status, reply.body)
     }
 }
 

@@ -29,12 +29,12 @@ use std::time::Duration;
 
 use asb_core::claude::desktop::ClaudeReader;
 use asb_core::js::{Lossless, Units};
-use asb_core::machine_group::{object, text};
 use asb_core::opener::OpenError;
 use asb_core::platform::{Env, Platform};
 use asb_core::reader::LoadError;
 use asb_core::row::Row;
 use asb_core::sources::AppSource;
+use serde_json::json;
 use tokio::task::{JoinSet, spawn_blocking};
 
 use crate::HttpError;
@@ -133,7 +133,7 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
 
 /// `{ "error": message }` for a caller of this machine or of another one.
 fn refusal(status: u16, message: &str) -> PeerReply {
-    PeerReply { status, body: object([("error", text(message))]) }
+    PeerReply::new(status, json!({ "error": message }))
 }
 
 struct Inner {

@@ -13,7 +13,7 @@ use asb_bridge::relay::server::EngineCall;
 use asb_core::activity::messages::Machine;
 use asb_core::claude::registry::ClaudeRegistry;
 use asb_core::claude::remote::ClaudeSources;
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::machine_group::{AsbVersion, group_path};
 use asb_core::memory_trim::{MemoryTrim, forget_malloc_env, resident_bytes, system_trim};
 use asb_core::path;
@@ -183,7 +183,7 @@ fn relay_engine(late: Rc<Late>) -> EngineCall {
         let late = late.clone();
         Box::pin(async move {
             let (board, relay) = late.board.get().zip(late.relay.get()).ok_or(ForwardError::Other)?;
-            let body = body.unwrap_or(Lossless::Null);
+            let body = body.unwrap_or_default();
             let reply = match path {
                 "/api/relay/homes" => {
                     let sources = board.sources().await.map_err(|_| ForwardError::Other)?;
@@ -193,7 +193,7 @@ fn relay_engine(late: Rc<Late>) -> EngineCall {
                 "/api/relay/send" => relay.send(body).await,
                 _ => {
                     let server = board.server().clone();
-                    relay.send_receipt(body, move |id, reason| server.message_dropped(id, reason)).await
+                    relay.send_receipt(body, move |id, reason| server.message_dropped(id, &reason.into())).await
                 }
             };
             if (200..300).contains(&reply.status) {

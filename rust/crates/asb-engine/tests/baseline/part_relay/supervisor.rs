@@ -175,7 +175,7 @@ fn the_relay_starts_with_no_member_while_answers_are_ready_and_a_desktop_source_
         let mut receipt = receipt_of(ID, json!({}));
         receipt.as_object_mut().unwrap().remove("api");
         let receipt = with(&receipt, "machineId", A);
-        let reply = relay.send_receipt(receipt.into(), |_, _| panic!("no drop")).await;
+        let reply = relay.send_receipt(receipt, |_, _| panic!("no drop")).await;
         assert_eq!(both(reply), json!([200, { "sent": false }]));
         assert!(world.logs().is_empty());
     });
@@ -192,14 +192,8 @@ fn the_relay_sends_one_bound_phone_message_through_deliver_bound() {
         bound.host_session_id = Some(format!("local_{ID2}"));
         let sender = json!({ "machineId": A, "sessionId": ID, "name": "user", "mode": "unknown", "agent": "phone" });
         let message = json!({ "msgId": ID, "text": "Go on", "hopChain": [] });
-        let send = |input: Option<Value>| {
-            relay.deliver_bound_phone(
-                bound.clone(),
-                sender.clone().into(),
-                message.clone().into(),
-                input.map(Lossless::from),
-            )
-        };
+        let send =
+            |input: Option<Value>| relay.deliver_bound_phone(bound.clone(), sender.clone(), message.clone(), input);
         assert_eq!(send(None).await, Ok(checks::Outcome::Submitted));
         let call = server.last();
         assert_eq!(call.path, "/deliver-bound");

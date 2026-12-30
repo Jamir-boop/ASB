@@ -186,7 +186,7 @@ impl GroupActions for MachineGroup {
 
     fn invite(&self) -> LocalFuture<Result<Lossless, GroupError>> {
         let group = self.clone();
-        Box::pin(async move { Ok(group.invite().await?.to_json()) })
+        Box::pin(async move { Ok(group.invite().await?.to_json().into()) })
     }
 
     fn join(&self, link: String, name: String) -> LocalFuture<Result<Lossless, GroupError>> {
@@ -199,7 +199,7 @@ impl GroupActions for MachineGroup {
 
     fn remove(&self, machine_id: String) -> LocalFuture<Result<Lossless, GroupError>> {
         let group = self.clone();
-        Box::pin(async move { Ok(group.remove(&machine_id).await?.json) })
+        Box::pin(async move { Ok(group.remove(&machine_id).await?.json.into()) })
     }
 
     fn leave(&self) -> LocalFuture<Result<Lossless, GroupError>> {
@@ -212,12 +212,12 @@ impl GroupActions for MachineGroup {
 
     fn set_settings(&self, change: Vec<(String, bool)>) -> LocalFuture<Result<Lossless, GroupError>> {
         let group = self.clone();
-        Box::pin(async move { Ok(group.set_settings(change).await?.json) })
+        Box::pin(async move { Ok(group.set_settings(change).await?.json.into()) })
     }
 
     fn update(&self, machine_id: String) -> LocalFuture<Result<Lossless, GroupError>> {
         let group = self.clone();
-        Box::pin(async move { Ok(group.update(&machine_id).await?.json) })
+        Box::pin(async move { Ok(group.update(&machine_id).await?.json.into()) })
     }
 
     fn member_phone_ready(&self, is_question: bool, was_seen: bool) -> bool {
@@ -226,12 +226,13 @@ impl GroupActions for MachineGroup {
 
     fn answer_member(&self, row: Row, answer: Lossless, device: Option<PeerDevice>) -> LocalFuture<PeerReply> {
         let group = self.clone();
-        Box::pin(async move { group.answer_member(&row, answer, device).await })
+        Box::pin(async move { group.answer_member(&row, answer.to_value(), device).await })
     }
 
     fn send_phone_message(&self, row: Row, message: PhoneMessage) -> LocalFuture<PeerReply> {
         let group = self.clone();
         let PhoneMessage { message_id, text, device, files, is_from_board } = message;
+        let text = text.to_string_lossy();
         Box::pin(async move { group.send_phone_message(&row, &message_id, text, device, files, is_from_board).await })
     }
 
@@ -266,19 +267,19 @@ pub trait RelayActions {
 impl RelayActions for RelaySupervisor {
     fn homes(&self, sources: Vec<AppSource>) -> Outcome<Lossless> {
         let relay = self.clone();
-        Box::pin(async move { relay.homes(sources).await })
+        Box::pin(async move { relay.homes(sources).await.map(Into::into) })
     }
 
     fn remote_peers(&self) -> Lossless {
-        self.remote_peers()
+        self.remote_peers().into()
     }
 
     fn send(&self, body: Lossless) -> LocalFuture<PeerReply> {
-        self.send(body)
+        self.send(body.to_value())
     }
 
     fn status(&self) -> Lossless {
-        self.status().to_json()
+        self.status().to_json().into()
     }
 
     fn is_running(&self) -> bool {
@@ -292,7 +293,12 @@ impl RelayActions for RelaySupervisor {
         message: Lossless,
         phone_input: Units,
     ) -> LocalFuture<Result<SendOutcome, RelayError>> {
-        self.deliver_bound_phone(binding, sender, message, Some(phone_input.into()))
+        self.deliver_bound_phone(
+            binding,
+            sender.to_value(),
+            message.to_value(),
+            Some(phone_input.to_string_lossy().into()),
+        )
     }
 }
 
@@ -305,11 +311,11 @@ pub trait BridgeActions {
 impl BridgeActions for Coverage {
     fn status(&self, is_forced: bool) -> Outcome<Lossless> {
         let coverage = self.clone();
-        Box::pin(async move { Ok(coverage.status(is_forced).await) })
+        Box::pin(async move { Ok(coverage.status(is_forced).await.into()) })
     }
 
     fn install(&self, body: Lossless) -> LocalFuture<io::Result<PeerReply>> {
-        self.install(&body)
+        self.install(&body.to_value())
     }
 }
 

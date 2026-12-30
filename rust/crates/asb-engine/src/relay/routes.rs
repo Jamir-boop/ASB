@@ -4,18 +4,19 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use asb_core::js::{Lossless, Units};
-use asb_core::machine_group::{machine_id_of, object, text, text_of};
+use asb_core::js;
+use asb_core::local_http::exact_keys;
+use asb_core::machine_group::machine_id_of;
 use asb_core::process::random_uuid;
 use asb_core::references::is_uuid;
 use asb_core::sources::AppSource;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::time::sleep;
 
 use super::checks::{
-    Outcome, applied_count, bound_reply, deliver_reply, has_keys, is_control, known_reason, member_outcome, peer_list,
-    refused, remaining_ms, resolve_reply, target_reference, valid_deliver_request, valid_receipt_body,
-    valid_receipt_request, valid_relay_body, valid_relay_reply, valid_resolve_request,
+    Outcome, Peer, applied_count, bound_reply, deliver_reply, known_reason, member_outcome, peer_list, refused,
+    remaining_ms, resolve_reply, target_reference, valid_deliver_request, valid_receipt_body, valid_receipt_request,
+    valid_relay_body, valid_relay_reply, valid_resolve_request,
 };
 use super::homes::{RelayHome, relay_homes};
 use super::outbox::OutboxError;
@@ -61,7 +62,7 @@ pub(super) struct OnDemandRow {
     session_id: String,
     /// The native keys of the member row.
     session_ids: Vec<String>,
-    name: Units,
+    name: String,
     used_at_ms: i64,
 }
 
@@ -125,7 +126,7 @@ pub struct OnDemandSession {
     pub identity: Identity,
     /// The native keys of the member row; the proxy row takes the first UUID.
     pub session_ids: Vec<String>,
-    pub name: Units,
+    pub name: String,
 }
 
 /// One message to one session of a member.
@@ -133,9 +134,9 @@ pub struct OnDemandSession {
 pub struct ExactSend {
     pub identity: Identity,
     /// `{ sessionId, name, mode, agent }`
-    pub sender: Lossless,
+    pub sender: Value,
     /// `{ msgId, text, hopChain }`
-    pub message: Lossless,
+    pub message: Value,
     pub remaining_ms: i64,
     /// The receipts of the member go to the outbox of the receiver of the sending task.
     pub return_to: ReturnTarget,
@@ -143,7 +144,7 @@ pub struct ExactSend {
     pub receipt_reference: Option<String>,
 }
 
-fn answer(body: Lossless) -> PeerReply {
+fn answer(body: Value) -> PeerReply {
     PeerReply { status: 200, body }
 }
 
@@ -155,43 +156,30 @@ fn wrong_machine() -> PeerReply {
     PeerReply::new(403, json!({ "error": "The sender machine does not match." }))
 }
 
-/// The value of a body with these valid keys.
-fn field(value: &Lossless, name: &str) -> Lossless {
-    value.get(name).cloned().unwrap_or(Lossless::Null)
-}
-
-fn sender_machine(value: &Lossless) -> String {
-    text_of(value.get("sender").and_then(|sender| sender.get("machineId"))).unwrap_or_default()
-}
-
-/// The object without this key.
-fn without(value: Lossless, name: &str) -> Lossless {
-    match value {
-        Lossless::Object(mut entries) => {
-            entries.shift_remove(&Units::from(name));
-            Lossless::Object(entries)
-        }
-        value => value,
+/// The object without its `machineId`.
+fn without_machine(mut value: Value) -> Value {
+    if let Some(entries) = value.as_object_mut() {
+        entries.shift_remove("machineId");
     }
+    value
 }
 
 /// `{ api: 2, msgId, outcome, reason? }`
 fn exact_answer(message_id: &str, outcome: Outcome) -> PeerReply {
-    let start = [("api", Lossless::Number(2.0)), ("msgId", text(message_id))];
-    answer(object(start.into_iter().chain(outcome.fields())))
+    let mut body = json!({ "api": 2, "msgId": message_id, "outcome": outcome.name() });
+    if let Some(reason) = outcome.reason() {
+        body["reason"] = reason.into();
+    }
+    answer(body)
 }
 
 fn sent(sent: bool) -> PeerReply {
-    answer(object([("sent", Lossless::Bool(sent))]))
+    answer(json!({ "sent": sent }))
 }
 
-fn target_of(identity: &Identity) -> Lossless {
-    object([
-        ("sourceId", text(&identity.source_id)),
-        ("scopeTag", text(&identity.scope_tag)),
-        ("type", text(identity.kind.name())),
-        ("appId", text(&identity.app_id)),
-    ])
+fn target_of(identity: &Identity) -> Value {
+    json!({ "sourceId": identity.source_id, "scopeTag": identity.scope_tag, "type": identity.kind.name(),
+        "appId": identity.app_id })
 }
 
 fn millis(ms: i64) -> Duration {
@@ -205,18 +193,18 @@ impl RelaySupervisor {
         run_to_end(async move {
             let reply = relay.relay_request("/peers", None, None).await;
             let peers = reply.ok().and_then(|reply| peer_list(&reply)).unwrap_or_default();
-            answer(object([("peers", Lossless::Array(peers.iter().map(|peer| object(peer.fields())).collect()))]))
+            answer(json!({ "peers": peers.iter().map(Peer::to_json).collect::<Vec<_>>() }))
         })
     }
 
     /// `POST /peer/v1/deliver`; `caller` is the fingerprint of the member certificate.
-    pub fn peer_deliver(&self, value: Lossless, caller: &str) -> LocalFuture<PeerReply> {
+    pub fn peer_deliver(&self, value: Value, caller: &str) -> LocalFuture<PeerReply> {
         let (relay, caller) = (self.clone(), machine_id_of(caller).to_owned());
         run_to_end(async move {
             if !valid_relay_body(&value, false) {
                 return invalid();
             }
-            if sender_machine(&value) != caller {
+            if value["sender"]["machineId"] != caller {
                 return wrong_machine();
             }
             let reply = relay.relay_request("/deliver", Some(&value), None).await;
@@ -224,15 +212,15 @@ impl RelaySupervisor {
         })
     }
 
-    async fn bind(&self, value: &Lossless, request: BindRequest) -> Result<Binding, &'static str> {
-        let reference = target_reference(value.get("target"), &self.options().group.self_id());
+    async fn bind(&self, value: &Value, request: BindRequest) -> Result<Binding, &'static str> {
+        let reference = target_reference(&value["target"], &self.options().group.self_id());
         let reference = reference.ok_or("target-unavailable")?.to_string();
         let bound = self.options().binder.bind(BindRequest { reference, ..request }).await;
         bound.map_err(|code| known_reason(code).unwrap_or("target-unavailable"))
     }
 
     /// `POST /peer/v2/resolve-session`: read-only, the member says if it can send to this one session now.
-    pub fn peer_resolve_exact(&self, value: Lossless) -> LocalFuture<PeerReply> {
+    pub fn peer_resolve_exact(&self, value: Value) -> LocalFuture<PeerReply> {
         let relay = self.clone();
         run_to_end(async move {
             if !valid_resolve_request(&value, &relay.options().group.self_id()) {
@@ -245,36 +233,34 @@ impl RelaySupervisor {
                 wake: Wake::IfPossible,
             };
             let reason = match relay.bind(&value, request).await {
-                Err(reason) => Some(reason),
-                Ok(_) if !relay.is_running() => Some("relay-unavailable"),
-                Ok(_) => None,
+                Err(reason) => reason,
+                Ok(_) if !relay.is_running() => "relay-unavailable",
+                Ok(_) => return answer(json!({ "api": 2, "outcome": "ready" })),
             };
-            let outcome = if reason.is_some() { "unavailable" } else { "ready" };
-            let start = [("api", Lossless::Number(2.0)), ("outcome", text(outcome))];
-            answer(object(start.into_iter().chain(reason.map(|reason| ("reason", text(reason))))))
+            answer(json!({ "api": 2, "outcome": "unavailable", "reason": reason }))
         })
     }
 
     /// `POST /peer/v2/deliver`: one bound write through the relay, inside the sender's deadline, or (with exactly `api` and
     /// `control`) the receipt of an exact send of this engine.
-    pub fn peer_deliver_exact(&self, value: Lossless, caller: &str) -> LocalFuture<PeerReply> {
+    pub fn peer_deliver_exact(&self, value: Value, caller: &str) -> LocalFuture<PeerReply> {
         let (relay, caller) = (self.clone(), caller.to_owned());
         run_to_end(async move {
-            if has_keys(&value, &["api", "control"], &[]) {
+            if exact_keys(&value, &["api", "control"], &[]) {
                 return relay.peer_receipt(&value, &caller).await;
             }
             let remaining = remaining_ms(&value);
             let is_valid = valid_deliver_request(&value, &relay.options().group.self_id());
             let Some(remaining) = remaining.filter(|_| is_valid) else { return invalid() };
-            if sender_machine(&value) != machine_id_of(&caller) {
+            if value["sender"]["machineId"] != machine_id_of(&caller) {
                 return wrong_machine();
             }
-            let message_id = text_of(value.get("message").and_then(|message| message.get("msgId"))).unwrap_or_default();
-            exact_answer(&message_id, relay.deliver_bound_member(&value, &message_id, remaining).await)
+            let message_id = value["message"]["msgId"].as_str().unwrap_or_default();
+            exact_answer(message_id, relay.deliver_bound_member(&value, message_id, remaining).await)
         })
     }
 
-    async fn deliver_bound_member(&self, value: &Lossless, message_id: &str, remaining: i64) -> Outcome {
+    async fn deliver_bound_member(&self, value: &Value, message_id: &str, remaining: i64) -> Outcome {
         let bind_at_ms = self.now();
         let deadline = bind_at_ms + (remaining - 500).min(RELAY_DELIVER_MS);
         let request = BindRequest {
@@ -296,11 +282,8 @@ impl RelaySupervisor {
         if !self.is_running() {
             return Outcome::NotSent("relay-unavailable");
         }
-        let body = object([
-            ("binding", binding_json(&Binding { expires_at_ms, ..binding })),
-            ("sender", field(value, "sender")),
-            ("message", field(value, "message")),
-        ]);
+        let binding = Binding { expires_at_ms, ..binding };
+        let body = json!({ "binding": binding, "sender": value["sender"], "message": value["message"] });
         match self.relay_request("/deliver-bound", Some(&body), Some(deadline - self.now())).await {
             Ok(reply) => bound_reply(&reply).unwrap_or(Outcome::Unknown),
             Err(error) if error.is_refusal() => Outcome::NotSent("relay-unavailable"),
@@ -310,61 +293,52 @@ impl RelaySupervisor {
 
     /// The control variant of `POST /peer/v2/deliver`: the receipt of the member for an exact send of this engine. Every failed
     /// check gives the same reply, so the route does not show which message IDs exist.
-    async fn peer_receipt(&self, value: &Lossless, caller: &str) -> PeerReply {
+    async fn peer_receipt(&self, value: &Value, caller: &str) -> PeerReply {
         if !valid_receipt_request(value) {
             return invalid();
         }
-        let control = field(value, "control");
-        let message_id = text_of(control.get("orig_msg_id")).unwrap_or_default();
-        exact_answer(&message_id, self.write_member_receipt(&control, &message_id, caller).await)
+        let control = &value["control"];
+        let message_id = control["orig_msg_id"].as_str().unwrap_or_default();
+        exact_answer(message_id, self.write_member_receipt(control, message_id, caller).await)
     }
 
-    async fn write_member_receipt(&self, control: &Lossless, message_id: &str, caller: &str) -> Outcome {
-        let status = field(control, "status");
-        let is_dropped = status == text("dropped");
+    async fn write_member_receipt(&self, control: &Value, message_id: &str, caller: &str) -> Outcome {
+        let is_dropped = control["status"] == "dropped";
         let found = self.attempt_of_receipt(control, message_id, caller, is_dropped);
         let Some((path, reference, message_ids)) = found else { return Outcome::NotSent("binding-expired") };
-        let message_ids = Lossless::Array(message_ids.iter().map(|id| text(id)).collect());
-        let fields = ["status_detail", "reason", "drop_reason"]
-            .into_iter()
-            .filter_map(|name| control.get(name).map(|value| (name, value.clone())));
+        let add_fields = |receipt: &mut Value| {
+            for name in ["status_detail", "reason", "drop_reason"] {
+                if let Some(value) = control.get(name) {
+                    receipt[name] = value.clone();
+                }
+            }
+        };
         match &*path {
             ReceiptPath::Relay { row, sender_session_id } => {
-                let sender = object([
-                    ("machineId", text(&row.identity.machine_id)),
-                    ("sessionId", text(&row.session_id)),
-                    ("name", row.name.clone().into()),
-                    ("mode", text("unknown")),
-                    ("agent", text("claude")),
-                ]);
-                let start =
-                    [("action", field(control, "action")), ("orig_msg_id", text(message_id)), ("status", status)];
-                let dropped = is_dropped.then_some(("dropped_msg_ids", message_ids));
-                let body = object([
-                    ("targetSessionId", text(sender_session_id)),
-                    ("sender", sender),
-                    ("control", object(start.into_iter().chain(fields).chain(dropped))),
-                ]);
+                let sender = json!({ "machineId": row.identity.machine_id, "sessionId": row.session_id, "name": row.name,
+                    "mode": "unknown", "agent": "claude" });
+                let mut receipt = json!({ "action": control["action"], "orig_msg_id": message_id,
+                    "status": control["status"] });
+                add_fields(&mut receipt);
+                if is_dropped {
+                    receipt["dropped_msg_ids"] = message_ids.into();
+                }
+                let body = json!({ "targetSessionId": sender_session_id, "sender": sender, "control": receipt });
                 if !self.is_running() {
                     return Outcome::NotSent("target-unavailable");
                 }
                 match self.relay_request("/deliver", Some(&body), None).await {
-                    Ok(reply) if reply.get("ok") == Some(&Lossless::Bool(true)) => Outcome::Submitted,
+                    Ok(reply) if reply["ok"] == true => Outcome::Submitted,
                     Err(error) if !error.is_refusal() => Outcome::Unknown,
                     _ => Outcome::NotSent("target-unavailable"),
                 }
             }
             ReceiptPath::Outbox(target) => {
-                let start = [
-                    ("runtimeSessionId", text(&target.runtime_session_id)),
-                    ("pid", Lossless::Number(target.pid.into())),
-                    ("procStart", text(&target.proc_start)),
-                    ("reference", text(&reference)),
-                    ("msgIds", message_ids),
-                    ("status", status),
-                ];
-                let request = object([("exactReceipt", object(start.into_iter().chain(fields)))]);
-                match self.write_receipt(target, request).await {
+                let mut receipt = json!({ "runtimeSessionId": target.runtime_session_id, "pid": target.pid,
+                    "procStart": target.proc_start, "reference": reference, "msgIds": message_ids,
+                    "status": control["status"] });
+                add_fields(&mut receipt);
+                match self.write_receipt(target, json!({ "exactReceipt": receipt })).await {
                     Ok(()) => Outcome::Submitted,
                     Err(error) if error.is_unsent => Outcome::NotSent("target-unavailable"),
                     Err(_) => Outcome::Unknown,
@@ -376,7 +350,7 @@ impl RelaySupervisor {
     /// Where the receipt goes, the reference of its send, and the messages that it is for.
     fn attempt_of_receipt(
         &self,
-        control: &Lossless,
+        control: &Value,
         message_id: &str,
         caller: &str,
         is_dropped: bool,
@@ -390,18 +364,17 @@ impl RelaySupervisor {
         }
         let (path, reference) = (attempt.path.clone(), attempt.reference.clone());
         let mut message_ids = vec![message_id.to_owned()];
-        if let Some(Lossless::Array(dropped)) = control.get("dropped_msg_ids").filter(|_| is_dropped) {
-            for id in dropped.iter().filter_map(|id| text_of(Some(id))) {
-                let is_same = |other: &mut Attempt| other.reference == reference && other.path.is_same(&path);
-                if !message_ids.contains(&id) && attempts.live(&id, caller, now).is_some_and(is_same) {
-                    message_ids.push(id);
-                }
+        let dropped = control["dropped_msg_ids"].as_array().filter(|_| is_dropped);
+        for id in dropped.into_iter().flatten().filter_map(Value::as_str) {
+            let is_same = |other: &mut Attempt| other.reference == reference && other.path.is_same(&path);
+            if !message_ids.iter().any(|known| known == id) && attempts.live(id, caller, now).is_some_and(is_same) {
+                message_ids.push(id.to_owned());
             }
         }
         Some((path, reference, message_ids))
     }
 
-    async fn write_receipt(&self, target: &ReturnTarget, request: Lossless) -> Result<(), OutboxError> {
+    async fn write_receipt(&self, target: &ReturnTarget, request: Value) -> Result<(), OutboxError> {
         let options = self.options();
         if let Some(write) = &options.write_receipt {
             return write(target.messaging_socket_path.clone(), request, target.config_dir.clone()).await;
@@ -415,13 +388,15 @@ impl RelaySupervisor {
     }
 
     /// Windows: Node cannot prove a pipe server and the engine reads no key file, so the relay writes the receipt.
-    async fn relay_outbox(&self, target: &ReturnTarget, request: Lossless) -> Result<(), OutboxError> {
+    async fn relay_outbox(&self, target: &ReturnTarget, request: Value) -> Result<(), OutboxError> {
         if !self.is_running() {
             return Err(OutboxError::unsent("The message relay is not running."));
         }
-        let socket = target.messaging_socket_path.as_deref().map(|socket| ("messagingSocketPath", text(socket)));
-        let start = [("configDir", text(&target.config_dir))].into_iter().chain(socket);
-        let body = object(start.chain([("request", request)]));
+        let mut body = json!({ "configDir": target.config_dir });
+        if let Some(socket) = &target.messaging_socket_path {
+            body["messagingSocketPath"] = socket.as_str().into();
+        }
+        body["request"] = request;
         let reply = self
             .relay_request("/outbox", Some(&body), Some(OUTBOX_MS))
             .await
@@ -429,7 +404,7 @@ impl RelaySupervisor {
         if applied_count(&reply).is_some() {
             return Ok(());
         }
-        Err(if reply.get("outcome") == Some(&text("not-sent")) {
+        Err(if reply["outcome"] == "not-sent" {
             OutboxError::unsent("The relay did not write the receipt.")
         } else {
             OutboxError::written("The message relay sent an invalid reply.")
@@ -440,14 +415,16 @@ impl RelaySupervisor {
     pub fn deliver_bound_phone(
         &self,
         binding: Binding,
-        sender: Lossless,
-        message: Lossless,
-        phone_input: Option<Lossless>,
+        sender: Value,
+        message: Value,
+        phone_input: Option<Value>,
     ) -> LocalFuture<Result<Outcome, RelayError>> {
         let relay = self.clone();
         run_to_end(async move {
-            let start = [("binding", binding_json(&binding)), ("sender", sender), ("message", message)];
-            let body = object(start.into_iter().chain(phone_input.map(|input| ("phoneInput", input))));
+            let mut body = json!({ "binding": binding, "sender": sender, "message": message });
+            if let Some(input) = phone_input {
+                body["phoneInput"] = input;
+            }
             let reply = relay.relay_request("/deliver-bound", Some(&body), None).await?;
             bound_reply(&reply).ok_or_else(|| RelayError::new("The message relay sent an invalid reply."))
         })
@@ -462,12 +439,11 @@ impl RelaySupervisor {
     }
 
     /// `GET /api/relay/homes`
-    pub async fn homes(&self, sources: Vec<AppSource>) -> Result<Lossless, HttpError> {
+    pub async fn homes(&self, sources: Vec<AppSource>) -> Result<Value, HttpError> {
         let group = &self.options().group;
-        let own = [("machineId", text(&group.self_id())), ("machineName", text(&group.self_name()))];
-        let homes = self.homes_of(sources).await?;
-        let homes = Lossless::Array(homes.iter().map(RelayHome::to_json).collect());
-        Ok(object(own.into_iter().chain([("homes", homes)])))
+        let (machine_id, machine_name) = (group.self_id(), group.self_name());
+        let homes: Vec<Value> = self.homes_of(sources).await?.iter().map(RelayHome::to_json).collect();
+        Ok(json!({ "machineId": machine_id, "machineName": machine_name, "homes": homes }))
     }
 
     fn prune_on_demand(&self) {
@@ -496,13 +472,13 @@ impl RelaySupervisor {
     /// `GET /api/relay/remote-peers`: the members that answer now.
     /// The on-demand rows come first: the relay keeps at most 32 proxy rows for each Claude home, in this order, and an agent asked
     /// for exactly these sessions.
-    pub fn remote_peers(&self) -> Lossless {
+    pub fn remote_peers(&self) -> Value {
         self.prune_on_demand();
         let members = self.others();
-        let start = |member: &PollerState| {
-            let member = &member.member;
-            let names = [("machineId", text(&member.machine_id)), ("machineName", text(&member.name))];
-            names.into_iter().chain([("online", Lossless::Bool(true))])
+        let peer_json = |member: &PollerState, peer: &Peer| {
+            json!({ "machineId": member.member.machine_id, "machineName": member.member.name, "online": true,
+                "sessionId": peer.session_id, "name": peer.name, "agent": peer.agent, "status": peer.status,
+                "remoteControl": peer.remote_control })
         };
         let rows = self.state().on_demand.clone();
         let mut peers = Vec::new();
@@ -510,21 +486,19 @@ impl RelaySupervisor {
             let member = members.iter().find(|state| state.member.machine_id == row.identity.machine_id);
             let member = member.filter(|member| member.is_online && !self.is_listed(&row.identity.reference, member));
             peers.extend(member.map(|member| {
-                object(start(member).chain([
-                    ("sessionId", text(&row.session_id)),
-                    ("name", row.name.clone().into()),
-                    ("agent", text("claude")),
-                    ("status", text("idle")),
-                    ("remoteControl", Lossless::Bool(false)),
-                ]))
+                let (agent, status) = ("claude".into(), "idle".into());
+                peer_json(
+                    member,
+                    &Peer { session_id: row.session_id, name: row.name, agent, status, remote_control: false },
+                )
             }));
         }
         for member in members.iter().filter(|member| self.has_current_list(member)) {
             let state = self.state();
             let list = state.lists.get(&member.member.machine_id).into_iter().flat_map(|list| &list.peers);
-            peers.extend(list.map(|peer| object(start(member).chain(peer.fields()))));
+            peers.extend(list.map(|peer| peer_json(member, peer)));
         }
-        object([("peers", Lossless::Array(peers))])
+        json!({ "peers": peers })
     }
 
     /// One POST to a member.
@@ -532,7 +506,7 @@ impl RelaySupervisor {
         &self,
         member: &PollerState,
         path: &str,
-        body: Lossless,
+        body: Value,
         tls: GroupTls,
         timeout_ms: i64,
         last_address: Option<String>,
@@ -548,7 +522,7 @@ impl RelaySupervisor {
         identity: &Identity,
         tls: GroupTls,
     ) -> Result<ClientReply, ClientError> {
-        let body = object([("api", Lossless::Number(2.0)), ("target", target_of(identity))]);
+        let body = json!({ "api": 2, "target": target_of(identity) });
         self.post(member, "/peer/v2/resolve-session", body, tls, RESOLVE_MS, None).await
     }
 
@@ -568,9 +542,9 @@ impl RelaySupervisor {
             if !resolved.is_ok_and(|reply| reply.status == 200 && resolve_reply(&reply.body) == Some(Ok(()))) {
                 return false;
             }
-            let shown = name.as_slice().iter().map(|unit| if is_control(*unit) { u16::from(b' ') } else { *unit });
-            let shown = Units::from(shown.collect::<Vec<u16>>()).trim().slice(0, Some(MAX_SHOWN_NAME)).trim();
-            let name = if shown.is_empty() { Units::from("claude") } else { shown };
+            let shown = name.replace(char::is_control, " ");
+            let shown = js::trim(js::utf16_slice(js::trim(&shown), 0, Some(MAX_SHOWN_NAME)));
+            let name = if shown.is_empty() { "claude" } else { shown }.to_owned();
             let machine_id = identity.machine_id.clone();
             relay.use_on_demand(OnDemandRow { identity, session_id, session_ids, name, used_at_ms: 0 });
             let rows = &mut relay.state_mut().on_demand;
@@ -595,51 +569,50 @@ impl RelaySupervisor {
     /// that member in one control POST. No v1 request. `sent` says that the request went out.
     pub fn send_receipt(
         &self,
-        body: Lossless,
-        on_phone_drop: impl FnOnce(&str, &Units) + 'static,
+        body: Value,
+        on_phone_drop: impl FnOnce(&str, &str) + 'static,
     ) -> LocalFuture<PeerReply> {
         let relay = self.clone();
         run_to_end(async move {
             if !valid_receipt_body(&body) {
                 return invalid();
             }
-            let machine_id = text_of(body.get("machineId")).unwrap_or_default();
-            let control = field(&body, "control");
+            let machine_id = body["machineId"].as_str().unwrap_or_default();
+            let control = &body["control"];
             if machine_id == relay.options().group.self_id() {
-                if let Some(Lossless::String(reason)) = control.get("drop_reason")
-                    && !reason.is_empty()
-                    && control.get("status") == Some(&text("dropped"))
+                if let Some(reason) = control["drop_reason"].as_str().filter(|reason| !reason.is_empty())
+                    && control["status"] == "dropped"
                 {
-                    on_phone_drop(&text_of(control.get("orig_msg_id")).unwrap_or_default(), reason);
+                    on_phone_drop(control["orig_msg_id"].as_str().unwrap_or_default(), reason);
                 }
                 return sent(false);
             }
-            let Some(member) = relay.member(&machine_id).filter(|member| member.is_online) else { return sent(false) };
+            let Some(member) = relay.member(machine_id).filter(|member| member.is_online) else { return sent(false) };
             let Ok(tls) = relay.options().group.tls().await else { return sent(false) };
-            let body = object([("api", Lossless::Number(2.0)), ("control", control)]);
+            let body = json!({ "api": 2, "control": control });
             let reply = relay.post(&member, "/peer/v2/deliver", body, tls, RECEIPT_POST_MS, None).await;
             sent(reply.is_ok() || reply.is_err_and(|error| error.handed_off))
         })
     }
 
     /// `POST /api/relay/send`
-    pub fn send(&self, body: Lossless) -> LocalFuture<PeerReply> {
+    pub fn send(&self, body: Value) -> LocalFuture<PeerReply> {
         let relay = self.clone();
         run_to_end(async move {
-            if !valid_relay_body(&body, true) || sender_machine(&body) != relay.options().group.self_id() {
+            if !valid_relay_body(&body, true) || body["sender"]["machineId"] != relay.options().group.self_id() {
                 return invalid();
             }
-            let machine_id = text_of(body.get("machineId")).unwrap_or_default();
-            answer(relay.send_to_member(&machine_id, without(body, "machineId")).await)
+            let machine_id = body["machineId"].as_str().unwrap_or_default().to_owned();
+            answer(relay.send_to_member(&machine_id, without_machine(body)).await)
         })
     }
 
-    async fn send_to_member(&self, machine_id: &str, forward: Lossless) -> Lossless {
+    async fn send_to_member(&self, machine_id: &str, forward: Value) -> Value {
         let Some(member) = self.member(machine_id) else { return refused("refused") };
         // A message to an on-demand row takes the exact path, whose deliver can wake the member session.
         self.prune_on_demand();
-        let session_id = text_of(forward.get("targetSessionId")).unwrap_or_default();
-        let is_target = |row: &&OnDemandRow| row.identity.machine_id == machine_id && row.session_id == session_id;
+        let session_id = &forward["targetSessionId"];
+        let is_target = |row: &&OnDemandRow| row.identity.machine_id == machine_id && *session_id == row.session_id;
         let row = self.state().on_demand.iter().find(is_target).cloned().filter(|_| forward.get("message").is_some());
         if let Some(row) = row
             && member.is_online
@@ -658,19 +631,19 @@ impl RelaySupervisor {
     }
 
     /// A message to an on-demand row.
-    async fn send_to_row(&self, row: OnDemandRow, forward: &Lossless) -> Lossless {
+    async fn send_to_row(&self, row: OnDemandRow, forward: &Value) -> Value {
         self.use_on_demand(row.clone());
-        let sender = without(field(forward, "sender"), "machineId");
+        let sender = without_machine(forward["sender"].clone());
         let path = Rc::new(ReceiptPath::Relay {
             row: row.clone(),
-            sender_session_id: text_of(sender.get("sessionId")).unwrap_or_default(),
+            sender_session_id: sender["sessionId"].as_str().unwrap_or_default().to_owned(),
         });
         let end_at_ms = self.now() + ON_DEMAND_SEND_MS;
         let attempt = |remaining_ms| {
             let exact = Exact {
                 identity: row.identity.clone(),
                 sender: sender.clone(),
-                message: field(forward, "message"),
+                message: forward["message"].clone(),
                 remaining_ms,
                 path: path.clone(),
                 reference: row.identity.reference.clone(),
@@ -687,7 +660,7 @@ impl RelaySupervisor {
             result = attempt(MEMBER_POST_MS.min(deliver_left_ms())).await;
         }
         match result {
-            Outcome::Submitted => object([("ok", Lossless::Bool(true)), ("outcome", text("socket-written"))]),
+            Outcome::Submitted => json!({ "ok": true, "outcome": "socket-written" }),
             Outcome::Unknown => refused("unknown"),
             Outcome::NotSent(reason) if ON_DEMAND_REASONS.contains(&reason) => refused(reason),
             Outcome::NotSent(_) => refused("refused"),
@@ -708,13 +681,13 @@ impl RelaySupervisor {
     }
 
     async fn send_one(&self, send: Exact) -> Outcome {
-        let Exact { identity, sender, message, remaining_ms, path, reference } = send;
+        let Exact { identity, mut sender, message, remaining_ms, path, reference } = send;
         let now = self.now();
-        let message_id = text_of(message.get("msgId")).unwrap_or_default();
+        let message_id = message["msgId"].as_str().unwrap_or_default();
         {
             let attempts = &mut self.state_mut().attempts.0;
             attempts.retain(|_, attempt| attempt.expires_at_ms > now);
-            if attempts.contains(&*message_id) {
+            if attempts.contains(message_id) {
                 return Outcome::NotSent("invalid-request");
             }
         }
@@ -740,13 +713,9 @@ impl RelaySupervisor {
         if deliver_ms <= 1_000 {
             return Outcome::NotSent("binding-expired");
         }
-        let body = object([
-            ("api", Lossless::Number(2.0)),
-            ("target", target_of(&identity)),
-            ("sender", with_machine(sender, &self.options().group.self_id())),
-            ("message", message),
-            ("remainingMs", Lossless::Number((deliver_ms - 1_000) as f64)),
-        ]);
+        sender["machineId"] = self.options().group.self_id().into();
+        let body = json!({ "api": 2, "target": target_of(&identity), "sender": sender, "message": message,
+            "remainingMs": deliver_ms - 1_000 });
         if !valid_deliver_request(&body, &identity.machine_id) {
             return Outcome::NotSent("invalid-request");
         }
@@ -755,7 +724,7 @@ impl RelaySupervisor {
         let fingerprint = member.member.fingerprint.clone();
         self.state_mut()
             .attempts
-            .insert(&message_id, Attempt { fingerprint, reference, path, expires_at_ms, controls: 0 });
+            .insert(message_id, Attempt { fingerprint, reference, path, expires_at_ms, controls: 0 });
         let reply = self.post(&member, "/peer/v2/deliver", body, tls, deliver_ms, Some(resolved.address)).await;
         let result = match reply {
             Err(error) if error.handed_off => Outcome::Unknown,
@@ -770,7 +739,7 @@ impl RelaySupervisor {
             },
         };
         if matches!(result, Outcome::NotSent(_)) {
-            self.state_mut().attempts.0.remove(&*message_id);
+            self.state_mut().attempts.0.remove(message_id);
         }
         result
     }
@@ -779,8 +748,8 @@ impl RelaySupervisor {
 /// `ExactSend` with the path of its receipts.
 struct Exact {
     identity: Identity,
-    sender: Lossless,
-    message: Lossless,
+    sender: Value,
+    message: Value,
     remaining_ms: i64,
     path: Rc<ReceiptPath>,
     reference: String,
@@ -794,21 +763,6 @@ fn refusal_of(status: u16) -> Option<Outcome> {
         400 | 401 | 403 | 410 | 429 => Some(Outcome::NotSent("refused")),
         _ => None,
     }
-}
-
-/// `{ ...sender, machineId }`
-fn with_machine(sender: Lossless, machine_id: &str) -> Lossless {
-    match sender {
-        Lossless::Object(mut entries) => {
-            entries.insert(Units::from("machineId"), text(machine_id));
-            Lossless::Object(entries)
-        }
-        _ => object([("machineId", text(machine_id))]),
-    }
-}
-
-fn binding_json(binding: &Binding) -> Lossless {
-    json!(binding).into()
 }
 
 /// The member routes of the gateway: the ones of the relay, and the Bridge report of the server.

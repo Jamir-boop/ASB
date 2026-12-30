@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::task::{Context, Waker};
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::process;
 use asb_core::uri::decode_component;
 use flate2::bufread::{DeflateDecoder, GzDecoder, ZlibDecoder};
@@ -23,6 +23,7 @@ use hyper::client::conn::http1::{SendRequest, handshake};
 use hyper::header::HeaderMap;
 use hyper::{Request, Uri};
 use hyper_util::rt::TokioIo;
+use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpSocket, TcpStream, lookup_host};
 use tokio::time::Instant;
@@ -559,7 +560,7 @@ pub struct ClientReply {
     /// Empty when there is none.
     pub etag: String,
     /// `null` for an empty body.
-    pub body: Lossless,
+    pub body: Value,
     pub address: String,
 }
 
@@ -662,10 +663,10 @@ async fn attempt(
         data = text.ok_or_else(|| sent(ClientError::own("too-large")))?;
     }
     let body = if data.is_empty() {
-        Lossless::Null
+        Value::Null
     } else {
         let invalid = |_| sent(ClientError { code: String::new(), ..ClientError::own("invalid-json") });
-        js::parse_lossless(&String::from_utf8_lossy(&data)).map_err(invalid)?
+        js::parse(&String::from_utf8_lossy(&data)).map_err(invalid)?
     };
     Ok(ClientReply { status, etag: etag.unwrap_or_default(), body, address: address.into() })
 }

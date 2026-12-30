@@ -12,12 +12,12 @@ use std::time::Duration;
 use asb_bridge::relay::server::{EngineCall, RelayConfig};
 use asb_core::claude::registry::ClaudeRegistry;
 use asb_core::folder::is_file;
-use asb_core::js::{self, Lossless};
-use asb_core::machine_group::{object, text};
+use asb_core::js;
 use asb_core::path::{join, win32};
 use asb_core::platform::{Env, Platform, current_env, env_text};
 use asb_core::platform_paths::{find_executable, runtime_dir};
 use asb_core::program::log_error;
+use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use tokio::task::{AbortHandle, JoinHandle, spawn_blocking, spawn_local};
 use tokio::time::{sleep, timeout};
@@ -98,7 +98,7 @@ pub trait TargetBinder {
 }
 
 /// Writes one receipt to the outbox of a task: its inbox, the request, and its config folder.
-pub type WriteReceipt = Box<dyn Fn(Option<String>, Lossless, String) -> LocalFuture<Result<(), OutboxError>>>;
+pub type WriteReceipt = Box<dyn Fn(Option<String>, Value, String) -> LocalFuture<Result<(), OutboxError>>>;
 
 /// Starts the relay: `start_relay` outside tests.
 pub type StartRelay = Box<dyn Fn(RelayConfig) -> LocalFuture<io::Result<RunningRelay>>>;
@@ -174,12 +174,12 @@ pub enum RelayStatus {
 }
 
 impl RelayStatus {
-    pub fn to_json(&self) -> Lossless {
+    pub fn to_json(&self) -> Value {
         let state = match self {
             Self::Running => "running",
             Self::NotRunning => "not-running",
         };
-        object([("state", text(state))])
+        json!({ "state": state })
     }
 }
 
@@ -465,9 +465,9 @@ impl RelaySupervisor {
     pub async fn relay_request(
         &self,
         path: &'static str,
-        body: Option<&Lossless>,
+        body: Option<&Value>,
         timeout_ms: Option<i64>,
-    ) -> Result<Lossless, RelayError> {
+    ) -> Result<Value, RelayError> {
         let reply = self.state().child.as_ref().map(|child| (child.call)(path, body.cloned()));
         let reply = reply.ok_or_else(|| RelayError::new(NOT_RUNNING))?;
         let usual = if body.is_some() { RELAY_DELIVER_MS.unsigned_abs() } else { RELAY_LIST_MS };

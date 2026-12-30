@@ -9,7 +9,7 @@ use asb_core::agy::screen::{AGY_NO_FORM, AGY_QUESTION_OPEN};
 use asb_core::js::{Lossless, Units, is_white_space};
 use asb_core::limits::{CONNECTOR_LINE, is_connector_device};
 use asb_core::local_http::BodyError;
-use asb_core::machine_group::{has_fields, object, text, text_of};
+use asb_core::machine_group::{object, text, text_of};
 use asb_core::phone_files::{
     ClaimedFile, FILE_IN_FLIGHT, FILE_MISSING, FILE_TOO_LARGE, FOLDER_FULL, FileClaim, INVALID_FILE,
     MAX_FILES_PER_MESSAGE, TOO_MANY_FILES, UPLOAD_SLOW, format_attachment_size, valid_file_id,
@@ -19,6 +19,7 @@ use asb_core::process::random_uuid;
 use asb_core::row::{Row, key};
 use asb_core::uri::decode_component;
 use indexmap::IndexMap;
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::HttpError;
@@ -30,7 +31,7 @@ use crate::targets::{Binding, NATIVE_UNAVAILABLE, NATIVE_UNAVAILABLE_LINUX};
 
 use super::list::{device_id, is_on};
 use super::routes::{Answer, Exchange};
-use super::settings::{has_keys, is_true};
+use super::settings::has_keys;
 use super::{BindRefusal, Inner, PhoneMessage, RowBind, blocking, refusal};
 
 /// The 404 of a route whose switch is off.
@@ -215,7 +216,7 @@ struct Sender {
 pub(super) fn device_of(exchange: &Exchange) -> PeerDevice {
     let name = exchange.request.header("x-asb-phone-device-name").and_then(|name| decode_component(&name));
     let name: String = name.map_or_else(|| "phone".to_owned(), |name| name.chars().take(256).collect());
-    PeerDevice { id: device_id(exchange), name: (&*name).into() }
+    PeerDevice { id: device_id(exchange), name }
 }
 
 /// `[\x00-\x08\x0b-\x1f\x7f]`: a control character that is no newline and no tab.
@@ -339,7 +340,7 @@ fn phone_session_id(device_id: &str) -> String {
 }
 
 fn sent() -> PeerReply {
-    PeerReply { status: 200, body: object([("sent", Lossless::Bool(true))]) }
+    PeerReply::new(200, json!({ "sent": true }))
 }
 
 /// Another app than Claude: its row takes messages through its ASB Bridge.
@@ -386,11 +387,11 @@ impl Inner {
         input: Units,
     ) -> Result<(), &'static str> {
         const NO_RELAY: &str = "relay-unavailable";
-        let name = device.name.to_string_lossy();
+        let name = &device.name;
         let sender = object([
             ("machineId", text(&(self.options.machine_id)())),
             ("sessionId", text(&phone_session_id(&device.id))),
-            ("name", text(if is_connector_device(&name) { &name } else { "user" })),
+            ("name", text(if is_connector_device(name) { name } else { "user" })),
             ("mode", text("unknown")),
             ("agent", text("phone")),
         ]);
@@ -438,7 +439,7 @@ impl Inner {
     pub(super) async fn message_member(&self, message: MemberMessage) -> Result<PeerReply, HttpError> {
         let MemberMessage { thread_id, message_id, text, files, device, file_device_id, is_from_board } = message;
         let fields = [("messageId", message_id), ("text", text), ("files", files)];
-        let body = object(fields.into_iter().filter_map(|(name, value)| Some((name, value?))));
+        let body = object(fields.into_iter().filter_map(|(name, value)| Some((name, value?.into()))));
         let file_owner = file_device_id.unwrap_or_else(|| device.id.clone());
         let from = Sender { caller: Caller::Member, device, file_owner, is_peer_board: is_from_board };
         self.message_thread(Some(&thread_id), &body, &from).await
@@ -554,7 +555,7 @@ impl Inner {
         };
         let reply = self.options.group.send_phone_message(row.clone(), message).await;
         if reply.status == 200 {
-            if !(has_fields(&reply.body, &["sent"]) && is_true(reply.body.get("sent"))) {
+            if reply.body != json!({ "sent": true }) {
                 return refusal(503, NOT_CONFIRMED);
             }
             if let Some(claim) = claim.clone() {
@@ -564,10 +565,10 @@ impl Inner {
             }
             return sent();
         }
-        let error = text_of(reply.body.get("error")).unwrap_or_default();
-        if is_member_text(reply.status, &error) {
+        let error = reply.body["error"].as_str().unwrap_or_default();
+        if is_member_text(reply.status, error) {
             self.messages.borrow_mut().refund(&device.id, &attempt);
-            return refusal(reply.status, &error);
+            return refusal(reply.status, error);
         }
         if reply.status >= 500 || error == IN_FLIGHT { refusal(503, NOT_CONFIRMED) } else { refusal(409, CANNOT_SEND) }
     }
@@ -638,8 +639,8 @@ impl Inner {
             return Err(refusal(429, TOO_MANY));
         }
         let message_id = random_uuid();
-        let (prompt, name) = (message.prompt(files), device.name.to_string_lossy());
-        let input = if is_connector_device(&name) { with_connector_line(&prompt, &name) } else { prompt };
+        let (prompt, name) = (message.prompt(files), device.name.as_str());
+        let input = if is_connector_device(name) { with_connector_line(&prompt, name) } else { prompt };
         if is_typed_row(row) && !safe_agy_text(&input.to_string_lossy()) {
             return Err(refusal(413, TOO_LONG));
         }

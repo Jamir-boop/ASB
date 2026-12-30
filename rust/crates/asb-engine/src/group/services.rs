@@ -5,12 +5,14 @@ use std::any::Any;
 use std::sync::Arc;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::limits::MAX_MEMBER_REPLY_BYTES;
-use asb_core::machine_group::{PairedPhone, object, text, text_of};
+use asb_core::local_http::exact_keys;
+use asb_core::machine_group::PairedPhone;
 use asb_core::row::Row;
 use asb_core::usage::buckets::Period;
 use hyper::body::Bytes;
+use serde_json::{Value, json};
 use tokio_rustls::rustls::ClientConfig;
 
 use super::GroupError;
@@ -127,26 +129,24 @@ impl GroupGateway for Gateway {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PeerDevice {
     pub id: String,
-    pub name: Units,
+    pub name: String,
 }
 
 impl PeerDevice {
-    pub fn to_json(&self) -> Lossless {
-        object([("id", text(&self.id)), ("name", self.name.clone().into())])
+    pub fn to_json(&self) -> Value {
+        json!({ "id": self.id, "name": self.name })
     }
 
     /// Exactly `{ id, name }`, the `answerDevice` rules: a string name of at most 256 code points with no control character.
-    pub(super) fn read(value: &Lossless) -> Option<Self> {
-        let Some(Lossless::String(name)) = value.get("name") else { return None };
-        let id = text_of(value.get("id"))?;
+    pub(super) fn read(value: &Value) -> Option<Self> {
+        let (id, name) = (value["id"].as_str()?, value["name"].as_str()?);
         let is_id_byte = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
-        let shown = name.to_string_lossy();
-        let is_valid = asb_core::machine_group::has_fields(value, &["id", "name"])
+        let is_valid = exact_keys(value, &["id", "name"], &[])
             && (1..=64).contains(&id.len())
             && id.bytes().all(is_id_byte)
-            && shown.chars().count() <= 256
-            && !shown.contains(char::is_control);
-        is_valid.then(|| Self { id, name: name.clone() })
+            && name.chars().count() <= 256
+            && !name.contains(char::is_control);
+        is_valid.then(|| Self { id: id.to_owned(), name: name.to_owned() })
     }
 }
 
@@ -163,10 +163,10 @@ pub struct MemberChat {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemberMessage {
     pub thread_id: String,
-    pub message_id: Option<Lossless>,
-    pub text: Option<Lossless>,
+    pub message_id: Option<Value>,
+    pub text: Option<Value>,
     /// The IDs of the files that the member uploaded here, not checked yet.
-    pub files: Option<Lossless>,
+    pub files: Option<Value>,
     pub device: PeerDevice,
     /// The owner of the files: the certificate of the member and the phone.
     pub file_device_id: Option<String>,
@@ -192,11 +192,11 @@ pub trait GroupServer {
         false
     }
     /// The open requests of a local row now: the approval first, then the question.
-    fn open_requests(&self, _row: &Row) -> Vec<Lossless> {
+    fn open_requests(&self, _row: &Row) -> Vec<Value> {
         Vec::new()
     }
     /// `None`: the question is closed.
-    fn answer_local_thread(&self, _thread_id: &str, _answer: Lossless, _device: Option<PeerDevice>) -> Option<Reply> {
+    fn answer_local_thread(&self, _thread_id: &str, _answer: Value, _device: Option<PeerDevice>) -> Option<Reply> {
         None
     }
     /// `None`: there is no such route.
@@ -220,7 +220,7 @@ pub trait GroupServer {
         Box::pin(async {})
     }
     /// `None`: there is no such route.
-    fn board_peer_push(&self, _value: Lossless, _caller_id: &str) -> Option<LocalFuture<BoardReply>> {
+    fn board_peer_push(&self, _value: Value, _caller_id: &str) -> Option<LocalFuture<BoardReply>> {
         None
     }
     fn board_peer_pull(&self, _since_ms: i64) -> Option<LocalFuture<BoardReply>> {
@@ -229,7 +229,7 @@ pub trait GroupServer {
 }
 
 /// The package of a member: the body of its reply.
-pub type FetchPackage = LocalFuture<Result<Lossless, GroupError>>;
+pub type FetchPackage = LocalFuture<Result<Value, GroupError>>;
 
 /// The updater of this install. An error with the status 500 has no text for the user.
 pub trait GroupUpdater {
@@ -248,7 +248,7 @@ pub trait GroupUpdater {
 /// The body of a request to a member.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PeerBody {
-    Json(Lossless),
+    Json(Value),
     File(Vec<u8>),
 }
 
@@ -291,7 +291,7 @@ impl PeerCall {
         }
     }
 
-    pub fn post(self, body: Lossless) -> Self {
+    pub fn post(self, body: Value) -> Self {
         Self { method: "POST", body: Some(PeerBody::Json(body)), ..self }
     }
 }
@@ -314,7 +314,7 @@ impl MemberClient for NetworkClient {
             let no_key = |message| ClientError { code: String::new(), message, handed_off: false };
             let config = call.tls.client.map_err(no_key)?;
             let body = call.body.map(|body| match body {
-                PeerBody::Json(value) => (Bytes::from(js::stringify_lossless(&value)), "application/json"),
+                PeerBody::Json(value) => (Bytes::from(js::stringify(&value)), "application/json"),
                 PeerBody::File(data) => (Bytes::from(data), "application/octet-stream"),
             });
             let call = MemberCall {

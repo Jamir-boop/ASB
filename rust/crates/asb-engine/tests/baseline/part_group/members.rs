@@ -5,7 +5,6 @@
 use asb_core::activity::messages::Machine;
 use asb_core::agy::screen::AGY_NO_FORM;
 use asb_core::limits::{MAX_ACTIVITY_BYTES, MESSAGE_TEXT_LIMIT};
-use asb_core::machine_group::object;
 use asb_core::requests::REPLACED_ERROR;
 use asb_core::row::key;
 use asb_engine::board::{BuildOptions, RowState, build_switchboard_dashboard};
@@ -49,7 +48,7 @@ fn one_row() -> Value {
 /// The JSON of a request of the first row after the check.
 fn requests(value: &Value) -> [Value; 2] {
     let row = good(value).rows.remove(0);
-    [row.phone_request, row.phone_question].map(|request| request.map(|request| request.to_value()).unwrap_or_default())
+    [row.phone_request, row.phone_question].map(|request| request.unwrap_or_default())
 }
 
 #[test]
@@ -62,7 +61,7 @@ fn the_flags_of_a_member_have_their_exact_shape_and_are_part_of_the_tag() {
         LocalExport::of(&board("b", &[claude(1, json!({}))]), own, NOW as f64)
     };
     let tag = |flags: Option<PhoneMessageFlags>| {
-        let flags = object(flags.map(|flags| ("phoneMessages", flags.to_json())));
+        let flags = flags.map_or(json!({}), |flags| json!({ "phoneMessages": flags.to_json() }));
         export().body(&flags, |_| String::new()).etag
     };
     assert_ne!(tag(Some(flags(true, false))), tag(Some(flags(false, false))));
@@ -73,7 +72,7 @@ fn the_flags_of_a_member_have_their_exact_shape_and_are_part_of_the_tag() {
     let sent = json!({ "api": 1, "device": true, "chat": true, "message": true });
     let read = |messages: Value| good(&with(&value, json!({ "phoneMessages": messages })));
     assert_eq!(read(sent.clone()).phone_messages, Some(flags(true, true)));
-    assert_eq!(flags(true, true).to_json().to_value(), sent);
+    assert_eq!(flags(true, true).to_json(), sent);
     for bad in [
         json!({ "api": 2, "device": true, "chat": true, "message": true }),
         json!({ "api": 1, "device": true, "chat": true }),
@@ -385,13 +384,12 @@ fn an_answer_goes_with_its_device_and_only_known_texts_come_back() {
         row.set(key::ID, member_row_id(1));
         row.set(key::MACHINE_ID, id("b"));
         let send = async || {
-            let reply = machine
-                .answer_member(&row, json!({ "requestId": hex("a"), "answers": [] }).into(), Some(device()))
-                .await;
-            json!([reply.status, reply.body.to_value()])
+            let reply =
+                machine.answer_member(&row, json!({ "requestId": hex("a"), "answers": [] }), Some(device())).await;
+            json!([reply.status, reply.body])
         };
         let sent = || match world.client.take("/peer/v1/answer").pop().map(|call| (call.method, call.body)) {
-            Some(("POST", Some(PeerBody::Json(body)))) => body.to_value(),
+            Some(("POST", Some(PeerBody::Json(body)))) => body,
             other => panic!("{other:?}"),
         };
         let body = json!({ "threadId": row_id(1), "answer": { "requestId": hex("a"), "answers": [] } });
@@ -422,10 +420,10 @@ fn a_member_answer_and_a_member_message_take_a_device_only_with_a_good_id_and_na
         let machine = world.started().await;
         let server = TestServer::of(&machine, Board::default);
         let answer = async |extra: Value| {
-            both(machine.answer(with(&json!({ "threadId": row_id(1), "answer": {} }), extra).into()).await)
+            both(machine.answer(with(&json!({ "threadId": row_id(1), "answer": {} }), extra)).await)
         };
         let base = json!({ "threadId": row_id(1), "messageId": hex("a"), "text": "Hello." });
-        let message = async |extra: Value| both(machine.message(Some(with(&base, extra).into()), pin("b")).await);
+        let message = async |extra: Value| both(machine.message(Some(with(&base, extra)), pin("b")).await);
         assert_eq!(answer(json!({})).await, json!([200, { "answered": true }]));
         assert_eq!(server.last_call(), json!([row_id(1), {}, null]));
         for name in ["Pixel 9".to_owned(), "x".repeat(256), "🪁".repeat(256)] {
@@ -527,7 +525,7 @@ fn a_phone_pc_gets_the_open_requests_and_the_card_of_a_member_under_the_switches
                     }
                     "/peer/v1/sessions" => {
                         let got = remote.sessions(Some(call.etag)).await.unwrap();
-                        let body = js::parse_lossless(&got.body).unwrap_or(Lossless::Null);
+                        let body = js::parse(&got.body).unwrap_or_default();
                         ClientReply { etag: got.etag, ..reply(got.status, body) }
                     }
                     "/peer/v1/answer" => {
@@ -562,7 +560,7 @@ fn a_phone_pc_gets_the_open_requests_and_the_card_of_a_member_under_the_switches
         assert_eq!(shown(&member_row_id(2)), json!([]));
         // The approval switch is another one; the approval comes first.
         let approval = approval_request("2", json!({}));
-        host_server.requests.borrow_mut().insert(0, (row_id(1), approval.clone().into()));
+        host_server.requests.borrow_mut().insert(0, (row_id(1), approval.clone()));
         poll().await;
         assert_eq!(shown(&remote_id), json!([request]));
         away.gateway.can_approve.set(true);
@@ -572,8 +570,8 @@ fn a_phone_pc_gets_the_open_requests_and_the_card_of_a_member_under_the_switches
         let answer = json!({ "requestId": hex("1"), "answers": [{ "selected": ["A"] }] });
         let board = server.scan();
         let send = async || {
-            let reply = viewer.answer_member(row(&board, &remote_id), answer.clone().into(), None).await;
-            json!([reply.status, reply.body.to_value()])
+            let reply = viewer.answer_member(row(&board, &remote_id), answer.clone(), None).await;
+            json!([reply.status, reply.body])
         };
         assert_eq!(send().await, json!([200, { "answered": true }]));
         assert_eq!(host_server.last_call(), json!([row_id(1), answer, null]));
@@ -697,7 +695,7 @@ fn a_message_record_of_a_member_keeps_only_a_valid_hash_label_and_text() {
         "status": "accepted", "reason": "" });
     let read = |extra: Value| {
         let value = json!({ "messages": [with(&base, extra)], "usage": [] });
-        let record = ActivityReply::read(&value.into()).unwrap().messages[0].clone();
+        let record = ActivityReply::read(&value).unwrap().messages[0].clone();
         json!([record.body.hash, record.label, record.body.text])
     };
     let text = "😀".repeat(MESSAGE_TEXT_LIMIT + 1);
@@ -714,12 +712,12 @@ fn a_message_record_of_a_member_keeps_only_a_valid_hash_label_and_text() {
     for text in [json!("😀".repeat(MESSAGE_TEXT_LIMIT + 2)), Value::Null, json!(7)] {
         assert_eq!(read(json!({ "text": text }))[2], Value::Null);
     }
-    assert_eq!(ActivityReply::read(&json!({ "messages": {} }).into()), None);
+    assert_eq!(ActivityReply::read(&json!({ "messages": {} })), None);
     // Each app name shows; a long one or no text is dropped.
     let usage = |app: Value| json!({ "app": app, "model": "m", "hourMs": 3_600_000, "tokens": { "uncached": 1, "cacheRead": 0, "cacheWrite": 0, "output": 1 } });
     let apps = ["codex", "claude", "opencode", "antigravity", "grok", "pi", "cursor"].map(Value::from);
     let all = apps.iter().cloned().chain([json!("x".repeat(201)), json!(7)]).map(usage).collect::<Value>();
-    let reply = ActivityReply::read(&json!({ "messages": [], "usage": all }).into()).unwrap();
+    let reply = ActivityReply::read(&json!({ "messages": [], "usage": all })).unwrap();
     assert_eq!(reply.usage.iter().map(|record| json!(&*record.app)).collect::<Vec<_>>(), apps);
     // A member with no usage service sends no sessions.
     assert_eq!(*reply.sessions, []);

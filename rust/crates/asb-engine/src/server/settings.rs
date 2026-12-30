@@ -51,10 +51,11 @@ fn group_error(error: &GroupError) -> Answer {
         let status = if error.status_code == 413 { 413 } else { 500 };
         return Answer::error(status, "Cannot update the ASB machine group.");
     }
-    let suggestion = error.suggestion.as_deref().filter(|name| !name.is_empty());
-    let suggestion = suggestion.map(|name| ("suggestion", text(name)));
-    let error_text = [("error", error.message.clone().into())];
-    Answer::lossless(error.status_code, &object(error_text.into_iter().chain(suggestion)))
+    let mut body = json!({ "error": error.message });
+    if let Some(name) = error.suggestion.as_deref().filter(|name| !name.is_empty()) {
+        body["suggestion"] = name.into();
+    }
+    Answer::json(error.status_code, &body)
 }
 
 /// The state of a hook in each profile. A failed read shows none.
@@ -174,10 +175,10 @@ impl Inner {
             let mut json = status.json;
             // Only a group with another machine runs the relay.
             let has_other = status.members.iter().any(|member| !member.is_self);
-            if let (true, Lossless::Object(json)) = (has_other, &mut json) {
-                json.insert("relay".into(), self.options.relay.status());
+            if has_other {
+                json["relay"] = self.options.relay.status().to_value();
             }
-            return Answer::lossless(200, &json);
+            return Answer::json(200, &json);
         };
         let body = match exchange.body().await {
             Ok(body) => body,

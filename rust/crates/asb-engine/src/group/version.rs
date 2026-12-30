@@ -5,8 +5,8 @@ use std::cmp::Ordering;
 use std::fs::File;
 use std::io::Read as _;
 
-use asb_core::js::{Lossless, Units};
-use asb_core::machine_group::{AsbVersion, object, text};
+use asb_core::machine_group::AsbVersion;
+use serde_json::{Value, json};
 
 pub const MAX_PACKAGE_BYTES: usize = 32 * 1024 * 1024;
 /// An update that runs longer than this counts as failed.
@@ -27,21 +27,20 @@ pub enum UpdateState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdateStatus {
     pub state: UpdateState,
-    /// It can be the cut text of another machine, which can end with half an emoji.
-    pub error: Units,
+    pub error: String,
 }
 
 /// `UPDATE_IDLE`
 impl Default for UpdateStatus {
     fn default() -> Self {
-        Self { state: UpdateState::Idle, error: "".into() }
+        Self { state: UpdateState::Idle, error: String::new() }
     }
 }
 
 impl UpdateStatus {
     /// `UPDATE_RUNNING`
     pub fn running() -> Self {
-        Self { state: UpdateState::Running, error: "".into() }
+        Self { state: UpdateState::Running, error: String::new() }
     }
 
     /// `UPDATE_NOT_FINISHED`
@@ -53,13 +52,13 @@ impl UpdateStatus {
         self.state == UpdateState::Running
     }
 
-    pub fn to_json(&self) -> Lossless {
+    pub fn to_json(&self) -> Value {
         let state = match self.state {
             UpdateState::Idle => "idle",
             UpdateState::Running => "running",
             UpdateState::Failed => "failed",
         };
-        object([("state", text(state)), ("error", self.error.clone().into())])
+        json!({ "state": state, "error": self.error })
     }
 }
 

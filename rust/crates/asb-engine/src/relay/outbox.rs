@@ -5,7 +5,7 @@ use std::fmt;
 use std::{fs, io, time::Duration};
 
 #[cfg(unix)]
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 #[cfg(unix)]
 use asb_core::path::posix;
 #[cfg(unix)]
@@ -16,6 +16,8 @@ use asb_core::runtime_text::{SystemCall as _, uninterrupted};
 use asb_core::safe_file::{mode, owned};
 #[cfg(unix)]
 use asb_core::unix_socket;
+#[cfg(unix)]
+use serde_json::Value;
 #[cfg(unix)]
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 #[cfg(unix)]
@@ -62,7 +64,7 @@ fn check_private(file: &str, is_kind: impl Fn(fs::FileType) -> bool) -> io::Resu
 
 /// The reply is the `applied` count. The connect is the border of `is_unsent`, not the end of the write.
 #[cfg(unix)]
-pub async fn write_outbox(inbox: &str, request: &Lossless, limit: Duration) -> Result<u64, OutboxError> {
+pub async fn write_outbox(inbox: &str, request: &Value, limit: Duration) -> Result<u64, OutboxError> {
     const MAX_REPLY_BYTES: usize = 64 * 1024;
     use std::os::unix::fs::FileTypeExt as _;
     let started = tokio::time::Instant::now();
@@ -84,7 +86,7 @@ pub async fn write_outbox(inbox: &str, request: &Lossless, limit: Duration) -> R
     let mut stream = UnixStream::from_std(stream).map_err(|error| OutboxError::unsent(error.to_string()))?;
     let failed = |call: &str, error: &io::Error| OutboxError::written(format!("{call}: {error}"));
     let exchange = async {
-        let line = format!("{}\n", js::stringify_lossless(request));
+        let line = format!("{}\n", js::stringify(request));
         stream.write_all(line.as_bytes()).await.map_err(|error| failed("write", &error))?;
         let (mut reply, mut part) = (Vec::new(), [0; 4096]);
         loop {
@@ -94,11 +96,9 @@ pub async fn write_outbox(inbox: &str, request: &Lossless, limit: Duration) -> R
             }
             reply.extend_from_slice(&part[..count]);
             if let Some(end) = reply.iter().position(|byte| *byte == b'\n') {
-                let value = js::parse_lossless(&String::from_utf8_lossy(&reply[..end])).ok();
+                let value = js::parse(&String::from_utf8_lossy(&reply[..end])).ok();
                 let applied = value.as_ref().and_then(applied_count);
-                return applied
-                    .map(|count| count as u64)
-                    .ok_or_else(|| OutboxError::written("The outbox sent an invalid reply."));
+                return applied.ok_or_else(|| OutboxError::written("The outbox sent an invalid reply."));
             }
             if reply.len() > MAX_REPLY_BYTES {
                 return Err(OutboxError::written("The outbox reply is too large."));

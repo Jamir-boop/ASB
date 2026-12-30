@@ -55,7 +55,7 @@ impl Pair {
         let calls = calls.iter().filter(|call| call.path.split('?').next() == Some(route));
         calls
             .map(|call| match &call.body {
-                Some(PeerBody::Json(body)) => (call.path.clone(), body.to_value()),
+                Some(PeerBody::Json(body)) => (call.path.clone(), body.clone()),
                 _ => (call.path.clone(), Value::Null),
             })
             .collect()

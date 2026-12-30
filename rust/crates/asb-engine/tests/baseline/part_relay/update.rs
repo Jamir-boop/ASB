@@ -81,10 +81,10 @@ fn package_of(change: Value) -> Value {
     package
 }
 
-type Package = LocalFuture<Result<Lossless, GroupError>>;
+type Package = LocalFuture<Result<Value, GroupError>>;
 
 fn fetched(package: Value) -> Package {
-    ready(Ok(package.into()))
+    ready(Ok(package))
 }
 
 fn refusal(message: &str) -> GroupError {
@@ -177,9 +177,9 @@ impl Updater {
     }
 
     /// The text of a state file, or `null`.
-    pub fn file(&self, name: &str) -> Lossless {
+    pub fn file(&self, name: &str) -> Value {
         let text = fs::read_to_string(format!("{}/{name}", self.directory));
-        text.map_or(Lossless::Null, |text| Lossless::String(units(&self.shown(&text))))
+        text.map_or(Value::Null, |text| self.shown(&text).into())
     }
 
     fn names(&self) -> Vec<String> {
@@ -314,7 +314,7 @@ fn a_package_is_written_in_its_own_order_so_the_log_names_its_first_bad_file() {
         let bad = ["z/y", "z", "a/y", "a"].map(|path| file(path, ""));
         let files: Vec<_> = package_files(&build("b")).into_iter().chain(bad).collect();
         let error = updater.update().start(fetched(package_of(json!({ "files": files })))).await.unwrap_err();
-        assert_eq!(error.message, units("ASB cannot save or start the new version."));
+        assert_eq!(error.message, "ASB cannot save or start the new version.");
         let [line] = &updater.logs.take()[..] else { panic!("one line") };
         let expected = format!("ASB cannot start its update: open <folder>/update/{}/package/z: ", build("b"));
         assert!(updater.shown(line).starts_with(&expected), "{line}");
@@ -328,7 +328,7 @@ fn an_update_saves_the_package_and_its_state_starts_the_detached_updater_and_run
         let update = updater.update();
         assert_eq!(update.state().await, UpdateStatus::default());
         let (send, sent) = oneshot::channel::<Value>();
-        let first = update.start(Box::pin(async { Ok(sent.await.unwrap().into()) }));
+        let first = update.start(Box::pin(async { Ok(sent.await.unwrap()) }));
         settle().await;
         assert_eq!(update.state().await, UpdateStatus::running());
         let runs = Err(refusal("An update runs already."));

@@ -5,7 +5,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::row::{Row, RowHidden};
 use asb_core::sources::AppSource;
 use asb_engine::usage::LocalFuture;
@@ -45,12 +45,12 @@ fn ready<T: 'static>(value: T) -> LocalFuture<T> {
     Box::pin(async { value })
 }
 
-fn text_of(value: &Lossless) -> String {
-    js::stringify_lossless(value)
+fn text_of(value: &Value) -> String {
+    js::stringify(value)
 }
 
-fn read_json(text: &str) -> Lossless {
-    js::parse_lossless(text).unwrap_or_else(|error| panic!("{error}: {text}"))
+fn read_json(text: &str) -> Value {
+    js::parse(text).unwrap_or_else(|error| panic!("{error}: {text}"))
 }
 
 fn row(fields: &Value) -> Row {

@@ -10,8 +10,8 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use asb_core::folder::{is_file, is_folder, read_dir_sorted};
-use asb_core::js::{self, Lossless, Units};
-use asb_core::machine_group::{AsbVersion, object, text, text_of};
+use asb_core::js;
+use asb_core::machine_group::AsbVersion;
 use asb_core::machine_update::{
     PROGRAM_HASHES, PROGRAM_SYSTEMS, PROGRAMS_FOLDER, UPDATER_COMMAND, archive_hash, program_archive, program_system,
     read_update_file, read_update_state, sha256_hex, systems_dir, unpack_program, write_update_file,
@@ -29,7 +29,7 @@ use asb_core::safe_file::{create_dir, create_private_dir, remove_all, set_mode, 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use indexmap::IndexMap;
 use regex::Regex;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::process::Command;
 use tokio::task::spawn_local;
 use tokio::time::sleep;
@@ -116,7 +116,7 @@ struct Package {
 
 impl Package {
     /// `None` when ASB cannot use it. Nothing is written before all checks.
-    fn read(value: &Lossless, build: &str, system: &str) -> Option<Self> {
+    fn read(value: &Value, build: &str, system: &str) -> Option<Self> {
         let files = Self::files_of(value)?;
         let stamp = files.get("src/build.txt")?.split(|byte| *byte == b' ').next()?;
         if REQUIRED_FILES.iter().any(|file| !files.contains_key(*file)) || stamp != build.as_bytes() {
@@ -131,14 +131,12 @@ impl Package {
         Some(Self { files, program })
     }
 
-    fn files_of(value: &Lossless) -> Option<IndexMap<String, Vec<u8>>> {
-        let Some(Lossless::Array(items)) = value.get("files") else { return Some(IndexMap::new()) };
-        let file = |item: &Lossless| {
-            let path = text_of(item.get("path")).filter(|path| safe_relative_file(path))?;
-            let Some(Lossless::String(data)) = item.get("data") else { return None };
-            Some((path, BASE64_STANDARD.decode(data.to_string_lossy()).ok()?))
+    fn files_of(value: &Value) -> Option<IndexMap<String, Vec<u8>>> {
+        let file = |item: &Value| {
+            let path = item["path"].as_str().filter(|path| safe_relative_file(path))?;
+            Some((path.to_owned(), BASE64_STANDARD.decode(item["data"].as_str()?).ok()?))
         };
-        items.iter().map(file).collect()
+        value["files"].as_array().into_iter().flatten().map(file).collect()
     }
 
     fn write(&self, folder: &str) -> io::Result<()> {
@@ -247,30 +245,11 @@ struct Inner {
 pub struct MachineUpdate(Rc<Inner>);
 
 /// The items of `[...history.tried || []]`: a text gives its characters. `None` for another value, which is no list.
-fn tried_builds(history: &Lossless) -> Option<Vec<Lossless>> {
-    match history.get("tried") {
-        Some(Lossless::Array(tried)) => Some(tried.clone()),
-        Some(Lossless::String(tried)) => {
-            let characters = char::decode_utf16(tried.as_slice().iter().copied()).map(|character| match character {
-                Ok(character) => text(character.encode_utf8(&mut [0; 4])),
-                Err(half) => Units::from(vec![half.unpaired_surrogate()]).into(),
-            });
-            Some(characters.collect())
-        }
-        Some(Lossless::Bool(true) | Lossless::Object(_)) => None,
-        Some(Lossless::Number(number)) if *number != 0.0 => None,
-        _ => Some(Vec::new()),
-    }
-}
-
-/// `{ ...value, [key]: field }`
-fn with(value: Lossless, name: &str, field: Lossless) -> Lossless {
-    match value {
-        Lossless::Object(mut entries) => {
-            entries.insert(Units::from(name), field);
-            Lossless::Object(entries)
-        }
-        _ => object([(name, field)]),
+fn tried_builds(history: &Value) -> Option<Vec<Value>> {
+    match &history["tried"] {
+        Value::Array(tried) => Some(tried.clone()),
+        Value::String(tried) => Some(tried.chars().map(|character| character.to_string().into()).collect()),
+        tried => (!js::truthy(tried)).then(Vec::new),
     }
 }
 
@@ -283,44 +262,44 @@ impl MachineUpdate {
         Self(Rc::new(Inner { options, kind, history_file, is_downloading: Cell::default() }))
     }
 
-    async fn read_state(&self) -> Lossless {
+    async fn read_state(&self) -> Value {
         let directory = self.0.options.directory.clone();
-        blocking(move || read_update_state(&directory)).await
+        blocking(move || read_update_state(&directory).to_value()).await
     }
 
-    async fn write_state(&self, value: Lossless) -> io::Result<()> {
+    async fn write_state(&self, value: Value) -> io::Result<()> {
         let directory = self.0.options.directory.clone();
-        blocking(move || write_update_state(&directory, &value)).await
+        blocking(move || write_update_state(&directory, &value.into())).await
     }
 
-    async fn read_history(&self) -> Lossless {
+    async fn read_history(&self) -> Value {
         let file = self.0.history_file.clone();
-        blocking(move || read_update_file(&file)).await
+        blocking(move || read_update_file(&file).to_value()).await
     }
 
-    async fn write_history(&self, value: Lossless) -> Result<(), HttpError> {
+    async fn write_history(&self, value: Value) -> Result<(), HttpError> {
         let file = self.0.history_file.clone();
-        let written = blocking(move || write_update_file(&file, &value)).await;
+        let written = blocking(move || write_update_file(&file, &value.into())).await;
         written.map_err(|error| HttpError::new(500, error.to_string()))
     }
 
     async fn saved_state(&self) -> UpdateStatus {
         let options = &self.0.options;
         let saved = self.read_state().await;
-        let state = text_of(saved.get("state")).unwrap_or_default();
+        let state = saved["state"].as_str().unwrap_or_default();
         // With another build than `from`, the update ended, or a person installed ASB.
-        if saved.get("from") != Some(&text(&options.asb.build)) || !matches!(&*state, "running" | "failed") {
+        if saved["from"] != options.asb.build || !matches!(state, "running" | "failed") {
             return UpdateStatus::default();
         }
         if state == "failed" {
-            return match saved.get("error") {
-                Some(Lossless::String(error)) if !error.is_empty() => {
-                    UpdateStatus { state: UpdateState::Failed, error: error.clone() }
+            return match saved["error"].as_str() {
+                Some(error) if !error.is_empty() => {
+                    UpdateStatus { state: UpdateState::Failed, error: error.to_owned() }
                 }
                 _ => UpdateStatus::not_finished(),
             };
         }
-        let started = saved.get("startedAtMs").map_or(f64::NAN, |time| js::number_of(&time.to_value()));
+        let started = saved.get("startedAtMs").map_or(f64::NAN, js::number_of);
         let runs = (options.now)() as f64 - started < UPDATE_MS as f64;
         if runs { UpdateStatus::running() } else { UpdateStatus::not_finished() }
     }
@@ -347,12 +326,12 @@ impl MachineUpdate {
         let mut build = String::new();
         let Err(error) = self.save_and_start(fetch_package, &mut build, started_at_ms).await else { return Ok(()) };
         let message = if error.status_code == 500 {
-            (options.log)(&format!("ASB cannot start its update: {}", error.message.to_string_lossy()));
+            (options.log)(&format!("ASB cannot start its update: {}", error.message));
             NOT_STARTED.into()
         } else {
             error.message
         };
-        if message != NEWEST.into() {
+        if message != NEWEST {
             let state = self.state_value("failed", &build, started_at_ms, &message);
             self.write_state(state).await.map_err(|error| failed(&error))?;
         }
@@ -368,14 +347,9 @@ impl MachineUpdate {
         Err(GroupError { message, ..refuse("") })
     }
 
-    fn state_value(&self, state: &str, build: &str, started_at_ms: i64, error: &Units) -> Lossless {
-        object([
-            ("state", text(state)),
-            ("build", text(build)),
-            ("from", text(&self.0.options.asb.build)),
-            ("startedAtMs", Lossless::Number(started_at_ms as f64)),
-            ("error", error.clone().into()),
-        ])
+    fn state_value(&self, state: &str, build: &str, started_at_ms: i64, error: &str) -> Value {
+        json!({ "state": state, "build": build, "from": self.0.options.asb.build, "startedAtMs": started_at_ms,
+            "error": error })
     }
 
     async fn save_and_start(
@@ -387,8 +361,8 @@ impl MachineUpdate {
         let options = &self.0.options;
         let value = fetch_package.await?;
         let is_build =
-            |build: &String| build.len() == 40 && build.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
-        let build = text_of(value.get("build")).filter(is_build).ok_or_else(|| refuse(BAD_PACKAGE))?;
+            |build: &&str| build.len() == 40 && build.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+        let build = value["build"].as_str().filter(is_build).ok_or_else(|| refuse(BAD_PACKAGE))?.to_owned();
         saved_build.clone_from(&build);
         // The member can have another build than in its last hello.
         if !newer_asb(&version_of(&value, &build), &options.asb) {
@@ -410,7 +384,7 @@ impl MachineUpdate {
             Ok::<_, GroupError>(program)
         });
         let program = updater.await?;
-        let state = self.state_value("running", saved_build, started_at_ms, &"".into());
+        let state = self.state_value("running", saved_build, started_at_ms, "");
         self.write_state(state).await.map_err(|error| failed(&error))?;
         self.launch(program, saved_build, started_at_ms)
     }
@@ -434,7 +408,7 @@ impl MachineUpdate {
         let (update, build) = (self.clone(), build.to_owned());
         // An updater that ends before its restart of this engine, without a result: no 10 min wait for the failure.
         spawn_local(async move {
-            if exit.await == Some(0) || update.read_state().await.get("state") != Some(&text("running")) {
+            if exit.await == Some(0) || update.read_state().await["state"] != "running" {
                 return;
             }
             let error = UpdateStatus::not_finished().error;
@@ -445,18 +419,18 @@ impl MachineUpdate {
 
     /// Runs `refresh` one time in the first engine of a new build that came from an update.
     pub async fn refresh_bridge(&self, refresh: impl Future<Output = Result<(), HttpError>>) -> Result<(), HttpError> {
-        let build = text(&self.0.options.asb.build);
+        let build = &self.0.options.asb.build;
         let saved = self.read_state().await;
-        let history = self.read_history().await;
-        let is_state = |state| saved.get("state") == Some(&text(state));
-        if build == text("")
-            || saved.get("build") != Some(&build)
-            || !(is_state("running") || is_state("done"))
-            || history.get("bridge") == Some(&build)
+        let mut history = self.read_history().await;
+        if build.is_empty()
+            || saved["build"] != *build
+            || !(saved["state"] == "running" || saved["state"] == "done")
+            || history["bridge"] == *build
         {
             return Ok(());
         }
-        self.write_history(with(history, "bridge", build)).await?;
+        history["bridge"] = build.as_str().into();
+        self.write_history(history).await?;
         refresh.await
     }
 
@@ -572,7 +546,7 @@ impl MachineUpdate {
             409 => return Ok(false),
             status => return Err(format!("HTTP {status}")),
         }
-        if reply.body.get("build") != Some(&text(&options.asb.build)) {
+        if reply.body["build"] != options.asb.build {
             return Err("it has another build".into());
         }
         let folder = join(&[&options.systems, &options.asb.build]);
@@ -613,13 +587,12 @@ fn is_system_name(system: &str) -> bool {
 }
 
 /// The version of a package, as JavaScript compares it: `exec` takes the text of any value, and `>` its number.
-fn version_of(value: &Lossless, build: &str) -> AsbVersion {
-    let field = |name| value.get(name).map(Lossless::to_value);
-    let version = field("version").filter(js::truthy);
-    let version = version.map(|version| js::string_of(&version).into_owned());
-    let built_at_ms = field("builtAtMs").map_or(f64::NAN, |time| js::number_of(&time));
+fn version_of(value: &Value, build: &str) -> AsbVersion {
+    let version = &value["version"];
+    let version = if js::truthy(version) { js::string_of(version).into_owned() } else { String::new() };
+    let built_at_ms = value.get("builtAtMs").map_or(f64::NAN, js::number_of);
     let build_at_ms = if built_at_ms.is_nan() { i64::MIN } else { built_at_ms.ceil() as i64 };
-    AsbVersion { version: version.unwrap_or_default(), build: build.to_owned(), build_at_ms }
+    AsbVersion { version, build: build.to_owned(), build_at_ms }
 }
 
 /// `{ api, version, build, builtAtMs, files: [{ path, data }] }`
@@ -668,27 +641,28 @@ impl GroupUpdater for MachineUpdate {
         let (update, build) = (self.clone(), build.to_owned());
         Box::pin(async move {
             let history = update.read_history().await;
-            if let Some(Lossless::String(tried)) = history.get("tried") {
-                return tried.to_string_lossy().contains(&build);
+            if let Some(tried) = history["tried"].as_str() {
+                return tried.contains(&build);
             }
             let Some(tried) = tried_builds(&history) else {
                 let reason = "((intermediate value).tried || []).includes is not a function";
                 (update.0.options.log)(&format!("ASB cannot update itself: {reason}"));
                 return true;
             };
-            tried.contains(&text(&build))
+            tried.iter().any(|tried| *tried == build)
         })
     }
 
     fn mark_tried(&self, build: &str) -> LocalFuture<Result<(), HttpError>> {
-        let (update, build) = (self.clone(), text(build));
+        let (update, build) = (self.clone(), build.into());
         run_to_end(async move {
-            let history = update.read_history().await;
+            let mut history = update.read_history().await;
             let tried = tried_builds(&history);
             let mut tried = tried.ok_or_else(|| HttpError::new(500, "(history.tried || []) is not iterable"))?;
             tried.push(build);
             tried.drain(..tried.len().saturating_sub(TRIED_BUILDS));
-            update.write_history(with(history, "tried", Lossless::Array(tried))).await
+            history["tried"] = tried.into();
+            update.write_history(history).await
         })
     }
 

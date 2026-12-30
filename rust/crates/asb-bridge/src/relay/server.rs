@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use asb_core::agy::mailbox::safe_agy_text;
 use asb_core::claude::registry::is_phone_name;
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::path::join;
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::strip_windows_verbatim_path;
@@ -50,8 +50,7 @@ const ENGINE_TIMEOUT: Duration = Duration::from_secs(30);
 const STALE_ENGINE_MS: f64 = 30_000.0;
 
 /// One call of the relay to the engine: a path of its relay routes, and the body of a POST.
-pub type EngineCall =
-    Rc<dyn Fn(&'static str, Option<Lossless>) -> LocalFuture<'static, Result<Lossless, ForwardError>>>;
+pub type EngineCall = Rc<dyn Fn(&'static str, Option<Value>) -> LocalFuture<'static, Result<Value, ForwardError>>>;
 
 pub struct RelayConfig {
     /// The folder of the sockets.
@@ -266,8 +265,7 @@ struct RelayState {
 
 impl RelayState {
     async fn call_engine(&self, path: &'static str, body: Option<Value>) -> Result<Value, ForwardError> {
-        let reply = timeout(ENGINE_TIMEOUT, (self.engine)(path, body.map(Lossless::from))).await;
-        Ok(reply.unwrap_or(Err(ForwardError::Other))?.to_value())
+        timeout(ENGINE_TIMEOUT, (self.engine)(path, body)).await.unwrap_or(Err(ForwardError::Other))
     }
 
     fn frame_handler(&self) -> FrameHandler {
@@ -792,15 +790,13 @@ impl Relay {
     }
 
     /// One call of the engine. `None`: refused before any write. An error is no proof that nothing went out.
-    pub async fn call(&self, path: &str, body: Option<&Lossless>) -> io::Result<Option<Lossless>> {
-        let body = body.map(Lossless::to_value);
-        let reply = match path {
+    pub async fn call(&self, path: &str, body: Option<&Value>) -> io::Result<Option<Value>> {
+        Ok(match path {
             "/peers" => Some(self.state.list_peers()),
-            "/deliver" => self.state.handle_deliver(body.as_ref()).await,
-            "/deliver-bound" => self.state.handle_deliver_bound(body.as_ref()).await?,
-            "/outbox" => self.state.handle_outbox(body.as_ref()).await,
+            "/deliver" => self.state.handle_deliver(body).await,
+            "/deliver-bound" => self.state.handle_deliver_bound(body).await?,
+            "/outbox" => self.state.handle_outbox(body).await,
             _ => None,
-        };
-        Ok(reply.map(Lossless::from))
+        })
     }
 }

@@ -58,7 +58,7 @@ fn asks(provider: &str, questions: Value) -> Value {
 }
 
 fn reply(reply: &PeerReply) -> (u16, Value) {
-    (reply.status, reply.body.to_value())
+    (reply.status, reply.body.clone())
 }
 
 fn error(text: &str) -> Value {

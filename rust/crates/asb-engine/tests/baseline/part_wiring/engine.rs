@@ -444,11 +444,11 @@ fn a_receipt_of_the_relay_marks_a_phone_message_that_agy_dropped_and_a_bad_send_
         let control = json!({ "action": "peer_message_status", "orig_msg_id": whole.writes()[0]["message"]["msgId"], "status": "dropped",
             "drop_reason": "expired-in-mailbox" });
         let receipt = json!({ "machineId": whole.id, "control": control });
-        assert!(engine("/api/relay/receipt", Some(receipt.into())).await.is_ok());
+        assert!(engine("/api/relay/receipt", Some(receipt)).await.is_ok());
         let notes = undelivered().await;
         assert_eq!([&notes[0]["reason"], &notes[0]["preview"]], ["expired-in-mailbox", "Made-up text."]);
 
-        let refused = engine("/api/relay/send", Some(json!({}).into())).await;
+        let refused = engine("/api/relay/send", Some(json!({}))).await;
         assert_eq!(refused.unwrap_err(), ForwardError::HttpStatus(400));
         whole.stop().await;
     });

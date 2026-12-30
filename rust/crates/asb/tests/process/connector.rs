@@ -8,7 +8,6 @@ use std::io::Write as _;
 use std::net::TcpStream;
 
 use asb_core::connector::connector_path;
-use asb_core::js::{self, Lossless};
 use asb_core::machine_group::AsbVersion;
 use asb_core::platform::{Platform, Runtime, current_env};
 use asb_core::process::process_start;
@@ -68,13 +67,13 @@ fn engine_with_a_made_up_relay() {
     });
 }
 
-fn answer(path: &str, body: Option<Lossless>, deliveries: &str) -> Lossless {
+fn answer(path: &str, body: Option<Value>, deliveries: &str) -> Value {
     if path != "/deliver-bound" {
-        return json!({ "peers": [] }).into();
+        return json!({ "peers": [] });
     }
     let mut file = fs::File::options().create(true).append(true).open(deliveries).unwrap();
-    writeln!(file, "{}", js::stringify_lossless(&body.unwrap())).unwrap();
-    json!({ "outcome": "submitted" }).into()
+    writeln!(file, "{}", body.unwrap()).unwrap();
+    json!({ "outcome": "submitted" })
 }
 
 /// A PC with one live session of the Claude app, phone access, and the service of the AI accounts.

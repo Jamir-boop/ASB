@@ -71,7 +71,7 @@ impl GroupUpdater for TestUpdater {
         let pulled = self.pulled.clone();
         Box::pin(async move {
             let package = fetch_package.await?;
-            pulled.borrow_mut().push(package.to_value());
+            pulled.borrow_mut().push(package);
             Ok(())
         })
     }
@@ -192,7 +192,7 @@ impl Fleet {
     }
 
     async fn set(&self, name: &str, is_on: bool) -> Value {
-        let status = self.machine.set_settings(vec![(name.into(), is_on)]).await.unwrap().json.to_value();
+        let status = self.machine.set_settings(vec![(name.into(), is_on)]).await.unwrap().json;
         json!([status["boardSync"], status["autoUpdate"]])
     }
 }
@@ -326,7 +326,7 @@ fn an_update_of_another_member_runs_until_its_hello_shows_a_new_build_a_failure_
         assert_eq!((&fleet.view("b").await["canUpdate"], shown().await), (&json!(true), failed["update"].clone()));
         fleet.requests();
         let running = json!({ "state": "running", "error": "" });
-        assert_eq!(fleet.update("b").await.unwrap().json.to_value()["members"][1]["update"], running);
+        assert_eq!(fleet.update("b").await.unwrap().json["members"][1]["update"], running);
         assert_eq!(fleet.requests(), [("b".into(), "/peer/v1/update".into(), u128::from(UPDATE_START_MS))]);
         assert_eq!(refused(fleet.update("b").await), refusal(409, "An update runs already."));
         // The hello comes each 5 s now, and the member can be offline in the middle.
@@ -380,11 +380,8 @@ fn the_own_update_refuses_without_a_newer_member_and_hello_carries_can_update_an
         let fleet = Fleet::new([("b", hello_of(&own(), json!({})))], "").await.started().await;
         fleet.set_online("b", true).await;
         assert_eq!(refused(fleet.update("a").await), refusal(409, "This machine has the newest version."));
-        let hello = fleet.machine.hello().await.unwrap().to_value();
-        assert_eq!(
-            json!([hello["canUpdate"], hello["update"]]),
-            json!([true, UpdateStatus::default().to_json().to_value()])
-        );
+        let hello = fleet.machine.hello().await.unwrap();
+        assert_eq!(json!([hello["canUpdate"], hello["update"]]), json!([true, UpdateStatus::default().to_json()]));
         let told = async || both(asb_engine::gateway::PeerRoutes::update(&fleet.machine, pin("b")).await);
         assert_eq!(told().await, json!([200, { "started": true }]));
         assert_eq!(fleet.requests(), [package_from("b")]);
