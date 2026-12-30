@@ -70,7 +70,7 @@ ASB_TEST_DISPOSABLE_DISPLAY=1 xvfb-run -a -s '-screen 0 1920x1200x24 -noreset' p
 - Tests use made-up data in a temporary folder. The Windows code takes the platform, the environment, and the program runner as arguments,
   so its tests run on Linux.
 
-Use these in place of the usual Rust functions, because the results differ:
+Use these in place of the usual Rust functions, because the results differ. `asb-client`, `asb-board`, and `asb-tray` only show data, so they use the usual ones for numbers, texts, and patterns:
 
 | Not this | This |
 |---|---|
