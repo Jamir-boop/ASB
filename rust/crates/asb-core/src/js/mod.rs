@@ -11,8 +11,7 @@ mod units;
 
 pub use collate::{locale_compare, locale_compare_in, locale_compare_numeric, user_locale};
 pub use date::{
-    LocalFields, date_parse, date_parse_in, keep_time_zone, local_fields, local_fields_in, local_ms, local_ms_in,
-    now_ms, to_iso_string, utc_ms,
+    LocalFields, date_parse, local_fields, local_fields_in, local_ms, local_ms_in, now_ms, to_iso_string, utc_ms,
 };
 pub use json::{
     parse, parse_lossless, read_lossless, stringify, stringify_lossless, stringify_pretty, stringify_pretty_lossless,

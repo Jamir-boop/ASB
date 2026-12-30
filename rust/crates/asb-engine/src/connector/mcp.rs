@@ -106,7 +106,6 @@ struct Caller {
 
 /// Listens on `127.0.0.1`. A fault in one request is a 500 with an empty body; the server goes on.
 pub async fn serve(options: ConnectorOptions, port: u16) -> std::io::Result<(Server, Connector)> {
-    js::keep_time_zone();
     let ConnectorOptions { version, inbox_dir, now, timers, request, current, events, usage } = options;
     let device = Rc::new(DeviceCheck { request, now: now.clone(), verified: RefCell::default() });
     let usage = usage.map(|options| {

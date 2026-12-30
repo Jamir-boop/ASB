@@ -1,12 +1,10 @@
-//! Local times, from the C library as in Python: it reads `TZ`. Node.js, and with it `js::local_fields`, takes the zone of the system for a rule
-//! such as `CET-1CEST`.
+//! Local times, from the C library as in Python: it reads `TZ`.
 
 use asb_core::js::{self, LocalFields};
 
 use crate::logic::row::BadReply;
 
-/// `time.localtime(seconds)` for whole seconds, with the errors of Python on Linux. The C library reads `TZ`, as in the baseline: Node.js, and with
-/// it `js::local_fields`, takes the zone of the system for a rule such as `CET-1CEST`.
+/// `time.localtime(seconds)` for whole seconds, with the errors of Python on Linux.
 pub fn localtime(seconds: f64) -> Result<LocalFields, BadReply> {
     if seconds.is_nan() {
         return Err(BadReply("ValueError: Invalid value NaN (not a number)".into()));

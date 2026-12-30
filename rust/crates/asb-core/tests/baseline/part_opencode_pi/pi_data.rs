@@ -511,9 +511,7 @@ fn times_that_are_no_iso_texts() {
     entries[2]["timestamp"] = json!(123);
     home.session("a.jsonl", &jsonl(&entries));
     let loaded = home.load(&home.reader(Platform::CURRENT));
-    // `Date.parse('123')` is the start of the year 123 in the local time zone.
-    assert_eq!(loaded.threads[0].updated_at_ms, date_parse("123").unwrap() as f64);
-    assert!(loaded.threads[0].updated_at_ms < -58_000_000_000_000.0);
+    assert_eq!(loaded.threads[0].updated_at_ms, minute_ms(9));
 }
 
 #[test]

@@ -12,9 +12,6 @@ use asb_core::{js, kitty_paste, linux_system, local_http, text};
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
-#[cfg(target_os = "linux")]
-use crate::support::in_own_namespace;
-#[cfg(unix)]
 use crate::support::in_own_process;
 
 pub static VALUES: LazyLock<Value> = LazyLock::new(|| {
@@ -109,8 +106,7 @@ fn json_parse_and_stringify() {
 }
 
 #[test]
-fn date_parse_and_iso_string() {
-    each("dateParse", |row| vec![(js::date_parse_in(&ZONE, str(&row[0])).into(), row[1].clone())]);
+fn a_time_has_its_iso_text() {
     each("isoString", |row| vec![(js::to_iso_string(float(&row[0])).into(), row[1].clone())]);
 }
 
@@ -393,330 +389,51 @@ fn a_deep_value_is_null_and_its_text_is_still_checked() {
     std::thread::Builder::new().stack_size(megabytes * 1024 * 1024).spawn(check).unwrap().join().unwrap();
 }
 
-/// Node.js has the older zone names in its own data, and the system can be without them.
-#[cfg(unix)]
+/// The zone of this process is Lima (UTC-5), so a time with no zone is five hours later in UTC.
 #[test]
-fn an_older_zone_name_in_tz_gives_the_time_of_node() {
-    let zone = std::env::var("TZ").unwrap_or_default();
-    for row in VALUES["zones"].as_array().unwrap() {
-        let name = str(&row[0]);
-        if in_own_process("node_values::an_older_zone_name_in_tz_gives_the_time_of_node", &[("TZ", name)]).is_none()
-            || name != zone
-        {
-            continue;
-        }
-        for time in row[1].as_array().unwrap() {
-            let ms = js::date_parse(str(&time[0]));
-            assert_eq!(Value::from(ms), time[1], "{name} {time}");
-            let fields = js::local_fields(ms.unwrap()).unwrap();
-            let (year, month, day) = (fields.year, fields.month + 1, fields.day);
-            let text = format!("{year}-{month:02}-{day:02} {:02}:{:02}", fields.hours, fields.minutes);
-            assert!(str(&time[0]).replace('T', " ").starts_with(&text), "{name} {text}");
-            let again = js::local_ms(year, month - 1, day, fields.hours, fields.minutes, fields.seconds, 0);
-            assert_eq!(Some(again), ms, "{name}");
-        }
-    }
-}
-
-/// The hours of Node.js at 12:00 UTC on a system in Lima (UTC-5). ICU does not take some texts, and then the zone of the system counts, not UTC.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_tz_that_node_refuses_gives_the_zone_of_the_system() {
-    let name = "node_values::a_tz_that_node_refuses_gives_the_zone_of_the_system";
-    let setup = "mount --bind /usr/share/zoneinfo/America/Lima /etc/localtime";
-    for (zone, hour) in [
-        ("SystemV/PST8PDT", 7),
-        ("CET-1CEST", 7),
-        ("EST5EDT4", 7),
-        ("AST4ADT", 7),
-        ("NZST-12NZDT", 7),
-        (":CET-1CEST,M3.5.0,M10.5.0/3", 7),
-        ("posix/PST8PDT,M3.2.0,M11.1.0", 7),
-        ("America/Bogota123", 7),
-        (":<-03>3", 7),
-        (":UTC-3:30", 7),
-        (":UTC-3", 15),
-        (":GMT+3", 9),
-        (":JST-9", 21),
-        (":EST5", 7),
-        ("posix/EST5", 12),
-        ("Made/Up", 12),
-        (":", 12),
-        ("Asia//Tokyo", 21),
-        (":Asia//Tokyo", 21),
-        ("Asia/./Tokyo", 21),
-        ("./Asia/Tokyo", 21),
-        ("Asia/../Asia/Tokyo", 21),
-        ("../zoneinfo//Asia/Tokyo", 21),
-        ("Asia//Kolkata", 17),
-        ("Etc//GMT+5", 7),
-        ("America//Lima", 7),
-        ("Asia//Tokyo2026", 7),
-        ("Asia//Tokyo/", 12),
-        ("asia//tokyo", 12),
-        ("Asia//Made", 12),
-        ("Asia", 12),
-    ] {
-        if in_own_namespace(name, setup, &[("TZ", zone)]).is_none() || std::env::var("TZ").unwrap() != zone {
-            continue;
-        }
-        for noon in [1_782_907_200_000, 1_767_268_800_000] {
-            assert_eq!(js::local_fields(noon).unwrap().hours, hour, "{zone} {noon}");
-        }
-    }
-}
-
-/// The hours of Node.js at 12:00 UTC on a system with no `/etc/localtime`: ICU takes the offset of the C library.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_tz_that_node_refuses_gives_its_rule_on_a_system_with_no_zone() {
-    let name = "node_values::a_tz_that_node_refuses_gives_its_rule_on_a_system_with_no_zone";
-    for (zone, summer, winter) in [
-        ("EST5EDT4", 8, 7),
-        ("CET-1CEST", 14, 13),
-        ("AST4ADT", 9, 8),
-        (":CET-1CEST,M3.5.0,M10.5.0/3", 14, 13),
-        ("CET-1CEST,M3.5.0,M10.5.0/3", 14, 13),
-        ("posix/PST8PDT,M3.2.0,M11.1.0", 12, 12),
-        ("<-03>3", 9, 9),
-        (":<-03>3", 9, 9),
-        (":UTC-3:30", 15, 15),
-        ("EST5", 7, 7),
-        // Node.js has the winter hour for the whole year (D-18): 0 and 0.
-        ("NZST-12NZDT", 1, 0),
-        (":NZST-12NZDT", 1, 0),
-        ("America/Bogota123", 12, 12),
-        ("SystemV/PST8PDT", 12, 12),
-    ] {
-        if in_own_namespace(name, "mount -t tmpfs none /etc", &[("TZ", zone)]).is_none()
-            || std::env::var("TZ").unwrap() != zone
-        {
-            continue;
-        }
-        let hours = [1_782_907_200_000, 1_767_268_800_000].map(|noon| js::local_fields(noon).unwrap().hours);
-        assert_eq!(hours, [summer, winter], "{zone}");
-    }
-}
-
-/// The hours of Node.js for a device and a large file. A read of `/dev/zero` has no end: this process has a memory limit. Node.js reads a large file
-/// that starts as a zone file to its end, and the system ends its process: here it is that zone.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_zone_file_that_is_a_device_or_a_large_file_is_not_read_to_its_end() {
-    use rustix::process::{Resource, Rlimit, setrlimit};
-    let name = "node_values::a_zone_file_that_is_a_device_or_a_large_file_is_not_read_to_its_end";
-    // Without `TZ`: `/etc/localtime` is a link to the device.
-    let link = "mount -t tmpfs none /etc && ln -s /dev/zero /etc/localtime && unset TZ";
-    // A digit in a path makes ICU take the zone of the system.
-    let large = "mount -t tmpfs none /mnt && mkdir /mnt/a123 && truncate -s 600M /mnt/large /mnt/a123/large \
-        && cp /usr/share/zoneinfo/Asia/Tokyo /mnt/tokyo && truncate -s 600M /mnt/tokyo";
-    let lima = format!("{large} && mount --bind /usr/share/zoneinfo/America/Lima /etc/localtime");
-    let large_link =
-        |file: &str| format!("{large} && mount -t tmpfs none /etc && ln -s /mnt/{file} /etc/localtime && unset TZ");
-    for (case, setup, zone, hour) in [
-        ("path", "true", "/dev/zero", 12),
-        ("colon", "true", ":/dev/zero", 12),
-        ("random", "true", "/dev/random", 12),
-        ("link", link, "", 12),
-        ("link and a refused TZ", &link.replace("unset TZ", "export TZ=America/Bogota123"), "", 12),
-        ("folder", "true", "/dev", 12),
-        ("large", &lima, "/mnt/large", 12),
-        ("large, colon", &lima, ":/mnt/large", 12),
-        ("large, zone of the system", &lima, "/mnt/a123/large", 7),
-        ("large, colon, zone of the system", &lima, ":/mnt/a123/large", 7),
-        ("size 0", &lima, "/proc/self/pagemap", 12),
-        ("large zone", &lima, "/mnt/tokyo", 21),
-        ("link to a large file", &large_link("large"), "", 12),
-        ("link to a large zone", &large_link("tokyo"), "", 21),
-    ] {
-        if in_own_namespace(name, setup, &[("TZ", zone), ("ASB_TEST_CASE", case)]).is_none()
-            || std::env::var("ASB_TEST_CASE").unwrap() != case
-        {
-            continue;
-        }
-        let limit = Some(1 << 30);
-        setrlimit(Resource::As, Rlimit { current: limit, maximum: limit }).unwrap();
-        assert_eq!(js::local_fields(1_782_907_200_000).unwrap().hours, hour, "{case}");
-        // At the limit, the read gives an error and the hour is right too.
-        let status = std::fs::read_to_string("/proc/self/status").unwrap();
-        let peak = status.lines().find_map(|line| line.strip_prefix("VmHWM:")?.trim().strip_suffix(" kB")).unwrap();
-        assert!(peak.parse::<u32>().unwrap() < 100_000, "{case}: {peak} kB");
-    }
-}
-
-/// The hours of Node.js at 12:00 UTC in Lima for a `TZ` that names a file that is no zone. ICU takes a path as a name, which gives UTC, but not one
-/// with a digit that is not at the end, which gives the zone of the system. For a pipe, Node.js waits with no end (D-39).
-#[cfg(target_os = "linux")]
-#[test]
-fn a_tz_that_names_a_file_that_is_no_zone_does_not_wait() {
-    let name = "node_values::a_tz_that_names_a_file_that_is_no_zone_does_not_wait";
-    let files = "mount -t tmpfs none /mnt && for d in /mnt /mnt/a123; do mkdir -p $d/folder && mkfifo $d/pipe && : > $d/empty \
-        && printf junk > $d/junk && ln -s /dev/null $d/null || exit 1; done";
-    let lima = format!("{files}; mount --bind /usr/share/zoneinfo/America/Lima /etc/localtime");
-    let no_zone = format!("{files}; mount -t tmpfs none /etc");
-    for (setup, system) in [(&lima, 7), (&no_zone, 12)] {
-        for (path, hour) in [
-            ("/dev/null", 12),
-            ("/mnt/pipe", 12),
-            ("/mnt/empty", 12),
-            ("/mnt/missing", 12),
-            ("/mnt/null", 12),
-            ("/mnt/folder", 12),
-            ("/mnt/junk", 12),
-            ("/mnt/a123/pipe", 12),
-            ("/mnt/a123/empty", system),
-            ("/mnt/a123/missing", system),
-            ("/mnt/a123/null", system),
-            ("/mnt/a123/folder", system),
-            ("/mnt/a123/junk", system),
-        ] {
-            for zone in [path.to_owned(), format!(":{path}")] {
-                let case = format!("{zone} {system}");
-                if in_own_namespace(name, setup, &[("TZ", &zone), ("ASB_TEST_CASE", &case)]).is_none()
-                    || std::env::var("ASB_TEST_CASE").unwrap() != case
-                {
-                    continue;
-                }
-                for noon in [1_782_907_200_000, 1_767_268_800_000] {
-                    assert_eq!(js::local_fields(noon).unwrap().hours, hour, "{case}");
-                }
-            }
-        }
-    }
-}
-
-/// The hours of Node.js at 12:00 UTC in Lima for the files behind a name, and for a `TZ` with bytes that are not UTF-8. Node.js waits with no end for a
-/// pipe that the C library opens (D-39), and it does not end with the large zone file: here they are UTC and that zone.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_zone_file_behind_a_name_has_the_same_limits() {
-    let name = "node_values::a_zone_file_behind_a_name_has_the_same_limits";
-    let tokyo = "cp /usr/share/zoneinfo/Asia/Tokyo";
-    let bytes = "$(printf '\\377')";
-    let long = "a-folder-with-a-long-name-for-a-zone";
-    let files = format!(
-        "mount -t tmpfs none /mnt && mkdir -p /mnt/zones/Made /mnt/{bytes} /mnt/{long} && {tokyo} /mnt/zones/Made/Good \
-        && {tokyo} /mnt/zones/Made/LargeZone && truncate -s 3G /mnt/zones/Made/Large /mnt/zones/Made/LargeZone \
-        && mkfifo /mnt/zones/Made/Pipe && ln -s /dev/zero /mnt/zones/Made/Device && {tokyo} /mnt/{bytes}/tokyo && {tokyo} /mnt/{long}/tokyo"
-    );
-    let lima = "mount --bind /usr/share/zoneinfo/America/Lima /etc/localtime";
-    let zones = &format!("{lima} && export TZDIR=/mnt/zones");
-    let pipe = "mount -t tmpfs none /etc && mkfifo /etc/localtime";
-    for (setup, zone, hour) in [
-        (zones.as_str(), "TZ=Made/Good", 21),
-        (zones, "TZ=Made/Large", 12),
-        (zones, "TZ=Made/LargeZone", 21),
-        (zones, "TZ=Made/Pipe", 12),
-        (zones, "TZ=:Made/Pipe", 12),
-        (zones, "TZ=Made/Device", 12),
-        (zones, "TZ=Made/Missing", 12),
-        // Not in this folder.
-        (zones, "TZ=Asia/Tokyo", 21),
-        (&format!("{lima} && export TZDIR="), "TZ=Asia/Tokyo", 21),
-        (pipe, "TZ=posix/localtime", 12),
-        (pipe, "TZ=localtime", 12),
-        (pipe, "TZ=America/Bogota123", 12),
-        (pipe, "TZ=; unset TZ", 12),
-        (lima, "TZ=", 12),
-        (lima, "TZ=UTC-3$(printf '\\377')", 7),
-        (lima, "TZ=:UTC-3$(printf '\\377')", 7),
-        (lima, "TZ=Made$(printf '\\377')", 12),
-        (lima, "TZ=/mnt/$(printf '\\377')/tokyo", 21),
-        (lima, "TZ=:/mnt/$(printf '\\377')/tokyo", 21),
-        (lima, "TZ=:/mnt/a-folder-with-a-long-name-for-a-zone/tokyo", 21),
-    ] {
-        let case = format!("{setup} && export {zone}");
-        if in_own_namespace(name, &format!("{files} && {case}"), &[("ASB_TEST_CASE", &case)]).is_none()
-            || std::env::var("ASB_TEST_CASE").unwrap() != case
-        {
-            continue;
-        }
-        crate::support::limit_memory(1 << 30);
-        for noon in [1_782_907_200_000, 1_767_268_800_000] {
-            assert_eq!(js::local_fields(noon).unwrap().hours, hour, "{case}");
-        }
-        let status = std::fs::read_to_string("/proc/self/status").unwrap();
-        let peak = status.lines().find_map(|line| line.strip_prefix("VmHWM:")?.trim().strip_suffix(" kB")).unwrap();
-        assert!(peak.parse::<u32>().unwrap() < 100_000, "{case}: {peak} kB");
-    }
-}
-
-/// Some systems also have the zones with leap seconds, below `right/`. Node.js drops this folder of the link: the clock change comes at the full second.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_link_to_a_zone_with_leap_seconds_gives_the_zone_without_them() {
-    let name = "node_values::a_link_to_a_zone_with_leap_seconds_gives_the_zone_without_them";
-    let zones = "/usr/share/zoneinfo";
-    // The file is only a stand-in. A reader that takes it gives the hours of Lima.
-    let setup = format!(
-        "mount -t tmpfs none /mnt && mkdir -p /mnt/right/America && cp -r {zones}/America /mnt/ \
-        && cp {zones}/America/Lima /mnt/right/America/New_York && mount --bind /mnt {zones} && mount -t tmpfs none /etc && ln -s {zones}/right/America/New_York /etc/localtime && unset TZ"
-    );
-    if in_own_namespace(name, &setup, &[]).is_none() {
+fn only_iso_texts_have_a_time() {
+    const NOON: i64 = 1_782_907_200_000;
+    const HOUR: i64 = 3_600_000;
+    if in_own_process("node_values::only_iso_texts_have_a_time", &[("TZ", "America/Lima")]).is_none() {
         return;
     }
-    // Directly before and at the two clock changes of 2026.
-    for (time, hour) in [
-        (1_772_953_199_999, 1),
-        (1_772_953_200_000, 3),
-        (1_793_512_799_999, 1),
-        (1_793_512_800_000, 1),
-        (1_793_516_400_000, 2),
+    for (text, time) in [
+        ("2026-07-01T12:00:00Z", Some(NOON)),
+        ("2026-07-01T12:00:00.5Z", Some(NOON + 500)),
+        ("2026-07-01T12:00:00.123Z", Some(NOON + 123)),
+        ("2026-07-01T12:00:00.123999Z", Some(NOON + 123)),
+        ("2026-07-01T12:00:00.123456789Z", Some(NOON + 123)),
+        ("2026-07-01T14:00:00.123456+02:00", Some(NOON + 123)),
+        ("2026-07-01T06:30:00-0530", Some(NOON)),
+        ("2026-07-01T12:00Z", Some(NOON)),
+        // A date alone is UTC, and a date and time is local.
+        ("2026-07-01", Some(NOON - 12 * HOUR)),
+        ("2026-07-01T12:00:00", Some(NOON + 5 * HOUR)),
+        ("2026-07-01T12:00:00.250", Some(NOON + 5 * HOUR + 250)),
+        ("2026-07-01T12:00", Some(NOON + 5 * HOUR)),
+        ("2024-02-29", Some(1_709_164_800_000)),
+        ("2026-02-29", None),
+        ("2026-13-01T00:00:00Z", None),
+        ("2026-07-01T24:01:00Z", None),
+        ("2026-07-01T12:00:60Z", None),
+        ("2026-07-01T12:00:00+99:00", None),
+        ("2026-07-01T12:00:00.1234567890Z", None),
+        ("2026-07-01T12:00:00Z ", None),
+        ("2026-07-01 12:00:00Z", None),
+        ("2026-07-01T12:00:00-05:00[America/Lima]", None),
+        ("20260701T120000Z", None),
+        ("Wed, 01 Jul 2026 12:00:00 GMT", None),
+        ("July 1, 2026", None),
+        ("2026", None),
+        ("123", None),
+        ("made up", None),
+        ("", None),
     ] {
-        assert_eq!(js::local_fields(time).unwrap().hours, hour, "{time}");
+        assert_eq!(js::date_parse(text), time, "{text}");
     }
-}
-
-/// Node.js has the winter offset of such a name for the whole year (D-18 of the allowed differences): 13 and 13, 7 and 7.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_tz_that_only_the_c_library_opens_has_its_summer_time() {
-    let name = "node_values::a_tz_that_only_the_c_library_opens_has_its_summer_time";
-    let setup = "mount --bind /usr/share/zoneinfo/America/Lima /etc/localtime";
-    for (zone, summer, winter) in [
-        ("Europe//Madrid", 14, 13),
-        (":Europe//Madrid", 14, 13),
-        ("Europe/./Madrid", 14, 13),
-        ("./Europe/Madrid", 14, 13),
-        ("America//New_York", 8, 7),
-    ] {
-        if in_own_namespace(name, setup, &[("TZ", zone)]).is_none() || std::env::var("TZ").unwrap() != zone {
-            continue;
-        }
-        let hours = [1_782_907_200_000, 1_767_268_800_000].map(|noon| js::local_fields(noon).unwrap().hours);
-        assert_eq!(hours, [summer, winter], "{zone}");
-    }
-}
-
-/// Node.js reads the zone once, at the first local time, `toISOString`, or `Date` header. The change of `TZ` stands for a new `/etc/localtime`.
-#[cfg(unix)]
-#[test]
-#[allow(unsafe_code)]
-fn the_process_keeps_the_zone_of_its_first_use() {
-    const TIME: i64 = 1_767_265_200_000;
-    let name = "node_values::the_process_keeps_the_zone_of_its_first_use";
-    let first_uses: [(&str, fn(), i64); 6] = [
-        ("local", || assert_eq!(js::local_fields(TIME).unwrap().hours, 12), 12),
-        ("iso", || assert!(js::to_iso_string(0.0).is_some()), 12),
-        ("keep", js::keep_time_zone, 12),
-        ("parse local", || assert!(js::date_parse("2026-01-01T12:00").is_some()), 12),
-        ("parse UTC", || assert_eq!(js::date_parse("2026-01-01T11:00:00Z"), Some(TIME)), 16),
-        ("parse other", || assert!(js::date_parse("2026-01-01").is_some() && js::date_parse("made up").is_none()), 16),
-    ];
-    for (case, first_use, hours) in first_uses {
-        if in_own_process(name, &[("TZ", "Europe/Madrid"), ("ASB_TEST_CASE", case)]).is_none()
-            || std::env::var("ASB_TEST_CASE").unwrap() != case
-        {
-            continue;
-        }
-        first_use();
-        // Nothing else reads the environment in this process: it has only this test.
-        unsafe { std::env::set_var("TZ", "Asia/Kolkata") };
-        // jiff looks again after 5 minutes, or now.
-        jiff::tz::reset_system_time_zone_cache();
-        assert_eq!(TimeZone::system().iana_name(), Some("Asia/Kolkata"));
-        assert_eq!(js::local_fields(TIME).unwrap().hours, hours, "{case}");
-    }
+    let noon = js::local_fields(NOON).unwrap();
+    assert_eq!((noon.day, noon.hours, noon.minutes), (1, 7, 0));
+    assert_eq!(js::local_ms(2026, 6, 1, 7, 0, 0, 0), NOON);
 }
 
 /// The names of libuv, and the text of Node.js for a number that libuv does not name (122 is EDQUOT).

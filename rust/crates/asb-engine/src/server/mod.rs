@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use asb_core::claude::desktop::ClaudeReader;
-use asb_core::js::{self, Lossless};
+use asb_core::js::Lossless;
 use asb_core::machine_group::{object, text};
 use asb_core::opener::OpenError;
 use asb_core::platform::{Env, Platform};
@@ -274,7 +274,6 @@ impl AsbServer {
 
     /// Listens on `127.0.0.1`, the only address of this server, and starts the scans and the watches. Port 0 takes a free one.
     pub async fn listen(&self, port: u16) -> io::Result<SocketAddr> {
-        js::keep_time_zone();
         let inner = self.0.clone();
         let handler = move |request, response| inner.clone().serve(request, response);
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
