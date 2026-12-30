@@ -134,7 +134,7 @@ fn codex_titles_keep_the_raw_session_index_name() {
 }
 
 #[test]
-fn raw_codex_attachment_text_resolves_questions_while_scaffold_and_internal_context_keep_them_pending() {
+fn a_turn_with_only_context_blocks_is_no_user_message_and_one_with_text_or_an_image_is() {
     let signals = |message: &str| {
         let arguments = json!({ "questions": [{ "id": "one" }] }).to_string();
         parse(&jsonl(&[
@@ -147,9 +147,8 @@ fn raw_codex_attachment_text_resolves_questions_while_scaffold_and_internal_cont
     for (message, awaiting) in [
         ("https://example.test/report", false),
         ("<image name=\"example\" path=\"/tmp/synthetic.png\"></image>", false),
-        ("# Files mentioned by the user:\n## synthetic.pdf: /tmp/synthetic.pdf", false),
-        ("# Files mentioned by the user:\n## My request for Codex:", true),
-        ("<environment_context>Synthetic context.</environment_context>", true),
+        ("<environment_context>Synthetic context.</environment_context>\nSynthetic text.", false),
+        ("<environment_context>Synthetic context.</environment_context>\n<turn_context>More.</turn_context>\n", true),
         ("<codex_internal_context source=\"goal\">Synthetic continuation.</codex_internal_context>", true),
     ] {
         assert_eq!(signals(message).questions.awaiting_user_input, awaiting, "{message}");

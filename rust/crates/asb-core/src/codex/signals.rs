@@ -9,8 +9,6 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::js::{self, NoPrimitive};
-use crate::path;
-use crate::uri;
 
 /// Codex refused at 94-98 percent in the observed logs. A window below this level cannot explain a stop.
 const LIMIT_STOP_USED_PERCENT: f64 = 90.0;
@@ -360,40 +358,28 @@ fn reply_bodies(message: &str) -> Vec<&str> {
     bodies
 }
 
-/// White space of a JavaScript pattern, in and outside a class.
-macro_rules! pattern {
-    ($($part:expr),+ $(,)?) => {
-        LazyLock::new(|| {
-            let text = [$($part),+].concat().replace("<s>", r"[\s\u{feff}--\u{85}]");
-            Regex::new(&text).expect("a constant pattern")
-        })
-    };
-}
-
 /// A message that Codex writes itself to go on with a goal.
 fn is_internal_goal(payload: &Value, message: &str) -> bool {
-    static CONTEXT: LazyLock<Regex> = pattern!(r"^<s>*<codex_internal_context(?-u:\b)");
     let kinds =
         payload.get("internal_chat_message_metadata_passthrough").and_then(|data| data.get("content_item_kinds"));
     let is_internal = |kind: &Value| {
         matches!(kind.as_str(), Some("goal.internal_context" | "additional_content.codex_apps_open_page"))
     };
     kinds.and_then(Value::as_array).is_some_and(|kinds| !kinds.is_empty() && kinds.iter().all(is_internal))
-        || CONTEXT.is_match(message)
+        || js::trim(message).starts_with("<codex_internal_context")
 }
 
 /// The message has more than the context that the app adds: a text, an image, or a file.
 fn has_human_text(message: &str) -> bool {
-    static IMAGE: LazyLock<Regex> = pattern!(r"(?i-u:<image\b)");
-    let message = without_context_blocks(message);
-    IMAGE.is_match(&message) || !js::trim(&without_scaffold(&message)).is_empty() || has_local_artifact(&message)
+    !js::trim(&without_context_blocks(message)).is_empty()
 }
 
 fn without_context_blocks(message: &str) -> Cow<'_, str> {
-    static BLOCK: LazyLock<Regex> = pattern!(
-        r"(?i-u:<(codex_internal_context|environment_context|turn_context|user_instructions|instructions|system-reminder",
-        r"|external_codex_apps_open_page)\b)[^>]*>",
-    );
+    static BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+        let names = "codex_internal_context|environment_context|turn_context|user_instructions|instructions|system-reminder\
+            |external_codex_apps_open_page";
+        Regex::new(&format!(r"(?i-u:<({names})\b)[^>]*>")).expect("a constant pattern")
+    });
     if !BLOCK.is_match(message) {
         return Cow::Borrowed(message);
     }
@@ -415,126 +401,6 @@ fn without_context_blocks(message: &str) -> Cow<'_, str> {
     }
     result.push_str(&message[copied..]);
     Cow::Owned(result)
-}
-
-const LINE_BREAKS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
-
-/// The message without the headings that the app writes for attached files. The baseline also removes `<image>` tags here, but a message with
-/// one never comes to this place.
-fn without_scaffold(message: &str) -> String {
-    static IMAGE_END: LazyLock<Regex> = pattern!(r"(?i-u:</image>)");
-    static FILES: LazyLock<Regex> = pattern!(r"^#<s>+(?i-u:Files mentioned by the user:)");
-    static REQUEST: LazyLock<Regex> = pattern!(r"^##<s>+(?i-u:My request for Codex:)");
-    static FILE: LazyLock<Regex> = pattern!(
-        r"^##<s>+[^:\n#]+?\.[A-Za-z0-9]{1,12}<s>*:<s>*(?:(?i-u:file)://|~/|/|[A-Za-z]:[\\/])",
-        r"[^\n\r\u{2028}\u{2029}]*",
-    );
-    let text = IMAGE_END.replace_all(message, " ");
-    let text = replace_headings(&text, |line| end_of_blank_line(line, FILES.find(line)?.end()));
-    let text = replace_headings(&text, |line| FILE.find(line).map(|heading| heading.end()));
-    replace_headings(&text, |line| end_of_blank_line(line, REQUEST.find(line)?.end()))
-}
-
-/// Puts a space in place of each heading: `length` gives the length of the heading at the start of a text, which begins at a line start.
-fn replace_headings(text: &str, length: impl Fn(&str) -> Option<usize>) -> String {
-    let mut result = String::with_capacity(text.len());
-    let (mut copied, mut line) = (0, 0);
-    loop {
-        let heading = Some(&text[line..]).filter(|rest| rest.starts_with('#')).and_then(&length);
-        if let Some(length) = heading {
-            result.push_str(&text[copied..line]);
-            result.push(' ');
-            copied = line + length;
-        }
-        let from = line.max(copied);
-        let Some((index, end)) = text[from..].match_indices(LINE_BREAKS).next() else { break };
-        line = from + index + end.len();
-    }
-    result.push_str(&text[copied..]);
-    result
-}
-
-/// `\s*$` of a multi-line pattern after `from`: the white space to the last line end in it. `None` when another character comes first.
-fn end_of_blank_line(text: &str, from: usize) -> Option<usize> {
-    let rest = &text[from..];
-    let space = rest.len() - rest.trim_start_matches(js::is_white_space).len();
-    if space == rest.len() { Some(text.len()) } else { Some(from + rest[..space].rfind(LINE_BREAKS)?) }
-}
-
-const ARTIFACT_EXTENSIONS: &str = "avif|bmp|gif|heic|jpeg|jpg|png|svg|tif|tiff|webp|html|htm|md|markdown|mdx|pdf|\
-    doc|docx|pages|rtf|csv|numbers|xls|xlsx|key|ppt|pptx|mp4|mov|m4v|avi|mkv|webm|aac|aiff|flac|m4a|mp3|wav|\
-    zip|gz|rar|tar|tgz|7z|txt|log|css|go|java|js|json|jsx|mjs|py|rs|sh|ts|tsx|xml|yaml|yml";
-
-/// The message names a file of this PC: as a heading of the app, or as a path. The baseline also looks for `<image path="...">`, but a message
-/// with an image never comes to this place.
-fn has_local_artifact(message: &str) -> bool {
-    static HEADING: LazyLock<Regex> = pattern!(
-        r"##<s>+([^:\n#]+?\.[A-Za-z0-9]{1,12})<s>*:<s>*((?:file://|~/|/|[A-Za-z]:[\\/])[^#\n\r]*?)",
-        r"(?:<s>+##<s>|<s>+#<s>|\n|$)",
-    );
-    static PATH: LazyLock<Regex> = pattern!(
-        r#"(?:^|[<s>(\["'`:：])((?:(?i-u:file)://|~/|/|[A-Za-z]:[\\/])[^"'`<>\n\r]*?\.(?i-u:"#,
-        ARTIFACT_EXTENSIONS,
-        r#"))(?:$|[<s>)"'`<>，。；,;!?])"#,
-    );
-    // The baseline looks ahead at the text after a path, so the next search starts directly after the path.
-    let mut from = 0;
-    while let Some(heading) = HEADING.captures_at(message, from) {
-        let (Some(name), Some(target)) = (heading.get(1), heading.get(2)) else { break };
-        if is_artifact(name.as_str(), target.as_str()) {
-            return true;
-        }
-        from = target.end();
-    }
-    from = 0;
-    while let Some(target) = PATH.captures_at(message, from).and_then(|found| found.get(1)) {
-        if is_artifact("", target.as_str()) {
-            return true;
-        }
-        from = target.end();
-    }
-    false
-}
-
-/// The path is a local one, and it or the name has a file extension.
-fn is_artifact(name: &str, target: &str) -> bool {
-    let target = local_artifact_path(target);
-    !target.is_empty() && (has_file_name(name) || has_file_name(&target))
-}
-
-/// A path without quotes, end marks, and URL encoding.
-fn clean_artifact_target(value: &str) -> String {
-    let text = js::trim(value).trim_start_matches(['"', '\'', '(', '<']).trim_end_matches([
-        '>', '"', '\'', ')', ']', ',', '.', ';', '!', '?', '，', '。', '；', '！', '）', '】', '》',
-    ]);
-    js::trim(&uri::decode_component(text).unwrap_or_else(|| text.to_owned())).to_owned()
-}
-
-/// `file://` as a path, with slashes, and without a query.
-fn plain_path(cleaned: &str) -> String {
-    let path = match cleaned.strip_prefix("file:/") {
-        Some(rest) => format!("/{}", rest.trim_start_matches('/')),
-        None => cleaned.to_owned(),
-    };
-    let path = path.replace('\\', "/");
-    path.split(['?', '#']).next().unwrap_or_default().to_owned()
-}
-
-fn local_artifact_path(value: &str) -> String {
-    let cleaned = clean_artifact_target(value);
-    let path = plain_path(&cleaned);
-    let is_drive = matches!(path.as_bytes(), [letter, b':', b'/', ..] if letter.is_ascii_alphabetic());
-    let is_local = path.starts_with("~/") || path.starts_with('/') || is_drive;
-    if is_local && !cleaned.starts_with("//") { path } else { String::new() }
-}
-
-fn has_file_name(value: &str) -> bool {
-    let path = plain_path(&clean_artifact_target(value));
-    let name = clean_artifact_target(path::posix::basename(&path));
-    let name = name.split(['?', '#']).next().unwrap_or_default();
-    name.rsplit_once('.').is_some_and(|(_, extension)| {
-        (1..=12).contains(&extension.len()) && extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
-    })
 }
 
 /// Entries that are not activity. The app writes `thread_settings_applied` when a chat opens, with no turn, and Codex moves
