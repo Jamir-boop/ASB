@@ -21,7 +21,7 @@ use super::homes::{RelayHome, relay_homes};
 use super::outbox::OutboxError;
 use super::supervisor::{BindRequest, RELAY_DELIVER_MS, RelayError, RelaySupervisor, Wake};
 use crate::HttpError;
-use crate::gateway::{OptionalRoute, PeerReply};
+use crate::gateway::PeerReply;
 use crate::group::{GroupTls, PeerCall, PollerState, RelayRoutes, Reply};
 use crate::http::{ClientError, ClientReply};
 use crate::ordered::OrderedMap;
@@ -786,7 +786,8 @@ struct Exact {
 /// The statuses of a member that prove that it wrote nothing.
 fn refusal_of(status: u16) -> Option<Outcome> {
     match status {
-        404 => Some(Outcome::NotSent("peer-upgrade-required")),
+        // The member has no relay now.
+        404 => Some(Outcome::NotSent("relay-unavailable")),
         400 | 401 | 403 | 410 | 429 => Some(Outcome::NotSent("refused")),
         _ => None,
     }
@@ -820,10 +821,6 @@ impl MemberRelay {
 }
 
 impl RelayRoutes for MemberRelay {
-    fn has(&self, route: OptionalRoute) -> bool {
-        matches!(route, OptionalRoute::Bridge | OptionalRoute::ResolveExact | OptionalRoute::DeliverExact)
-    }
-
     fn peers(&self) -> Reply {
         Self::reply(self.relay.peer_peers())
     }

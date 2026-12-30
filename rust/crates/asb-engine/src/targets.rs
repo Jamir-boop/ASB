@@ -48,7 +48,6 @@ fn resolver_message(code: &str) -> Option<&'static str> {
         "stale-source-scope" => "The folders of this source changed after ASB made this reference.",
         "ambiguous-identity" => "More than one session has this reference. ASB does not select one.",
         "ambiguous-compact-reference" => "More than one session has this short reference. Use the full reference.",
-        "evidence-incomplete" => "The member machine has an older ASB that does not send full references.",
         _ => return None,
     })
 }
@@ -58,9 +57,6 @@ fn bound_message(code: &str) -> Option<&'static str> {
     Some(match code {
         "member-target" => {
             "This reference is for a session on another machine. This version of ASB Bridge cannot send to it."
-        }
-        "peer-upgrade-required" => {
-            "The member machine has an older ASB that cannot take a message for one exact session. Update ASB on that machine."
         }
         "local-target" => "This reference is for a session on this machine, not on another machine.",
         "unsupported-platform" => "ASB can send by reference only on Linux and Windows.",
@@ -358,9 +354,6 @@ fn resolve_full(reference: &str, source_id: Option<&str>, context: &ReferenceCon
     let Some(member) = context.members.iter().find(is_member) else { return fail("unknown-machine") };
     let is_of_member = |row: &&Row| row.flag(key::REMOTE) && text(row, key::MACHINE_ID) == Some(&*member.machine_id);
     let rows = || context.threads.iter().filter(is_of_member);
-    if rows().any(|row| text(row, key::REFERENCE_UNAVAILABLE) == Some("old-peer")) {
-        return fail("evidence-incomplete");
-    }
     let display = Display { machine_name: Some(member.name.clone()), source_name: None, provider_label: None };
     found(&mut rows(), display, if member.is_online { "found" } else { "machine-offline" })
 }
@@ -616,7 +609,6 @@ fn resolve_for_send(reference: &str, context: &ReferenceContext) -> Result<(Iden
     match resolve_session_reference(reference, None, context) {
         Ok(Resolved { identity: Some(identity), availability, .. }) => Ok((identity, availability)),
         Ok(_) => refuse("not-found"),
-        Err(refusal) if refusal.code == "evidence-incomplete" => refuse("peer-upgrade-required"),
         Err(refusal) => Err(refusal),
     }
 }

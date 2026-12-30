@@ -45,7 +45,7 @@ pub use addresses::*;
 pub use identity::{
     Credentials, ReferenceScopes, RunProgram, WINDOWS_CERTIFICATE_SCRIPT, reader_positions_key, tls_files,
 };
-pub use peer::{ChatRequest, GroupEngine, GroupPhone, OptionalRoute, PeerReply, PeerRoutes, TextReply};
+pub use peer::{ChatRequest, GroupEngine, GroupPhone, PeerReply, PeerRoutes, TextReply};
 pub use routes::{BadQueryName, OpenRoutes, PhoneRoute, chat_query, is_valid_answer, phone_route, thread_query};
 pub use settings::{DEFAULT_PHONE_PORT, Device, Right, Rights, phone_settings_path, phone_tls_dir, port_of};
 pub use upload::{UploadedFile, read_file_body};

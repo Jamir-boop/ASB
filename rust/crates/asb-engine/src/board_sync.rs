@@ -900,7 +900,7 @@ impl BoardSync {
         let path = format!("/peer/v2/board?since={}", js::number_text(since));
         let call = MemberCall { body: None, timeout_ms: 5_000, max_bytes: None };
         let reply = self.0.options.group.fetch_member(machine_id, &path, call).await;
-        // Sync off there (409), an older ASB (404), or a bad reply: nothing to merge.
+        // Sync off there (409), or a bad reply: nothing to merge.
         let body = reply.filter(|reply| reply.status == 200).and_then(|reply| BoardBody::of(&reply.body, true));
         let Some(body) = body.filter(|_| self.is_active()) else { return };
         self.0.store.borrow_mut().since.insert(machine_id.to_owned(), body.now_ms);

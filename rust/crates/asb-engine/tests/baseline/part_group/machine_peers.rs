@@ -428,21 +428,21 @@ fn members_export_their_scope_tag_and_the_observer_makes_the_full_reference_from
         fields(last(&merged(board_a(), &with_row(&value, 0, hostile))), &names),
         json!([reference, id("b"), "engine-b", null, null])
     );
-    // An old member sends no tag: its rows stay, with no full reference.
+    // A member can have no tag for a source: its rows stay, with no full reference.
     let code = |value: &Value| {
         let board = merged(board_a(), value);
         fields(last(&board), &["id", "reference", "referenceUnavailable"])
     };
-    assert_eq!(code(&exported(&board_b())), json!([member_row_id(5), null, "old-peer"]));
+    assert_eq!(code(&exported(&board_b())), json!([member_row_id(5), null, "unknown-source"]));
     let bad = with_row(&value, 0, json!({ "externalId": "not-an-id" }));
     assert_eq!(code(&bad)[2], "invalid-app-id");
-    // A member-sent code only blocks: with no tag, only `ambiguous-source` replaces `old-peer`.
+    // A member-sent code only blocks: with no tag, only `ambiguous-source` replaces `unknown-source`.
     let mut untagged = value.clone();
     untagged["rows"][0] = without(sent, &["referenceScope"]);
     let of_code = |value: &Value, sent: &str| code(&with_row(value, 0, json!({ "referenceUnavailable": sent })));
     assert_eq!(of_code(&untagged, "ambiguous-source"), json!([member_row_id(5), null, "ambiguous-source"]));
     for sent in ["invalid-app-id", "no-machine-identity", "x"] {
-        assert_eq!(of_code(&untagged, sent)[2], "old-peer", "{sent}");
+        assert_eq!(of_code(&untagged, sent)[2], "unknown-source", "{sent}");
     }
     // With a tag and a valid ID, the observer makes its own reference and drops the member code.
     assert_eq!(of_code(&value, "ambiguous-source"), json!([member_row_id(5), reference, null]));
@@ -523,7 +523,7 @@ pub fn tracker() -> PendingTracker {
     PendingTracker::new("", Arc::new(|| NOW))
 }
 
-/// The row of the first session of the machine `b` on the machine `a`, after the tracker saw it. `dropped` are the fields that an older ASB does not send.
+/// The row of the first session of the machine `b` on the machine `a`, after the tracker saw it. `dropped` are fields that the member does not send.
 async fn observed(tracker: &PendingTracker, thread: Value, dropped: &[&str]) -> Row {
     let mut value = exported(&board("b", &[thread]));
     value["rows"][0] = without(&value["rows"][0], dropped);
@@ -560,7 +560,7 @@ fn a_member_question_after_read_gets_attention_again_and_one_asked_during_a_mute
         tracker.mark(&third, MUTED, (NOW - 5_000) as f64).unwrap();
         let hidden = observed(&tracker, asking(1, NOW - 10_000), &[]).await;
         assert_eq!(fields(&hidden, &ATTENTION), json!([true, false, false]));
-        // A member with an older ASB sends no time: its second question gets no attention.
+        // With no time, its second question gets no attention.
         assert!(!steps(&["questionAtMs"]).await.1.flag("questionAttention"));
     });
 }
@@ -572,7 +572,7 @@ fn the_export_sends_the_time_of_an_open_permission_request_and_one_made_during_a
         for (requested_at_ms, dropped, is_shown) in [
             (NOW - 10_000, vec![], true),
             (NOW - 30_000, vec![], false),
-            // An older ASB sends no time.
+            // With no time.
             (NOW - 10_000, vec!["actionAtMs"], false),
         ] {
             let tracker = tracker();

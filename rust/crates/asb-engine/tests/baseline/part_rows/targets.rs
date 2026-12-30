@@ -21,7 +21,7 @@ use super::*;
 
 const SELF: &str = MACHINE;
 const MEMBER: &str = "fedcba9876543210";
-const OLD: &str = "aaaaaaaaaaaaaaaa";
+const NO_TAG: &str = "aaaaaaaaaaaaaaaa";
 const OTHER: &str = "1111111111111111";
 const SCOPE: &str = "0123456789abcdef0123456789abcdef";
 const SCOPE_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -92,7 +92,7 @@ fn row_with(fields: Value) -> Row {
 
 fn set_reference(row: &mut Row, machine_id: &str, scope: &str) {
     let source_id = row.text(key::SOURCE_ID).to_owned();
-    match row_reference(row, machine_id, &source_id, scope, "old-peer") {
+    match row_reference(row, machine_id, &source_id, scope) {
         Ok(reference) => {
             row.set(key::COMPACT_REFERENCE, reference.compact());
             row.set(key::REFERENCE, reference.to_string());
@@ -160,7 +160,7 @@ fn member_row(machine_id: &str) -> Row {
         "id": format!("m:{machine_id}:x"), "remote": true, "machineId": machine_id, "provider": "codex",
         "providerLabel": "Codex", "surface": "app", "sourceId": "codex", "sourceLabel": "Home Codex", "externalId": UUID[1],
     }));
-    set_reference(&mut row, machine_id, if machine_id == OLD { "" } else { SCOPE_M });
+    set_reference(&mut row, machine_id, if machine_id == NO_TAG { "" } else { SCOPE_M });
     row
 }
 
@@ -218,13 +218,13 @@ impl World {
             sources: sources.collect(),
             tags,
             machine: Machine { machine_id: SELF.to_owned(), name: "desk".to_owned() },
-            members: vec![member(SELF, "desk"), member(MEMBER, "laptop"), member(OLD, "old-box")],
+            members: vec![member(SELF, "desk"), member(MEMBER, "laptop"), member(NO_TAG, "other-box")],
         }
     }
 
     /// The rows of most tests of the binders.
     fn bound() -> Self {
-        Self::new(vec![codex_row(), work_row(), solo_row(), cli_row(), member_row(MEMBER), member_row(OLD)])
+        Self::new(vec![codex_row(), work_row(), solo_row(), cli_row(), member_row(MEMBER), member_row(NO_TAG)])
     }
 
     fn and(mut self, rows: impl IntoIterator<Item = Row>) -> Self {
@@ -292,7 +292,7 @@ fn display(machine_name: &str, source_name: Value, provider_label: Value) -> Val
 }
 
 fn world() -> World {
-    World::new(vec![codex_row(), work_row(), cache_row(), member_row(MEMBER), member_row(OLD)])
+    World::new(vec![codex_row(), work_row(), cache_row(), member_row(MEMBER), member_row(NO_TAG)])
 }
 
 #[test]
@@ -338,7 +338,6 @@ fn full_reference_failures_have_stable_codes_and_never_guess() {
     fails(&twice(&codex), of_codex, "ambiguous-identity");
     fails(&world, &full(OTHER, "codex", SCOPE, Codex, UUID[0]), "unknown-machine");
     fails(&world.change(|world| world.members.clear()), reference(&member), "unknown-machine");
-    fails(&world, &full(OLD, "codex", SCOPE_M, Codex, UUID[1]), "evidence-incomplete");
     fails(&twice(&member), reference(&member), "ambiguous-identity");
 }
 
@@ -682,7 +681,6 @@ fn exact_binding_failures_come_in_check_order_and_the_first_steps_read_nothing()
     early(&full(SELF, "gone", SCOPE, Codex, id), &world, "stale-source");
     early(&full(SELF, "codex", SCOPE_B, Codex, id), &world, "stale-source-scope");
     early(reference(&solo), &World::new(vec![solo.clone(), changed(&solo, "id", "copy")]), "ambiguous-identity");
-    early(&full(OLD, "codex", SCOPE_M, Codex, UUID[1]), &world, "peer-upgrade-required");
     early(reference(&member), &world, "member-target");
     early(&full(SELF, "claude-desktop-code", SCOPE_B, ClaudeLocal, DESKTOP_APP), &world, "host-check-required");
     early(reference(&cache_row()), &world.clone().and([cache_row()]), "unsupported-type");
@@ -817,7 +815,6 @@ fn a_member_send_is_checked_in_order_with_no_read_before_the_caller_check_and_wi
     early(&format!("asb:2/{MEMBER}/codex/{SCOPE_M}/codex:{}", UUID[1]), &world, "unsupported-reference-version");
     early(member, &world.change(|world| world.machine.machine_id.clear()), "no-machine-identity");
     early(&full(OTHER, "codex", SCOPE, Codex, UUID[1]), &world, "unknown-machine");
-    early(&full(OLD, "codex", SCOPE_M, Codex, UUID[1]), &world, "peer-upgrade-required");
     early(reference(&solo_row()), &world, "local-target");
     early(&full(MEMBER, "codex", SCOPE_M, ClaudeRemote, "cse_abc"), &world, "unsupported-type");
     let mac = FakeIo { platform: MacOs, ..FakeIo::new() };
@@ -842,7 +839,8 @@ fn a_member_send_is_checked_in_order_with_no_read_before_the_caller_check_and_wi
     };
     assert_eq!((sent.name, sent.return_to), (Units::from(TITLE), wanted));
     assert_eq!(io.take_calls(), ["registry /synthetic/claude"]);
-    // The member decides if the session exists, not the cached rows of this engine.
+    // The member decides if the session exists, not the cached rows of this engine, which can also have no reference.
+    assert!(send_to_member(&full(NO_TAG, "codex", SCOPE_M, Codex, UUID[1]), &world, &io).is_ok());
     assert!(send_to_member(&full(MEMBER, "claude-desktop-code", SCOPE_M, ClaudeCli, UUID[0]), &world, &io).is_ok());
     assert!(send_to_member(member, &world.change(|world| world.members[1].is_online = false), &io).is_ok());
     let name_of = |entrypoint: &str, name: Units| {
@@ -891,7 +889,7 @@ fn the_list_gives_each_session_its_reference_or_the_reason_that_a_send_refuses_i
         no_socket(record(92, UUID[10], "cli")),
     ];
     let io = FakeIo::records(&records);
-    let listed = [(MEMBER, UUID[1]), (OLD, UUID[1]), (MEMBER, UUID[2]), (MEMBER, UUID[1])];
+    let listed = [(MEMBER, UUID[1]), (NO_TAG, UUID[1]), (MEMBER, UUID[2]), (MEMBER, UUID[1])];
     let result = list(&world, OLD_BRIDGE, false, &listed, &io).unwrap();
     let member = |machine_id: &str, item| with(&json!({ "machineId": machine_id }), item);
     let wanted = json!([
@@ -908,7 +906,7 @@ fn the_list_gives_each_session_its_reference_or_the_reason_that_a_send_refuses_i
     assert_eq!(serde_json::to_value(&result.local).unwrap(), wanted);
     let wanted = json!([
         member(MEMBER, found(UUID[1], &member_row(MEMBER))),
-        member(OLD, unavailable(UUID[1], "old-peer")),
+        member(NO_TAG, unavailable(UUID[1], "unknown-source")),
         member(MEMBER, unavailable(UUID[2], "not-found")),
     ]);
     assert_eq!(serde_json::to_value(&result.remote).unwrap(), wanted);
@@ -1254,9 +1252,7 @@ fn every_code_has_a_not_sent_message_that_ends_with_a_period_and_has_no_em_dash(
         "stale-source-scope",
         "ambiguous-identity",
         "ambiguous-compact-reference",
-        "evidence-incomplete",
         "member-target",
-        "peer-upgrade-required",
         "local-target",
         "unsupported-platform",
         "unsupported-type",

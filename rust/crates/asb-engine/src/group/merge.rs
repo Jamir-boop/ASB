@@ -43,12 +43,12 @@ impl PeerRows<'_> {
         for name in [key::REFERENCE_SCOPE, key::REFERENCE_UNAVAILABLE, key::QUESTION_AT_MS, key::ACTION_AT_MS] {
             row.remove(name);
         }
-        // The machine comes only from the pinned member; a member with no scope tag is an older ASB. A member-sent code only blocks: with no tag,
-        // `ambiguous-source` (a shared CLI row) replaces `old-peer`.
+        // The machine comes only from the pinned member. A member-sent code only blocks: with no tag, `ambiguous-source` (a shared CLI row) replaces
+        // `unknown-source`.
         let reference = if is_ambiguous {
             Err("ambiguous-source")
         } else {
-            row_reference(&row, self.machine_id, row.text(key::SOURCE_ID), &scope_tag, "old-peer")
+            row_reference(&row, self.machine_id, row.text(key::SOURCE_ID), &scope_tag)
         };
         let session_reference = short_reference(&row);
         match reference {
@@ -79,12 +79,11 @@ impl PeerRows<'_> {
         row
     }
 
-    /// The chat and the messages that the member lets this machine have.
+    /// The chat and the messages of the row. The board has them from each member that is online, and a phone only with the switches of the member.
     fn set_rights(&self, own: &MemberRow, row: &mut Row) {
         let flags = self.sessions.phone_messages.filter(|_| self.is_online);
         let takes_phone_messages = flags.is_some_and(|flags| flags.takes_messages);
         let has_phone_chat = flags.is_some_and(|flags| flags.has_chat);
-        let has_board_chat = self.is_online && self.sessions.board_chat;
         // Contract H1: a Desktop app row, or a Claude Code CLI row whose member set `chat`. Contracts H2 and H3: a row of another app whose member set
         // `chat`.
         let has_reader = match row.text(key::PROVIDER) {
@@ -96,17 +95,16 @@ impl PeerRows<'_> {
             "opencode" | "codex" | "antigravity" | "pi" | "mcode" => own.has_chat,
             _ => false,
         };
-        if let Some(can_message) = own.can_message.filter(|_| has_board_chat || takes_phone_messages) {
+        if let Some(can_message) = own.can_message.filter(|_| self.is_online) {
             row.set(key::CAN_MESSAGE, can_message);
             if let Some(reason) = &own.message_reason {
                 row.set(key::MESSAGE_REASON, reason.clone());
             }
         }
-        if has_reader && if has_board_chat { own.has_chat } else { has_phone_chat } {
+        if self.is_online && has_reader && own.has_chat {
             row.set(key::CHAT, true);
         }
         row.hidden.member_files = takes_phone_messages && own.can_message == Some(true) && self.sessions.phone_files;
-        row.hidden.member_board_chat = has_board_chat;
         row.hidden.member_phone_chat = has_phone_chat && has_reader;
         row.hidden.member_phone_message = takes_phone_messages;
         if self.is_online {

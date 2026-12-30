@@ -179,8 +179,7 @@ pub struct RowHidden {
     /// `OPENCODE_APPROVAL_SESSIONS`, `OPENCODE_QUESTION_SESSIONS`: the session ID, when ASB Bridge counts an open request.
     pub opencode_approval_sessions: Vec<String>,
     pub opencode_question_sessions: Vec<String>,
-    /// `MEMBER_BOARD_CHAT`, `MEMBER_PHONE_CHAT`, `MEMBER_PHONE_MESSAGE`: what the machine of a member row lets the boards and phones do.
-    pub member_board_chat: bool,
+    /// `MEMBER_PHONE_CHAT`, `MEMBER_PHONE_MESSAGE`: what the machine of a member row lets the phones do.
     pub member_phone_chat: bool,
     pub member_phone_message: bool,
     /// `CLAUDE_QUESTION` of a member row: its open requests. A local row has a getter that reads the store of open requests at each use, so

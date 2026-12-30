@@ -13,8 +13,7 @@ use asb_core::chat::pi::read_pi_chat;
 use asb_core::chat::{ChatError, INVALID_CHAT_CURSOR};
 use asb_core::claude::desktop::{ClaudeReader, default_claude_projects_dir};
 use asb_core::codex::database::discover_codex_state_database;
-use asb_core::js::{Lossless, Units, utf16_slice};
-use asb_core::machine_group::text_of;
+use asb_core::js::utf16_slice;
 use asb_core::path;
 use asb_core::platform::Platform;
 use asb_core::references::is_uuid;
@@ -29,7 +28,6 @@ use crate::group::MemberChat;
 use crate::http::RequestUrl;
 
 use super::list::is_on;
-use super::message::SWITCH_OFF;
 use super::panel::hash_of;
 use super::routes::{Answer, Exchange};
 use super::{Inner, blocking, refusal};
@@ -199,41 +197,24 @@ impl Inner {
             return no_chat();
         };
         let machine_id = row.text(key::MACHINE_ID);
-        let has_older = group.chat_older(machine_id);
-        if query.before.is_some() && !has_older {
-            return invalid_cursor();
-        }
         let prefix = format!("m:{machine_id}:").len();
         let mut path = Serializer::new(String::new());
         path.append_pair("threadId", &utf16_slice(row.text(key::ID), prefix.cast_signed(), None));
-        if !is_phone && row.hidden.member_board_chat {
+        if !is_phone {
             path.append_pair("board", "1");
         }
-        if query.tools && group.phone_tools(machine_id) {
+        if query.tools {
             path.append_pair("tools", "1");
         }
-        if has_older {
-            path.append_pair("limit", &query.limit.unwrap_or(30).to_string());
-        }
+        path.append_pair("limit", &query.limit.unwrap_or(30).to_string());
         if let Some(before) = &query.before {
             path.append_pair("before", before);
         }
         let reply = group.fetch_chat(machine_id.to_owned(), format!("/peer/v1/chat?{}", path.finish())).await;
         match reply {
-            Some(reply) if !is_phone && reply.status == 404 => {
-                // The other machine has its switch off, or it is older.
-                let is_off = text_of(reply.body.get("error")).as_deref() == Some(SWITCH_OFF);
-                if is_off { refusal(404, SWITCH_OFF) } else { no_chat() }
-            }
+            Some(reply) if !is_phone && reply.status == 404 => no_chat(),
             Some(reply) if query.before.is_some() && reply.status == 400 => invalid_cursor(),
-            Some(mut reply) if reply.status == 200 && valid_chat_reply(&reply.body) => {
-                if let Lossless::Object(fields) = &mut reply.body
-                    && !has_older
-                {
-                    fields.shift_remove(&Units::from("older"));
-                }
-                reply
-            }
+            Some(reply) if reply.status == 200 && valid_chat_reply(&reply.body) => reply,
             _ => refusal(503, "Cannot load the chat. Retrying."),
         }
     }

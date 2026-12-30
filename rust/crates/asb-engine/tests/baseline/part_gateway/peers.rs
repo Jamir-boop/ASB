@@ -16,7 +16,7 @@ fn pin(name: &str) -> String {
 
 /// A group whose functions write down their arguments and give `reply` or `text`.
 struct Group {
-    routes: Vec<OptionalRoute>,
+    has_relay: bool,
     members: RefCell<Vec<String>>,
     removed: RefCell<Vec<String>>,
     phones: RefCell<Vec<GroupPhone>>,
@@ -27,9 +27,9 @@ struct Group {
 }
 
 impl Group {
-    fn new(routes: &[OptionalRoute]) -> Rc<Self> {
+    fn new(has_relay: bool) -> Rc<Self> {
         Rc::new(Self {
-            routes: routes.to_vec(),
+            has_relay,
             members: RefCell::new(vec![pin(MEMBER)]),
             removed: RefCell::default(),
             phones: RefCell::default(),
@@ -75,8 +75,8 @@ type Json = LocalFuture<Result<PeerReply, HttpError>>;
 type Text = LocalFuture<Result<TextReply, HttpError>>;
 
 impl PeerRoutes for Group {
-    fn has(&self, route: OptionalRoute) -> bool {
-        self.routes.contains(&route)
+    fn has_relay(&self) -> bool {
+        self.has_relay
     }
     fn is_member(&self, caller: &str) -> bool {
         self.members.borrow().iter().any(|own| own == caller)
@@ -149,8 +149,11 @@ impl PeerRoutes for Group {
     }
 }
 
-async fn with_group(routes: &[OptionalRoute]) -> (Fixture, Rc<Group>) {
-    let group = Group::new(routes);
+async fn with_group() -> (Fixture, Rc<Group>) {
+    with(Group::new(true)).await
+}
+
+async fn with(group: Rc<Group>) -> (Fixture, Rc<Group>) {
     let peer = group.clone();
     let f = fixture(Setup { change: Box::new(|options| options.peer = Some(peer)), ..Setup::default() }).await;
     (f, group)
@@ -171,7 +174,7 @@ const REMOVED: &str = "This machine was removed from the group.";
 #[test]
 fn hello_lists_the_group_engines_with_the_live_values_of_this_engine_also_for_a_phone_paired_on_another_member() {
     local(async {
-        let (f, group) = with_group(&[]).await;
+        let (f, group) = with_group().await;
         let fingerprint = f.gateway.status().await.unwrap().fingerprint;
         let engine = |name: &str, fingerprint: &str, port, address: &str| GroupEngine {
             machine_id: fingerprint[..16].into(),
@@ -227,7 +230,7 @@ fn a_group_phone_token_works_on_the_phone_routes_and_pairing_and_revoking_follow
     local(async {
         let plain = fixture(Setup::default()).await;
         assert_eq!(plain.ask("/peer/v1/hello", Ask::default()).await.both(), no_route());
-        let (group, events) = (Group::new(&[]), Rc::new(Events(RefCell::default())));
+        let (group, events) = (Group::new(false), Rc::new(Events(RefCell::default())));
         let own = (group.clone(), events.clone());
         let change = Box::new(|options: &mut GatewayOptions| {
             options.peer = Some(own.0);
@@ -263,7 +266,7 @@ fn a_group_phone_token_works_on_the_phone_routes_and_pairing_and_revoking_follow
 #[test]
 fn peer_routes_need_a_member_certificate_and_join_takes_any_certificate() {
     local(async {
-        let (f, group) = with_group(&[]).await;
+        let (f, group) = with_group().await;
         for name in ["", STRANGER] {
             assert_eq!(f.peer("GET", "v1/hello", name, None).await.both(), error(401, NOT_IN_GROUP));
         }
@@ -310,7 +313,7 @@ fn peer_routes_need_a_member_certificate_and_join_takes_any_certificate() {
 #[test]
 fn the_hello_query_goes_to_seen_with_the_caller_fingerprint_and_hello_answers_as_without_it() {
     local(async {
-        let (f, group) = with_group(&[]).await;
+        let (f, group) = with_group().await;
         for (query, params) in [
             ("", json!([])),
             ("?a=lan%3A127.0.0.9&p=4998", json!([["a", "lan:127.0.0.9"], ["p", "4998"]])),
@@ -327,7 +330,7 @@ fn the_hello_query_goes_to_seen_with_the_caller_fingerprint_and_hello_answers_as
 #[test]
 fn the_member_chat_route_takes_thread_id_and_checked_chat_query_keys() {
     local(async {
-        let (f, group) = with_group(&[OptionalRoute::Chat]).await;
+        let (f, group) = with_group().await;
         for (query, call) in [
             (
                 "threadId=claude-desktop-code%3Alocal_x",
@@ -354,7 +357,7 @@ fn the_member_chat_route_takes_thread_id_and_checked_chat_query_keys() {
 #[test]
 fn a_removed_certificate_gets_410_on_the_member_routes_and_410_does_not_count_toward_the_throttle() {
     local(async {
-        let (f, group) = with_group(&[]).await;
+        let (f, group) = with_group().await;
         group.remove(MEMBER);
         for (method, path) in [("GET", "v1/hello"), ("GET", "v1/group"), ("GET", "v1/sessions"), ("POST", "v1/leave")] {
             let reply = f.peer(method, path, MEMBER, (method == "POST").then(|| json!({}))).await;
@@ -376,7 +379,7 @@ fn a_removed_certificate_gets_410_on_the_member_routes_and_410_does_not_count_to
 #[test]
 fn a_non_member_certificate_counts_toward_the_throttle_on_peer_routes() {
     local(async {
-        let (f, _) = with_group(&[]).await;
+        let (f, _) = with_group().await;
         let status = async || f.peer("GET", "v1/sessions", STRANGER, None).await.status;
         for _ in 0..20 {
             assert_eq!(status().await, 401);
@@ -387,11 +390,10 @@ fn a_non_member_certificate_counts_toward_the_throttle_on_peer_routes() {
     });
 }
 
-/// Also `the exact member routes exist only with their function, ...` for the version 2 of the relay.
 #[test]
 fn the_relay_member_routes_need_a_member_certificate_check_methods_and_take_up_to_2_mib_for_deliver() {
     local(async {
-        let (f, group) = with_group(&[OptionalRoute::ResolveExact, OptionalRoute::DeliverExact]).await;
+        let (f, group) = with_group().await;
         for path in ["v1/deliver", "v2/resolve-session", "v2/deliver"] {
             assert_eq!(f.peer("POST", path, STRANGER, Some(json!({}))).await.status, 401);
             assert_eq!(f.peer("GET", path, MEMBER, None).await.status, 405);
@@ -435,41 +437,25 @@ fn the_relay_member_routes_need_a_member_certificate_check_methods_and_take_up_t
     });
 }
 
-/// An engine without the exact functions, the activity, the bridge, or the other new routes answers 404.
 #[test]
-fn a_route_exists_only_with_its_function_in_the_engine() {
-    use OptionalRoute::*;
-    let routes = [
-        (Bridge, "GET", "v1/bridge"),
-        (Activity, "GET", "v1/activity?period=7d"),
-        (Chat, "GET", "v1/chat?threadId=x"),
-        (Message, "POST", "v1/message"),
-        (Message, "POST", "v1/files"),
-        (Answer, "POST", "v1/answer"),
-        (Package, "GET", "v1/package"),
-        (Update, "POST", "v1/update"),
-        (ResolveExact, "POST", "v2/resolve-session"),
-        (DeliverExact, "POST", "v2/deliver"),
-        (Board, "GET", "v2/board?since=0"),
-        (Board, "POST", "v2/board"),
-    ];
+fn without_the_relay_only_the_routes_that_need_it_are_missing() {
     local(async move {
-        let (f, group) = with_group(&[]).await;
-        let (g, _) = with_group(&[ResolveExact]).await;
-        for (route, method, path) in routes {
-            let body = || (method == "POST").then(|| json!({}));
-            assert_eq!(f.peer(method, path, MEMBER, body()).await.both(), no_route(), "{path}");
-            let is_there = g.peer(method, path, MEMBER, body()).await.status != 404;
-            assert_eq!(is_there, route == ResolveExact, "{path}");
+        let (f, group) = with(Group::new(false)).await;
+        for (method, path) in [("GET", "v1/bridge"), ("POST", "v2/resolve-session"), ("POST", "v2/deliver")] {
+            let body = (method == "POST").then(|| json!({}));
+            assert_eq!(f.peer(method, path, MEMBER, body).await.both(), no_route(), "{path}");
         }
         assert!(group.calls().is_empty());
+        for path in ["v1/chat?threadId=x", "v1/activity", "v1/package", "v2/board?since=0"] {
+            assert_eq!(f.peer("GET", path, MEMBER, None).await.status, 200, "{path}");
+        }
     });
 }
 
 #[test]
 fn the_answer_member_route_requires_a_current_member_certificate_not_a_phone_token() {
     local(async {
-        let (f, group) = with_group(&[OptionalRoute::Answer]).await;
+        let (f, group) = with_group().await;
         let token = f.token().await;
         let id = "a".repeat(32);
         let body = |id: &str| json!({ "threadId": "codex:1", "answer": { "requestId": id, "answers": [{ "selected": ["A"] }] } });
@@ -495,7 +481,7 @@ fn the_answer_member_route_requires_a_current_member_certificate_not_a_phone_tok
 #[test]
 fn the_activity_member_route_needs_a_member_certificate_and_a_valid_period() {
     local(async {
-        let (f, group) = with_group(&[OptionalRoute::Activity]).await;
+        let (f, group) = with_group().await;
         let body = json!({ "messages": [{ "id": "m-1" }], "usage": [] }).to_string();
         *group.text.borrow_mut() = TextReply { status: 200, etag: String::new(), body: body.clone() };
         for name in ["", STRANGER] {
@@ -524,7 +510,7 @@ fn the_activity_member_route_needs_a_member_certificate_and_a_valid_period() {
 #[test]
 fn the_sessions_route_gives_304_for_the_same_tag_and_gzip_when_the_member_accepts_it() {
     local(async {
-        let (f, group) = with_group(&[]).await;
+        let (f, group) = with_group().await;
         let (tag, body) =
             (format!("\"{}\"", "a".repeat(64)), json!({ "api": 1, "rows": vec!["Shared row"; 50] }).to_string());
         *group.text.borrow_mut() = TextReply { status: 200, etag: tag.clone(), body: body.clone() };
@@ -549,7 +535,7 @@ fn the_sessions_route_gives_304_for_the_same_tag_and_gzip_when_the_member_accept
 #[test]
 fn the_bridge_member_route_gives_its_reply_to_members_only() {
     local(async {
-        let (f, group) = with_group(&[OptionalRoute::Bridge]).await;
+        let (f, group) = with_group().await;
         assert_eq!(f.peer("GET", "v1/bridge", STRANGER, None).await.status, 401);
         assert_eq!(f.peer("GET", "v1/bridge", MEMBER, None).await.both(), (200, json!({ "ok": true })));
         let post = f.peer("POST", "v1/bridge", MEMBER, Some(json!({}))).await;
@@ -564,7 +550,7 @@ fn the_bridge_member_route_gives_its_reply_to_members_only() {
 #[test]
 fn the_board_the_package_and_the_update_check_their_method_query_and_body() {
     local(async {
-        let (f, group) = with_group(&[OptionalRoute::Board, OptionalRoute::Package, OptionalRoute::Update]).await;
+        let (f, group) = with_group().await;
         assert_eq!(f.peer("GET", "v2/board?since=0", STRANGER, None).await.status, 401);
         for (query, since) in
             [("0", 0i64), ("1700000000000", 1_700_000_000_000), ("9007199254740991", 9_007_199_254_740_991)]
@@ -614,7 +600,7 @@ fn the_board_the_package_and_the_update_check_their_method_query_and_body() {
 #[test]
 fn a_member_sends_a_file_for_a_message_and_this_machine_keeps_it() {
     local(async {
-        let (f, _) = with_group(&[OptionalRoute::Message]).await;
+        let (f, _) = with_group().await;
         let send = async |name: &str, id: &str, data: Vec<u8>| {
             let headers = vec![("x-asb-file-name", "..%2Fproof.TXT".into()), ("x-asb-phone-device-id", id.into())];
             let member = (!name.is_empty()).then_some(name);
@@ -649,7 +635,7 @@ fn a_member_sends_a_file_for_a_message_and_this_machine_keeps_it() {
 fn the_gateway_keeps_the_connection_of_the_peer_client_between_get_requests_and_keeps_idle_ones_longer_than_the_client_does()
  {
     local(async {
-        let (f, group) = with_group(&[]).await;
+        let (f, group) = with_group().await;
         *group.text.borrow_mut() = TextReply { status: 200, etag: "\"a\"".into(), body: r#"{"rows":[]}"#.into() };
         // Counts the connections on their way to the gateway.
         let (listener, port) = (TcpListener::bind((LOOPBACK, 0)).await.unwrap(), f.port.get());
@@ -694,7 +680,7 @@ fn the_gateway_keeps_the_connection_of_the_peer_client_between_get_requests_and_
 #[test]
 fn a_group_that_loads_later_gets_its_listener_and_phone_access_stays_off() {
     local(async {
-        let (f, group) = with_group(&[]).await;
+        let (f, group) = with_group().await;
         let token = f.token().await;
         assert!(!f.save(json!({ "enabled": false })).await.unwrap().running);
         f.gateway.refresh_peer_listener().await.unwrap();

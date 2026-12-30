@@ -488,20 +488,15 @@ fn member_reply(more: bool) -> Value {
     json!({ "status": 200, "body": body })
 }
 
-/// `phone-members.test.mjs` 384
 #[test]
-fn the_home_asks_the_member_with_tools_only_when_the_member_has_them_else_the_old_query() {
+fn the_home_asks_the_member_for_the_tools_when_the_client_wants_them() {
     run(async {
         let engine = start(&short_folder(), json!([member_row()])).await;
         engine.reply_to("fetchMember", member_reply(false));
-        let with_tools = format!("{PEER_PATH}&tools=1");
-        for (has_tools, query, path) in
-            [(true, "?tools=1", &*with_tools), (false, "?tools=1", PEER_PATH), (true, "", PEER_PATH)]
-        {
-            engine.fakes.turn("tools", has_tools);
+        for (query, rest) in [("?tools=1", "&board=1&tools=1&limit=30"), ("", "&board=1&limit=30")] {
             let body = engine.chat(MEMBER, query).await.json();
             assert_eq!(turns(&body), [("user", "Made-up turn.")]);
-            assert_eq!(engine.calls(), [json!(["fetchMember", "0123456789abcdef", path])]);
+            assert_eq!(engine.calls(), [json!(["fetchMember", "0123456789abcdef", format!("{PEER_PATH}{rest}")])]);
         }
     });
 }
@@ -523,7 +518,8 @@ fn the_chat_of_a_member_row_goes_to_a_phone_only_with_the_home_send_text_and_the
             let answer = engine.get_with(&path, phone).await;
             if sends_text && has_chat {
                 assert_eq!(turns(&answer.json()), [("user", "Made-up turn.")]);
-                assert_eq!(engine.calls(), [json!(["fetchMember", "0123456789abcdef", PEER_PATH])]);
+                let path = format!("{PEER_PATH}&limit=30");
+                assert_eq!(engine.calls(), [json!(["fetchMember", "0123456789abcdef", path])]);
             } else {
                 assert_eq!(answer.error(), no_chat());
                 assert_eq!(engine.calls(), NONE);
@@ -532,21 +528,15 @@ fn the_chat_of_a_member_row_goes_to_a_phone_only_with_the_home_send_text_and_the
     });
 }
 
-/// `phone-members.test.mjs` 1409
 #[test]
-fn the_home_exposes_and_forwards_chat_cursors_only_with_member_paging_support() {
+fn the_home_exposes_and_forwards_the_chat_cursors_of_a_member() {
     run(async {
         let engine = start(&short_folder(), json!([member_row()])).await;
         engine.reply_to("fetchMember", member_reply(true));
-        assert_eq!(engine.chat(MEMBER, "").await.json().get("older"), None);
-        assert_eq!(engine.calls(), [json!(["fetchMember", "0123456789abcdef", PEER_PATH])]);
-        assert_eq!(engine.chat(MEMBER, "?before=cursor").await.error(), invalid_cursor());
-        assert_eq!(engine.calls(), NONE);
-        engine.fakes.turn("older", true);
         assert_eq!(engine.chat(MEMBER, "").await.json()["older"], "cursor");
         engine.calls();
         assert_eq!(engine.chat(MEMBER, "?limit=5&before=cursor").await.status, 200);
-        let path = format!("{PEER_PATH}&limit=5&before=cursor");
+        let path = format!("{PEER_PATH}&board=1&limit=5&before=cursor");
         assert_eq!(engine.calls(), [json!(["fetchMember", "0123456789abcdef", path])]);
         engine.reply_to("fetchMember", json!({ "status": 400, "body": { "error": "Invalid chat cursor." } }));
         assert_eq!(engine.chat(MEMBER, "?before=stale").await.error(), invalid_cursor());
@@ -558,7 +548,6 @@ fn the_home_exposes_and_forwards_chat_cursors_only_with_member_paging_support() 
 fn an_unchanged_chat_of_a_member_gives_a_304_and_an_older_page_and_a_refusal_have_no_tag() {
     run(async {
         let engine = start(&short_folder(), json!([member_row()])).await;
-        engine.fakes.turn("older", true);
         engine.reply_to("fetchMember", member_reply(false));
         let chat = async |query: &str, tag: &str| {
             let path = format!("/api/threads/{}/chat{query}", encode_component(MEMBER));

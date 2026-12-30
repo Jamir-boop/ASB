@@ -134,7 +134,6 @@ pub(crate) fn row(fields: &Value) -> Row {
         .as_array()
         .map(|launch| WakeLaunch { permission_mode: str(&launch[0]).to_owned(), model: str(&launch[1]).to_owned() });
     to.offline_member = hidden["offlineMember"] == true;
-    to.member_board_chat = hidden["memberBoardChat"] == true;
     to.member_phone_chat = hidden["memberPhoneChat"] == true;
     to.member_phone_message = hidden["memberPhoneMessage"] == true;
     let requests = hidden["memberRequests"].as_array().cloned().unwrap_or_default();

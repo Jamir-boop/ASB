@@ -274,22 +274,12 @@ pub fn reference_type(row: &Row) -> Option<ReferenceType> {
 }
 
 /// The full reference of a row, or the reason that it has none (`referenceUnavailable`). A full reference identifies the observation
-/// through this source; it does not say that this source owns or runs the session. `no_scope` is the reason without a valid scope tag:
-/// `unknown-source` for a local row and `old-peer` for a member row. A missing ID is an empty text.
-pub fn row_reference(
-    row: &Row,
-    machine_id: &str,
-    source_id: &str,
-    scope_tag: &str,
-    no_scope: &'static str,
-) -> Result<Reference, &'static str> {
+/// through this source; it does not say that this source owns or runs the session. A missing ID is an empty text.
+pub fn row_reference(row: &Row, machine_id: &str, source_id: &str, scope_tag: &str) -> Result<Reference, &'static str> {
     if !valid_machine_id(machine_id) {
         return Err("no-machine-identity");
     }
-    if !valid_scope_tag(scope_tag) {
-        return Err(no_scope);
-    }
-    if !valid_source_id(source_id) {
+    if !valid_scope_tag(scope_tag) || !valid_source_id(source_id) {
         return Err("unknown-source");
     }
     let known = PROVIDERS.contains(&row.text(key::PROVIDER));

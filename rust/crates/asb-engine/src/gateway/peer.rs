@@ -79,35 +79,15 @@ pub struct ChatRequest {
     pub board: bool,
 }
 
-/// The routes that exist only when the engine has their function.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OptionalRoute {
-    Bridge,
-    Activity,
-    Chat,
-    /// Also the files of a message.
-    Message,
-    Answer,
-    Package,
-    Update,
-    ResolveExact,
-    DeliverExact,
-    /// The pull and the push.
-    Board,
-}
-
 type Answer<T> = LocalFuture<Result<T, HttpError>>;
-
-fn no_route<T: 'static>() -> Answer<T> {
-    Box::pin(async { Err(HttpError::new(404, NO_ROUTE)) })
-}
 
 /// What the machine group gives to the gateway: `peer` of `createPhoneGateway`. `caller` is the fingerprint of the client certificate.
 ///
 /// An `Err` is a 500 with a fixed text. A reply with the status 401 counts for the throttle, and only its `error` goes to the member. `value` is the
-/// JSON body, or `None` for a body that is no JSON. A function of an `OptionalRoute` runs only when `has` says that it is there.
+/// JSON body, or `None` for a body that is no JSON.
 pub trait PeerRoutes {
-    fn has(&self, route: OptionalRoute) -> bool;
+    /// Without the message relay, `bridge`, `resolve_exact`, and `deliver_exact` are no routes.
+    fn has_relay(&self) -> bool;
     fn is_member(&self, caller: &str) -> bool;
     fn is_removed(&self, caller: &str) -> bool;
     fn phones(&self) -> Vec<GroupPhone>;
@@ -126,41 +106,19 @@ pub trait PeerRoutes {
     fn leave(&self, caller: String) -> Answer<PeerReply>;
     fn deliver(&self, value: Option<Lossless>, caller: String) -> Answer<PeerReply>;
 
-    fn bridge(&self) -> Answer<PeerReply> {
-        no_route()
-    }
-    fn activity(&self, _period: Period) -> Answer<TextReply> {
-        no_route()
-    }
-    fn chat(&self, _request: ChatRequest) -> Answer<PeerReply> {
-        no_route()
-    }
-    fn message(&self, _value: Option<Lossless>, _caller: String) -> Answer<PeerReply> {
-        no_route()
-    }
+    fn bridge(&self) -> Answer<PeerReply>;
+    fn activity(&self, _period: Period) -> Answer<TextReply>;
+    fn chat(&self, _request: ChatRequest) -> Answer<PeerReply>;
+    fn message(&self, _value: Option<Lossless>, _caller: String) -> Answer<PeerReply>;
     /// Its `answer` has a valid form.
-    fn answer(&self, _value: Lossless) -> Answer<PeerReply> {
-        no_route()
-    }
+    fn answer(&self, _value: Lossless) -> Answer<PeerReply>;
     /// The query can name the system of the caller.
-    fn package(&self, _query: Vec<(String, String)>) -> Answer<TextReply> {
-        no_route()
-    }
-    fn update(&self, _caller: String) -> Answer<PeerReply> {
-        no_route()
-    }
-    fn resolve_exact(&self, _value: Option<Lossless>, _caller: String) -> Answer<PeerReply> {
-        no_route()
-    }
-    fn deliver_exact(&self, _value: Option<Lossless>, _caller: String) -> Answer<PeerReply> {
-        no_route()
-    }
-    fn board(&self, _value: Option<Lossless>, _caller: String) -> Answer<PeerReply> {
-        no_route()
-    }
-    fn board_pull(&self, _since_ms: i64, _caller: String) -> Answer<PeerReply> {
-        no_route()
-    }
+    fn package(&self, _query: Vec<(String, String)>) -> Answer<TextReply>;
+    fn update(&self, _caller: String) -> Answer<PeerReply>;
+    fn resolve_exact(&self, _value: Option<Lossless>, _caller: String) -> Answer<PeerReply>;
+    fn deliver_exact(&self, _value: Option<Lossless>, _caller: String) -> Answer<PeerReply>;
+    fn board(&self, _value: Option<Lossless>, _caller: String) -> Answer<PeerReply>;
+    fn board_pull(&self, _since_ms: i64, _caller: String) -> Answer<PeerReply>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,27 +144,26 @@ pub(super) enum PeerRoute {
 }
 
 impl PeerRoute {
-    fn of(path: &str) -> Option<(Self, Option<OptionalRoute>)> {
-        use OptionalRoute as Needs;
+    fn of(path: &str) -> Option<Self> {
         Some(match path.strip_prefix("/peer/")? {
-            "v1/join" => (Self::Join, None),
-            "v1/hello" => (Self::Hello, None),
-            "v1/group" => (Self::Group, None),
-            "v1/sessions" => (Self::Sessions, None),
-            "v1/leave" => (Self::Leave, None),
-            "v1/peers" => (Self::Peers, None),
-            "v1/deliver" => (Self::Deliver, None),
-            "v1/bridge" => (Self::Bridge, Some(Needs::Bridge)),
-            "v1/activity" => (Self::Activity, Some(Needs::Activity)),
-            "v1/chat" => (Self::Chat, Some(Needs::Chat)),
-            "v1/message" => (Self::Message, Some(Needs::Message)),
-            "v1/files" => (Self::Files, Some(Needs::Message)),
-            "v1/answer" => (Self::Answer, Some(Needs::Answer)),
-            "v1/package" => (Self::Package, Some(Needs::Package)),
-            "v1/update" => (Self::Update, Some(Needs::Update)),
-            "v2/resolve-session" => (Self::ResolveExact, Some(Needs::ResolveExact)),
-            "v2/deliver" => (Self::DeliverExact, Some(Needs::DeliverExact)),
-            "v2/board" => (Self::Board, Some(Needs::Board)),
+            "v1/join" => Self::Join,
+            "v1/hello" => Self::Hello,
+            "v1/group" => Self::Group,
+            "v1/sessions" => Self::Sessions,
+            "v1/leave" => Self::Leave,
+            "v1/peers" => Self::Peers,
+            "v1/deliver" => Self::Deliver,
+            "v1/bridge" => Self::Bridge,
+            "v1/activity" => Self::Activity,
+            "v1/chat" => Self::Chat,
+            "v1/message" => Self::Message,
+            "v1/files" => Self::Files,
+            "v1/answer" => Self::Answer,
+            "v1/package" => Self::Package,
+            "v1/update" => Self::Update,
+            "v2/resolve-session" => Self::ResolveExact,
+            "v2/deliver" => Self::DeliverExact,
+            "v2/board" => Self::Board,
             _ => return None,
         })
     }
@@ -265,11 +222,12 @@ impl From<Lossless> for End {
 }
 
 impl Gateway {
-    /// The member route of a path. Without its function in the engine it is no route.
+    /// The member route of a path.
     pub(super) fn peer_route(&self, path: &str) -> Option<(Rc<dyn PeerRoutes>, PeerRoute)> {
         let peer = self.peer()?;
-        let (route, needs) = PeerRoute::of(path)?;
-        needs.is_none_or(|needs| peer.has(needs)).then(|| (peer.clone(), route))
+        let route = PeerRoute::of(path)?;
+        let needs_relay = matches!(route, PeerRoute::Bridge | PeerRoute::ResolveExact | PeerRoute::DeliverExact);
+        (!needs_relay || peer.has_relay()).then(|| (peer.clone(), route))
     }
 
     /// Only `join` takes a certificate that is not a member's.
@@ -431,7 +389,7 @@ async fn peer_answer(
         PeerRoute::Package => peer.package(query.to_vec()).await?.into(),
         PeerRoute::Sessions => peer.sessions(if_none_match).await?.into(),
         PeerRoute::Hello => {
-            // The hello query carries the caller's current network; an old engine sends none, and a bad one changes nothing.
+            // The hello query carries the caller's current network; a bad one changes nothing.
             peer.seen(caller, query.to_vec()).await;
             peer.hello().await?.into()
         }

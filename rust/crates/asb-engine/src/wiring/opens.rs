@@ -325,7 +325,7 @@ impl Switchboard {
     }
 
     /// A session of a member that its member can send to now (a live one, or a closed one that it can wake) gets one proxy row here. Nothing starts there
-    /// before a message. An older member never answers ready.
+    /// before a message.
     async fn open_member(
         &self,
         resolved: &Resolved,

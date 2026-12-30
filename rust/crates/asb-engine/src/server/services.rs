@@ -176,10 +176,6 @@ pub trait GroupActions {
     fn send_phone_message(&self, row: Row, message: PhoneMessage) -> LocalFuture<PeerReply>;
     /// A chat route of an online member, within 10 s; `None` for no reply.
     fn fetch_chat(&self, machine_id: String, path: String) -> LocalFuture<Option<PeerReply>>;
-    /// The member has older chat pages.
-    fn chat_older(&self, machine_id: &str) -> bool;
-    /// The chat of the member can have tool items.
-    fn phone_tools(&self, machine_id: &str) -> bool;
 }
 
 impl GroupActions for MachineGroup {
@@ -246,14 +242,6 @@ impl GroupActions for MachineGroup {
             let reply = group.fetch_from(&machine_id, &path, limits).await.ok()?;
             Some(PeerReply { status: reply.status, body: reply.body })
         })
-    }
-
-    fn chat_older(&self, machine_id: &str) -> bool {
-        self.chat_older(machine_id)
-    }
-
-    fn phone_tools(&self, machine_id: &str) -> bool {
-        self.phone_tools(machine_id)
     }
 }
 

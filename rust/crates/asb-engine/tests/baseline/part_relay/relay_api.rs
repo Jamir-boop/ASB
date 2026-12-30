@@ -475,7 +475,7 @@ fn send_exact_resolves_first_then_makes_at_most_one_deliver_to_the_reference_mac
         // The resolve: no text went out, so every result is not-sent.
         let mut cases = vec![
             (Err(lost(false)), "machine-offline"),
-            (error(404), "peer-upgrade-required"),
+            (error(404), "relay-unavailable"),
             (unavailable("not-live"), "not-live"),
             (unavailable("relay-unavailable"), "relay-unavailable"),
             (Err(lost(true)), "capability-unknown"),
@@ -499,7 +499,7 @@ fn send_exact_resolves_first_then_makes_at_most_one_deliver_to_the_reference_mac
         let mut cases = vec![
             fixed(Err(lost(false)), not_sent("machine-offline")),
             fixed(Err(lost(true)), Outcome::Unknown),
-            fixed(error(404), not_sent("peer-upgrade-required")),
+            fixed(error(404), not_sent("relay-unavailable")),
             fixed(error(413), not_sent("too-large")),
             valid(json!({ "outcome": "submitted" }), Outcome::Submitted),
             valid(json!({ "outcome": "unknown" }), Outcome::Unknown),

@@ -55,7 +55,7 @@ fn requests(value: &Value) -> [Value; 2] {
 fn the_flags_of_a_member_have_their_exact_shape_and_are_part_of_the_tag() {
     let value = one_row();
     assert!(value.get("phoneMessages").is_none() && value["rows"][0].get("canMessage").is_none());
-    let flags = |has_chat, takes_messages| PhoneMessageFlags { takes_device: true, has_chat, takes_messages };
+    let flags = |has_chat, takes_messages| PhoneMessageFlags { has_chat, takes_messages };
     let export = || {
         let own = asb_core::machine_group::Own { machine_id: id("b"), name: "engine-b".into() };
         LocalExport::of(&board("b", &[claude(1, json!({}))]), own, NOW as f64)
@@ -70,10 +70,8 @@ fn the_flags_of_a_member_have_their_exact_shape_and_are_part_of_the_tag() {
     assert_ne!(tag(None), tag(Some(flags(false, false))));
     // Another shape drops only the flag, never a row or the export.
     let sent = json!({ "api": 1, "device": true, "chat": true, "message": true });
-    let read =
-        |messages: Value, tools: Value| good(&with(&value, json!({ "phoneMessages": messages, "phoneTools": tools })));
-    let got = read(sent.clone(), json!(true));
-    assert_eq!((got.phone_messages, got.phone_tools), (Some(flags(true, true)), true));
+    let read = |messages: Value| good(&with(&value, json!({ "phoneMessages": messages })));
+    assert_eq!(read(sent.clone()).phone_messages, Some(flags(true, true)));
     assert_eq!(flags(true, true).to_json().to_value(), sent);
     for bad in [
         json!({ "api": 2, "device": true, "chat": true, "message": true }),
@@ -85,12 +83,8 @@ fn the_flags_of_a_member_have_their_exact_shape_and_are_part_of_the_tag() {
         json!("x"),
         json!([]),
     ] {
-        let got = read(bad.clone(), json!(true));
+        let got = read(bad.clone());
         assert_eq!((got.phone_messages, got.rows.len()), (None, 1), "{bad}");
-    }
-    for bad in [json!(false), json!(1), json!("true"), Value::Null, json!({})] {
-        let got = read(sent.clone(), bad.clone());
-        assert_eq!((got.phone_tools, got.phone_messages, got.rows.len()), (false, Some(flags(true, true)), 1), "{bad}");
     }
 }
 
@@ -226,8 +220,8 @@ fn the_merge_carries_a_chat_row_of_codex_and_opencode_with_the_rights_of_its_mem
         };
         let good = json!({ "chat": true, "canMessage": true });
         assert_eq!(shown(good.clone(), &flags), json!([true, true, null]), "{provider}");
-        // An older member has no flag.
-        assert_eq!(shown(good, &Value::Null), json!([null, null, null]), "{provider}");
+        // The board needs no switch of the member. A phone does.
+        assert_eq!(shown(good, &Value::Null), json!([true, true, null]), "{provider}");
         // No reader on the member.
         let bad = json!({ "canMessage": false, "messageReason": "not-live" });
         assert_eq!(shown(bad, &flags), json!([null, false, "not-live"]), "{provider}");
@@ -370,19 +364,17 @@ fn the_group_sessions_reply_carries_the_flags_of_the_own_switches_with_a_phone_i
 }
 
 #[test]
-fn an_answer_goes_with_its_device_only_to_a_member_with_the_flag_and_only_known_texts_come_back() {
+fn an_answer_goes_with_its_device_and_only_known_texts_come_back() {
     run(async {
         let world = World::with_group(&group(
             json!([member("a", "apc"), member("b", "member")]),
             json!({ "phones": [phone("a")] }),
         ));
-        let has_flag = Rc::new(Cell::new(true));
         let answer = Rc::new(RefCell::new((200, json!({ "answered": true }))));
-        let (flag, next) = (has_flag.clone(), answer.clone());
+        let next = answer.clone();
         world.client.answers(move |call| {
-            let flags = json!({ "phoneMessages": { "api": 1, "device": true, "chat": true, "message": true } });
             Some(match &*call.path {
-                "/peer/v1/sessions" => reply(200, if flag.get() { with(&empty(), flags) } else { empty() }),
+                "/peer/v1/sessions" => reply(200, empty()),
                 "/peer/v1/answer" => reply(next.borrow().0, next.borrow().1.clone()),
                 _ => reply(503, Value::Null),
             })
@@ -404,10 +396,6 @@ fn an_answer_goes_with_its_device_only_to_a_member_with_the_flag_and_only_known_
         let body = json!({ "threadId": row_id(1), "answer": { "requestId": hex("a"), "answers": [] } });
         assert_eq!(send().await, json!([200, { "answered": true }]));
         assert_eq!(sent(), with(&body, json!({ "device": { "id": "phone-1", "name": "Pixel 9" } })));
-        has_flag.set(false);
-        world.timers.fire(5000).await;
-        assert_eq!(send().await, json!([200, { "answered": true }]));
-        assert_eq!(sent(), body);
         for error in [asb_engine::targets::NATIVE_UNAVAILABLE_LINUX, AGY_NO_FORM, REPLACED_ERROR] {
             answer.replace((409, json!({ "error": error })));
             assert_eq!(send().await, failure(409, error));
@@ -479,21 +467,20 @@ fn a_member_answer_and_a_member_message_take_a_device_only_with_a_good_id_and_na
 }
 
 #[test]
-fn the_member_chat_needs_the_switch_for_a_phone_only_and_gives_the_cursor_only_to_a_machine_that_knows_it() {
+fn the_member_chat_needs_the_switch_for_a_phone_only() {
     run(async {
         let world = World::with_group(&group(json!([member("a", "apc")]), json!({})));
         let machine = world.started().await;
         TestServer::of(&machine, Board::default);
-        let chat = async |board: bool, limit: Option<u32>| {
-            let request = ChatRequest { thread_id: row_id(1), tools: false, before: None, limit, board };
+        let chat = async |board: bool| {
+            let request = ChatRequest { thread_id: row_id(1), tools: false, before: None, limit: Some(5), board };
             both(machine.chat(request).await)
         };
-        assert_eq!(chat(false, None).await, failure(404, "Route is not available."));
-        let body = json!({ "api": 1, "threadId": row_id(1), "more": true, "turns": [] });
-        assert_eq!(chat(true, None).await, json!([200, body]));
+        assert_eq!(chat(false).await, failure(404, "Route is not available."));
+        let body = json!({ "api": 1, "threadId": row_id(1), "more": true, "turns": [], "older": "cursor" });
+        assert_eq!(chat(true).await, json!([200, body]));
         world.gateway.can_send_text.set(true);
-        assert_eq!(chat(false, None).await, json!([200, body]));
-        assert_eq!(chat(false, Some(5)).await, json!([200, with(&body, json!({ "older": "cursor" }))]));
+        assert_eq!(chat(false).await, json!([200, body]));
         machine.stop().await;
     });
 }
@@ -733,6 +720,6 @@ fn a_message_record_of_a_member_keeps_only_a_valid_hash_label_and_text() {
     let all = apps.iter().cloned().chain([json!("x".repeat(201)), json!(7)]).map(usage).collect::<Value>();
     let reply = ActivityReply::read(&json!({ "messages": [], "usage": all }).into()).unwrap();
     assert_eq!(reply.usage.iter().map(|record| json!(&*record.app)).collect::<Vec<_>>(), apps);
-    // An older member sends no sessions.
-    assert_eq!(reply.sessions, None);
+    // A member with no usage service sends no sessions.
+    assert_eq!(*reply.sessions, []);
 }

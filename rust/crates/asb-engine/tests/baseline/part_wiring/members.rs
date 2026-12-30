@@ -56,19 +56,15 @@ async fn finish(world: World, members: &Members) {
 
 /// `phone-members.test.mjs` 927
 #[test]
-fn the_home_keeps_the_chat_and_can_message_of_a_member_cli_row_and_an_old_member_stays_unsupported() {
+fn the_home_keeps_the_chat_and_can_message_of_a_member_cli_row_with_each_phone_switch_of_the_member() {
     run(async {
         let app = with(desktop(), json!({ "chat": true, "canMessage": false }));
         let cli = with(row(CLAUDE, "Claude Code CLI", "cli", CLI), json!({ "chat": true, "canMessage": true }));
-        for (more, wanted_app, wanted_cli) in [
-            (flags(true, true), json!([true, false, null]), json!([true, true, null])),
-            // Without the chat flag no row has a chat, and the message flag keeps `canMessage`.
-            (flags(false, true), json!([null, false, null]), json!([null, true, null])),
-            (json!({}), json!([null, false, "unsupported"]), json!([null, false, "unsupported"])),
-        ] {
+        // The board needs no phone switch of the member.
+        for more in [flags(true, true), flags(false, true), json!({})] {
             let rows = seen(&[app.clone(), cli.clone()], more.clone()).await;
             let state = |id: &str| fields(rows.iter().find(|row| row["externalId"] == id).unwrap(), STATE);
-            assert_eq!([state(LOCAL), state(CLI)], [wanted_app, wanted_cli], "{more}");
+            assert_eq!([state(LOCAL), state(CLI)], [json!([true, false, null]), json!([true, true, null])], "{more}");
         }
     });
 }
@@ -82,7 +78,7 @@ fn a_member_agy_row_retains_its_message_capability_and_reason_without_a_chat_fla
         for (row, has_message, wanted) in [
             (&agy, true, json!([null, true, null, null])),
             (&refused, true, json!([null, false, "not-live", null])),
-            (&agy, false, json!([null, false, "unsupported", null])),
+            (&agy, false, json!([null, true, null, null])),
         ] {
             let rows = seen(std::slice::from_ref(row), flags(true, has_message)).await;
             assert_eq!(fields(&rows[0], ["chat", "canMessage", "messageReason", "canAttach"]), wanted);
@@ -135,7 +131,7 @@ fn a_member_row_keeps_its_can_message_false_and_its_reason_and_the_home_refuses_
             World::with_members(&[("b", "member")], |_, options| options.message_ready = Rc::new(|| false)).await;
         members.list("b", Some((std::slice::from_ref(&refused), json!({}))));
         members.start(&off.board).await;
-        assert_eq!(fields(&off.scan().await[0], ["canMessage", "messageReason"]), json!([null, null]));
+        assert_eq!(fields(&off.scan().await[0], ["canMessage", "messageReason"]), json!([false, "not-live"]));
         finish(off, &members).await;
 
         let (world, members) = World::with_members(&[("b", "member")], |_, _| {}).await;

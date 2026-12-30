@@ -12,7 +12,7 @@ use asb_core::usage::buckets::{HourRecord, SessionUsage, valid_sessions};
 use asb_core::usage::report::{Member, ScanState};
 
 const MAX_ACTIVITY_USAGE: usize = 50_000;
-/// A member that sent no scan state counts as complete.
+/// A member with no scan state counts as complete.
 const NO_SCAN: ScanState = ScanState { complete: true, files: 0.0, scanned_files: 0.0 };
 /// The texts of `status_reason`.
 const REASONS: [&str; 9] =
@@ -24,8 +24,7 @@ pub struct ActivityReply {
     pub messages: Arc<Vec<ActivityRecord>>,
     pub usage: Arc<Vec<HourRecord>>,
     pub scan: ScanState,
-    /// `None` from an older member: all its usage is usage with no session.
-    pub sessions: Option<Arc<Vec<SessionUsage>>>,
+    pub sessions: Arc<Vec<SessionUsage>>,
 }
 
 fn number_of(value: Option<&Lossless>) -> Option<f64> {
@@ -100,12 +99,12 @@ impl ActivityReply {
         messages.drain(..messages.len().saturating_sub(MAX_ACTIVITY_MESSAGES));
         let usage = list("usage")?.iter().filter_map(usage_of).take(MAX_ACTIVITY_USAGE).collect();
         let scan = value.get("scan").and_then(scan_of);
-        let sessions = value.get("sessions").filter(|sessions| matches!(sessions, Lossless::Array(_)));
+        let sessions = value.get("sessions").map(|sessions| valid_sessions(&sessions.to_value()));
         Some(Self {
             messages: Arc::new(messages),
             usage: Arc::new(usage),
             scan: scan.unwrap_or(NO_SCAN),
-            sessions: sessions.map(|sessions| Arc::new(valid_sessions(&sessions.to_value()))),
+            sessions: Arc::new(sessions.unwrap_or_default()),
         })
     }
 }
@@ -142,7 +141,7 @@ impl MemberReport {
             is_online: self.is_online,
             last_report_at_ms: self.last_report_at_ms as f64,
             usage: reply.map(|reply| reply.usage.clone()).unwrap_or_default(),
-            sessions: reply.and_then(|reply| reply.sessions.clone()).unwrap_or_default(),
+            sessions: reply.map(|reply| reply.sessions.clone()).unwrap_or_default(),
             scan: Some(reply.map_or(NO_SCAN, |reply| reply.scan)),
         }
     }

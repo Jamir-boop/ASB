@@ -551,7 +551,7 @@ impl Inner {
             text: message.text,
             device: device.clone(),
             files: claim.as_ref().map(|claim| claim.files.clone()).unwrap_or_default(),
-            is_from_board: from.caller == Caller::Board && row.hidden.member_board_chat,
+            is_from_board: from.caller == Caller::Board,
         };
         let reply = group.send_phone_message(row.clone(), message).await;
         if reply.status == 200 {

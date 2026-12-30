@@ -133,12 +133,11 @@ fn references_are_the_texts_of_the_baseline() {
         let machine = "0123456789abcdef";
         let scope = "0123456789abcdef0123456789abcdef";
         let ids = [[machine, "codex", scope], ["", "codex", scope], [machine, "", scope], [machine, "codex", ""]];
-        let references = ids.map(|[machine_id, source_id, scope_tag]| {
-            match row_reference(&row, machine_id, source_id, scope_tag, "old-peer") {
+        let references =
+            ids.map(|[machine_id, source_id, scope_tag]| match row_reference(&row, machine_id, source_id, scope_tag) {
                 Ok(reference) => json!({ "reference": reference.to_string() }),
                 Err(reason) => json!({ "referenceUnavailable": reason }),
-            }
-        });
+            });
         let kind = reference_type(&row).map(references::ReferenceType::name);
         let mut result = vec![json!(kind), json!(references::short_reference(&row))];
         result.extend(references);

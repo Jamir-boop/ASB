@@ -34,7 +34,7 @@ use tokio::time::Instant;
 use crate::HttpError;
 use crate::board::Board;
 use crate::board_sync::{BoardReply, MemberCall as SyncCall, SyncGroup};
-use crate::gateway::{ChatRequest, GroupEngine, GroupPhone, OptionalRoute, PeerReply, PeerRoutes, TextReply};
+use crate::gateway::{ChatRequest, GroupEngine, GroupPhone, PeerReply, PeerRoutes, TextReply};
 use crate::http::{Address, ClientError, ClientReply};
 use crate::load::join_all;
 use crate::ordered::OrderedMap;
@@ -1005,9 +1005,6 @@ impl MachineGroup {
             NATIVE_UNAVAILABLE_LINUX,
         ];
         let Some((state, thread_id)) = self.online_member_of(row) else { return error_reply(409, CLOSED) };
-        // Contract P2b §1: the device goes only to a member that exports the flag; else the body stays exactly `{ threadId, answer }`.
-        let takes_device = state.sessions.as_ref().and_then(|sessions| sessions.phone_messages);
-        let device = device.filter(|_| takes_device.is_some_and(|flags| flags.takes_device));
         let body = [("threadId", text(&thread_id)), ("answer", answer)];
         let body = object(body.into_iter().chain(device.map(|device| ("device", device.to_json()))));
         let group = self.clone();
@@ -1179,20 +1176,6 @@ impl MachineGroup {
         let tls = self.tls().await.map_err(|error| failed(&error.message))?;
         let call = change(poller.state().call(path, tls));
         run_to_end(self.options().client.request(call)).await
-    }
-
-    fn has_chat_flag(&self, machine_id: &str, flag: fn(&MemberSessions) -> bool) -> bool {
-        self.poller(machine_id).is_some_and(|poller| poller.state().sessions.as_deref().is_some_and(flag))
-    }
-
-    /// The member has older chat pages. Chat capabilities come from the last export of the member. An older member can omit them.
-    pub fn chat_older(&self, machine_id: &str) -> bool {
-        self.has_chat_flag(machine_id, |sessions| sessions.chat_older)
-    }
-
-    /// The chat of the member can have tool items.
-    pub fn phone_tools(&self, machine_id: &str) -> bool {
-        self.has_chat_flag(machine_id, |sessions| sessions.phone_tools)
     }
 
     // The members of the group.
@@ -1493,14 +1476,11 @@ impl MachineGroup {
         let answers = answers.then_some(PhoneAnswerFlags { can_approve, is_recent: can_approve && was_seen });
         // Contract P2b §0: this member's own switches and a paired phone in the group.
         let takes_messages = gateway.message_ready();
-        let messages = has_phone.then(|| PhoneMessageFlags {
-            takes_device: true,
-            has_chat: gateway.send_text_ready(),
-            takes_messages,
-        });
+        let messages = has_phone.then(|| PhoneMessageFlags { has_chat: gateway.send_text_ready(), takes_messages });
         let has_files = takes_messages && has_phone && gateway.files_ready();
         let on = |name, is_on: bool| is_on.then_some((name, Lossless::Bool(true)));
-        // The flags are part of the tag, so a switch change gives a new etag. The board and the tools need no phone switch.
+        // The flags are part of the tag, so a switch change gives a new etag. Each ASB has the chat for boards, the tool items, and the older pages, but
+        // a member with an earlier 2.0.0 asks for them only with these flags.
         let flags = [
             answers.map(|flags| ("phoneAnswers", flags.to_json())),
             messages.map(|flags| ("phoneMessages", flags.to_json())),
@@ -1561,7 +1541,7 @@ impl MachineGroup {
         let ids: HashSet<&str> = requests.keys().chain(cards.keys()).chain(states.keys()).copied().collect();
         let fields_of = |id: &str| {
             let mut fields = Vec::new();
-            // The first request (the approval when there are two, which an older phone PC shows), and the question as `phoneQuestion`.
+            // The first request (the approval when there are two), and the question as `phoneQuestion`.
             match (requests.get(id).map(Vec::as_slice), cards.get(id)) {
                 (Some([first, rest @ ..]), _) => {
                     fields.push((key::PHONE_REQUEST, first.clone()));
@@ -1592,20 +1572,13 @@ impl MachineGroup {
         if thread_id.is_empty() || js::utf16_len(&thread_id) > 512 {
             return Ok(error_reply(404, "Thread not found"));
         }
-        let has_paging = limit.is_some() || before.is_some();
         let is_allowed = board || self.gateway()?.send_text_ready();
         let chat = self.server().filter(|_| is_allowed);
         let chat = chat.and_then(|server| server.chat_member(MemberChat { thread_id, tools, before, limit }));
-        let Some(chat) = chat else { return Ok(error_reply(404, NO_ROUTE)) };
-        let mut reply = chat.await?;
-        // Homes that know paging send a limit. A 1.20.0 home rejects an extra field in the reply.
-        if let Lossless::Object(fields) = &mut reply.body
-            && !has_paging
-            && fields.get(&Units::from("older")).is_some_and(|older| js::truthy(&older.to_value()))
-        {
-            fields.shift_remove(&Units::from("older"));
+        match chat {
+            Some(chat) => chat.await,
+            None => Ok(error_reply(404, NO_ROUTE)),
         }
-        Ok(reply)
     }
 
     async fn member_message(&self, value: Option<Lossless>, caller: &str) -> Result<PeerReply, HttpError> {
@@ -1811,13 +1784,8 @@ impl MachineGroup {
 
 /// The member routes of the gateway (plan 9.4). The checks of the certificate and the lists are synchronous: the gateway calls them in its queue.
 impl PeerRoutes for MachineGroup {
-    fn has(&self, route: OptionalRoute) -> bool {
-        match route {
-            OptionalRoute::Bridge | OptionalRoute::ResolveExact | OptionalRoute::DeliverExact => {
-                self.relay().is_ok_and(|relay| relay.has(route))
-            }
-            _ => true,
-        }
+    fn has_relay(&self) -> bool {
+        self.0.relay.get().is_some()
     }
 
     fn is_member(&self, caller: &str) -> bool {

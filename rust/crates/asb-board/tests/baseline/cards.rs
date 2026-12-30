@@ -1856,7 +1856,6 @@ fn absolute_reference_fallback_and_reasons() {
     for (code, extra, reason) in [
         ("unknown-source", row! {}, "ASB does not know the profile of this session."),
         ("unknown-source", desk(), "Desk did not send the profile of this session."),
-        ("old-peer", desk(), "Desk has an older ASB. Update ASB on that machine."),
         ("no-machine-identity", row! {}, "This computer has no ASB machine ID. Run asb doctor."),
         ("ambiguous-source", row! {}, "More than one profile reads this session. ASB cannot pick one."),
         ("invalid-app-id", row! {}, "This session has an ID in a form that ASB does not know."),

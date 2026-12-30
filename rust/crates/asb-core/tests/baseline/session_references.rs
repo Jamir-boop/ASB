@@ -251,29 +251,24 @@ fn the_row_type_comes_from_the_checked_provider_surface_cache_flag_and_id_form()
 #[test]
 fn a_row_reference_gives_the_full_text_or_one_reason() {
     let codex = json!({ "provider": "codex", "surface": "app", "externalId": UUID });
-    let reference = |fields: &Value, machine_id: &str, source_id: &str, scope_tag: &str, no_scope| {
-        row_reference(&row(fields.clone()), machine_id, source_id, scope_tag, no_scope)
-            .map(|reference| reference.to_string())
+    let reference = |fields: &Value, machine_id: &str, source_id: &str, scope_tag: &str| {
+        row_reference(&row(fields.clone()), machine_id, source_id, scope_tag).map(|reference| reference.to_string())
     };
-    let unknown = "unknown-source";
-    assert_eq!(
-        reference(&codex, MACHINE, "codex", SCOPE, unknown),
-        Ok(format!("asb:1/{MACHINE}/codex/{SCOPE}/codex:{UUID}"))
-    );
-    assert_eq!(reference(&codex, "", SOURCE, SCOPE, unknown), Err("no-machine-identity"));
-    assert_eq!(reference(&codex, MACHINE, "", SCOPE, unknown), Err("unknown-source"));
-    assert_eq!(reference(&codex, MACHINE, SOURCE, "", "old-peer"), Err("old-peer"));
+    assert_eq!(reference(&codex, MACHINE, "codex", SCOPE), Ok(format!("asb:1/{MACHINE}/codex/{SCOPE}/codex:{UUID}")));
+    assert_eq!(reference(&codex, "", SOURCE, SCOPE), Err("no-machine-identity"));
+    assert_eq!(reference(&codex, MACHINE, "", SCOPE), Err("unknown-source"));
+    assert_eq!(reference(&codex, MACHINE, SOURCE, ""), Err("unknown-source"));
     let bad_id = json!({ "provider": "codex", "surface": "app", "externalId": "x" });
-    assert_eq!(reference(&bad_id, MACHINE, SOURCE, SCOPE, unknown), Err("invalid-app-id"));
+    assert_eq!(reference(&bad_id, MACHINE, SOURCE, SCOPE), Err("invalid-app-id"));
     let agy = json!({ "provider": "antigravity", "surface": "cli", "externalId": UUID });
     assert_eq!(
-        reference(&agy, MACHINE, "antigravity", SCOPE, unknown),
+        reference(&agy, MACHINE, "antigravity", SCOPE),
         Ok(format!("asb:1/{MACHINE}/antigravity/{SCOPE}/agy:{UUID}"))
     );
     let bad_agy = json!({ "provider": "antigravity", "surface": "cli", "externalId": "bad-id" });
-    assert_eq!(reference(&bad_agy, MACHINE, "antigravity", SCOPE, unknown), Err("invalid-app-id"));
+    assert_eq!(reference(&bad_agy, MACHINE, "antigravity", SCOPE), Err("invalid-app-id"));
     let other = json!({ "provider": "other", "surface": "app", "externalId": UUID });
-    assert_eq!(reference(&other, MACHINE, SOURCE, SCOPE, unknown), Err("unsupported-type"));
+    assert_eq!(reference(&other, MACHINE, SOURCE, SCOPE), Err("unsupported-type"));
 }
 
 #[test]

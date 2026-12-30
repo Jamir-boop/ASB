@@ -325,7 +325,10 @@ async fn life() {
     );
     let route = format!("/peer/v1/chat?threadId=claude-desktop-code%3A{}", local(5));
     let chat = a.run("fetch", json!({ "machineId": b.id, "route": route })).await;
-    assert_eq!(chat, json!({ "status": 200, "body": { "api": 1, "threadId": row_id(5), "more": true, "turns": [] } }));
+    assert_eq!(
+        chat,
+        json!({ "status": 200, "body": { "api": 1, "threadId": row_id(5), "more": true, "turns": [], "older": "cursor" } })
+    );
     assert_eq!(a.ask("activity").await, json!([["engine-b", "online", 2]]));
 
     // B moves to another port: A cannot reach it until the next hello of B.

@@ -79,10 +79,10 @@ fn take_member_state(row: &mut Row, has_message_rows: bool) {
     let can_message = row.can_message();
     let reason = row.message_reason().map(str::to_owned);
     row.clear_message_state();
-    let has_chat = row.flag(key::CHAT);
-    if !has_message_rows && !row.hidden.member_board_chat && !has_chat {
+    if !has_message_rows && row.hidden.offline_member {
         return;
     }
+    let has_chat = row.flag(key::CHAT);
     // The member sends `chat` only for a row with a reader; a boolean `canMessage` from it is the other evidence for a CLI row.
     let is_supported = can_message.is_some()
         && match row.text(key::PROVIDER) {
@@ -273,7 +273,7 @@ impl Switchboard {
             let tag = tags.get(row.text(key::SOURCE_ID)).filter(|tag| !tag.is_empty());
             let session_reference = short_reference(row);
             let scope_tag = tag.map_or("", String::as_str);
-            let reference = row_reference(row, &machine_id, row.text(key::SOURCE_ID), scope_tag, "unknown-source");
+            let reference = row_reference(row, &machine_id, row.text(key::SOURCE_ID), scope_tag);
             // A shared CLI row gets no reference and sends no scope tag, so a member cannot make one.
             match reference {
                 Ok(_) if row.hidden.shared_cli => row.set(key::REFERENCE_UNAVAILABLE, "ambiguous-source"),

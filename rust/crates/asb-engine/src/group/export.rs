@@ -305,10 +305,10 @@ impl PhoneAnswerFlags {
     }
 }
 
-/// `phoneMessages` of an export: what a member lets the phones do.
+/// `phoneMessages` of an export: what a member lets the phones do. Each ASB takes the device of an answer, but an earlier 2.0.0 sends it only to a member
+/// with `device`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PhoneMessageFlags {
-    pub takes_device: bool,
     pub has_chat: bool,
     pub takes_messages: bool,
 }
@@ -317,7 +317,7 @@ impl PhoneMessageFlags {
     pub fn to_json(self) -> Lossless {
         object([
             ("api", Lossless::Number(1.0)),
-            ("device", Lossless::Bool(self.takes_device)),
+            ("device", Lossless::Bool(true)),
             ("chat", Lossless::Bool(self.has_chat)),
             ("message", Lossless::Bool(self.takes_messages)),
         ])
@@ -348,11 +348,7 @@ pub struct MemberSessions {
     pub incoming: Vec<SessionMessage>,
     pub phone_answers: Option<PhoneAnswerFlags>,
     pub phone_messages: Option<PhoneMessageFlags>,
-    /// The chat of the member can have tool items.
-    pub phone_tools: bool,
     pub phone_files: bool,
-    pub board_chat: bool,
-    pub chat_older: bool,
 }
 
 fn flag_of(value: Option<&Lossless>) -> Option<bool> {
@@ -484,12 +480,10 @@ impl MemberSessions {
             .filter(|messages| messages.get("api") == Some(&Lossless::Number(1.0)));
         let phone_messages = messages.and_then(|messages| {
             Some(PhoneMessageFlags {
-                takes_device: flag_of(messages.get("device"))?,
                 has_chat: flag_of(messages.get("chat"))?,
                 takes_messages: flag_of(messages.get("message"))?,
             })
         });
-        let is_on = |name: &str| value.get(name) == Some(&Lossless::Bool(true));
         Some(Self {
             refresh_interval_ms: if value.get("refreshIntervalMs") == Some(&Lossless::Number(2_000.0)) {
                 2_000
@@ -501,10 +495,7 @@ impl MemberSessions {
             rows,
             phone_answers: phone_answers.map(|(can_approve, is_recent)| PhoneAnswerFlags { can_approve, is_recent }),
             phone_messages,
-            phone_tools: is_on("phoneTools"),
-            phone_files: is_on("phoneFiles"),
-            board_chat: is_on("boardChat"),
-            chat_older: is_on("chatOlder"),
+            phone_files: value.get("phoneFiles") == Some(&Lossless::Bool(true)),
         })
     }
 }

@@ -136,11 +136,11 @@ async fn receiver(machine: &Machine) -> (World, FakeRelay) {
 }
 
 #[test]
-fn an_exact_member_send_asks_an_old_member_once_with_no_text_and_a_new_member_gets_one_resolve_and_one_deliver() {
+fn an_exact_member_send_asks_a_member_with_no_relay_once_and_sends_another_one_a_resolve_and_a_deliver() {
     run(async {
-        let (a, b, old) =
-            (Machine::plain("engine-a").await, Machine::plain("engine-b").await, Machine::plain("engine-old").await);
-        a.joined_by(&[(&b, "engine-b"), (&old, "engine-old")]).await;
+        let (a, b, bare) =
+            (Machine::plain("engine-a").await, Machine::plain("engine-b").await, Machine::plain("engine-c").await);
+        a.joined_by(&[(&b, "engine-b"), (&bare, "engine-c")]).await;
         let (member, server) = receiver(&b).await;
         // The requests go over the network, and the client keeps them.
         let world = World::new(&[]);
@@ -148,9 +148,9 @@ fn an_exact_member_send_asks_an_old_member_once_with_no_text_and_a_new_member_ge
         world.client.answer.replace(Rc::new(move |call| network.request(call)));
         let relay = relay_of(&world, &a, 1, |_| {}).await;
         let send = |machine: &Machine| ExactSend { identity: identity_of(&machine.id, &target()), ..exact_send(ID) };
-        assert_eq!(relay.send_exact(send(&old)).await, Outcome::NotSent("peer-upgrade-required"));
+        assert_eq!(relay.send_exact(send(&bare)).await, Outcome::NotSent("relay-unavailable"));
         let [call] = &world.client.take()[..] else { panic!("one request") };
-        assert_eq!((&*call.path, machine_of(call)), ("/peer/v2/resolve-session", &*old.id));
+        assert_eq!((&*call.path, machine_of(call)), ("/peer/v2/resolve-session", &*bare.id));
         assert!(!body_of(call).to_string().contains("hello"));
         assert_eq!(relay.send_exact(send(&b)).await, Outcome::Submitted);
         assert_eq!(world.client.take_paths(), ["/peer/v2/resolve-session", "/peer/v2/deliver"]);

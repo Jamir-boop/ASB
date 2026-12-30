@@ -640,14 +640,6 @@ impl GroupActions for Services {
         let reply = self.run::<_, HttpError>("fetchMember", json!([machine_id, path]), reply, peer_reply);
         Box::pin(async { reply.await.ok() })
     }
-
-    fn chat_older(&self, _: &str) -> bool {
-        self.0.is_on("older")
-    }
-
-    fn phone_tools(&self, _: &str) -> bool {
-        self.0.is_on("tools")
-    }
 }
 
 impl RelayActions for Services {

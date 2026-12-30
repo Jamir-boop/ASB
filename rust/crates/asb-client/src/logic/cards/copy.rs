@@ -67,7 +67,6 @@ pub fn absolute_reference(row: &Row) -> Result<String, String> {
         "unknown-source" => "ASB does not know the profile of this session.".into(),
         "invalid-app-id" => "This session has an ID in a form that ASB does not know.".into(),
         "unsupported-type" => "This version of ASB does not know this app. Update ASB on this machine.".into(),
-        "old-peer" => format!("{machine} has an older ASB. Update ASB on that machine."),
         "ambiguous-source" => "More than one profile reads this session. ASB cannot pick one.".into(),
         _ => "ASB cannot make a full reference for this session.".into(),
     })

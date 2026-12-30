@@ -157,7 +157,7 @@ fn error_text(error: ClientError) -> String {
     if error.code.is_empty() { error.message } else { error.code }
 }
 
-/// The update state of a hello: `{ state: 'idle' | 'running' | 'failed', error }`. An older ASB sends none.
+/// The update state of a hello: `{ state: 'idle' | 'running' | 'failed', error }`.
 fn update_of(value: Option<&Lossless>) -> UpdateStatus {
     let state = match text_of(value.and_then(|value| value.get("state"))).as_deref() {
         Some("running") => UpdateState::Running,

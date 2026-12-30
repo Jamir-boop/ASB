@@ -17,7 +17,7 @@ use super::GroupError;
 use super::version::UpdateStatus;
 use crate::HttpError;
 use crate::board_sync::BoardReply;
-use crate::gateway::{Device, Gateway, OptionalRoute, PeerReply, TextReply};
+use crate::gateway::{Device, Gateway, PeerReply, TextReply};
 use crate::http::tls::pinned_client;
 use crate::http::{Address, ClientError, ClientReply, KeptConnections, MemberCall, request_member};
 use crate::usage::{LocalFuture, Timer};
@@ -247,8 +247,6 @@ pub trait GroupUpdater {
 
 /// The member routes of the message relay and of the server (`peers`, `deliver`, `resolveExact`, `deliverExact`, and `bridge`).
 pub trait RelayRoutes {
-    /// Only for `Bridge`, `ResolveExact`, and `DeliverExact`.
-    fn has(&self, route: OptionalRoute) -> bool;
     fn peers(&self) -> Reply;
     fn deliver(&self, value: Option<Lossless>, caller: String) -> Reply;
     fn bridge(&self) -> Reply;

@@ -76,8 +76,7 @@ Exact member sends (Linux or Windows at both ends, Codex senders, `codex` and `c
 | Sender bridge / sender engine / member | Result |
 | --- | --- |
 | New / new / new | Exact delivery with honest outcomes. |
-| New / new / older ASB with scope tags | The resolve gets 404: not sent, `peer-upgrade-required`. No text goes out. |
-| New / new / ASB older than scope tags | `peer-upgrade-required` with no request. |
+| New / new / member with no relay | The resolve gets 404: not sent, `relay-unavailable`. No text goes out. |
 | New / new / new engine with an older relay | The resolve is `ready`, then the relay answers 404: not sent, `relay-unavailable`. |
 | New / engine of the exact local step | `remote-exact-unsupported`. |
 | New / engine older than the exact local step | `engine-unavailable`. |
