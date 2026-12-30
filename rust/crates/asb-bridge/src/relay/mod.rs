@@ -1,8 +1,6 @@
-//! ASB message relay process.
+//! The ASB message relay, a part of the engine.
 
 pub mod plan;
 pub mod receipts;
 pub mod rows;
 pub mod server;
-
-pub use server::run_relay_cli;

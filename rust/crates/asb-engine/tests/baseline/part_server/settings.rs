@@ -6,7 +6,6 @@ const SOURCES: &str = "/api/sources";
 const REMOVE: &str = "/api/sources/a/remove";
 const UNREAD: &str = "/api/settings/unread";
 const SEND: &str = "/api/relay/send";
-const RECEIPT: &str = "/api/relay/receipt";
 
 #[test]
 fn a_change_of_an_app_source_needs_the_window_token_when_the_engine_has_one() {
@@ -193,32 +192,6 @@ fn the_relay_routes_need_the_token_the_local_host_and_for_a_send_the_origin() {
             let status = if status == 0 { 500 } else { status };
             assert_eq!(engine.get("/api/relay/homes").await.error(), (status, shown.to_owned()));
         }
-    });
-}
-
-/// The body itself is a check of the supervisor.
-#[test]
-fn the_receipt_route_needs_the_same_and_takes_a_small_body() {
-    run(async {
-        let engine = setup(json!([])).start().await;
-        let body = json!({ "machineId": "b", "control": { "action": "peer_message_status", "status": "delivered" } });
-        let text = js::stringify(&body);
-        for header in [
-            ("x-asb-source-token", ""),
-            ("x-asb-source-token", "wrong"),
-            ("origin", ""),
-            ("origin", "http://example.com"),
-            ("host", "localhost"),
-        ] {
-            assert_eq!(engine.post_with(RECEIPT, &text, &[header]).await.status, 403, "{header:?}");
-        }
-        assert_eq!(engine.get(RECEIPT).await.status, 405);
-        assert_eq!(engine.post_with(RECEIPT, "{", &[]).await.error(), (400, "Invalid relay request.".to_owned()));
-        assert_eq!(engine.post(RECEIPT, &json!({ "x": "x".repeat(70 * 1024) })).await.status, 413);
-        assert_eq!(engine.calls(), NONE);
-        let answer = engine.post(RECEIPT, &body).await;
-        assert_eq!((answer.status, answer.header("cache-control")), (202, Some("no-store")));
-        assert_eq!(engine.calls(), [json!(["receipt", body])]);
     });
 }
 

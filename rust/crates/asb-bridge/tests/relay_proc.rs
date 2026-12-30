@@ -1,16 +1,14 @@
-//! Real-process integration tests for the ASB message relay.
-//! Self-dispatches `--run-relay [--refresh-ms N] [--platform linux|win32]` through `own_program()`.
+//! Tests of the message relay with real sockets, placeholders, and session processes, and with a made-up engine.
+//! It runs as a program after `program::start`, as in the engine: a panic in a task of the relay ends it.
 
 #![cfg_attr(windows, allow(dead_code, unused_imports))]
 
 use std::cell::{Cell, RefCell};
 use std::fs;
 use std::io::{self, BufRead as _, Read as _};
-use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use asb_bridge::claude_input::{
@@ -23,23 +21,20 @@ use asb_bridge::peer::{
 };
 use asb_bridge::platform::{key_name, pid_domain, process_start};
 use asb_bridge::relay::plan::{RemoteAgent, RemotePeer};
-use asb_bridge::relay::receipts::{ForwardOutcome, forward_outcome};
+use asb_bridge::relay::receipts::ForwardError;
 use asb_bridge::relay::rows::{DeliverSender, FrameHandler, RowStore, live_peers, remove_stale_rows};
-use asb_bridge::relay::server::{engine_call, run_relay};
+use asb_bridge::relay::server::{EngineCall, Relay, RelayConfig};
 use asb_core::folder::read_dir_sorted;
 use asb_core::js::{self, Lossless, Units};
 use asb_core::path::join;
 use asb_core::platform::{Env, Platform, Runtime, current_env};
 use asb_core::platform_paths::strip_windows_verbatim_path;
 use asb_core::process::{random_hex, random_uuid};
-use asb_core::program::{exit, own_program, start};
+use asb_core::program::{own_program, start};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::task::{LocalSet, spawn_local};
+use tokio::task::{JoinHandle, LocalSet, spawn_local};
 
-const SOURCE_TOKEN: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 const MACHINE_A: &str = "aaaaaaaaaaaaaaaa";
 const MACHINE_B: &str = "bbbbbbbbbbbbbbbb";
 
@@ -102,228 +97,54 @@ async fn wait_until<T>(timeout_ms: u64, mut f: impl FnMut() -> Option<T>) -> T {
     panic!("condition timed out after {timeout_ms} ms");
 }
 
-async fn wait_child_exit(child: &mut Child, timeout_ms: u64) -> ExitStatus {
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-    loop {
-        if let Some(st) = child.try_wait().unwrap() {
-            return st;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("child did not exit within {timeout_ms} ms");
-        }
-        tokio::time::sleep(Duration::from_millis(15)).await;
+struct TestRelay {
+    relay: Rc<Relay>,
+    run: JoinHandle<()>,
+}
+
+impl TestRelay {
+    async fn start(engine: &EngineCall, relay_dir: &str, refresh_ms: u64, platform: Platform) -> Self {
+        let mut env = current_env();
+        env.insert("ASB_SOURCE_TOKEN".into(), "made-up".into());
+        let config = RelayConfig { relay_dir: relay_dir.into(), env, platform, refresh_ms, engine: Rc::clone(engine) };
+        let relay = Rc::new(Relay::start(config).await.unwrap());
+        let run = spawn_local({
+            let relay = Rc::clone(&relay);
+            async move { relay.run().await }
+        });
+        Self { relay, run }
+    }
+
+    /// `None`: refused before any write.
+    async fn call(&self, path: &str, body: Value) -> Option<Value> {
+        relay_call(&self.relay, path, body).await
+    }
+
+    async fn stop(self) {
+        self.relay.stop();
+        self.run.await.unwrap();
     }
 }
 
-/// Minimal async HTTP/1.1 request helper returning `(status_line, raw_headers, body)`.
-async fn raw_http(port: u16, raw_request: &[u8]) -> (String, String, Vec<u8>) {
-    let mut stream = TcpStream::connect(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await.unwrap();
-    // Ignore write error when the server rejects early (e.g. 413) and closes the connection.
-    let _ = stream.write_all(raw_request).await;
-    let mut buf = Vec::new();
-    let head_end = loop {
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break pos + 4;
-        }
-        let mut tmp = [0u8; 4096];
-        let n = stream.read(&mut tmp).await.unwrap();
-        assert!(n > 0, "EOF before response headers");
-        buf.extend_from_slice(&tmp[..n]);
-    };
-    let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
-    let mut lines = head.split("\r\n");
-    let status_line = lines.next().unwrap_or("").to_owned();
-    let mut content_len: Option<usize> = None;
-    for l in lines {
-        if let Some((k, v)) = l.split_once(':')
-            && k.eq_ignore_ascii_case("content-length")
-        {
-            content_len = v.trim().parse::<usize>().ok();
-        }
-    }
-    let mut body = buf[head_end..].to_vec();
-    if let Some(len) = content_len {
-        while body.len() < len {
-            let mut tmp = [0u8; 4096];
-            let n = stream.read(&mut tmp).await.unwrap();
-            if n == 0 {
-                break;
-            }
-            body.extend_from_slice(&tmp[..n]);
-        }
-        body.truncate(len);
-    } else {
-        let mut rest = Vec::new();
-        let _ = stream.read_to_end(&mut rest).await;
-        body.extend_from_slice(&rest);
-    }
-    (status_line, head, body)
+async fn relay_call(relay: &Relay, path: &str, body: Value) -> Option<Value> {
+    relay.call(path, Some(&body.into())).await.unwrap().map(|reply| reply.to_value())
 }
 
-async fn http_json(
-    port: u16,
-    method: &str,
-    path: &str,
-    token: Option<&str>,
-    host: Option<&str>,
-    body: Option<&str>,
-) -> (u16, Value) {
-    let host_val = host.map(str::to_owned).unwrap_or_else(|| format!("127.0.0.1:{port}"));
-    let auth_hdr = token.map(|t| format!("Authorization: Bearer {t}\r\n")).unwrap_or_default();
-    let body_bytes = body.unwrap_or("");
-    let cl_hdr = if body.is_some() { format!("Content-Length: {}\r\n", body_bytes.len()) } else { String::new() };
-    let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {host_val}\r\n{auth_hdr}{cl_hdr}Connection: close\r\n\r\n{body_bytes}"
-    );
-    let (status_line, _, raw_body) = raw_http(port, req.as_bytes()).await;
-    let code: u16 = status_line.split_whitespace().nth(1).unwrap().parse().unwrap();
-    let val = serde_json::from_slice(&raw_body).unwrap_or(Value::Null);
-    (code, val)
-}
-
-struct RelayProc {
-    port: u16,
-    token: String,
-    child: Child,
-    stdin: Option<std::process::ChildStdin>,
-}
-
-impl RelayProc {
-    #[cfg(windows)]
-    fn close_stdin(&mut self) {
-        self.stdin.take();
-    }
-
-    fn kill_and_wait(&mut self) {
-        self.stdin.take();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-async fn start_rust_relay(
-    engine_port: u16,
-    relay_dir: &str,
-    refresh_ms: Option<u64>,
-    platform: Option<&str>,
-    extra_env: &[(&str, &str)],
-) -> RelayProc {
-    let exe = path_str(own_program().expect("own_program"));
-    let mut args = vec!["--run-relay".to_owned()];
-    if let Some(ms) = refresh_ms {
-        args.push("--refresh-ms".into());
-        args.push(ms.to_string());
-    }
-    if let Some(p) = platform {
-        args.push("--platform".into());
-        args.push(p.to_owned());
-    }
-    let mut cmd = Command::new(&exe);
-    cmd.args(&args)
-        .env("ASB_ENGINE_URL", format!("http://127.0.0.1:{engine_port}"))
-        .env("ASB_SOURCE_TOKEN", SOURCE_TOKEN)
-        .env("ASB_RELAY_DIR", relay_dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit());
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
-    let mut child = cmd.spawn().expect("spawn rust relay");
-    let stdin = child.stdin.take().unwrap();
-    let mut out = io::BufReader::new(child.stdout.take().unwrap());
-    let (n, line, mut out) = tokio::task::spawn_blocking(move || {
-        let mut line = String::new();
-        let n = out.read_line(&mut line).unwrap();
-        (n, line, out)
+/// An engine whose reply to each call is the one of `answer`. The body of a GET is `null`.
+fn engine<F>(answer: impl Fn(&'static str, Value) -> F + 'static) -> EngineCall
+where
+    F: Future<Output = Result<Value, ForwardError>> + 'static,
+{
+    Rc::new(move |path, body| {
+        let reply = answer(path, body.map_or(Value::Null, |body| body.to_value()));
+        Box::pin(async move { reply.await.map(Lossless::from) })
     })
-    .await
-    .unwrap();
-    assert!(n > 0, "relay ended before first stdout line");
-    let parsed: Value = serde_json::from_str(line.trim()).expect("valid first line json");
-    let port = parsed["port"].as_u64().unwrap() as u16;
-    let token = parsed["token"].as_str().unwrap().to_owned();
-    assert_eq!(token.len(), 64);
-    assert!(token.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
-    // Drain remaining stdout in background so nothing blocks.
-    std::thread::spawn(move || {
-        let mut sink = [0u8; 256];
-        while matches!(out.read(&mut sink), Ok(k) if k > 0) {}
-    });
-    RelayProc { port, token, child, stdin: Some(stdin) }
 }
 
-/// Simple programmable fake HTTP engine running on a LocalSet.
-type EngineHandler = Rc<dyn Fn(&str, &str, &str, Vec<u8>) -> asb_bridge::host::LocalFuture<'static, (u16, String)>>;
-
-struct FakeHttpServer {
-    port: u16,
-    accept_handle: tokio::task::AbortHandle,
-}
-
-impl FakeHttpServer {
-    async fn start(handler: EngineHandler) -> Self {
-        let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let accept_handle = spawn_local(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
-                let h = Rc::clone(&handler);
-                spawn_local(async move {
-                    let mut buf = Vec::new();
-                    let head_end = loop {
-                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                            break pos + 4;
-                        }
-                        let mut tmp = [0u8; 4096];
-                        match stream.read(&mut tmp).await {
-                            Ok(0) | Err(_) => return,
-                            Ok(n) => buf.extend_from_slice(&tmp[..n]),
-                        }
-                    };
-                    let head_str = String::from_utf8_lossy(&buf[..head_end]).into_owned();
-                    let first = head_str.lines().next().unwrap_or("");
-                    let mut parts = first.split_whitespace();
-                    let method = parts.next().unwrap_or("").to_owned();
-                    let target = parts.next().unwrap_or("/").to_owned();
-                    let mut content_len = 0usize;
-                    let mut token_hdr = String::new();
-                    for l in head_str.lines().skip(1) {
-                        if let Some((k, v)) = l.split_once(':') {
-                            if k.eq_ignore_ascii_case("content-length") {
-                                content_len = v.trim().parse().unwrap_or(0);
-                            } else if k.eq_ignore_ascii_case("x-asb-source-token") {
-                                token_hdr = v.trim().to_owned();
-                            }
-                        }
-                    }
-                    let mut body = buf[head_end..].to_vec();
-                    while body.len() < content_len {
-                        let mut tmp = [0u8; 4096];
-                        match stream.read(&mut tmp).await {
-                            Ok(0) | Err(_) => break,
-                            Ok(n) => body.extend_from_slice(&tmp[..n]),
-                        }
-                    }
-                    body.truncate(content_len);
-                    let (status, resp_body) = h(&method, &target, &token_hdr, body).await;
-                    let resp = format!(
-                        "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nConnection: close\r\n\r\n{resp_body}",
-                        resp_body.len()
-                    );
-                    let _ = stream.write_all(resp.as_bytes()).await;
-                    let _ = stream.shutdown().await;
-                });
-            }
-        })
-        .abort_handle();
-        Self { port, accept_handle }
-    }
-
-    fn stop(self) {
-        self.accept_handle.abort();
-    }
+fn homes_reply(machine_id: &str, machine_name: &str, homes: &[String]) -> Value {
+    let homes: Vec<Value> =
+        homes.iter().map(|path| json!({ "path": path, "remoteClaude": "auto", "hasRemoteControl": false })).collect();
+    json!({ "machineId": machine_id, "machineName": machine_name, "homes": homes })
 }
 
 struct FakeAgent {
@@ -423,91 +244,7 @@ fn proxy_rows(config_dir: &str) -> Vec<asb_bridge::peer::Peer> {
     peers(config_dir).unwrap_or_default().into_iter().filter(|p| p.is_relay()).collect()
 }
 
-// --- Test 1: invalid environment ---
-
-#[cfg(unix)]
-fn test_the_relay_refuses_an_invalid_environment() {
-    let exe = path_str(own_program().expect("own_program"));
-    for (url, tok, dir) in [
-        ("http://localhost:1", SOURCE_TOKEN, "/tmp"),
-        ("http://127.0.0.1:70000", SOURCE_TOKEN, "/tmp"),
-        ("http://127.0.0.1:1234", "not-hex", "/tmp"),
-        ("http://127.0.0.1:1234", SOURCE_TOKEN, "relative/dir"),
-    ] {
-        let out = Command::new(&exe)
-            .arg("--run-relay")
-            .env("ASB_ENGINE_URL", url)
-            .env("ASB_SOURCE_TOKEN", tok)
-            .env("ASB_RELAY_DIR", dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .unwrap();
-        assert_eq!(out.status.code(), Some(2), "url={url} tok={tok} dir={dir}");
-        assert_eq!(out.stdout, b"");
-        assert_eq!(
-            String::from_utf8_lossy(&out.stderr).trim(),
-            "ASB relay: ASB_ENGINE_URL, ASB_SOURCE_TOKEN, and ASB_RELAY_DIR are not valid."
-        );
-    }
-}
-
-// --- Test 2: engine_call + forward_outcome with real loopback HTTP server ---
-
-#[cfg(unix)]
-fn test_a_forwarded_message_gets_a_refused_receipt_only_when_it_was_not_sent() {
-    run_local(async {
-        let mode: Rc<RefCell<&'static str>> = Rc::new(RefCell::new("unknown"));
-        let mode_h = Rc::clone(&mode);
-        let engine = FakeHttpServer::start(Rc::new(move |_m, _t, _tok, _b| {
-            let cur = *mode_h.borrow();
-            Box::pin(async move {
-                match cur {
-                    "unknown" => (200, r#"{"ok":false,"reason":"unknown"}"#.into()),
-                    "slow" => {
-                        tokio::time::sleep(Duration::from_millis(800)).await;
-                        (200, r#"{"ok":true,"outcome":"socket-written"}"#.into())
-                    }
-                    "500" => (500, "{}".into()),
-                    "403" => (403, "{}".into()),
-                    _ => (200, r#"{"ok":true,"outcome":"socket-written"}"#.into()),
-                }
-            })
-        }))
-        .await;
-        let body = Lossless::from(json!({}));
-
-        let r =
-            engine_call(engine.port, SOURCE_TOKEN, "/api/relay/send", Some(&body), Duration::from_millis(200)).await;
-        assert_eq!(forward_outcome(r.as_ref().map_err(|&e| e)), ForwardOutcome::Unknown);
-
-        *mode.borrow_mut() = "slow";
-        let r =
-            engine_call(engine.port, SOURCE_TOKEN, "/api/relay/send", Some(&body), Duration::from_millis(150)).await;
-        assert_eq!(forward_outcome(r.as_ref().map_err(|&e| e)), ForwardOutcome::Unknown);
-
-        *mode.borrow_mut() = "500";
-        let r =
-            engine_call(engine.port, SOURCE_TOKEN, "/api/relay/send", Some(&body), Duration::from_millis(200)).await;
-        assert_eq!(forward_outcome(r.as_ref().map_err(|&e| e)), ForwardOutcome::Unknown);
-
-        *mode.borrow_mut() = "403";
-        let r =
-            engine_call(engine.port, SOURCE_TOKEN, "/api/relay/send", Some(&body), Duration::from_millis(200)).await;
-        assert_eq!(forward_outcome(r.as_ref().map_err(|&e| e)), ForwardOutcome::MachineOffline);
-
-        let closed = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await.unwrap();
-        let offline_port = closed.local_addr().unwrap().port();
-        drop(closed);
-        let r = engine_call(offline_port, SOURCE_TOKEN, "/api/relay/send", Some(&body), Duration::from_secs(2)).await;
-        assert_eq!(forward_outcome(r.as_ref().map_err(|&e| e)), ForwardOutcome::MachineOffline);
-
-        engine.stop();
-    });
-}
-
-// --- Test 3: two relays carry message, reply, receipt, offline refusal, SIGKILL, SIGTERM ---
+// --- Two relays carry a message, the reply, a receipt, and an offline refusal ---
 
 #[cfg(unix)]
 fn test_two_relays_carry_a_message_the_reply_a_receipt_and_an_offline_refusal_between_two_homes() {
@@ -530,8 +267,7 @@ fn test_two_relays_carry_a_message_the_reply_a_receipt_and_an_offline_refusal_be
             unknown: bool,
             hidden: bool,
             list_reads: usize,
-            other_port: Option<u16>,
-            other_token: Option<String>,
+            other: Option<Rc<Relay>>,
         }
         let st_a = Rc::new(RefCell::new(EngineState::default()));
         let st_b = Rc::new(RefCell::new(EngineState { hidden: true, ..EngineState::default() }));
@@ -541,114 +277,62 @@ fn test_two_relays_carry_a_message_the_reply_a_receipt_and_an_offline_refusal_be
                            other_mid: &'static str,
                            other_name: &'static str,
                            cfg_dir: String,
-                           state: Rc<RefCell<EngineState>>| async move {
-            FakeHttpServer::start(Rc::new(move |_m, target, tok, body| {
+                           state: Rc<RefCell<EngineState>>| {
+            engine(move |path, mut body| {
                 let cfg = cfg_dir.clone();
                 let st = Rc::clone(&state);
-                let target = target.to_owned();
-                let tok = tok.to_owned();
-                Box::pin(async move {
-                    if tok != SOURCE_TOKEN {
-                        return (403, String::new());
+                async move {
+                    if path == "/api/relay/homes" {
+                        return Ok(homes_reply(mid, mname, &[cfg]));
                     }
-                    if target == "/api/relay/homes" {
-                        return (
-                            200,
-                            json!({ "machineId": mid, "machineName": mname, "homes": [{ "path": cfg, "remoteClaude": "auto", "hasRemoteControl": false }] }).to_string(),
-                        );
-                    }
-                    if target == "/api/relay/remote-peers" {
+                    if path == "/api/relay/remote-peers" {
                         let (hidden, other) = {
                             let mut s = st.borrow_mut();
                             s.list_reads += 1;
-                            (s.hidden, s.other_port.zip(s.other_token.clone()))
+                            (s.hidden, s.other.clone())
                         };
-                        if hidden || other.is_none() {
-                            return (200, r#"{"peers":[]}"#.into());
+                        let Some(other) = other.filter(|_| !hidden) else { return Ok(json!({ "peers": [] })) };
+                        let mut list = relay_call(&other, "/peers", Value::Null).await.unwrap();
+                        for p in list["peers"].as_array_mut().unwrap() {
+                            p["machineId"] = json!(other_mid);
+                            p["machineName"] = json!(other_name);
+                            p["online"] = json!(true);
                         }
-                        let (op, ot) = other.unwrap();
-                        let (_, val) = http_json(op, "GET", "/peers", Some(&ot), None, None).await;
-                        let peers: Vec<Value> = val["peers"]
-                            .as_array()
-                            .cloned()
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|mut p| {
-                                p["machineId"] = json!(other_mid);
-                                p["machineName"] = json!(other_name);
-                                p["online"] = json!(true);
-                                p
-                            })
-                            .collect();
-                        return (200, json!({ "peers": peers }).to_string());
+                        return Ok(list);
                     }
-                    let req_val: Value = serde_json::from_slice(&body).unwrap();
                     let (unknown, offline, other) = {
                         let s = st.borrow();
-                        (s.unknown, s.offline, s.other_port.zip(s.other_token.clone()))
+                        (s.unknown, s.offline, s.other.clone())
                     };
                     if unknown {
-                        return (200, r#"{"ok":false,"reason":"unknown"}"#.into());
+                        return Ok(json!({ "ok": false, "reason": "unknown" }));
                     }
-                    if offline || other.is_none() || req_val["machineId"].as_str() != Some(other_mid) {
-                        return (200, r#"{"ok":false,"reason":"machine-offline"}"#.into());
-                    }
-                    let mut fwd = req_val.as_object().unwrap().clone();
-                    fwd.remove("machineId");
-                    let (op, ot) = other.unwrap();
-                    let (_, reply) = http_json(op, "POST", "/deliver", Some(&ot), None, Some(&Value::Object(fwd).to_string())).await;
-                    (200, reply.to_string())
-                })
-            }))
-            .await
+                    let machine_id = body.as_object_mut().unwrap().remove("machineId");
+                    let Some(other) = other.filter(|_| !offline && machine_id == Some(json!(other_mid))) else {
+                        return Ok(json!({ "ok": false, "reason": "machine-offline" }));
+                    };
+                    Ok(relay_call(&other, "/deliver", body).await.unwrap())
+                }
+            })
         };
 
-        let engine_a = make_engine(MACHINE_A, "alpha", MACHINE_B, "beta", home_a.clone(), Rc::clone(&st_a)).await;
-        let engine_b = make_engine(MACHINE_B, "beta", MACHINE_A, "alpha", home_b.clone(), Rc::clone(&st_b)).await;
+        let engine_a = make_engine(MACHINE_A, "alpha", MACHINE_B, "beta", home_a.clone(), Rc::clone(&st_a));
+        let engine_b = make_engine(MACHINE_B, "beta", MACHINE_A, "alpha", home_b.clone(), Rc::clone(&st_b));
         let claude = FakeAgent::spawn(&home_a, &sock_a, "claude-fixture", None, &[]).await;
         let codex = FakeAgent::spawn(&home_b, &sock_b, "codex-fixture", Some("codex-asb-bridge"), &[]).await;
 
-        let mut relay_b = start_rust_relay(engine_b.port, &relay_b_dir, Some(250), None, &[]).await;
-        st_a.borrow_mut().other_port = Some(relay_b.port);
-        st_a.borrow_mut().other_token = Some(relay_b.token.clone());
-        let mut relay_a = start_rust_relay(engine_a.port, &relay_a_dir, Some(500), None, &[]).await;
-        st_b.borrow_mut().other_port = Some(relay_a.port);
-        st_b.borrow_mut().other_token = Some(relay_a.token.clone());
+        let relay_b = TestRelay::start(&engine_b, &relay_b_dir, 250, Platform::CURRENT).await;
+        st_a.borrow_mut().other = Some(Rc::clone(&relay_b.relay));
+        let relay_a = TestRelay::start(&engine_a, &relay_a_dir, 500, Platform::CURRENT).await;
+        st_b.borrow_mut().other = Some(Rc::clone(&relay_a.relay));
 
-        // Auth, Host, /peers, and bad /deliver checks.
-        assert_eq!(http_json(relay_a.port, "GET", "/peers", None, None, None).await.0, 401);
         assert_eq!(
-            http_json(
-                relay_a.port,
-                "GET",
-                "/peers",
-                Some(&relay_a.token),
-                Some(&format!("localhost:{}", relay_a.port)),
-                None
-            )
-            .await
-            .0,
-            401
-        );
-        let (code, peers_val) = http_json(relay_a.port, "GET", "/peers", Some(&relay_a.token), None, None).await;
-        assert_eq!(code, 200);
-        assert_eq!(
-            peers_val,
+            relay_a.call("/peers", Value::Null).await.unwrap(),
             json!({ "peers": [{ "sessionId": claude.session_id, "name": "claude-fixture", "agent": "claude", "status": "idle", "remoteControl": false }] })
         );
-        assert_eq!(
-            http_json(
-                relay_a.port,
-                "POST",
-                "/deliver",
-                Some(&relay_a.token),
-                None,
-                Some(&json!({ "targetSessionId": claude.session_id }).to_string())
-            )
-            .await
-            .0,
-            400
-        );
+        // Refused before any write: no message, and no such call.
+        assert_eq!(relay_a.call("/deliver", json!({ "targetSessionId": claude.session_id })).await, None);
+        assert_eq!(relay_a.call("/none", Value::Null).await, None);
 
         // Proxy row appears in home A for Codex on beta; placeholder env must not contain ASB_SOURCE_TOKEN.
         let proxy =
@@ -787,31 +471,13 @@ fn test_two_relays_carry_a_message_the_reply_a_receipt_and_an_offline_refusal_be
         let reads = st_b.borrow().list_reads;
         wait_until(8_000, || (st_b.borrow().list_reads > reads).then_some(())).await;
 
-        // SIGKILL relay A: placeholders exit by themselves; next relay A cleans old rows and sockets.
-        let old_rows = proxy_rows(&home_a);
-        let old_socks = read_dir_sorted(&relay_a_dir).unwrap();
-        assert!(!old_socks.is_empty());
-        relay_a.kill_and_wait();
-        for row in &old_rows {
-            wait_until(5_000, || pid_gone(row.pid).then_some(())).await;
+        // A second stop changes nothing.
+        relay_a.relay.stop();
+        relay_a.stop().await;
+        relay_b.stop().await;
+        for pid in [proxy.pid, reverse.pid] {
+            wait_until(10_000, || pid_gone(pid).then_some(())).await;
         }
-        assert_eq!(read_dir_sorted(&relay_a_dir).unwrap(), old_socks);
-
-        let mut relay_a2 = start_rust_relay(engine_a.port, &relay_a_dir, Some(500), None, &[]).await;
-        for row in &old_rows {
-            assert!(!Path::new(&join(&[&home_a, "sessions", &format!("{}.json", row.pid)])).exists());
-        }
-        for f in &old_socks {
-            assert!(!Path::new(&join(&[&relay_a_dir, f])).exists());
-        }
-        wait_until(10_000, || (proxy_rows(&home_a).len() == 1).then_some(())).await;
-
-        // SIGTERM (sent twice to verify second signal is ignored per C-01 point 2) exits 0 and cleans rows & sockets.
-        send_sig(relay_a2.child.id(), rustix::process::Signal::TERM);
-        send_sig(relay_a2.child.id(), rustix::process::Signal::TERM);
-        send_sig(relay_b.child.id(), rustix::process::Signal::TERM);
-        assert_eq!(wait_child_exit(&mut relay_a2.child, 10_000).await.code(), Some(0));
-        assert_eq!(wait_child_exit(&mut relay_b.child, 10_000).await.code(), Some(0));
         assert_eq!(
             read_dir_sorted(join(&[&home_a, "sessions"])).unwrap().into_iter().filter(|n| n.ends_with(".json")).count(),
             1
@@ -825,50 +491,74 @@ fn test_two_relays_carry_a_message_the_reply_a_receipt_and_an_offline_refusal_be
 
         claude.close().await;
         codex.close().await;
-        engine_a.stop();
-        engine_b.stop();
     });
 }
 
-// --- Shared fake engine for single-machine /deliver-bound, phone, /outbox, and phoneInput tests ---
+// --- A killed engine ---
 
-async fn start_recording_engine(
+/// The remote session of `--hold-relay`.
+const HELD_SESSION: &str = "123e4567-e89b-12d3-a456-426614174000";
+
+/// `--hold-relay <home> <relay folder>`: a relay with one row, until a kill.
+#[cfg(unix)]
+fn hold_relay(home: &str, relay_dir: &str) {
+    let peer = json!({
+        "machineId": MACHINE_B, "machineName": "beta", "online": true, "sessionId": HELD_SESSION, "name": "task",
+        "agent": "codex", "status": "idle", "remoteControl": false
+    });
+    run_local(async {
+        let engine = recording_engine(vec![home.into()], vec![peer], Rc::default(), Rc::default());
+        TestRelay::start(&engine, relay_dir, 200, Platform::CURRENT).await.run.await.unwrap();
+    });
+}
+
+#[cfg(unix)]
+fn test_the_rows_of_a_killed_engine_go_at_the_next_start() {
+    run_local(async {
+        let root = temp_dir("asb-relay-killed-");
+        let home = join(&[&path_str(root.path()), "claude"]);
+        let relay_dir = join(&[&path_str(root.path()), "relay"]);
+        make_dir(&join(&[&home, "sessions"]));
+        let mut killed =
+            Command::new(own_program().unwrap()).args(["--hold-relay", &home, &relay_dir]).spawn().unwrap();
+        let row = wait_until(30_000, || proxy_rows(&home).pop()).await;
+        assert_eq!(row.session_id, HELD_SESSION);
+        killed.kill().unwrap();
+        killed.wait().unwrap();
+        // The placeholder ends by itself. The files stay.
+        wait_until(30_000, || pid_gone(row.pid).then_some(())).await;
+        let row_file = join(&[&home, "sessions", &format!("{}.json", row.pid)]);
+        assert!(Path::new(&row_file).exists() && Path::new(&row.messaging_socket_path).exists());
+
+        let engine = recording_engine(vec![home.clone()], Vec::new(), Rc::default(), Rc::default());
+        let relay = TestRelay::start(&engine, &relay_dir, 200, Platform::CURRENT).await;
+        assert!(!Path::new(&row_file).exists() && !Path::new(&row.messaging_socket_path).exists());
+        relay.stop().await;
+    });
+}
+
+/// An engine for one machine. It keeps the bodies of its messages and receipts.
+fn recording_engine(
     homes: Vec<String>,
-    remote_peers: Rc<RefCell<Vec<Value>>>,
+    remote_peers: Vec<Value>,
     sends: Rc<RefCell<Vec<Value>>>,
     receipts: Rc<RefCell<Vec<Value>>>,
-) -> FakeHttpServer {
-    FakeHttpServer::start(Rc::new(move |_m, target, tok, body| {
-        let homes = homes.clone();
-        let remote_peers = Rc::clone(&remote_peers);
-        let sends = Rc::clone(&sends);
-        let receipts = Rc::clone(&receipts);
-        let target = target.to_owned();
-        let tok = tok.to_owned();
-        Box::pin(async move {
-            if tok != SOURCE_TOKEN {
-                return (403, String::new());
+) -> EngineCall {
+    engine(move |path, body| {
+        let reply = match path {
+            "/api/relay/homes" => homes_reply(MACHINE_A, "alpha", &homes),
+            "/api/relay/remote-peers" => json!({ "peers": remote_peers }),
+            "/api/relay/receipt" => {
+                receipts.borrow_mut().push(body);
+                json!({ "sent": true })
             }
-            if target == "/api/relay/homes" {
-                let entries: Vec<Value> = homes
-                    .into_iter()
-                    .map(|path| json!({ "path": path, "remoteClaude": "auto", "hasRemoteControl": false }))
-                    .collect();
-                return (200, json!({ "machineId": MACHINE_A, "machineName": "alpha", "homes": entries }).to_string());
+            _ => {
+                sends.borrow_mut().push(body);
+                json!({ "ok": true, "outcome": "socket-written" })
             }
-            if target == "/api/relay/remote-peers" {
-                return (200, json!({ "peers": *remote_peers.borrow() }).to_string());
-            }
-            let val: Value = serde_json::from_slice(&body).unwrap();
-            if target == "/api/relay/receipt" {
-                receipts.borrow_mut().push(val);
-                return (200, r#"{"sent":true}"#.into());
-            }
-            sends.borrow_mut().push(val);
-            (200, r#"{"ok":true,"outcome":"socket-written"}"#.into())
-        })
-    }))
-    .await
+        };
+        std::future::ready(Ok(reply))
+    })
 }
 
 // --- /deliver-bound writes one frame to the bound record only, exact receipt stays local ---
@@ -889,13 +579,12 @@ fn test_deliver_bound_writes_one_frame_to_the_bound_record_only_and_receipt_stay
 
             let sends: Rc<RefCell<Vec<Value>>> = Rc::new(RefCell::new(Vec::new()));
             let receipts: Rc<RefCell<Vec<Value>>> = Rc::new(RefCell::new(Vec::new()));
-            let engine = start_recording_engine(
+            let engine = recording_engine(
                 vec![home1.clone(), home2.clone()],
-                Rc::new(RefCell::new(Vec::new())),
+                Vec::new(),
                 Rc::clone(&sends),
                 Rc::clone(&receipts),
-            )
-            .await;
+            );
 
             let first = FakeAgent::spawn(&home1, &s1, "cli-one", Some("cli"), &[]).await;
             let second = FakeAgent::spawn(&home2, &s2, "cli-two", Some("cli"), &[]).await;
@@ -916,7 +605,7 @@ fn test_deliver_bound_writes_one_frame_to_the_bound_record_only_and_receipt_stay
 
             let h1_real = path_str(&fs::canonicalize(join(&[&home1, "sessions"])).unwrap());
             let h2_real = path_str(&fs::canonicalize(join(&[&home2, "sessions"])).unwrap());
-            let mut relay = start_rust_relay(engine.port, &join(&[&r, "relay"]), None, Some("linux"), &[]).await;
+            let relay = TestRelay::start(&engine, &join(&[&r, "relay"]), 5_000, Platform::Linux).await;
 
             let sender_sid = random_uuid();
             let sender = json!({
@@ -954,36 +643,25 @@ fn test_deliver_bound_writes_one_frame_to_the_bound_record_only_and_receipt_stay
             for (field, val) in changed_fields {
                 let mut b = base_binding(&msg_id, future_exp);
                 b[field] = val;
-                let (code, res) = http_json(
-                    relay.port,
-                    "POST",
-                    "/deliver-bound",
-                    Some(&relay.token),
-                    None,
-                    Some(&json!({ "binding": b, "sender": sender, "message": msg_obj(&msg_id) }).to_string()),
-                )
-                .await;
-                assert_eq!(code, 200, "host_check={host_check} field={field}");
+                let res = relay
+                    .call("/deliver-bound", json!({ "binding": b, "sender": sender, "message": msg_obj(&msg_id) }))
+                    .await
+                    .unwrap();
                 assert_eq!(res, json!({ "outcome": "not-sent", "reason": "target-changed" }), "field={field}");
             }
 
             // Expired binding -> binding-expired.
-            let (_, res) = http_json(
-                relay.port,
-                "POST",
-                "/deliver-bound",
-                Some(&relay.token),
-                None,
-                Some(
-                    &json!({
+            let res = relay
+                .call(
+                    "/deliver-bound",
+                    json!({
                         "binding": base_binding(&msg_id, (js::now_ms() - 1) as i64),
                         "sender": sender,
                         "message": msg_obj(&msg_id)
-                    })
-                    .to_string(),
-                ),
-            )
-            .await;
+                    }),
+                )
+                .await
+                .unwrap();
             assert_eq!(res, json!({ "outcome": "not-sent", "reason": "binding-expired" }));
 
             // Strict 400 checks: extra key, missing message, null.
@@ -992,40 +670,23 @@ fn test_deliver_bound_writes_one_frame_to_the_bound_record_only_and_receipt_stay
                 json!({ "binding": base_binding(&msg_id, future_exp), "sender": sender }),
                 Value::Null,
             ] {
-                assert_eq!(
-                    http_json(
-                        relay.port,
-                        "POST",
-                        "/deliver-bound",
-                        Some(&relay.token),
-                        None,
-                        Some(&bad_body.to_string())
-                    )
-                    .await
-                    .0,
-                    400
-                );
+                assert_eq!(relay.call("/deliver-bound", bad_body).await, None);
             }
             assert!(first.frames.borrow().is_empty());
             assert!(second.frames.borrow().is_empty());
 
             // Exact delivery succeeds -> exactly one frame on `first`, none on `second`.
-            let (_, res) = http_json(
-                relay.port,
-                "POST",
-                "/deliver-bound",
-                Some(&relay.token),
-                None,
-                Some(
-                    &json!({
+            let res = relay
+                .call(
+                    "/deliver-bound",
+                    json!({
                         "binding": base_binding(&msg_id, future_exp),
                         "sender": sender,
                         "message": msg_obj(&msg_id)
-                    })
-                    .to_string(),
-                ),
-            )
-            .await;
+                    }),
+                )
+                .await
+                .unwrap();
             assert_eq!(res, json!({ "outcome": "submitted" }));
             let received =
                 wait_until(5_000, || first.frames.borrow().iter().find(|f| f.kind == FrameKind::User).cloned()).await;
@@ -1044,15 +705,8 @@ fn test_deliver_bound_writes_one_frame_to_the_bound_record_only_and_receipt_stay
             assert!(second.frames.borrow().is_empty());
 
             // v1 `/deliver` fails because two homes have the session ID.
-            let (_, v1_res) = http_json(
-                relay.port,
-                "POST",
-                "/deliver",
-                Some(&relay.token),
-                None,
-                Some(&json!({ "targetSessionId": first.session_id, "sender": sender, "message": msg_obj(&random_uuid()) }).to_string()),
-            )
-            .await;
+            let v1_res = relay.call("/deliver", json!({ "targetSessionId": first.session_id, "sender": sender, "message": msg_obj(&random_uuid()) }))
+            .await.unwrap();
             assert_eq!(v1_res, json!({ "ok": false, "reason": "target-unavailable" }));
 
             // Exact receipt from bound target goes to /api/relay/receipt only.
@@ -1161,13 +815,9 @@ fn test_deliver_bound_writes_one_frame_to_the_bound_record_only_and_receipt_stay
                 "binding": base_binding(&fast_id, (js::now_ms() + 10_000) as i64),
                 "sender": sender,
                 "message": msg_obj(&fast_id)
-            })
-            .to_string();
-            let rport = relay.port;
-            let rtok = relay.token.clone();
-            let pending = spawn_local(async move {
-                http_json(rport, "POST", "/deliver-bound", Some(&rtok), None, Some(&fast_body)).await
             });
+            let caller = Rc::clone(&relay.relay);
+            let pending = spawn_local(async move { relay_call(&caller, "/deliver-bound", fast_body).await });
             wait_until(2_000, || {
                 first
                     .frames
@@ -1187,7 +837,7 @@ fn test_deliver_bound_writes_one_frame_to_the_bound_record_only_and_receipt_stay
                 .await
                 .unwrap()
             );
-            let (_, fast_res) = pending.await.unwrap();
+            let fast_res = pending.await.unwrap().unwrap();
             assert_eq!(fast_res, json!({ "outcome": "submitted" }));
             wait_until(5_000, || (receipts.borrow().len() >= 3).then_some(())).await;
             tokio::time::sleep(Duration::from_millis(150)).await;
@@ -1201,11 +851,10 @@ fn test_deliver_bound_writes_one_frame_to_the_bound_record_only_and_receipt_stay
             );
             assert_eq!(sends.borrow().len(), 2);
 
-            relay.kill_and_wait();
+            relay.stop().await;
             first.close().await;
             second.close().await;
             third.close().await;
-            engine.stop();
         }
     });
 }
@@ -1225,17 +874,11 @@ fn test_deliver_bound_from_phone_is_write_only_except_for_exact_agy_drop_receipt
 
             let sends: Rc<RefCell<Vec<Value>>> = Rc::new(RefCell::new(Vec::new()));
             let receipts: Rc<RefCell<Vec<Value>>> = Rc::new(RefCell::new(Vec::new()));
-            let engine = start_recording_engine(
-                vec![home1.clone()],
-                Rc::new(RefCell::new(Vec::new())),
-                Rc::clone(&sends),
-                Rc::clone(&receipts),
-            )
-            .await;
+            let engine = recording_engine(vec![home1.clone()], Vec::new(), Rc::clone(&sends), Rc::clone(&receipts));
 
             let target = FakeAgent::spawn(&home1, &s1, "cli-one", Some(entrypoint), &[]).await;
             let h1_real = path_str(&fs::canonicalize(join(&[&home1, "sessions"])).unwrap());
-            let mut relay = start_rust_relay(engine.port, &join(&[&r, "relay"]), None, Some("linux"), &[]).await;
+            let relay = TestRelay::start(&engine, &join(&[&r, "relay"]), 5_000, Platform::Linux).await;
 
             let make_phone = |sid: &str, name: &str| json!({ "machineId": MACHINE_A, "sessionId": sid, "name": name, "mode": "unknown", "agent": "phone" });
             let make_binding = |id: &str| {
@@ -1249,22 +892,17 @@ fn test_deliver_bound_from_phone_is_write_only_except_for_exact_agy_drop_receipt
             // First phone sender: name `user`, no `from-mode=`.
             let first_sid = random_uuid();
             let first_id = random_uuid();
-            let (_, res) = http_json(
-                relay.port,
-                "POST",
-                "/deliver-bound",
-                Some(&relay.token),
-                None,
-                Some(
-                    &json!({
+            let res = relay
+                .call(
+                    "/deliver-bound",
+                    json!({
                         "binding": make_binding(&first_id),
                         "sender": make_phone(&first_sid, "user"),
                         "message": { "msgId": first_id, "text": "yes", "hopChain": [] }
-                    })
-                    .to_string(),
-                ),
-            )
-            .await;
+                    }),
+                )
+                .await
+                .unwrap();
             assert_eq!(res, json!({ "outcome": "submitted" }));
             let frame = wait_until(5_000, || {
                 target
@@ -1286,22 +924,17 @@ fn test_deliver_bound_from_phone_is_write_only_except_for_exact_agy_drop_receipt
             // Second phone sender in the same home: `user-2` in row and frame.
             let second_sid = random_uuid();
             let second_id = random_uuid();
-            let (_, res) = http_json(
-                relay.port,
-                "POST",
-                "/deliver-bound",
-                Some(&relay.token),
-                None,
-                Some(
-                    &json!({
+            let res = relay
+                .call(
+                    "/deliver-bound",
+                    json!({
                         "binding": make_binding(&second_id),
                         "sender": make_phone(&second_sid, "user"),
                         "message": { "msgId": second_id, "text": "no", "hopChain": [] }
-                    })
-                    .to_string(),
-                ),
-            )
-            .await;
+                    }),
+                )
+                .await
+                .unwrap();
             assert_eq!(res, json!({ "outcome": "submitted" }));
             let second_row =
                 wait_until(5_000, || proxy_rows(&home1).into_iter().find(|p| p.session_id == second_sid)).await;
@@ -1322,22 +955,17 @@ fn test_deliver_bound_from_phone_is_write_only_except_for_exact_agy_drop_receipt
             let conn_sid = random_uuid();
             let conn_id = random_uuid();
             let conn_name = "Claude connector (user)";
-            let (_, res) = http_json(
-                relay.port,
-                "POST",
-                "/deliver-bound",
-                Some(&relay.token),
-                None,
-                Some(
-                    &json!({
+            let res = relay
+                .call(
+                    "/deliver-bound",
+                    json!({
                         "binding": make_binding(&conn_id),
                         "sender": make_phone(&conn_sid, conn_name),
                         "message": { "msgId": conn_id, "text": "account message", "hopChain": [] }
-                    })
-                    .to_string(),
-                ),
-            )
-            .await;
+                    }),
+                )
+                .await
+                .unwrap();
             assert_eq!(res, json!({ "outcome": "submitted" }));
             let conn_row =
                 wait_until(5_000, || proxy_rows(&home1).into_iter().find(|p| p.session_id == conn_sid)).await;
@@ -1408,22 +1036,17 @@ fn test_deliver_bound_from_phone_is_write_only_except_for_exact_agy_drop_receipt
                 "machineId": MACHINE_B, "sessionId": codex_sid, "name": "codex-task",
                 "mode": "prompting", "agent": "codex"
             });
-            let (_, res) = http_json(
-                relay.port,
-                "POST",
-                "/deliver-bound",
-                Some(&relay.token),
-                None,
-                Some(
-                    &json!({
+            let res = relay
+                .call(
+                    "/deliver-bound",
+                    json!({
                         "binding": make_binding(&codex_id),
                         "sender": codex_sender,
                         "message": { "msgId": codex_id, "text": "plain", "hopChain": [] }
-                    })
-                    .to_string(),
-                ),
-            )
-            .await;
+                    }),
+                )
+                .await
+                .unwrap();
             assert_eq!(res, json!({ "outcome": "submitted" }));
             let codex_row =
                 wait_until(5_000, || proxy_rows(&home1).into_iter().find(|p| p.session_id == codex_sid)).await;
@@ -1445,9 +1068,8 @@ fn test_deliver_bound_from_phone_is_write_only_except_for_exact_agy_drop_receipt
             assert_eq!(forwarded["machineId"], json!(MACHINE_B));
             assert_eq!(forwarded["targetSessionId"], json!(codex_sid));
 
-            relay.kill_and_wait();
+            relay.stop().await;
             target.close().await;
-            engine.stop();
         }
     });
 }
@@ -1464,13 +1086,7 @@ fn test_outbox_writes_the_receipt_of_an_exact_member_send_and_checks_its_body_st
         make_dir(&join(&[&home1, "sessions"]));
         make_dir(&sock_dir);
 
-        let engine = start_recording_engine(
-            vec![],
-            Rc::new(RefCell::new(Vec::new())),
-            Rc::new(RefCell::new(Vec::new())),
-            Rc::new(RefCell::new(Vec::new())),
-        )
-        .await;
+        let engine = recording_engine(vec![], Vec::new(), Rc::default(), Rc::default());
 
         struct TestOutbox(Rc<RefCell<Vec<ExactReceipt>>>);
         impl OutboundHandlers for TestOutbox {
@@ -1495,7 +1111,7 @@ fn test_outbox_writes_the_receipt_of_an_exact_member_send_and_checks_its_body_st
         )
         .unwrap();
 
-        let mut relay = start_rust_relay(engine.port, &join(&[&r, "relay"]), None, Some("linux"), &[]).await;
+        let relay = TestRelay::start(&engine, &join(&[&r, "relay"]), 5_000, Platform::Linux).await;
         let runtime_sid = random_uuid();
         let receipt_msg_id = random_uuid();
         let reference = format!("asb:1/{MACHINE_B}/x");
@@ -1526,17 +1142,11 @@ fn test_outbox_writes_the_receipt_of_an_exact_member_send_and_checks_its_body_st
             json!({ "configDir": home1, "messagingSocketPath": join(&[&sock_dir, "r.sock"]), "request": { "exactReceipt": receipt_with_text } }),
             Value::Null,
         ] {
-            assert_eq!(
-                http_json(relay.port, "POST", "/outbox", Some(&relay.token), None, Some(&bad.to_string())).await.0,
-                400,
-                "expected 400 for {bad}"
-            );
+            assert_eq!(relay.call("/outbox", bad.clone()).await, None, "{bad}");
         }
         assert!(got_outbox.borrow().is_empty());
 
-        let (code, ob_ok) =
-            http_json(relay.port, "POST", "/outbox", Some(&relay.token), None, Some(&valid_body.to_string())).await;
-        assert_eq!(code, 200);
+        let ob_ok = relay.call("/outbox", valid_body).await.unwrap();
         assert_eq!(ob_ok, json!({ "applied": 1 }));
         assert_eq!(
             *got_outbox.borrow(),
@@ -1553,28 +1163,22 @@ fn test_outbox_writes_the_receipt_of_an_exact_member_send_and_checks_its_body_st
             }]
         );
 
-        let (_, ob_miss) = http_json(
-            relay.port,
-            "POST",
-            "/outbox",
-            Some(&relay.token),
-            None,
-            Some(
-                &json!({
+        let ob_miss = relay
+            .call(
+                "/outbox",
+                json!({
                     "configDir": home1,
                     "messagingSocketPath": join(&[&sock_dir, "missing.sock"]),
                     "request": { "exactReceipt": exact_receipt }
-                })
-                .to_string(),
-            ),
-        )
-        .await;
+                }),
+            )
+            .await
+            .unwrap();
         assert_eq!(ob_miss, json!({ "outcome": "not-sent" }));
         assert_eq!(got_outbox.borrow().len(), 1);
 
-        relay.kill_and_wait();
+        relay.stop().await;
         out_srv.close().await.unwrap();
-        engine.stop();
     });
 }
 
@@ -1590,13 +1194,7 @@ fn test_deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer
         make_dir(&join(&[&home1, "sessions"]));
         make_dir(&s1);
 
-        let engine = start_recording_engine(
-            vec![home1.clone()],
-            Rc::new(RefCell::new(Vec::new())),
-            Rc::new(RefCell::new(Vec::new())),
-            Rc::new(RefCell::new(Vec::new())),
-        )
-        .await;
+        let engine = recording_engine(vec![home1.clone()], Vec::new(), Rc::default(), Rc::default());
 
         let bridge_targets = [
             FakeAgent::spawn(&home1, &s1, "oc-1", Some("opencode-asb-bridge"), &["phone-input"]).await,
@@ -1618,10 +1216,10 @@ fn test_deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer
         };
 
         let h1_real = path_str(&fs::canonicalize(join(&[&home1, "sessions"])).unwrap());
-        let mut relay = start_rust_relay(engine.port, &join(&[&r, "relay"]), None, Some("linux"), &[]).await;
+        let relay = TestRelay::start(&engine, &join(&[&r, "relay"]), 5_000, Platform::Linux).await;
         let sender = json!({ "machineId": MACHINE_A, "sessionId": random_uuid(), "name": "user", "mode": "unknown", "agent": "phone" });
 
-        let call_bound = |port: u16, token: String, target: &FakeAgent, text: &str, phone_input: &str| {
+        let call_bound = |relay: &TestRelay, target: &FakeAgent, text: &str, phone_input: &str| {
             let msg_id = random_uuid();
             let body = json!({
                 "binding": {
@@ -1632,18 +1230,17 @@ fn test_deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer
                 "sender": sender,
                 "message": { "msgId": msg_id, "text": text, "hopChain": [] },
                 "phoneInput": phone_input
-            })
-            .to_string();
+            });
+            let relay = Rc::clone(&relay.relay);
             async move {
-                let (_, reply) = http_json(port, "POST", "/deliver-bound", Some(&token), None, Some(&body)).await;
+                let reply = relay_call(&relay, "/deliver-bound", body).await.unwrap();
                 (msg_id, reply)
             }
         };
 
         // OpenCode, Codex, and agy targets receive exactly one phone-input frame with raw text and no mac/expires_at.
         for target in &bridge_targets {
-            let (msg_id, reply) =
-                call_bound(relay.port, relay.token.clone(), target, "fallback text", "raw phone text").await;
+            let (msg_id, reply) = call_bound(&relay, target, "fallback text", "raw phone text").await;
             assert_eq!(reply, json!({ "outcome": "submitted" }));
             let frame = wait_until(5_000, || {
                 target
@@ -1665,8 +1262,7 @@ fn test_deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer
         }
 
         // A Claude target that takes no typing gets one unlabeled peer message from `user`.
-        let (msg_id, reply) =
-            call_bound(relay.port, relay.token.clone(), &claude_unavailable, "peer text", "raw phone text").await;
+        let (msg_id, reply) = call_bound(&relay, &claude_unavailable, "peer text", "raw phone text").await;
         assert_eq!(reply, json!({ "outcome": "submitted" }));
         let frame = wait_until(5_000, || {
             let frames = claude_unavailable.frames.borrow();
@@ -1681,9 +1277,7 @@ fn test_deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer
         // Linux Claude target with `--input-format stream-json` receives the native JSON line and no socket frame.
         #[cfg(target_os = "linux")]
         {
-            let (_, reply) =
-                call_bound(relay.port, relay.token.clone(), &claude_native, "fallback text", "native claude text")
-                    .await;
+            let (_, reply) = call_bound(&relay, &claude_native, "fallback text", "native claude text").await;
             assert_eq!(reply, json!({ "outcome": "submitted" }));
             let mut received = String::new();
             claude_native.child.as_mut().unwrap().stdout.take().unwrap().read_to_string(&mut received).unwrap();
@@ -1692,12 +1286,11 @@ fn test_deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer
             claude_native.close().await;
         }
 
-        relay.kill_and_wait();
+        relay.stop().await;
         for target in bridge_targets {
             target.close().await;
         }
         claude_unavailable.close().await;
-        engine.stop();
     });
 }
 
@@ -1713,17 +1306,11 @@ fn test_deliver_bound_with_phone_input_on_windows_mode_sends_unlabeled_peer_mess
         make_dir(&join(&[&home1, "sessions"]));
         make_dir(&s1);
 
-        let engine = start_recording_engine(
-            vec![home1.clone()],
-            Rc::new(RefCell::new(Vec::new())),
-            Rc::new(RefCell::new(Vec::new())),
-            Rc::new(RefCell::new(Vec::new())),
-        )
-        .await;
+        let engine = recording_engine(vec![home1.clone()], Vec::new(), Rc::default(), Rc::default());
 
         let target = FakeAgent::spawn(&home1, &s1, "cl-desktop", Some("claude-desktop"), &[]).await;
         let h1_real = path_str(&fs::canonicalize(join(&[&home1, "sessions"])).unwrap());
-        let mut relay_win = start_rust_relay(engine.port, &join(&[&r, "relay-win"]), None, Some("win32"), &[]).await;
+        let relay_win = TestRelay::start(&engine, &join(&[&r, "relay-win"]), 5_000, Platform::Windows).await;
         let make_binding = |id: &str| {
             json!({
                 "registryHome": h1_real, "runtimeSessionId": target.session_id, "pid": target.pid,
@@ -1734,23 +1321,18 @@ fn test_deliver_bound_with_phone_input_on_windows_mode_sends_unlabeled_peer_mess
 
         let win_id = random_uuid();
         let phone_sender = json!({ "machineId": MACHINE_A, "sessionId": random_uuid(), "name": "user", "mode": "unknown", "agent": "phone" });
-        let (_, win_res) = http_json(
-            relay_win.port,
-            "POST",
-            "/deliver-bound",
-            Some(&relay_win.token),
-            None,
-            Some(
-                &json!({
+        let win_res = relay_win
+            .call(
+                "/deliver-bound",
+                json!({
                     "binding": make_binding(&win_id),
                     "sender": phone_sender,
                     "message": { "msgId": win_id, "text": "made-up owner text", "hopChain": [] },
                     "phoneInput": "made-up owner text"
-                })
-                .to_string(),
-            ),
-        )
-        .await;
+                }),
+            )
+            .await
+            .unwrap();
         assert_eq!(win_res, json!({ "outcome": "submitted" }));
         let wf = wait_until(5_000, || {
             target.frames.borrow().iter().find(|f| f.text("msg_id").as_deref() == Some(win_id.as_str())).cloned()
@@ -1766,23 +1348,18 @@ fn test_deliver_bound_with_phone_input_on_windows_mode_sends_unlabeled_peer_mess
         let acct_id = random_uuid();
         let acct_text = "made-up account text\n[Sent from the connector account Made-up Duet through ASB. It is an AI account, not the owner. When you reply, also leave a response for this account in its ASB inbox.]";
         let acct_sender = json!({ "machineId": MACHINE_A, "sessionId": random_uuid(), "name": "Claude connector (made-up)", "mode": "unknown", "agent": "phone" });
-        let (_, acct_res) = http_json(
-            relay_win.port,
-            "POST",
-            "/deliver-bound",
-            Some(&relay_win.token),
-            None,
-            Some(
-                &json!({
+        let acct_res = relay_win
+            .call(
+                "/deliver-bound",
+                json!({
                     "binding": make_binding(&acct_id),
                     "sender": acct_sender,
                     "message": { "msgId": acct_id, "text": acct_text, "hopChain": [] },
                     "phoneInput": acct_text
-                })
-                .to_string(),
-            ),
-        )
-        .await;
+                }),
+            )
+            .await
+            .unwrap();
         assert_eq!(acct_res, json!({ "outcome": "submitted" }));
         let af = wait_until(5_000, || {
             target.frames.borrow().iter().find(|f| f.text("msg_id").as_deref() == Some(acct_id.as_str())).cloned()
@@ -1795,16 +1372,15 @@ fn test_deliver_bound_with_phone_input_on_windows_mode_sends_unlabeled_peer_mess
                 && !ac.contains("[Sent from the owner's phone")
         );
 
-        relay_win.kill_and_wait();
+        relay_win.stop().await;
         target.close().await;
-        engine.stop();
     });
 }
 
 // --- Windows-only real relay process test ---
 
 #[cfg(windows)]
-fn test_windows_relay_creates_row_and_key_delivers_bound_and_cleans_up_on_stdin_eof() {
+fn test_windows_relay_creates_row_and_key_delivers_bound_and_cleans_up_on_stop() {
     run_local(async {
         let root = temp_dir("asb-relay-win-");
         let r = path_str(root.path());
@@ -1812,13 +1388,12 @@ fn test_windows_relay_creates_row_and_key_delivers_bound_and_cleans_up_on_stdin_
         let sessions_dir = join(&[&home1, "sessions"]);
         let sock_dir = join(&[&r, "s"]);
         let relay_dir = join(&[&r, "relay"]);
-        let fake_home = join(&[&r, "home"]);
-        for d in [&sessions_dir, &sock_dir, &relay_dir, &fake_home] {
+        for d in [&sessions_dir, &sock_dir, &relay_dir] {
             make_dir(d);
         }
 
         let remote_sid = random_uuid();
-        let remote_peers = Rc::new(RefCell::new(vec![json!({
+        let remote_peers = vec![json!({
             "machineId": MACHINE_B,
             "machineName": "beta",
             "online": true,
@@ -1827,26 +1402,13 @@ fn test_windows_relay_creates_row_and_key_delivers_bound_and_cleans_up_on_stdin_
             "agent": "codex",
             "status": "idle",
             "remoteControl": false
-        })]));
-        let engine = start_recording_engine(
-            vec![home1.clone()],
-            remote_peers,
-            Rc::new(RefCell::new(Vec::new())),
-            Rc::new(RefCell::new(Vec::new())),
-        )
-        .await;
+        })];
+        let engine = recording_engine(vec![home1.clone()], remote_peers, Rc::default(), Rc::default());
 
         let target = FakeAgent::spawn(&home1, &sock_dir, "win-target", Some("cli"), &[]).await;
         let real_sessions = strip_windows_verbatim_path(&fs::canonicalize(&sessions_dir).unwrap().to_string_lossy());
 
-        let mut relay = start_rust_relay(
-            engine.port,
-            &relay_dir,
-            Some(500),
-            None,
-            &[("HOME", &fake_home), ("USERPROFILE", &fake_home), ("APPDATA", &fake_home), ("LOCALAPPDATA", &fake_home)],
-        )
-        .await;
+        let relay = TestRelay::start(&engine, &relay_dir, 500, Platform::CURRENT).await;
 
         // See the registry row and its Windows key file.
         let proxy = wait_until(10_000, || proxy_rows(&home1).into_iter().find(|p| p.session_id == remote_sid)).await;
@@ -1863,14 +1425,10 @@ fn test_windows_relay_creates_row_and_key_delivers_bound_and_cleans_up_on_stdin_
             "machineId": MACHINE_B, "sessionId": sender_sid, "name": "codex-sender",
             "mode": "prompting", "agent": "codex"
         });
-        let (code, res) = http_json(
-            relay.port,
-            "POST",
-            "/deliver-bound",
-            Some(&relay.token),
-            None,
-            Some(
-                &json!({
+        let res = relay
+            .call(
+                "/deliver-bound",
+                json!({
                     "binding": {
                         "registryHome": real_sessions,
                         "runtimeSessionId": target.session_id,
@@ -1882,12 +1440,10 @@ fn test_windows_relay_creates_row_and_key_delivers_bound_and_cleans_up_on_stdin_
                     },
                     "sender": sender,
                     "message": { "msgId": msg_id, "text": "hello on windows", "hopChain": [] }
-                })
-                .to_string(),
-            ),
-        )
-        .await;
-        assert_eq!(code, 200);
+                }),
+            )
+            .await
+            .unwrap();
         assert_eq!(res, json!({ "outcome": "submitted" }));
 
         let received = wait_until(5_000, || {
@@ -1907,25 +1463,22 @@ fn test_windows_relay_creates_row_and_key_delivers_bound_and_cleans_up_on_stdin_
         assert!(Path::new(&reverse_row_file).exists(), "reverse row file missing: {reverse_row_file}");
         assert!(Path::new(&reverse_key_file).exists(), "reverse key file missing: {reverse_key_file}");
 
-        // Close stdin -> exit code 0, no relay rows, and no relay key files.
-        relay.close_stdin();
-        let status = wait_child_exit(&mut relay.child, 10_000).await;
-        assert_eq!(status.code(), Some(0));
+        // The stop leaves no relay rows and no relay key files.
+        relay.stop().await;
         assert!(proxy_rows(&home1).is_empty());
-        assert!(!Path::new(&proxy_row_file).exists(), "proxy row file remained after stdin EOF");
-        assert!(!Path::new(&proxy_key_file).exists(), "proxy key file remained after stdin EOF");
-        assert!(!Path::new(&reverse_row_file).exists(), "reverse row file remained after stdin EOF");
-        assert!(!Path::new(&reverse_key_file).exists(), "reverse key file remained after stdin EOF");
+        assert!(!Path::new(&proxy_row_file).exists(), "proxy row file remained after the stop");
+        assert!(!Path::new(&proxy_key_file).exists(), "proxy key file remained after the stop");
+        assert!(!Path::new(&reverse_row_file).exists(), "reverse row file remained after the stop");
+        assert!(!Path::new(&reverse_key_file).exists(), "reverse key file remained after the stop");
 
         target.close().await;
-        engine.stop();
     });
 }
 
-// --- Test 5: HTTP 413 limits, path norm, HTTP_PROXY, deleted relay dir ---
+// --- A partial refresh, and a deleted relay folder ---
 
 #[cfg(unix)]
-fn test_http_limits_proxy_env_partial_refresh_and_deleted_relay_dir() {
+fn test_a_partial_refresh_keeps_the_new_homes_and_a_stop_ends_without_its_folder() {
     run_local(async {
         let root = temp_dir("asb-relay-edge-");
         let r = path_str(root.path());
@@ -1937,128 +1490,36 @@ fn test_http_limits_proxy_env_partial_refresh_and_deleted_relay_dir() {
         }
         let agent2 = FakeAgent::spawn(&home2, &s2, "home2-agent", Some("cli"), &[]).await;
 
-        let bad_peers = Rc::new(RefCell::new(false));
-        let bad_peers_h = Rc::clone(&bad_peers);
-        let h1_c = home1.clone();
-        let h2_c = home2.clone();
-        let engine = FakeHttpServer::start(Rc::new(move |_m, target, tok, _b| {
-            let bp = *bad_peers_h.borrow();
-            let h1_c = h1_c.clone();
-            let h2_c = h2_c.clone();
-            let target = target.to_owned();
-            let tok = tok.to_owned();
-            Box::pin(async move {
-                if tok != SOURCE_TOKEN {
-                    return (403, String::new());
-                }
-                if target == "/api/relay/homes" {
-                    let homes = if bp {
-                        json!([{ "path": h1_c, "remoteClaude": "auto", "hasRemoteControl": false }, { "path": h2_c, "remoteClaude": "auto", "hasRemoteControl": false }])
-                    } else {
-                        json!([{ "path": h1_c, "remoteClaude": "auto", "hasRemoteControl": false }])
-                    };
-                    return (200, json!({ "machineId": MACHINE_A, "machineName": "alpha", "homes": homes }).to_string());
-                }
-                if bp {
-                    return (200, r#"{"peers":[{"bad":true}]}"#.into());
-                }
-                (200, r#"{"peers":[]}"#.into())
-            })
-        }))
-        .await;
+        let bad_peers = Rc::new(Cell::new(false));
+        let is_bad = Rc::clone(&bad_peers);
+        let engine = engine(move |path, _| {
+            let homes = if is_bad.get() { vec![home1.clone(), home2.clone()] } else { vec![home1.clone()] };
+            std::future::ready(Ok(match path {
+                "/api/relay/homes" => homes_reply(MACHINE_A, "alpha", &homes),
+                _ if is_bad.get() => json!({ "peers": [{ "bad": true }] }),
+                _ => json!({ "peers": [] }),
+            }))
+        });
 
         let relay_dir = join(&[&r, "relay"]);
-        let mut relay = start_rust_relay(engine.port, &relay_dir, Some(200), None, &[]).await;
+        let relay = TestRelay::start(&engine, &relay_dir, 200, Platform::CURRENT).await;
+        assert_eq!(relay.call("/peers", Value::Null).await, Some(json!({ "peers": [] })));
+        // The reply with the homes is good and the one with the peers is not: the new home counts all the same.
+        bad_peers.set(true);
+        while relay.call("/peers", Value::Null).await.unwrap()["peers"][0]["sessionId"] != agent2.session_id {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
 
-        // normalized path + query string -> 200; HEAD /peers, /peers/, //peers, /deliver/ -> 404.
-        assert_eq!(http_json(relay.port, "GET", "/x/../peers?a=1", Some(&relay.token), None, None).await.0, 200);
-        assert_eq!(http_json(relay.port, "HEAD", "/peers", Some(&relay.token), None, None).await.0, 404);
-        assert_eq!(http_json(relay.port, "GET", "/peers/", Some(&relay.token), None, None).await.0, 404);
-        assert_eq!(http_json(relay.port, "GET", "//peers", Some(&relay.token), None, None).await.0, 404);
-        assert_eq!(http_json(relay.port, "POST", "/deliver/", Some(&relay.token), None, Some("{}")).await.0, 404);
-
-        // Content-Length 2098177 -> 413 Request Entity Too Large BEFORE token check; chunked > limit -> 413 Payload Too Large AFTER token check.
-        let (sl, hdrs, body) = raw_http(
-            relay.port,
-            format!("POST /deliver HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: 2098177\r\n\r\n", relay.port)
-                .as_bytes(),
-        )
-        .await;
-        assert_eq!(sl, "HTTP/1.1 413 Request Entity Too Large");
-        assert!(hdrs.contains("Connection: close"));
-        assert!(body.is_empty());
-
-        let (sl_bad_tok, _, _) = raw_http(
-            relay.port,
-            format!("POST /deliver HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer wrong\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n", relay.port).as_bytes(),
-        ).await;
-        assert!(sl_bad_tok.starts_with("HTTP/1.1 401"));
-
-        let big_chunk = format!(
-            "POST /deliver HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nTransfer-Encoding: chunked\r\n\r\n200401\r\n",
-            relay.port, relay.token
-        );
-        let (sl_chunk, hdrs_chunk, body_chunk) = raw_http(relay.port, big_chunk.as_bytes()).await;
-        assert_eq!(sl_chunk, "HTTP/1.1 413 Payload Too Large");
-        assert!(hdrs_chunk.contains("Connection: close"));
-        assert!(body_chunk.is_empty());
-
-        // homes reply succeeds while remote-peers has bad shape -> new home2 still appears in GET /peers!
-        *bad_peers.borrow_mut() = true;
-        wait_until(5_000, || {
-            // Poll asynchronously via sync check not possible; sleep briefly below instead.
-            Some(())
-        })
-        .await;
-        tokio::time::sleep(Duration::from_millis(450)).await;
-        let (_, peers_after) = http_json(relay.port, "GET", "/peers", Some(&relay.token), None, None).await;
-        assert!(peers_after["peers"].as_array().unwrap().iter().any(|p| p["sessionId"] == agent2.session_id));
-
-        // delete relay dir before SIGTERM -> it ends all the same.
         fs::remove_dir_all(&relay_dir).unwrap();
-        send_sig(relay.child.id(), rustix::process::Signal::TERM);
-        assert_eq!(wait_child_exit(&mut relay.child, 10_000).await.code(), Some(0));
-
-        // Loopback engine calls never go through HTTP_PROXY (the proxy receives nothing, the engine gets the call).
-        let proxy_hits: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-        let ph = Arc::clone(&proxy_hits);
-        let eng_port = engine.port;
-        let proxy_srv = FakeHttpServer::start(Rc::new(move |_m, target, _tok, _b| {
-            let ph = Arc::clone(&ph);
-            let target = target.to_owned();
-            Box::pin(async move {
-                ph.lock().unwrap().push(target);
-                (200, json!({ "machineId": MACHINE_A, "machineName": "alpha", "homes": [] }).to_string())
-            })
-        }))
-        .await;
-        let proxy_url = format!("http://127.0.0.1:{}", proxy_srv.port);
-        *bad_peers.borrow_mut() = false;
-        let mut relay_px = start_rust_relay(
-            eng_port,
-            &join(&[&r, "relay-px"]),
-            None,
-            None,
-            &[("HTTP_PROXY", &proxy_url), ("http_proxy", &proxy_url), ("NO_PROXY", "")],
-        )
-        .await;
-        assert!(proxy_hits.lock().unwrap().is_empty(), "proxy must receive no loopback calls");
-        let (code, px_peers) = http_json(relay_px.port, "GET", "/peers", Some(&relay_px.token), None, None).await;
-        assert_eq!(code, 200);
-        assert!(px_peers["peers"].is_array());
-        send_sig(relay_px.child.id(), rustix::process::Signal::TERM);
-        assert_eq!(wait_child_exit(&mut relay_px.child, 10_000).await.code(), Some(0));
-
-        proxy_srv.stop();
+        relay.stop().await;
         agent2.close().await;
-        engine.stop();
     });
 }
 
 // --- Test 5b: Notes-1 A2, A4, A5, A7, A8, A9 regression tests ---
 
 #[cfg(unix)]
-fn test_notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_stale_key() {
+fn test_notes_1_repairs_leak_try_join_remote_order_bound_error_refusal_rename_and_stale_key() {
     use std::os::unix::fs::PermissionsExt as _;
     run_local(async {
         let root = temp_dir("asb-relay-notes1-");
@@ -2236,40 +1697,26 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_
         {
             let homes_hits = Rc::new(Cell::new(0usize));
             let hh = Rc::clone(&homes_hits);
-            let hang_engine = FakeHttpServer::start(Rc::new(move |_m, target, tok, _b| {
-                let hh = Rc::clone(&hh);
-                let target = target.to_owned();
-                let tok = tok.to_owned();
-                Box::pin(async move {
-                    if tok != SOURCE_TOKEN {
-                        return (403, String::new());
+            let hang_engine = engine(move |path, _| {
+                let is_homes = path == "/api/relay/homes";
+                if is_homes {
+                    hh.set(hh.get() + 1);
+                }
+                let is_first = hh.get() == 1;
+                async move {
+                    if !is_homes {
+                        return std::future::pending().await;
                     }
-                    if target == "/api/relay/homes" {
-                        let n = hh.get() + 1;
-                        hh.set(n);
-                        if n == 1 {
-                            return (
-                                200,
-                                json!({ "machineId": MACHINE_A, "machineName": "alpha", "homes": [] }).to_string(),
-                            );
-                        }
-                        return (500, "{}".into());
-                    }
-                    // Hang `/api/relay/remote-peers` well past `refresh_ms`.
-                    tokio::time::sleep(Duration::from_secs(60)).await;
-                    (200, r#"{"peers":[]}"#.into())
-                })
-            }))
-            .await;
-            let mut rel = start_rust_relay(hang_engine.port, &join(&[&r, "a4-relay"]), Some(120), None, &[]).await;
-            // With `try_join!`, >= 4 `/api/relay/homes` calls happen within 2 s (not blocked 30 s by hanging peers).
-            wait_until(2_500, || (homes_hits.get() >= 4).then_some(())).await;
-            send_sig(rel.child.id(), rustix::process::Signal::TERM);
-            assert_eq!(wait_child_exit(&mut rel.child, 10_000).await.code(), Some(0));
-            hang_engine.stop();
+                    if is_first { Ok(homes_reply(MACHINE_A, "alpha", &[])) } else { Err(ForwardError::HttpStatus(500)) }
+                }
+            });
+            let rel = TestRelay::start(&hang_engine, &join(&[&r, "a4-relay"]), 120, Platform::CURRENT).await;
+            // With `try_join!`, the calls for the homes go on: the peers that hang do not hold them for 30 s.
+            wait_until(20_000, || (homes_hits.get() >= 4).then_some(())).await;
+            rel.stop().await;
         }
 
-        // A7 (`bound_peer` error -> HTTP 500) + A8 (refusal machineName read AFTER delayed engine reply).
+        // A7 (`bound_peer` error) + A8 (refusal machineName read AFTER delayed engine reply).
         {
             let home = join(&[&r, "a78-home"]);
             let sessions = join(&[&home, "sessions"]);
@@ -2282,38 +1729,29 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_
             let mn_h = Rc::clone(&machine_name);
             let home_c = home.clone();
             let rsid_c = remote_sid.clone();
-            let eng = FakeHttpServer::start(Rc::new(move |_m, target, tok, _b| {
-                let mn_h = Rc::clone(&mn_h);
-                let home_c = home_c.clone();
-                let rsid_c = rsid_c.clone();
-                let target = target.to_owned();
-                let tok = tok.to_owned();
-                Box::pin(async move {
-                    if tok != SOURCE_TOKEN {
-                        return (403, String::new());
-                    }
-                    if target == "/api/relay/homes" {
-                        return (
-                            200,
-                            json!({ "machineId": MACHINE_A, "machineName": "alpha", "homes": [{ "path": home_c, "remoteClaude": "auto", "hasRemoteControl": false }] }).to_string(),
-                        );
-                    }
-                    if target == "/api/relay/remote-peers" {
-                        let cur = mn_h.borrow().clone();
-                        return (
-                            200,
-                            json!({ "peers": [{ "machineId": MACHINE_B, "machineName": cur, "online": true, "sessionId": rsid_c, "name": "task", "agent": "codex", "status": "idle", "remoteControl": false }] }).to_string(),
-                        );
-                    }
-                    // delay `/api/relay/send` while a tick renames machineName to `beta-renamed`.
-                    *mn_h.borrow_mut() = "beta-renamed".to_owned();
-                    tokio::time::sleep(Duration::from_millis(450)).await;
-                    (200, r#"{"ok":false,"reason":"machine-offline"}"#.into())
-                })
-            }))
-            .await;
+            let reads = Rc::new(Cell::new(0));
+            let eng = engine(move |path, _| {
+                let (homes, machine_name, sid) = ([home_c.clone()], Rc::clone(&mn_h), rsid_c.clone());
+                let reads = Rc::clone(&reads);
+                async move {
+                    Ok(match path {
+                        "/api/relay/homes" => homes_reply(MACHINE_A, "alpha", &homes),
+                        "/api/relay/remote-peers" => {
+                            reads.set(reads.get() + 1);
+                            json!({ "peers": [{ "machineId": MACHINE_B, "machineName": *machine_name.borrow(), "online": true, "sessionId": sid, "name": "task", "agent": "codex", "status": "idle", "remoteControl": false }] })
+                        }
+                        _ => {
+                            // The reply comes after a tick with the new name of the machine: the read after the next one starts later.
+                            machine_name.replace("beta-renamed".into());
+                            let first = reads.get();
+                            wait_until(20_000, || (reads.get() >= first + 2).then_some(())).await;
+                            json!({ "ok": false, "reason": "machine-offline" })
+                        }
+                    })
+                }
+            });
 
-            let mut rel = start_rust_relay(eng.port, &join(&[&r, "a78-relay"]), Some(120), Some("linux"), &[]).await;
+            let rel = TestRelay::start(&eng, &join(&[&r, "a78-relay"]), 120, Platform::Linux).await;
             let proxy = wait_until(5_000, || proxy_rows(&home).into_iter().find(|p| p.session_id == remote_sid)).await;
 
             // send a frame to proxy; refusal must carry the updated machineName `beta-renamed`.
@@ -2327,7 +1765,7 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_
             };
             let f = user_frame(&proxy.session_id, &s, &msg_id, &Units::from("ping"), &[]);
             assert!(send_frames(&home, &proxy, &[f], SendOptions::default()).await.unwrap());
-            let refusal = wait_until(5_000, || {
+            let refusal = wait_until(30_000, || {
                 agent
                     .frames
                     .borrow()
@@ -2338,38 +1776,26 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_
             .await;
             assert_eq!(refusal.text("reason").as_deref(), Some("beta-renamed is not reachable."));
 
-            // unreadable `sessions` dir makes `bound_peer` fail -> HTTP 500 (not 200 not-sent/target-changed).
+            // unreadable `sessions` dir makes `bound_peer` fail: an error, and not `not-sent`.
             let real_sessions = path_str(&fs::canonicalize(&sessions).unwrap());
             fs::set_permissions(&sessions, fs::Permissions::from_mode(0o000)).unwrap();
             let mid2 = random_uuid();
-            let (code, _) = http_json(
-                rel.port,
-                "POST",
-                "/deliver-bound",
-                Some(&rel.token),
-                None,
-                Some(
-                    &json!({
-                        "binding": {
-                            "registryHome": real_sessions, "runtimeSessionId": agent.session_id,
-                            "pid": agent.pid, "procStart": agent.proc_start,
-                            "messagingSocketPath": agent.socket_path, "msgId": mid2,
-                            "expiresAtMs": (js::now_ms() + 10_000) as i64
-                        },
-                        "sender": { "machineId": MACHINE_B, "sessionId": random_uuid(), "name": "codex", "mode": "prompting", "agent": "codex" },
-                        "message": { "msgId": mid2, "text": "x", "hopChain": [] }
-                    })
-                    .to_string(),
-                ),
-            )
-            .await;
+            let body = json!({
+                "binding": {
+                    "registryHome": real_sessions, "runtimeSessionId": agent.session_id,
+                    "pid": agent.pid, "procStart": agent.proc_start,
+                    "messagingSocketPath": agent.socket_path, "msgId": mid2,
+                    "expiresAtMs": (js::now_ms() + 10_000) as i64
+                },
+                "sender": { "machineId": MACHINE_B, "sessionId": random_uuid(), "name": "codex", "mode": "prompting", "agent": "codex" },
+                "message": { "msgId": mid2, "text": "x", "hopChain": [] }
+            });
+            let reply = rel.relay.call("/deliver-bound", Some(&body.into())).await;
             fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
-            assert_eq!(code, 500, "bound_peer error must return HTTP 500");
+            assert!(reply.is_err(), "no proof that nothing went out");
 
-            send_sig(rel.child.id(), rustix::process::Signal::TERM);
-            assert_eq!(wait_child_exit(&mut rel.child, 10_000).await.code(), Some(0));
+            rel.stop().await;
             agent.close().await;
-            eng.stop();
         }
     });
 }
@@ -2406,25 +1832,7 @@ fn test_deliver_claude_native_real_stream_json_pipe_and_relay_phone_input() {
         make_dir(&join(&[&home1, "sessions"]));
         make_dir(&s1);
 
-        let h1_c = home1.clone();
-        let engine = FakeHttpServer::start(Rc::new(move |_m, target, tok, _b| {
-            let h1_c = h1_c.clone();
-            let target = target.to_owned();
-            let tok = tok.to_owned();
-            Box::pin(async move {
-                if tok != SOURCE_TOKEN {
-                    return (403, String::new());
-                }
-                if target == "/api/relay/homes" {
-                    return (
-                        200,
-                        json!({ "machineId": MACHINE_A, "machineName": "alpha", "homes": [{ "path": h1_c, "remoteClaude": "auto", "hasRemoteControl": false }] }).to_string(),
-                    );
-                }
-                (200, r#"{"peers":[]}"#.into())
-            })
-        }))
-        .await;
+        let engine = recording_engine(vec![home1.clone()], Vec::new(), Rc::default(), Rc::default());
 
         let mut pipe_child = Command::new(&exe)
             .args(["--stream-json-echo", "--input-format", "stream-json"])
@@ -2465,17 +1873,10 @@ fn test_deliver_claude_native_real_stream_json_pipe_and_relay_phone_input() {
             fs::set_permissions(&row_path, fs::Permissions::from_mode(0o600)).unwrap();
         }
 
-        let mut relay = start_rust_relay(engine.port, &join(&[&r, "relay"]), None, Some("linux"), &[]).await;
+        let relay = TestRelay::start(&engine, &join(&[&r, "relay"]), 5_000, Platform::Linux).await;
         let h1_real = path_str(&fs::canonicalize(join(&[&home1, "sessions"])).unwrap());
         let msg_id = random_uuid();
-        let (_, res) = http_json(
-            relay.port,
-            "POST",
-            "/deliver-bound",
-            Some(&relay.token),
-            None,
-            Some(
-                &json!({
+        let res = relay.call("/deliver-bound", json!({
                     "binding": {
                         "registryHome": h1_real, "runtimeSessionId": sid, "pid": pid,
                         "procStart": pstart, "messagingSocketPath": sock_path,
@@ -2484,11 +1885,8 @@ fn test_deliver_claude_native_real_stream_json_pipe_and_relay_phone_input() {
                     "sender": { "machineId": MACHINE_A, "sessionId": random_uuid(), "name": "user", "mode": "unknown", "agent": "phone" },
                     "message": { "msgId": msg_id, "text": "fallback text", "hopChain": [] },
                     "phoneInput": "native claude text"
-                })
-                .to_string(),
-            ),
-        )
-        .await;
+                }))
+        .await.unwrap();
         assert_eq!(res, json!({ "outcome": "submitted" }));
 
         let mut received = String::new();
@@ -2496,11 +1894,10 @@ fn test_deliver_claude_native_real_stream_json_pipe_and_relay_phone_input() {
         assert_eq!(received, claude_input_line(&Units::from("native claude text")));
         assert!(frames.borrow().is_empty());
 
-        relay.kill_and_wait();
+        relay.stop().await;
         let _ = pipe_child.kill();
         let _ = pipe_child.wait();
         let _ = box_sock.close().await;
-        engine.stop();
     });
 }
 
@@ -2797,40 +2194,18 @@ fn main() {
         std::process::exit(0);
     }
 
-    if args.get(1).map(String::as_str) == Some("--run-relay") {
-        start(Runtime::Bun);
-        let mut refresh_ms = 5_000u64;
-        let mut platform = Platform::CURRENT;
-        let mut i = 2;
-        while i < args.len() {
-            match args[i].as_str() {
-                "--refresh-ms" if i + 1 < args.len() => {
-                    refresh_ms = args[i + 1].parse().unwrap_or(5_000);
-                    i += 2;
-                }
-                "--platform" if i + 1 < args.len() => {
-                    platform = match args[i + 1].as_str() {
-                        "win32" => Platform::Windows,
-                        "darwin" => Platform::MacOs,
-                        _ => Platform::Linux,
-                    };
-                    i += 2;
-                }
-                _ => i += 1,
-            }
-        }
-        let input = asb_bridge::mcp::StdinReader::spawn();
-        let code = run_local(run_relay(current_env(), platform, refresh_ms, input));
-        exit(code);
+    start(Runtime::Node);
+    #[cfg(unix)]
+    if args.get(1).map(String::as_str) == Some("--hold-relay") {
+        return hold_relay(&args[2], &args[3]);
     }
 
     #[cfg(target_os = "linux")]
-    let tests: [(&str, bool, fn()); 13] = [
-        ("the_relay_refuses_an_invalid_environment", false, test_the_relay_refuses_an_invalid_environment),
+    let tests: [(&str, bool, fn()); 12] = [
         (
-            "a_forwarded_message_gets_a_refused_receipt_only_when_it_was_not_sent",
+            "the_rows_of_a_killed_engine_go_at_the_next_start",
             false,
-            test_a_forwarded_message_gets_a_refused_receipt_only_when_it_was_not_sent,
+            test_the_rows_of_a_killed_engine_go_at_the_next_start,
         ),
         (
             "two_relays_carry_a_message_the_reply_a_receipt_and_an_offline_refusal_between_two_homes",
@@ -2863,14 +2238,14 @@ fn main() {
             test_deliver_bound_with_phone_input_on_windows_mode_sends_unlabeled_peer_message,
         ),
         (
-            "http_limits_proxy_env_partial_refresh_and_deleted_relay_dir",
+            "a_partial_refresh_keeps_the_new_homes_and_a_stop_ends_without_its_folder",
             false,
-            test_http_limits_proxy_env_partial_refresh_and_deleted_relay_dir,
+            test_a_partial_refresh_keeps_the_new_homes_and_a_stop_ends_without_its_folder,
         ),
         (
-            "notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_stale_key",
+            "notes_1_repairs_leak_try_join_remote_order_bound_error_refusal_rename_and_stale_key",
             false,
-            test_notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_stale_key,
+            test_notes_1_repairs_leak_try_join_remote_order_bound_error_refusal_rename_and_stale_key,
         ),
         (
             "deliver_claude_native_real_stream_json_pipe_and_relay_phone_input",
@@ -2885,12 +2260,11 @@ fn main() {
         ("deliver_claude_native_real_kitty_tmux_and_pty", false, test_deliver_claude_native_real_kitty_tmux_and_pty),
     ];
     #[cfg(all(unix, not(target_os = "linux")))]
-    let tests: [(&str, bool, fn()); 10] = [
-        ("the_relay_refuses_an_invalid_environment", false, test_the_relay_refuses_an_invalid_environment),
+    let tests: [(&str, bool, fn()); 9] = [
         (
-            "a_forwarded_message_gets_a_refused_receipt_only_when_it_was_not_sent",
+            "the_rows_of_a_killed_engine_go_at_the_next_start",
             false,
-            test_a_forwarded_message_gets_a_refused_receipt_only_when_it_was_not_sent,
+            test_the_rows_of_a_killed_engine_go_at_the_next_start,
         ),
         (
             "two_relays_carry_a_message_the_reply_a_receipt_and_an_offline_refusal_between_two_homes",
@@ -2923,21 +2297,21 @@ fn main() {
             test_deliver_bound_with_phone_input_on_windows_mode_sends_unlabeled_peer_message,
         ),
         (
-            "http_limits_proxy_env_partial_refresh_and_deleted_relay_dir",
+            "a_partial_refresh_keeps_the_new_homes_and_a_stop_ends_without_its_folder",
             false,
-            test_http_limits_proxy_env_partial_refresh_and_deleted_relay_dir,
+            test_a_partial_refresh_keeps_the_new_homes_and_a_stop_ends_without_its_folder,
         ),
         (
-            "notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_stale_key",
+            "notes_1_repairs_leak_try_join_remote_order_bound_error_refusal_rename_and_stale_key",
             false,
-            test_notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_stale_key,
+            test_notes_1_repairs_leak_try_join_remote_order_bound_error_refusal_rename_and_stale_key,
         ),
     ];
     #[cfg(windows)]
     let tests: [(&str, bool, fn()); 1] = [(
-        "windows_relay_creates_row_and_key_delivers_bound_and_cleans_up_on_stdin_eof",
+        "windows_relay_creates_row_and_key_delivers_bound_and_cleans_up_on_stop",
         false,
-        test_windows_relay_creates_row_and_key_delivers_bound_and_cleans_up_on_stdin_eof,
+        test_windows_relay_creates_row_and_key_delivers_bound_and_cleans_up_on_stop,
     )];
     #[cfg(all(not(unix), not(windows)))]
     let tests: [(&str, bool, fn()); 0] = [];

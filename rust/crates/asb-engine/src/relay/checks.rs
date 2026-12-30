@@ -243,7 +243,7 @@ pub fn bound_reply(value: &Lossless) -> Option<Outcome> {
     Outcome::read(value, &[])
 }
 
-/// The receipt of an exact member send: the body of `POST /api/relay/receipt` from the relay.
+/// The receipt of an exact member send: the body of the call `/api/relay/receipt` of the relay.
 pub fn valid_receipt_body(value: &Lossless) -> bool {
     has_keys(value, &["machineId", "control"], &[])
         && is_machine_id(value.get("machineId"))

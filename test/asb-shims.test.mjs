@@ -282,7 +282,7 @@ test('a folder that is no release never downloads', () => {
 
 test('a command that an agent or a board waits for never downloads, and a hook gives its neutral answer', () => {
   const root = makePackage({ saved: false });
-  for (const args of [['agent', 'list'], ['bridge-process', 'relay'], ['codex-mcp'], ['codex-hook'], ['--follow'], ['/some/file.js'], ['agent', 'agy-hook', 'install'],
+  for (const args of [['agent', 'list'], ['codex-mcp'], ['codex-hook'], ['--follow'], ['/some/file.js'], ['agent', 'agy-hook', 'install'],
     ['agent', 'claude-hook', 'Stop']]) {
     assert.deepEqual(run(root, 'scripts/asb.mjs', args),
       { status: 1, signal: null, stdout: '', stderr: 'ASB has no programs yet. Run asb one time in a terminal to get them.\n' }, args.join(' '));

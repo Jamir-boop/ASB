@@ -205,7 +205,6 @@ pub(super) enum Route {
     RelayHomes,
     RelayPeers,
     RelaySend,
-    RelayReceipt,
     Palette,
     Sources,
     SaveSource,
@@ -287,7 +286,6 @@ impl Route {
             ["relay", "homes"] => Some(Self::RelayHomes),
             ["relay", "remote-peers"] => Some(Self::RelayPeers),
             ["relay", "send"] => Some(Self::RelaySend),
-            ["relay", "receipt"] => Some(Self::RelayReceipt),
             ["palette"] => Some(Self::Palette),
             ["sources"] => Some(if method == "GET" { Self::Sources } else { Self::SaveSource }),
             ["sources", id, "remove"] if is_source_id(id) => Some(Self::RemoveSource(id.to_owned())),
@@ -471,9 +469,7 @@ impl Inner {
             | Route::PhonePermissions(_) => self.phone_settings(exchange, &route).await,
             Route::GroupStatus => self.group(exchange, None).await,
             Route::Group(action) => self.group(exchange, Some(action)).await,
-            Route::RelayHomes | Route::RelayPeers | Route::RelaySend | Route::RelayReceipt => {
-                self.relay(exchange, &route).await
-            }
+            Route::RelayHomes | Route::RelayPeers | Route::RelaySend => self.relay(exchange, &route).await,
             Route::Palette => self.palette(exchange).await,
             Route::Sources => self.sources(None).await,
             Route::SaveSource => self.change_source(exchange, None).await,

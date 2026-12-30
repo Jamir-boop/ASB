@@ -245,14 +245,10 @@ impl GroupActions for MachineGroup {
     }
 }
 
-/// Takes the message ID and the reason of a phone message that an agent dropped.
-pub type OnPhoneDrop = Box<dyn FnOnce(&str, &Units)>;
-
 /// The routes of the message relay.
 pub trait RelayActions {
     fn homes(&self, sources: Vec<AppSource>) -> Outcome<Lossless>;
     fn remote_peers(&self) -> Lossless;
-    fn send_receipt(&self, body: Lossless, on_phone_drop: OnPhoneDrop) -> LocalFuture<PeerReply>;
     fn send(&self, body: Lossless) -> LocalFuture<PeerReply>;
     /// For `GET /api/group`.
     fn status(&self) -> Lossless;
@@ -275,10 +271,6 @@ impl RelayActions for RelaySupervisor {
 
     fn remote_peers(&self) -> Lossless {
         self.remote_peers()
-    }
-
-    fn send_receipt(&self, body: Lossless, on_phone_drop: OnPhoneDrop) -> LocalFuture<PeerReply> {
-        self.send_receipt(body, on_phone_drop)
     }
 
     fn send(&self, body: Lossless) -> LocalFuture<PeerReply> {

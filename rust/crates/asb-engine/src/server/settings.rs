@@ -211,7 +211,7 @@ impl Inner {
         }
     }
 
-    /// Only the relay process of the engine has the token.
+    /// ASB Bridge reads and sends with the token of its engine record.
     pub(super) async fn relay(self: &Rc<Self>, exchange: &mut Exchange, route: &Route) -> Answer {
         const INVALID: &str = "Invalid relay request.";
         const GENERAL: &str = "Cannot answer the relay request.";
@@ -219,7 +219,7 @@ impl Inner {
         if !self.has_token(&exchange.request) {
             return Answer::error(403, "Use the relay routes from the ASB message relay.");
         }
-        let limit = match route {
+        match route {
             Route::RelayHomes => {
                 let Ok(sources) = (self.options.read_sources)().await else { return Answer::error(500, GENERAL) };
                 return match relay.homes(sources).await {
@@ -229,26 +229,16 @@ impl Inner {
                 };
             }
             Route::RelayPeers => return Answer::lossless(200, &relay.remote_peers()),
-            Route::RelayReceipt => 64 * 1024,
-            _ => 2 * 1024 * 1024,
-        };
-        let body = match exchange.body_of(limit).await {
+            _ => {}
+        }
+        let body = match exchange.body_of(2 * 1024 * 1024).await {
             Ok(body) => body,
             Err(error) => {
                 let status = status_of(&error);
                 return Answer::error(status, if status == 400 { INVALID } else { GENERAL });
             }
         };
-        if *route == Route::RelaySend {
-            return relay.send(body).await.into();
-        }
-        let server = Rc::downgrade(self);
-        let on_phone_drop = Box::new(move |message_id: &str, reason: &Units| {
-            if let Some(server) = server.upgrade() {
-                server.message_dropped(message_id, reason);
-            }
-        });
-        relay.send_receipt(body, on_phone_drop).await.into()
+        relay.send(body).await.into()
     }
 
     pub(super) async fn bridge(&self, exchange: &mut Exchange) -> Answer {

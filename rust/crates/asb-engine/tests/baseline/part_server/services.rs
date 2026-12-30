@@ -640,18 +640,6 @@ impl RelayActions for Services {
         json!({ "peers": [] }).into()
     }
 
-    fn send_receipt(&self, body: Lossless, on_phone_drop: OnPhoneDrop) -> LocalFuture<PeerReply> {
-        let drop_id = body.get("drop").map_or("gone".into(), |id| str(&id.to_value()).to_owned());
-        let reason = match body.get("reason") {
-            Some(Lossless::String(reason)) => reason.clone(),
-            _ => "made up".into(),
-        };
-        on_phone_drop(&drop_id, &reason);
-        let logged = if self.0.is_on("isTalk") { json!(js::stringify_lossless(&body)) } else { body.to_value() };
-        self.0.log("receipt", json!([logged]));
-        Box::pin(async { PeerReply::new(202, json!({ "received": true })) })
-    }
-
     fn send(&self, body: Lossless) -> LocalFuture<PeerReply> {
         self.0.log("send", json!([body.to_value()]));
         Box::pin(async { PeerReply::new(409, json!({ "error": "Made up." })) })

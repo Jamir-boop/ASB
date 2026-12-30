@@ -446,15 +446,13 @@ fn show_uninstall(result: &Uninstalled, options: &BridgeOptions) -> io::Result<i
     Ok(is_refused.into())
 }
 
-/// Runs a Bridge process when these are the arguments of one, and then never returns. Codex starts its server and its hook with a word, and the engine
-/// starts the message relay with two. agy, mcode, and Pi start the private copy with the path of their bundle:
-/// `asb <folder>/agy.js`.
+/// Runs a Bridge process when these are the arguments of one, and then never returns. Codex starts its server and its hook with a word. agy, mcode, and
+/// Pi start the private copy with the path of their bundle: `asb <folder>/agy.js`.
 pub fn run_bridge_process(args: &[String]) {
     let Some((first, rest)) = args.split_first() else { return };
     let name = if path::is_absolute(first) { path::basename(first) } else { first };
     let is_program = match name {
         "codex-mcp" | "codex-hook" => true,
-        "bridge-process" => rest.first().is_some_and(|word| word == "relay"),
         "agy.js" | "mcode.js" | "host.js" => path::is_absolute(first),
         _ => false,
     };
@@ -471,7 +469,6 @@ pub fn run_bridge_process(args: &[String]) {
             "agy.js" => asb_bridge::agy::run_agy_cli(first).await,
             "mcode.js" => asb_bridge::mcode::run_mcode_cli(first, rest).await,
             "host.js" => asb_bridge::pi_host::run_pi_cli(first).await,
-            "bridge-process" => asb_bridge::relay::run_relay_cli().await,
             asb_bridge::codex_hook::CODEX_MCP_COMMAND => asb_bridge::codex_server::run_codex_mcp_cli().await,
             _ => asb_bridge::codex_hook::run_codex_hook_cli(rest).await,
         }

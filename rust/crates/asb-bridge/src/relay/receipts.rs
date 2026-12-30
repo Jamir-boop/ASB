@@ -42,7 +42,7 @@ pub struct StatusFrameData {
     pub dropped_msg_ids: Option<Vec<String>>,
 }
 
-/// Exact receipt payload routed to `POST /api/relay/receipt`.
+/// The receipt of an exact member send.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExactReceiptOut {
     pub machine_id: String,
@@ -67,10 +67,10 @@ pub enum ForwardOutcome {
     Unknown,
 }
 
-/// Transport or HTTP error returned when calling `POST /api/relay/send`.
+/// Why the engine gave no result for a call of the relay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ForwardError {
-    ConnectionRefused,
+    /// The status of an error reply.
     HttpStatus(u16),
     Other,
 }
@@ -219,7 +219,6 @@ static SEND_REPLY_SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
 /// Classifies the result of `POST /api/relay/send`: only a proved not-sent result yields a refusal receipt.
 pub fn forward_outcome(result: Result<&Lossless, ForwardError>) -> ForwardOutcome {
     let reply = match result {
-        Err(ForwardError::ConnectionRefused) => return ForwardOutcome::MachineOffline,
         Err(ForwardError::HttpStatus(s)) if (400..500).contains(&s) => return ForwardOutcome::MachineOffline,
         Err(_) => return ForwardOutcome::Unknown,
         Ok(value) => match SEND_REPLY_SCHEMA.fit(value) {

@@ -200,7 +200,6 @@ fn forward_outcome_pure_cases() {
     ] {
         assert_eq!(forward_outcome(Ok(&Lossless::from(reply))), ForwardOutcome::Unknown);
     }
-    assert_eq!(forward_outcome(Err(ForwardError::ConnectionRefused)), ForwardOutcome::MachineOffline);
     assert_eq!(forward_outcome(Err(ForwardError::HttpStatus(403))), ForwardOutcome::MachineOffline);
     assert_eq!(forward_outcome(Err(ForwardError::HttpStatus(500))), ForwardOutcome::Unknown);
     assert_eq!(forward_outcome(Err(ForwardError::Other)), ForwardOutcome::Unknown);

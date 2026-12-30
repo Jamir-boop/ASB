@@ -144,11 +144,7 @@ pub async fn engine_request(runtime: &EngineRuntime, route: &str, request: Engin
     parse_json(text.strip_prefix('\u{feff}').unwrap_or(&text))
 }
 
-pub(crate) async fn exchange(
-    runtime: &EngineRuntime,
-    route: &str,
-    request: &EngineRequest<'_>,
-) -> io::Result<(u16, Bytes)> {
+async fn exchange(runtime: &EngineRuntime, route: &str, request: &EngineRequest<'_>) -> io::Result<(u16, Bytes)> {
     let refused = |_| io::Error::new(io::ErrorKind::ConnectionRefused, "The ASB engine does not run.");
     let closed = |_| io::Error::new(io::ErrorKind::ConnectionReset, "The ASB engine closed the connection.");
     let address = (Ipv4Addr::LOCALHOST, runtime.port).into();

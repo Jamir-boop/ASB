@@ -25,7 +25,6 @@ sha1.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 tungstenite.workspace = true
-url.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # Restoring default signal disposition and re-raising on a second SIGTERM/SIGINT in the receiver.

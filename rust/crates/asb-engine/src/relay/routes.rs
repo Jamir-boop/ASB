@@ -591,7 +591,7 @@ impl RelaySupervisor {
         rows.push(OnDemandRow { used_at_ms, ..row });
     }
 
-    /// `POST /api/relay/receipt`: a local Phone drop stays here (`on_phone_drop` gets its message ID and reason); an exact member receipt goes to
+    /// `/api/relay/receipt` of the relay: a local Phone drop stays here (`on_phone_drop` gets its message ID and reason); an exact member receipt goes to
     /// that member in one control POST. No v1 request. `sent` says that the request went out.
     pub fn send_receipt(
         &self,

@@ -139,10 +139,7 @@ fn local_agy_drops_use_exact_message_ids_change_the_text_dashboard_etag_and_expi
     run(async {
         let engine = start(json!([row_of("antigravity")])).await;
         let dashboard = async |tag: &str| engine.get_with("/api/dashboard?text=1", &[("if-none-match", tag)]).await;
-        let receipt = async |id: &str| {
-            let body = json!({ "drop": id, "reason": "expired-in-mailbox" });
-            assert_eq!(engine.post("/api/relay/receipt", &body).await.status, 202);
-        };
+        let receipt = |id: &str| engine.server.message_dropped(id, &"expired-in-mailbox".into());
         let notes = |answer: &Answer| answer.json()["threads"][0]["undelivered"].clone();
         let first = dashboard("").await;
         let first_tag = first.header("etag").unwrap();
@@ -152,16 +149,16 @@ fn local_agy_drops_use_exact_message_ids_change_the_text_dashboard_etag_and_expi
             ok(&engine.say("one", &message(&number.to_string(), &text)).await);
         }
         let sent: Vec<String> = engine.frames().into_iter().map(|frame| frame.message_id).collect();
-        receipt("99999999-9999-4999-8999-999999999999").await;
+        receipt("99999999-9999-4999-8999-999999999999");
         assert_eq!(dashboard(first_tag).await.status, 304);
         engine.clock.add(60 * 60_000);
         let oldest = engine.clock.now();
         for id in &sent {
-            receipt(id).await;
+            receipt(id);
             engine.clock.add(1);
         }
         // A second receipt adds no other note.
-        receipt(&sent[2]).await;
+        receipt(&sent[2]);
         let changed = dashboard(first_tag).await;
         let tag = changed.header("etag").unwrap();
         assert_eq!(changed.status, 200);

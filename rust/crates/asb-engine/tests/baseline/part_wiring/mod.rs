@@ -26,7 +26,7 @@ use asb_engine::group::{GroupOptions, MachineGroup};
 use asb_engine::questions::{RequestStore, SOCKET_GRACE};
 use asb_engine::relay::checks::Outcome as SendOutcome;
 use asb_engine::relay::{ExactSend, OnDemandSession, RelayError};
-use asb_engine::server::{OnPhoneDrop, Outcome, RelayActions};
+use asb_engine::server::{Outcome, RelayActions};
 use asb_engine::targets::Binding;
 use asb_engine::usage::{Clock, LocalFuture};
 use asb_engine::wake::{DesktopWake, WakeOptions};
@@ -265,10 +265,6 @@ impl RelayActions for TestRelay {
 
     fn remote_peers(&self) -> Lossless {
         json!({ "peers": [] }).into()
-    }
-
-    fn send_receipt(&self, _: Lossless, _: OnPhoneDrop) -> LocalFuture<PeerReply> {
-        no_call()
     }
 
     fn send(&self, _: Lossless) -> LocalFuture<PeerReply> {

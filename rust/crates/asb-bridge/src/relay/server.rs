@@ -3,7 +3,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -12,22 +11,18 @@ use std::time::Duration;
 use asb_core::agy::mailbox::safe_agy_text;
 use asb_core::claude::registry::is_phone_name;
 use asb_core::js::{self, Lossless, Units};
-use asb_core::path::{is_absolute, join};
-use asb_core::platform::{Env, Platform, current_env, env_text};
+use asb_core::path::join;
+use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::strip_windows_verbatim_path;
-use asb_core::process::{random_hex, random_uuid};
-use asb_core::program::{log, log_error};
+use asb_core::process::random_uuid;
+use asb_core::program::log_error;
 use asb_core::runtime_text::uninterrupted;
 use asb_core::safe_file::create_private_dir;
 use indexmap::IndexMap;
-use regex::Regex;
 use serde_json::json;
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
-use tokio::task::{AbortHandle, spawn_local};
+use tokio::task::spawn_local;
 use tokio::time::{sleep, timeout};
-use url::Url;
 
 use super::plan::{
     AGY_PHONE_RECEIPT_MS, Home, REVERSE_MS, RemoteAgent, RemoteClaude, RemotePeer, ReverseNeed, proxy_plan,
@@ -42,9 +37,7 @@ use super::rows::{
 use crate::bridge::{ENVELOPE_BODY, object};
 use crate::claude_input::{ClaudeNativeOutcome, deliver_claude_native, finish_line, is_claude_target};
 use crate::delivery::peer_header;
-use crate::engine_client::{EngineRequest, EngineRuntime, exchange};
 use crate::host::LocalFuture;
-use crate::mcp::StdinReader;
 use crate::outbound::{Binding, binding_schema, bound_peer, exact_receipt_schema, request_receiver, send_bound};
 use crate::peer::{
     Frame, FrameKind, MAX_LINE_LENGTH, Peer, PeerProcess, SendError, SendOptions, Sender, hop_chain, is_connector_name,
@@ -53,8 +46,6 @@ use crate::peer::{
 use crate::platform::private_directory;
 use crate::zod::{self, Field, NumberRule, Schema, TextRule, list_of, number_of, pattern, text_of, units_of};
 
-const MAX_BODY_BYTES: usize = 2 * 1024 * 1024 + 1024;
-const MAX_HEADER_BYTES: usize = 64 * 1024;
 const ENGINE_TIMEOUT: Duration = Duration::from_secs(30);
 const STALE_ENGINE_MS: f64 = 30_000.0;
 
@@ -240,54 +231,6 @@ fn parse_hop_chain(value: &Lossless) -> Vec<String> {
 
 fn agent_of(peer: &Peer) -> &'static str {
     if peer.entrypoint.as_deref() == Some("codex-asb-bridge") { "codex" } else { "claude" }
-}
-
-// --- Direct loopback engine client (no proxy variables, reuses `engine_client::exchange`) ---
-
-/// Calls one loopback engine route directly (never through a proxy) with one total deadline.
-pub async fn engine_call(
-    engine_port: u16,
-    source_token: &str,
-    path: &str,
-    body: Option<&Lossless>,
-    timeout_dur: Duration,
-) -> Result<Lossless, ForwardError> {
-    let runtime = EngineRuntime { pid: 0, port: engine_port, source_token: source_token.to_owned() };
-    let request = EngineRequest { is_post: body.is_some(), body, timeout: None, signal: None };
-    let reply = match timeout(timeout_dur, exchange(&runtime, path, &request)).await {
-        Ok(Ok(ok)) => ok,
-        Ok(Err(err)) if err.kind() == io::ErrorKind::ConnectionRefused => return Err(ForwardError::ConnectionRefused),
-        Ok(Err(_)) | Err(_) => return Err(ForwardError::Other),
-    };
-    let (status, bytes) = reply;
-    if !(200..300).contains(&status) {
-        return Err(ForwardError::HttpStatus(status));
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    js::read_lossless(&text).map_err(|_| ForwardError::Other)
-}
-
-// --- Constant-time comparison and HTTP/1.1 Server ---
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
-
-/// Parses a request target with WHATWG `URL` (`url::Url`).
-fn request_pathname(host: &str, target: &str) -> Option<String> {
-    let parsed = if target.starts_with("http://") || target.starts_with("https://") {
-        Url::parse(target).ok()?
-    } else {
-        Url::parse(&format!("http://{host}{target}")).ok()?
-    };
-    Some(parsed.path().to_owned())
 }
 
 fn extract_status_frame(frame: &Frame) -> Option<StatusFrameData> {
@@ -939,342 +882,4 @@ impl Relay {
             _ => Ok(None),
         }
     }
-}
-
-// --- Minimal HTTP/1.1 Server ---
-
-fn json_http_response(status: u16, reason: &str, body: &str, close: bool) -> Vec<u8> {
-    let conn = if close { "Connection: close\r\n" } else { "" };
-    format!(
-        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json;charset=utf-8\r\ncontent-length: {}\r\n{conn}\r\n{body}",
-        body.len()
-    )
-    .into_bytes()
-}
-
-enum BodyRead {
-    Complete(Vec<u8>),
-    TooLarge,
-    Eof,
-}
-
-async fn read_chunked_body(stream: &mut TcpStream, buf: &mut Vec<u8>, limit: usize) -> BodyRead {
-    let mut out = Vec::new();
-    loop {
-        let line_end = loop {
-            if let Some(pos) = buf.windows(2).position(|w| w == b"\r\n") {
-                break pos;
-            }
-            if buf.len() > 8192 {
-                return BodyRead::Eof;
-            }
-            let mut tmp = [0u8; 4096];
-            match stream.read(&mut tmp).await {
-                Ok(0) | Err(_) => return BodyRead::Eof,
-                Ok(n) => buf.extend_from_slice(&tmp[..n]),
-            }
-        };
-        let size_line = String::from_utf8_lossy(&buf[..line_end]);
-        let size_hex = size_line.split(';').next().unwrap_or("").trim();
-        let Ok(chunk_len) = usize::from_str_radix(size_hex, 16) else {
-            return BodyRead::Eof;
-        };
-        buf.drain(..line_end + 2);
-        if chunk_len == 0 {
-            loop {
-                if buf.starts_with(b"\r\n") {
-                    buf.drain(..2);
-                    return BodyRead::Complete(out);
-                }
-                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                    buf.drain(..pos + 4);
-                    return BodyRead::Complete(out);
-                }
-                let mut tmp = [0u8; 4096];
-                match stream.read(&mut tmp).await {
-                    Ok(0) | Err(_) => return BodyRead::Eof,
-                    Ok(n) => buf.extend_from_slice(&tmp[..n]),
-                }
-            }
-        }
-        if out.len().saturating_add(chunk_len) > limit {
-            return BodyRead::TooLarge;
-        }
-        let need = chunk_len + 2;
-        while buf.len() < need {
-            let mut tmp = [0u8; 8192];
-            match stream.read(&mut tmp).await {
-                Ok(0) | Err(_) => return BodyRead::Eof,
-                Ok(n) => buf.extend_from_slice(&tmp[..n]),
-            }
-        }
-        out.extend_from_slice(&buf[..chunk_len]);
-        buf.drain(..need);
-    }
-}
-
-async fn read_fixed_body(stream: &mut TcpStream, buf: &mut Vec<u8>, len: usize) -> BodyRead {
-    while buf.len() < len {
-        let mut tmp = [0u8; 16 * 1024];
-        match stream.read(&mut tmp).await {
-            Ok(0) | Err(_) => return BodyRead::Eof,
-            Ok(n) => buf.extend_from_slice(&tmp[..n]),
-        }
-    }
-    let body = buf.drain(..len).collect();
-    BodyRead::Complete(body)
-}
-
-async fn serve_connection(
-    mut stream: TcpStream,
-    relay: Rc<Relay>,
-    expected_auth: Rc<Vec<u8>>,
-    expected_host: Rc<String>,
-) {
-    let mut buf: Vec<u8> = Vec::with_capacity(4096);
-    loop {
-        let head_end = loop {
-            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                break pos + 4;
-            }
-            if buf.len() > MAX_HEADER_BYTES {
-                return;
-            }
-            let mut tmp = [0u8; 4096];
-            match stream.read(&mut tmp).await {
-                Ok(0) | Err(_) => return,
-                Ok(n) => buf.extend_from_slice(&tmp[..n]),
-            }
-        };
-
-        let mut headers_storage = [httparse::EMPTY_HEADER; 64];
-        let mut req = httparse::Request::new(&mut headers_storage);
-        let Ok(httparse::Status::Complete(_)) = req.parse(&buf[..head_end]) else {
-            return;
-        };
-        let method = req.method.unwrap_or("").to_owned();
-        let target = req.path.unwrap_or("/").to_owned();
-        let version = req.version.unwrap_or(1);
-
-        let mut auth: Option<Vec<u8>> = None;
-        let mut host: Option<String> = None;
-        let mut content_length: Option<usize> = None;
-        let mut chunked = false;
-        let mut conn_close = version == 0;
-
-        for h in req.headers.iter() {
-            if h.name.eq_ignore_ascii_case("authorization") {
-                auth = Some(h.value.to_vec());
-            } else if h.name.eq_ignore_ascii_case("host") {
-                host = Some(String::from_utf8_lossy(h.value).into_owned());
-            } else if h.name.eq_ignore_ascii_case("content-length") {
-                if let Ok(s) = std::str::from_utf8(h.value)
-                    && let Ok(n) = s.trim().parse::<usize>()
-                {
-                    content_length = Some(n);
-                }
-            } else if h.name.eq_ignore_ascii_case("transfer-encoding") {
-                if String::from_utf8_lossy(h.value).to_ascii_lowercase().contains("chunked") {
-                    chunked = true;
-                }
-            } else if h.name.eq_ignore_ascii_case("connection") {
-                let v = String::from_utf8_lossy(h.value).to_ascii_lowercase();
-                if v.contains("close") {
-                    conn_close = true;
-                } else if v.contains("keep-alive") {
-                    conn_close = false;
-                }
-            }
-        }
-        buf.drain(..head_end);
-
-        // Content-Length > 2 MiB + 1 KiB replies 413 Request Entity Too Large BEFORE token check and closes.
-        if !chunked && content_length.is_some_and(|n| n > MAX_BODY_BYTES) {
-            let _ = stream.write_all(b"HTTP/1.1 413 Request Entity Too Large\r\nConnection: close\r\n\r\n").await;
-            let _ = stream.shutdown().await;
-            return;
-        }
-
-        // Constant-time Bearer token check + exact Host check before path or chunked body read.
-        let auth_ok = auth.as_deref().is_some_and(|given| constant_time_eq(given, &expected_auth));
-        let host_ok = host.as_deref() == Some(expected_host.as_str());
-        if !auth_ok || !host_ok {
-            if chunked {
-                conn_close = true;
-            } else if !conn_close
-                && let Some(len) = content_length
-                && !matches!(read_fixed_body(&mut stream, &mut buf, len).await, BodyRead::Complete(_))
-            {
-                conn_close = true;
-            }
-            let resp = json_http_response(401, "Unauthorized", r#"{"error":"Unauthorized."}"#, conn_close);
-            if stream.write_all(&resp).await.is_err() || conn_close {
-                let _ = stream.shutdown().await;
-                return;
-            }
-            continue;
-        }
-
-        let pathname = request_pathname(expected_host.as_str(), &target).unwrap_or_default();
-        let is_post_route = method == "POST" && matches!(pathname.as_str(), "/deliver" | "/deliver-bound" | "/outbox");
-
-        let raw_body = if chunked {
-            match read_chunked_body(&mut stream, &mut buf, MAX_BODY_BYTES).await {
-                BodyRead::Complete(b) => b,
-                BodyRead::TooLarge if is_post_route => {
-                    let _ = stream.write_all(b"HTTP/1.1 413 Payload Too Large\r\nConnection: close\r\n\r\n").await;
-                    let _ = stream.shutdown().await;
-                    return;
-                }
-                _ => return,
-            }
-        } else if let Some(len) = content_length {
-            match read_fixed_body(&mut stream, &mut buf, len).await {
-                BodyRead::Complete(b) => b,
-                _ => return,
-            }
-        } else {
-            Vec::new()
-        };
-
-        let (status, reason, body_str) = if is_post_route || (method == "GET" && pathname == "/peers") {
-            let parsed = js::read_lossless(&String::from_utf8_lossy(&raw_body)).ok();
-            match relay.call(&pathname, parsed.as_ref()).await {
-                Ok(Some(reply)) => (200, "OK", js::stringify_lossless(&reply)),
-                Ok(None) => (400, "Bad Request", r#"{"error":"Invalid relay request."}"#.to_owned()),
-                Err(_) => {
-                    let resp = b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nConnection: close\r\n\r\n";
-                    let _ = stream.write_all(resp).await;
-                    let _ = stream.shutdown().await;
-                    return;
-                }
-            }
-        } else {
-            (404, "Not Found", r#"{"error":"Not found."}"#.to_owned())
-        };
-
-        let resp = json_http_response(status, reason, &body_str, conn_close);
-        if stream.write_all(&resp).await.is_err() || conn_close {
-            let _ = stream.shutdown().await;
-            return;
-        }
-    }
-}
-
-/// Installs relay signal handlers: first SIGTERM/SIGINT runs `on_stop`; later signals do nothing.
-fn install_relay_signals(on_stop: Rc<dyn Fn()>) -> Vec<AbortHandle> {
-    let mut handles = Vec::new();
-    #[cfg(unix)]
-    {
-        for kind in [tokio::signal::unix::SignalKind::terminate(), tokio::signal::unix::SignalKind::interrupt()] {
-            if let Ok(mut sig) = tokio::signal::unix::signal(kind) {
-                let stop = Rc::clone(&on_stop);
-                let handle = spawn_local(async move {
-                    while sig.recv().await.is_some() {
-                        stop();
-                    }
-                })
-                .abort_handle();
-                handles.push(handle);
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let stop = Rc::clone(&on_stop);
-        let handle = spawn_local(async move {
-            loop {
-                if tokio::signal::ctrl_c().await.is_ok() {
-                    stop();
-                } else {
-                    break;
-                }
-            }
-        })
-        .abort_handle();
-        handles.push(handle);
-    }
-    handles
-}
-
-fn parse_engine_url(url: &str) -> Option<u16> {
-    static RE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^http://127\.0\.0\.1:([1-9][0-9]{0,4})$"));
-    let caps = RE.captures(url)?;
-    let port: u32 = caps[1].parse().ok()?;
-    (1..=65_535).contains(&port).then_some(port as u16)
-}
-
-fn is_valid_source_token(token: &str) -> bool {
-    token.len() == 64 && token.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// Runs the ASB relay process over an arbitrary stdin reader (for EOF shutdown) and returns its exit code.
-pub async fn run_relay<R>(env: Env, platform: Platform, refresh_ms: u64, mut stdin: R) -> i32
-where
-    R: AsyncRead + Unpin + 'static,
-{
-    let source_token = env_text(&env, "ASB_SOURCE_TOKEN").to_owned();
-    let relay_dir = env_text(&env, "ASB_RELAY_DIR").to_owned();
-    let engine_port = parse_engine_url(env_text(&env, "ASB_ENGINE_URL"));
-    let Some(engine_port) = engine_port.filter(|_| is_valid_source_token(&source_token) && is_absolute(&relay_dir))
-    else {
-        log_error("ASB relay: ASB_ENGINE_URL, ASB_SOURCE_TOKEN, and ASB_RELAY_DIR are not valid.");
-        return 2;
-    };
-    let engine: EngineCall = Rc::new(move |path, body| {
-        let source_token = source_token.clone();
-        Box::pin(async move { engine_call(engine_port, &source_token, path, body.as_ref(), ENGINE_TIMEOUT).await })
-    });
-
-    // Before the first stdout line: any error logs `ASB relay: cannot start.` and exits 1.
-    let startup = async {
-        let relay = Relay::start(RelayConfig { relay_dir, env, platform, refresh_ms, engine }).await?;
-        let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await?;
-        let port = listener.local_addr()?.port();
-        Ok::<_, io::Error>((Rc::new(relay), listener, port))
-    };
-    let Ok((relay, listener, port)) = startup.await else {
-        log_error("ASB relay: cannot start.");
-        return 1;
-    };
-
-    let token = random_hex(32);
-    let expected_auth = Rc::new(format!("Bearer {token}").into_bytes());
-    let expected_host = Rc::new(format!("127.0.0.1:{port}"));
-    spawn_local({
-        let relay = Rc::clone(&relay);
-        async move {
-            loop {
-                match listener.accept().await {
-                    Ok((stream, _)) => {
-                        let (auth, host) = (Rc::clone(&expected_auth), Rc::clone(&expected_host));
-                        spawn_local(serve_connection(stream, Rc::clone(&relay), auth, host));
-                    }
-                    // Continue after transient accept errors (EMFILE, ECONNABORTED), matching sockets.rs.
-                    Err(_) => sleep(Duration::from_millis(50)).await,
-                }
-            }
-        }
-    });
-
-    let trigger_stop: Rc<dyn Fn()> = Rc::new({
-        let relay = Rc::clone(&relay);
-        move || relay.stop()
-    });
-    install_relay_signals(Rc::clone(&trigger_stop));
-    spawn_local(async move {
-        let mut sink = [0u8; 256];
-        while matches!(stdin.read(&mut sink).await, Ok(n) if n > 0) {}
-        trigger_stop();
-    });
-
-    // First and only stdout line.
-    log(&format!("{{\"port\":{port},\"token\":\"{token}\"}}"));
-    relay.run().await;
-    0
-}
-
-/// `asb bridge-process relay`: gives the exit code. The program ends without waiting for a reader thread.
-pub async fn run_relay_cli() -> i32 {
-    run_relay(current_env(), Platform::CURRENT, 5_000, StdinReader::spawn()).await
 }

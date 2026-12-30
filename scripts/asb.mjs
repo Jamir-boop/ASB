@@ -254,7 +254,7 @@ async function download() {
 }
 
 // An agent or a board waits for these commands, so they never download.
-const isWaitedFor = ([word = '']) => ['agent', 'bridge-process', 'codex-mcp', 'codex-hook', '--follow'].includes(word) || path.isAbsolute(word);
+const isWaitedFor = ([word = '']) => ['agent', 'codex-mcp', 'codex-hook', '--follow'].includes(word) || path.isAbsolute(word);
 
 // What a hook of an agent prints when it has nothing to say.
 function neutralAnswer([word, hook, event]) {
