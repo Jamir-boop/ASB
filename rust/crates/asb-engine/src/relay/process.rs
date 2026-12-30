@@ -80,6 +80,7 @@ mod tests {
     use asb_core::platform::Runtime;
     use asb_core::program;
     use serde_json::json;
+    use tokio::sync::Notify;
 
     use super::*;
     use crate::HttpError;
@@ -190,6 +191,31 @@ mod tests {
         assert_eq!((relay.is_running(), starts.get()), (true, 2));
         assert_eq!(deliver("made-up").await, "not-sent");
         relay.stop().await;
+    }
+
+    #[test]
+    fn the_end_of_the_relay_does_not_end_its_call_to_the_engine() {
+        crate::runtime().unwrap().block_on(LocalSet::new().run_until(async {
+            let (started, goes_on) = (Rc::new(Notify::new()), Rc::new(Notify::new()));
+            // A call that ends too early drops its sender, so the test never waits for a time.
+            let (finish, finished) = oneshot::channel();
+            let (start, wait, finish) = (started.clone(), goes_on.clone(), Cell::new(Some(finish)));
+            let engine = as_engine_task(Rc::new(move |_, _| {
+                let (start, wait, finish) = (start.clone(), wait.clone(), finish.take().unwrap());
+                Box::pin(async move {
+                    start.notify_one();
+                    wait.notified().await;
+                    finish.send(()).unwrap();
+                    Ok(Lossless::Null)
+                })
+            }));
+            let relay = LocalSet::new();
+            relay.spawn_local(engine("/made-up", None));
+            relay.run_until(started.notified()).await;
+            drop(relay);
+            goes_on.notify_one();
+            finished.await.expect("the call ended with the relay");
+        }));
     }
 
     /// The hook of `program::start` is for the whole process, so the work is in a program of its own.

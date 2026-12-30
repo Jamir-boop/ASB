@@ -388,6 +388,8 @@ const NO_ANSWER: u16 = 0;
 pub(crate) struct FakeRelay {
     pub(crate) calls: Rc<RefCell<Vec<RelayCall>>>,
     routes: Rc<RefCell<HashMap<String, (u16, Value)>>>,
+    /// The engine of the last start by `starter`.
+    pub(crate) engine: Rc<RefCell<Option<EngineCall>>>,
 }
 
 impl FakeRelay {
@@ -401,8 +403,9 @@ impl FakeRelay {
 
     pub(crate) fn starter(&self, starts: &Rc<Cell<usize>>) -> StartRelay {
         let (relay, starts) = (self.clone(), starts.clone());
-        Box::new(move |RelayConfig { relay_dir, env, .. }| {
+        Box::new(move |RelayConfig { relay_dir, env, engine, .. }| {
             starts.set(starts.get() + 1);
+            relay.engine.replace(Some(engine));
             let start = Start { relay_dir, env, is_stopped: Cell::default(), end: Notify::new() };
             ready(Ok(relay.running(Rc::new(start))))
         })

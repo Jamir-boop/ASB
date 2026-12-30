@@ -1,6 +1,7 @@
 //! The whole engine (`Engine::new`): the gateway, the group, and TLS on `127.0.0.1`, in front of a made-up relay program. The readers, the wake, and the
 //! rates of the PC are not there.
 
+use asb_bridge::relay::receipts::ForwardError;
 use asb_core::hook_install::codex;
 use asb_core::machine_group::PairedPhone;
 use asb_core::machine_update::write_update_state;
@@ -406,6 +407,49 @@ fn in_a_group_with_no_other_machine_the_relay_stays_running_when_phone_access_to
             whole.switch(json!({ "enabled": true })).await;
             whole.until_relay(true).await;
         }
+        whole.stop().await;
+    });
+}
+
+#[test]
+fn a_receipt_of_the_relay_marks_a_phone_message_that_agy_dropped_and_a_bad_send_is_refused() {
+    run(async {
+        let agy = format!("antigravity:{CLI}");
+        let row = json!({ "id": agy, "externalId": CLI, "provider": "antigravity", "source": "antigravity", "sourceId": "antigravity",
+            "surface": "cli", "title": "Made up", "updatedAtMs": js::now_ms() });
+        let home = Home::new();
+        home.folder("<home>/.claude/sessions", 0o700);
+        let live = json!({ "sessionId": CLI, "entrypoint": "agy-asb-bridge", "name": "made-up", "peerProtocol": 1,
+            "messagingSocketPath": "/synthetic.sock" });
+        home.record(0, "<home>/.claude", &live, NOW);
+        let threads = Rc::new(RefCell::new(vec![row]));
+        let whole = Whole::new("desk", home, |options| show(options, &threads)).await;
+        let whole = whole.listening(json!({ "sendText": true, "message": true })).await;
+        assert_eq!(whole.post("/api/group/invite", json!({})).await.0, 200);
+        whole.pair_phone().await;
+        whole.until_relay(true).await;
+
+        let path = route(&agy, "message").replace("/api/", "/phone/v1/");
+        let body = json!({ "messageId": "a".repeat(32), "text": "Made-up text." }).to_string();
+        let headers = vec![("content-type", "application/json".to_owned())];
+        let reply = whole.ask(None, "POST", &path, headers, Some(Bytes::from(body))).await;
+        assert_eq!(reply, (200, json!({ "sent": true })));
+        let undelivered = async || {
+            let list = whole.client.get("/api/dashboard?text=1").await.json();
+            find(list["threads"].as_array().unwrap(), &agy)["undelivered"].clone()
+        };
+        assert_eq!(undelivered().await, Value::Null);
+
+        let engine = whole.relay.engine.borrow().clone().unwrap();
+        let control = json!({ "action": "peer_message_status", "orig_msg_id": whole.writes()[0]["message"]["msgId"], "status": "dropped",
+            "drop_reason": "expired-in-mailbox" });
+        let receipt = json!({ "machineId": whole.id, "control": control });
+        assert!(engine("/api/relay/receipt", Some(receipt.into())).await.is_ok());
+        let notes = undelivered().await;
+        assert_eq!([&notes[0]["reason"], &notes[0]["preview"]], ["expired-in-mailbox", "Made-up text."]);
+
+        let refused = engine("/api/relay/send", Some(json!({}).into())).await;
+        assert_eq!(refused.unwrap_err(), ForwardError::HttpStatus(400));
         whole.stop().await;
     });
 }
