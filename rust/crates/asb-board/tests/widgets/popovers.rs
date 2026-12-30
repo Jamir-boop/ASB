@@ -31,12 +31,14 @@ pub fn scene(is_menu: bool) -> Scene {
     rows.append(&gtk::Button::with_label("First"));
     rows.append(&gtk::Button::with_label("Second"));
     popover.set_child(Some(&rows));
+    let list = gtk::ListBox::new();
     let anchor: gtk::Widget = if is_menu {
         gtk::MenuButton::builder().label("Menu").popover(&popover).build().upcast()
     } else {
-        gtk::ListBoxRow::builder().child(&gtk::Label::new(Some("Card"))).build().upcast()
+        list.append(&gtk::Label::new(Some("Card")));
+        list.row_at_index(0).unwrap().upcast()
     };
-    content.append(&anchor);
+    content.append(if is_menu { &anchor } else { list.upcast_ref() });
     content.append(&outside);
     host.window.set_child(Some(&content));
     if !is_menu {

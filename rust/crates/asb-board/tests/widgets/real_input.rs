@@ -156,15 +156,16 @@ fn add_button_below(scene: &Scene) -> Rc<Cell<u32>> {
     let content = scene.host.window.child().and_downcast::<gtk::Box>().unwrap();
     content.set_spacing(0);
     let below = gtk::Button::builder().label("Below").vexpand(true).build();
-    content.insert_child_after(&below, Some(&scene.anchor));
+    content.insert_child_after(&below, content.first_child().as_ref());
     count_clicks(&below)
 }
 
 pub fn a_press_in_the_place_of_a_popover_that_has_not_mapped_is_not_for_the_window() {
     let scene = scene(false);
     let below = add_button_below(&scene);
-    let popover = scene.popover.downgrade();
-    scene.anchor.downcast_ref::<gtk::Button>().unwrap().connect_clicked(move |_| popover.upgrade().unwrap().popup());
+    let (click, popover) = (gtk::GestureClick::new(), scene.popover.downgrade());
+    click.connect_released(move |_, _, _, _| popover.upgrade().unwrap().popup());
+    scene.anchor.add_controller(click);
     let pointer = Pointer::new(&scene.host.window);
     scene.open();
     let row = pointer.way(&rows(&scene)[1]);
