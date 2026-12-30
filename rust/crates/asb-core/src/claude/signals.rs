@@ -160,7 +160,7 @@ impl SignalState {
         Self { fields: Signals { lifecycle, ..Signals::default() }, pending_tools: IndexMap::new() }
     }
 
-    /// Applies one line. A line that is no JSON object is skipped. An error is a value that JavaScript cannot make a text of.
+    /// Applies one line. A line that is no JSON object is skipped.
     pub fn apply_line(&mut self, line: &str, lifecycle_only: bool, questions: &QuestionText) {
         let Some(event) = js::parse(line).ok().filter(|event| js::is_object(event) || event.is_array()) else {
             return;

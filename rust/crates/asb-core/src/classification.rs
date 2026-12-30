@@ -125,7 +125,7 @@ fn parent_in_text(text: &str) -> &str {
     PATTERNS.iter().find_map(|pattern| pattern.captures(text)?.get(1)).map_or("", |id| id.as_str())
 }
 
-/// `thread` is a row of the Codex `threads` table, or a thread as JSON. The error is the one of the baseline for an object with an own `toString`.
+/// `thread` is a row of the Codex `threads` table, or a thread as JSON.
 pub fn subagent_info(thread: &Object) -> SubagentInfo {
     let source_keys = ["source", "threadSource", "thread_source"];
     let info = spawn_info(truthy_of(thread, &source_keys));

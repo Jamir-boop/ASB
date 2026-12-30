@@ -305,8 +305,7 @@ pub(super) fn wrap_up_result_id(lifecycle: &Lifecycle, event: &Value) -> String 
 }
 
 impl Lifecycle {
-    /// Applies one record. An error is a value that JavaScript cannot make a text of; the baseline then gives up the whole read.
-    /// `line` is the text of the record.
+    /// Applies one record. `line` is its text.
     pub(super) fn apply(&mut self, event: &Value, line: &str, at_ms: f64, questions: &QuestionText) {
         if at_ms == 0.0 {
             return;
@@ -536,7 +535,6 @@ impl Lifecycle {
         );
         let is_cancelled_result = is_result
             && matches!(self::text(Some(event), "terminal_reason"), Some("interrupted" | "cancelled" | "aborted"));
-        // Before the first return: a tool ID that has no text ends the whole read, also in the record of an interrupt.
         let is_wrap_up_result = !wrap_up_result_id(self, event).is_empty();
         if is_interrupt || is_cancel_kind || is_cancelled_result {
             return Some(TurnKind::Cancelled);

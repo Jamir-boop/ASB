@@ -88,7 +88,7 @@ pub(super) fn payload_of(event: &Value) -> Option<&Value> {
     js::is_object(event).then(|| truthy(event, "payload").unwrap_or(event))
 }
 
-/// The time of an entry, or 0. A time that is an object with its own `toString` makes the baseline throw.
+/// The time of an entry, or 0.
 pub(super) fn event_time_ms(event: &Value) -> f64 {
     let Some(timestamp) = truthy(event, "timestamp") else { return 0.0 };
     js::date_parse(&js::string_of(timestamp)).unwrap_or(0) as f64
@@ -232,10 +232,6 @@ impl Questions {
     }
 
     fn open(&mut self, call: &Value, at_ms: f64) {
-        // The baseline tests the text of the name before it looks at the type.
-        if let Some(name) = truthy(call, "name") {
-            js::string_of(name);
-        }
         let name = text(call, "name").unwrap_or_default();
         let is_async = match name.strip_prefix("functions.").unwrap_or(name) {
             "request_user_input" => false,
@@ -403,7 +399,6 @@ pub(super) struct SignalParser {
 }
 
 impl SignalParser {
-    /// A value that makes the baseline throw stops the parse of the whole text.
     pub fn line(&mut self, line: &str) {
         let Ok(event) = js::parse(line) else { return };
         let Some(payload) = payload_of(&event) else { return };
