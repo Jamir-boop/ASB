@@ -113,7 +113,7 @@ impl Peer {
     }
 }
 
-/// `readdirSync(folder)` of Bun, which does not sort the names as Node.js does.
+/// The names in a folder, not sorted.
 #[allow(clippy::disallowed_methods)]
 fn listing(folder: &str) -> io::Result<Vec<String>> {
     let entries = uninterrupted(|| std::fs::read_dir(folder)).with_path("scandir", folder)?;
@@ -253,7 +253,7 @@ pub fn codex_name_base(env: &Env, cwd: &str, session_id: &str) -> String {
 
 /// Codex adds a line to `session_index.jsonl` when it names or renames a thread, so the last line counts.
 fn task_title(env: &Env, thread_id: &str) -> Option<String> {
-    // An empty variable is a relative path, as in the baseline.
+    // An empty variable is a relative path.
     let home = match env.get("CODEX_HOME") {
         Some(home) => home.clone(),
         None => join(&[&home_dir().ok()?, ".codex"]),

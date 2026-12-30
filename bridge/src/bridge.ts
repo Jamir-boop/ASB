@@ -232,7 +232,7 @@ export class Bridge {
       this.procStart = procStart;
       // A dead receiver left these: the outcome is unknown, but the wait for their input must not block idle notices (beginSession runs first).
       this.db.run("UPDATE messages SET status='unknown',awaiting_input=0 WHERE status='submitting'");
-      // Windows needs the token in the inbox before the row exists (plan 17.2).
+      // Windows needs the token in the inbox before the row exists.
       const token = isWindows() ? randomBytes(16).toString('hex') : undefined;
       // One socket name per receiver process: OpenCode uses the placeholder PID.
       this.listener = await inbox(directory, frame => {
@@ -366,7 +366,7 @@ export class Bridge {
         if (notifyWhenIdle) throw new Error('Phone has no idle state. Nothing sent.');
         return { messageId: null, subscriptionId: null, status: 'recorded' };
       }
-      // A session that no local registry row has can be on another machine of the group (plan 16.4).
+      // A session that no local registry row has can be on another machine of the group.
       // A local match always wins; a remote one only when exactly one other machine has the session ID.
       const runtime = peers(this.configDir).some(peer => peer.sessionId === sessionId && peer.entrypoint !== 'asb-relay') ? null : engineRuntime();
       if (runtime) {

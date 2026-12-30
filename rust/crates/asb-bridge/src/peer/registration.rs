@@ -238,7 +238,7 @@ impl Registration {
             self.base.replace(next);
             record.insert("name".into(), Units::from(&*name?).into());
         }
-        // Before the write, as in the baseline: after a failed write, the same status is not written again.
+        // Before the write: after a failed write, the same status is not written again.
         if is_new {
             record.insert("status".into(), status);
             record.insert("statusUpdatedAt".into(), now());

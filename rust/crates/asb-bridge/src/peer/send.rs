@@ -169,13 +169,13 @@ pub async fn send_frames(
     }
     reservation.is_written = true;
     let (mut reader, mut writer) = tokio::io::split(connection);
-    // The baseline also reads all the time, and an error of the connection counts until the end of the flush.
+    // It also reads all the time, and an error of the connection counts until the end of the flush.
     let mut received = pin!(drain(&mut reader));
     let mut end = None;
     let write = async {
         let bytes = lines.as_bytes();
         let count = writer.write(bytes).await.map_err(|error| call_error("write", &error))?;
-        // A connection that ends in the middle of a write: Bun does not end the write, so the send waits for its deadline.
+        // A connection that ends in the middle of a write: the send waits for its deadline.
         if writer.write_all(&bytes[count..]).await.is_err() {
             pending::<()>().await;
         }

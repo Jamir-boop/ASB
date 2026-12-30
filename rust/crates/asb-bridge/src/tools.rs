@@ -45,7 +45,7 @@ pub fn agent_label(entrypoint: Option<&str>) -> &'static str {
     }
 }
 
-/// The time in whole seconds. As in the baseline, a time that JavaScript cannot show is an error for the whole list.
+/// The time in whole seconds. A time that JavaScript cannot show is an error for the whole list.
 fn seconds(ms: f64) -> io::Result<Units> {
     let time = to_iso_string(ms).ok_or_else(|| io::Error::other("Invalid Date"))?;
     let end = time.len() - ".000Z".len();
@@ -205,7 +205,7 @@ pub fn send_message_input(arguments: &Lossless) -> io::Result<SendMessage> {
     })
 }
 
-/// `statusBrief(bridge)` from `tools.ts`.
+/// The short status of a Bridge.
 pub fn status_brief(bridge: &Bridge) -> io::Result<Lossless> {
     Ok(brief(bridge.status()?))
 }

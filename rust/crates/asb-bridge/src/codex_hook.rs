@@ -1,5 +1,4 @@
 //! Codex SessionStart/SessionEnd hook, detached receiver daemon (`--receive`), and post-restart revival (`--revive`).
-//! Port of `bridge/src/hook.ts`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -484,7 +483,6 @@ pub async fn run_receiver_process(env: Env, platform: Platform) -> ! {
             .map_err(|e| e.into_io())?;
             state.unwatch.replace(Some(unwatch));
 
-            // socketDirectory runs BEFORE uuid.parse(event.generation) (hook.ts argument evaluation order).
             let sock_dir = if platform.is_windows() {
                 String::new()
             } else {

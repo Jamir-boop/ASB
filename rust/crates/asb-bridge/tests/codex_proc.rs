@@ -1,5 +1,4 @@
-//! Real-process tests for `codex_hook` (`bridge/test/hook.test.ts`, `bridge/test/revive.test.ts`,
-//! `bridge/test/app-server.test.ts` hook/revive test, Windows D-107 revive test, hook-killed-before-ready).
+//! Real-process tests for `codex_hook`.
 //!
 //! Uses `harness = false` so `std::env::current_exe()` directly dispatches `codex-hook` (and later `codex-mcp`)
 //! without any extra `[[bin]]` target or test-only override.
@@ -60,10 +59,10 @@ fn test_env(pairs: &[(&str, &str)]) -> Env {
     env
 }
 
-/// D-107 (cross-platform: runs on both Linux and Windows):
+/// Runs on Linux and on Windows.
 /// On Windows `revive` fails to reach the app-server with ECONNREFUSED without connecting to any port,
 /// so it has no loaded list and deletes NO state files even when ended > 30 days ago.
-fn test_windows_d107_revive_deletes_no_state_file() {
+fn test_windows_revive_deletes_no_state_file() {
     run_local(async {
         let root = temp_dir("asb-win-revive-");
         let root_str = path_str(root.path());
@@ -74,7 +73,7 @@ fn test_windows_d107_revive_deletes_no_state_file() {
         make_dir(&app_dir);
         make_dir(&config_dir);
 
-        // Create a dummy socket file so check_socket_file succeeds and triggers D-107 ECONNREFUSED.
+        // Create a dummy socket file so check_socket_file succeeds and triggers ECONNREFUSED.
         fs::write(format!("{app_dir}/app-server-control.sock"), b"").unwrap();
 
         let old_id = random_uuid();
@@ -101,7 +100,7 @@ fn test_windows_d107_revive_deletes_no_state_file() {
         ]);
         let code = revive(100, &env, Platform::Windows).await;
         assert_eq!(code, 0);
-        // None of the three state files were deleted because loaded-thread list failed per D-107.
+        // None of the three state files were deleted because loaded-thread list failed.
         assert!(Path::new(&db_path).exists());
         assert!(Path::new(&format!("{db_path}-wal")).exists());
         assert!(Path::new(&format!("{db_path}-shm")).exists());
@@ -224,7 +223,7 @@ mod unix_tests {
         )
     }
 
-    // ---- Fake multi-thread Desktop IPC server (mirrors hook.test.ts & revive.test.ts) ----
+    // ---- Fake multi-thread Desktop IPC server ----
 
     struct DesktopState {
         cwd: String,
@@ -413,7 +412,7 @@ mod unix_tests {
         state.borrow_mut().clients.retain(|c| !c.same_channel(&tx));
     }
 
-    // ---- Fake AppServer WebSocket server (mirrors app-server-fixture.ts) ----
+    // ---- Fake AppServer WebSocket server ----
 
     struct AsyncUnixIo {
         stream: UnixStream,
@@ -722,7 +721,7 @@ mod unix_tests {
         }
     }
 
-    // ---- Ported hook.test.ts tests ----
+    // ---- The hook ----
 
     pub fn test_hook_lifecycle_resume_sigkill_disconnect_and_race() {
         run_local(async {
@@ -1257,7 +1256,7 @@ mod unix_tests {
         });
     }
 
-    // ---- Ported app-server.test.ts hook/revive test ----
+    // ---- The hook and the revival with an app-server ----
 
     pub fn test_cli_app_server_session_registers_withdraws_and_revives() {
         run_local(async {
@@ -1302,7 +1301,7 @@ mod unix_tests {
         });
     }
 
-    // ---- Ported revive.test.ts tests ----
+    // ---- The revival ----
 
     pub fn test_revive_restart_and_concurrent_starters() {
         run_local(async {
@@ -2253,7 +2252,7 @@ mod unix_tests {
     pub fn test_hook_receiver_and_sweep_errors() {
         use std::os::unix::process::ExitStatusExt as _;
         run_local(async {
-            // A1: state folder is a regular file -> receiver exits 1 with empty stdout (no {"error":...} line).
+            // state folder is a regular file -> receiver exits 1 with empty stdout (no {"error":...} line).
             {
                 let root = temp_dir("asb-n2-a1-");
                 let root_str = path_str(root.path());
@@ -2292,12 +2291,12 @@ mod unix_tests {
                 let out =
                     tokio::time::timeout(Duration::from_secs(5), child.wait_with_output()).await.unwrap().unwrap();
                 drop(stdin);
-                assert_eq!(out.status.code(), Some(1), "A1: receiver must exit 1");
-                assert!(out.stdout.is_empty(), "A1: receiver must write no readiness line, got {:?}", out.stdout);
-                assert!(!out.stderr.is_empty(), "A1: receiver must log error on stderr");
+                assert_eq!(out.status.code(), Some(1), "receiver must exit 1");
+                assert!(out.stdout.is_empty(), "receiver must write no readiness line, got {:?}", out.stdout);
+                assert!(!out.stderr.is_empty(), "receiver must log error on stderr");
             }
 
-            // A6: receiver dies before reading its stdin -> hook reports "Receiver exited before readiness".
+            // receiver dies before reading its stdin -> hook reports "Receiver exited before readiness".
             {
                 let root = temp_dir("asb-n2-a6-");
                 let root_str = path_str(root.path());
@@ -2313,10 +2312,10 @@ mod unix_tests {
                 let ev = json!({ "session_id": random_uuid(), "cwd": root_str, "hook_event_name": "SessionStart" });
                 let (code, _out, err) = run_rust_hook(&env_pairs, &[], Some(&ev)).await;
                 assert_eq!(code, 1);
-                assert_eq!(err.trim(), "Receiver exited before readiness", "A6: stderr={err}");
+                assert_eq!(err.trim(), "Receiver exited before readiness", "stderr={err}");
             }
 
-            // A7: second SIGTERM (and second SIGINT) while close() is blocked ends the receiver immediately with that signal.
+            // second SIGTERM (and second SIGINT) while close() is blocked ends the receiver immediately with that signal.
             for (sig, expected_num) in [(rustix::process::Signal::TERM, 15), (rustix::process::Signal::INT, 2)] {
                 let root = temp_dir("asb-n2-a7-");
                 let root_str = path_str(root.path());
@@ -2381,8 +2380,8 @@ mod unix_tests {
                 let t0 = Instant::now();
                 kill_signal(pid, sig);
                 let status = tokio::time::timeout(Duration::from_secs(2), child.wait()).await.unwrap().unwrap();
-                assert!(t0.elapsed() < Duration::from_secs(1), "A7: 2nd signal must kill immediately");
-                assert_eq!(status.signal(), Some(expected_num), "A7: expected signal {expected_num}, got {status:?}");
+                assert!(t0.elapsed() < Duration::from_secs(1), "2nd signal must kill immediately");
+                assert_eq!(status.signal(), Some(expected_num), "expected signal {expected_num}, got {status:?}");
                 drop(lock_db);
                 desktop.close();
             }
@@ -2768,7 +2767,7 @@ mod unix_tests {
             );
             assert!(peers(&config_dir).unwrap().is_empty(), "P10: receiver must be gone after SessionEnd");
 
-            // 2. R2: negative pid (-5) in receiver row -> SessionEnd gets ESRCH and succeeds, SessionStart replaces it.
+            // 2. negative pid (-5) in receiver row -> SessionEnd gets ESRCH and succeeds, SessionStart replaces it.
             let env_pairs = [
                 ("CODEX_HOME", root_str.as_str()),
                 ("CLAUDE_CONFIG_DIR", config_dir.as_str()),
@@ -2785,14 +2784,14 @@ mod unix_tests {
                 Some(&json!({ "session_id": desktop.thread_id, "cwd": root_str, "hook_event_name": "SessionEnd" })),
             )
             .await;
-            assert_eq!((c1, o1.as_str(), e1.as_str()), (0, "", ""), "R2: SessionEnd with pid=-5 must succeed");
+            assert_eq!((c1, o1.as_str(), e1.as_str()), (0, "", ""), "SessionEnd with pid=-5 must succeed");
             let (c2, o2, e2) = run_rust_hook(
                 &env_pairs,
                 &[],
                 Some(&json!({ "session_id": desktop.thread_id, "cwd": root_str, "hook_event_name": "SessionStart" })),
             )
             .await;
-            assert_eq!((c2, o2.as_str(), e2.as_str()), (0, "", ""), "R2: SessionStart over pid=-5 must replace row");
+            assert_eq!((c2, o2.as_str(), e2.as_str()), (0, "", ""), "SessionStart over pid=-5 must replace row");
             stop_all_receivers(&config_dir).await;
 
             desktop.close();
@@ -3049,7 +3048,7 @@ mod windows_tests {
     }
 
     /// Windows real-process lifecycle (SessionStart, {"ready":true}, detached hook output closes while
-    /// receiver stays alive, SessionEnd stops receiver and removes its files, A1 and A5).
+    /// receiver stays alive, SessionEnd stops receiver and removes its files).
     pub fn test_windows_hook_start_ready_detached_output_and_session_end() {
         run_local(async {
             let root = temp_dir("asb-win-hook-");
@@ -3306,7 +3305,7 @@ fn main() {
     type TestCase = (&'static str, bool, fn());
     #[cfg_attr(windows, allow(unused_mut))]
     let mut tests: Vec<TestCase> = vec![
-        ("windows_d107_revive_deletes_no_state_file", false, test_windows_d107_revive_deletes_no_state_file),
+        ("windows_revive_deletes_no_state_file", false, test_windows_revive_deletes_no_state_file),
         ("hook_paths_preserve_empty_env_vars", false, test_hook_paths_preserve_empty_env_vars),
     ];
     #[cfg(unix)]

@@ -585,7 +585,7 @@ fn test_agy_stdio_and_cli_error_paths() {
         reader.read_to_string(&mut rest).unwrap();
         assert!(rest.is_empty());
 
-        // 4. mcode with non-private state dir fails before MCP reply (BRH-140).
+        // 4. mcode with non-private state dir fails before MCP reply.
         let bad_root = temp_dir("asb-bad-state-");
         let bad_str = path_str(bad_root.path());
         let bad_state = join(&[&bad_str, ".local", "state", "asb-bridge", "mcode"]);
@@ -1178,7 +1178,7 @@ fn test_mcode_cli_error_prefixes_and_identity_patterns() {
     assert!(err.starts_with("EEXIST: "), "expected bare EEXIST, got: {err}");
 }
 
-/// `bridge/dist/mcode.js` on Windows: an MCP server of 1.26.0 starts it with Bun as the keeper and publishes the process ID of that Bun. A shell is the
+/// `bridge/dist/mcode.js` on Windows: an MCP server of ASB 1.x starts it with Bun as the keeper and publishes the process ID of that Bun. A shell is the
 /// Bun here.
 #[cfg(unix)]
 fn test_mcode_keeper_lives_behind_the_bun_that_was_published() {

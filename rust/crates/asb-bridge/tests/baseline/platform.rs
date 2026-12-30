@@ -1,5 +1,4 @@
-//! `bridge/test/platform.test.ts`. Its tests with the real Windows calls are in `windows_pipes` and run only on Windows, and the check of `tokenUsers`
-//! has no part here.
+//! The parts that differ on Windows. The tests with the real Windows calls are in `windows_pipes` and run only on Windows.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -160,7 +159,7 @@ fn placeholder_command_is_findstr_exe_on_windows_and_cat_elsewhere() {
     assert_eq!(placeholder_command(Platform::MacOs, &env(&[])), ["cat"]);
 }
 
-/// No baseline test: a placeholder ends with its stdin.
+/// A placeholder ends with its stdin.
 #[test]
 fn a_placeholder_lives_until_its_stdin_ends() {
     use asb_bridge::placeholder::spawn_placeholder;
@@ -602,7 +601,7 @@ fn a_proved_pipe_reads_the_first_line_stops_at_max_bytes_and_fails_when_the_pipe
     });
 }
 
-/// No baseline test file has these: the folder of the receiver sockets, and the file of a plugin.
+/// The folder of the receiver sockets, and the file of a plugin.
 #[cfg(unix)]
 #[test]
 fn a_plugin_receiver_takes_the_runtime_folder_and_a_damaged_config_file_gives_the_default_homes() {
@@ -793,7 +792,7 @@ mod windows_pipes {
         });
     }
 
-    /// 1.26.0 on Windows, measured: the send does not see that nobody reads, and all bytes arrive later.
+    /// Measured on Windows: the send does not see that nobody reads, and all bytes arrive later.
     #[test]
     fn a_send_with_no_proof_to_a_receiver_that_reads_later_gives_true_and_arrives_whole() {
         run(async {
@@ -819,7 +818,7 @@ mod windows_pipes {
         });
     }
 
-    /// 1.26.0 on Windows, measured: 4 proofs open while the thread of the receiver stands still. The fifth is refused.
+    /// Measured on Windows: 4 proofs open while the thread of the receiver stands still. The fifth is refused.
     #[test]
     fn a_receiver_that_stands_still_has_4_free_pipe_instances_and_new_ones_when_it_runs_again() {
         run(async {

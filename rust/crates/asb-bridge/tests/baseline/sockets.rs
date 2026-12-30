@@ -1,4 +1,4 @@
-//! No baseline tests: the edges of the servers and of the sends, whose wanted results come from runs of the baseline modules under Bun 1.4.2.
+//! The edges of the servers and of the sends.
 
 use std::cell::Cell;
 use std::io;

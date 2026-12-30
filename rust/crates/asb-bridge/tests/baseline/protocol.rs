@@ -1,4 +1,4 @@
-//! The tests of `bridge/test/protocol.test.ts` and `desktop.test.ts` that need no Bridge.
+//! Frames, and the inputs of Codex Desktop, with no Bridge.
 
 use asb_bridge::codex_ipc::inputs::{Input, Inputs, LatestInput, desktop_inputs};
 use asb_bridge::peer::{Frame, FrameKind, MAX_LINE_LENGTH, serialize_frame};
@@ -36,7 +36,7 @@ fn input(id: &str, client: &str) -> Input {
     Input { id: id.into(), client_id: Some(client.into()) }
 }
 
-/// The cases of `desktopInputs` in `desktop.test.ts`, with made-up IDs.
+/// The cases of `desktop_inputs`, with made-up IDs.
 #[test]
 fn canonical_history_follows_island_order_and_an_overlap_is_not_known() {
     let turn = |id: &str, items: Value| json!({ "turnId": id, "items": items });

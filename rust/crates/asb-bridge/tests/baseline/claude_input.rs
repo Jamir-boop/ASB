@@ -1,4 +1,4 @@
-//! Ported injected-dependency tests for `deliver_claude_native_with_deps` (`bridge/test/claude-input.test.ts`).
+//! Tests of `deliver_claude_native_with_deps` with injected dependencies.
 //! Never reads or touches real `/proc`, real terminals, or external processes.
 
 use std::cell::RefCell;

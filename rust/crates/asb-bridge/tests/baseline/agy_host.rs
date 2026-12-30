@@ -1,5 +1,4 @@
-//! Port of `bridge/test/agy.test.ts` (all 50 tests, including commit f7429168)
-//! and `bridge/test/agy-reregister.test.ts` (both tests).
+//! The host of agy.
 
 use asb_bridge::terminal_host::screen::{PromptLayout, Provider, prompt_layout, prompt_zone, same_above_tail};
 
@@ -531,7 +530,7 @@ mod unix_agy {
         assert!(log.contains(" tail-missing "), "log was: {log}");
     }
 
-    /// Minimal UDS peer sender mirroring `fixtureSender` in `agy.test.ts`.
+    /// Minimal UDS peer sender.
     struct FixtureSender {
         socket: String,
         conv_id: String,
@@ -689,8 +688,6 @@ mod unix_agy {
         }
     }
 
-    // ---------- 1. agy.test.ts:70 ----------
-
     #[test]
     fn finds_an_agy_ancestor_through_at_most_eight_parents_including_immediate_parent() {
         let make_read = |agy_pid: u32| {
@@ -712,8 +709,6 @@ mod unix_agy {
         assert_eq!(agy_process(100, make_read(91)), None);
         assert_eq!(agy_process(100, |_, _| Err(io::Error::other("fail"))), None);
     }
-
-    // ---------- 2. agy.test.ts:78 ----------
 
     #[test]
     fn binds_only_the_newest_matching_hook_record_changes_conversation_and_cleans_only_its_stale_mailbox_files() {
@@ -798,8 +793,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 3. agy.test.ts:112 ----------
-
     #[test]
     fn no_matching_record_for_30_seconds_changes_error_without_stopping_receiver_discovery() {
         run(async {
@@ -839,8 +832,6 @@ mod unix_agy {
             binding.close().await.unwrap();
         });
     }
-
-    // ---------- 4. agy.test.ts:131 ----------
 
     #[test]
     fn two_agy_receivers_for_one_conversation_keep_exactly_one_registration_and_clear_receiver_error() {
@@ -898,8 +889,6 @@ mod unix_agy {
             let _ = placeholder.wait();
         });
     }
-
-    // ---------- 5. agy.test.ts:180 ----------
 
     #[test]
     fn a_newer_child_hook_record_and_second_server_leave_root_receiver_and_mailbox_in_place() {
@@ -977,8 +966,6 @@ mod unix_agy {
             sender.close();
         });
     }
-
-    // ---------- 6. agy.test.ts:229 (all 4 scenarios) ----------
 
     #[test]
     fn a_reregistered_agy_host_proven_unproven_typing_and_expired() {
@@ -1131,8 +1118,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 7. agy.test.ts:303 ----------
-
     #[test]
     fn maps_runtime_removes_every_prohibited_control_and_refuses_6001_chars_and_61_lines() {
         run(async {
@@ -1209,8 +1194,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 8. agy.test.ts:339 ----------
-
     #[test]
     fn removes_every_control_but_tab_and_newline_before_typing_with_safe_first_line() {
         run(async {
@@ -1253,8 +1236,6 @@ mod unix_agy {
             }
         });
     }
-
-    // ---------- 12. agy.test.ts:408 ----------
 
     #[test]
     fn mcode_and_agy_wait_for_stop_after_two_hours_of_work() {
@@ -1330,8 +1311,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 13. agy.test.ts:440 ----------
-
     #[test]
     fn a_restored_working_session_cannot_extend_a_message_past_24_hours_from_creation() {
         run(async {
@@ -1374,8 +1353,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 14. agy.test.ts:461 ----------
-
     #[test]
     fn a_missing_record_or_question_does_not_extend_the_hour() {
         run(async {
@@ -1398,8 +1375,6 @@ mod unix_agy {
             }
         });
     }
-
-    // ---------- 15. agy.test.ts:474 ----------
 
     #[test]
     fn work_extends_published_mailbox_file_and_next_input_without_making_file_replayable() {
@@ -1447,8 +1422,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 16. agy.test.ts:497 ----------
-
     #[test]
     fn mcode_types_into_empty_prompt_and_verifies_short_text_with_new_hint_and_long_by_tail() {
         run(async {
@@ -1479,8 +1452,6 @@ mod unix_agy {
             }
         });
     }
-
-    // ---------- 17. agy.test.ts:523 ----------
 
     #[test]
     fn mcode_verifies_folded_paste_markers_and_accepts_unknown_counts_only_with_correct_tail() {
@@ -1525,8 +1496,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 18. commit f7429168 agy.test.ts:552 ----------
-
     #[test]
     fn agy_and_mcode_send_completely_folded_text_also_when_screen_above_prompt_changed() {
         run(async {
@@ -1570,8 +1539,6 @@ mod unix_agy {
             }
         });
     }
-
-    // ---------- 19. agy.test.ts:563 ----------
 
     #[test]
     fn mcode_sends_a_22_line_message_folded_in_middle_of_line_15_at_200_columns() {
@@ -1621,8 +1588,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 20. agy.test.ts:586 ----------
-
     #[test]
     fn mcode_waits_for_two_equal_empty_layouts_before_typing() {
         run(async {
@@ -1654,8 +1619,6 @@ mod unix_agy {
             }
         });
     }
-
-    // ---------- 21. agy.test.ts:605 ----------
 
     #[test]
     fn mcode_accepts_post_turn_output_above_stable_field_unless_user_prompt_submit_changes_record() {
@@ -1710,8 +1673,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 22. agy.test.ts:628 ----------
-
     #[test]
     fn kitty_diagnostics_keep_only_the_last_200_metadata_lines_with_owner_only_access() {
         run(async {
@@ -1746,8 +1707,6 @@ mod unix_agy {
             }
         });
     }
-
-    // ---------- 23. agy.test.ts:644 ----------
 
     #[test]
     fn agy_and_mcode_wait_for_three_equal_reads_of_unknown_fold_or_partial_text() {
@@ -1802,8 +1761,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 24. agy.test.ts:675 ----------
-
     #[test]
     fn a_missing_or_empty_prompt_or_dialog_after_typing_blocks_enter() {
         run(async {
@@ -1839,8 +1796,6 @@ mod unix_agy {
             }
         });
     }
-
-    // ---------- 25. agy.test.ts:694 ----------
 
     #[test]
     fn mcode_never_types_while_ask_or_approval_panel_is_on_screen() {
@@ -1880,8 +1835,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 26. agy.test.ts:720 ----------
-
     #[test]
     fn mcode_refuses_text_over_agy_limit_with_its_own_name() {
         run(async {
@@ -1893,8 +1846,6 @@ mod unix_agy {
             f.host.close().await.unwrap();
         });
     }
-
-    // ---------- 27. agy.test.ts:728 ----------
 
     #[test]
     fn a_session_without_kitty_typing_uses_stop_mailbox_without_reading_screen() {
@@ -1912,8 +1863,6 @@ mod unix_agy {
             }
         });
     }
-
-    // ---------- 28. agy.test.ts:739 ----------
 
     #[test]
     fn gate_keeps_message_waiting_for_draft_dialog_working_fresh_background_then_types() {
@@ -1974,8 +1923,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 29. agy.test.ts:781 ----------
-
     #[test]
     fn types_keys_on_stdin_with_four_spaces_for_tab_checks_screen_and_proves_return() {
         run(async {
@@ -2009,8 +1956,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 30. agy.test.ts:805 ----------
-
     #[test]
     fn waits_for_two_matching_full_layouts_when_typing_takes_three_reads_to_render() {
         run(async {
@@ -2035,8 +1980,6 @@ mod unix_agy {
             f.host.close().await.unwrap();
         });
     }
-
-    // ---------- 31. agy.test.ts:816 ----------
 
     #[test]
     fn checks_typed_text_suffix_and_clipboard_media_above_prompt() {
@@ -2077,8 +2020,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 32. agy.test.ts:841 ----------
-
     #[test]
     fn after_file_list_closes_changed_fold_needs_three_equal_reads() {
         run(async {
@@ -2117,8 +2058,6 @@ mod unix_agy {
             f.host.close().await.unwrap();
         });
     }
-
-    // ---------- 33. agy.test.ts:855 ----------
 
     #[test]
     fn types_one_space_to_close_file_list_or_withdraws_paste_unverified_if_it_stays_open() {
@@ -2165,8 +2104,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 34. agy.test.ts:874 ----------
-
     #[test]
     fn a_kitty_idle_notice_goes_to_stop_mailbox_and_does_not_block_next_message() {
         run(async {
@@ -2199,8 +2136,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 35. agy.test.ts:895 ----------
-
     #[test]
     fn kitty_delivery_expires_idle_notice_and_typed_message_with_their_own_reasons() {
         run(async {
@@ -2232,8 +2167,6 @@ mod unix_agy {
             f.host.close().await.unwrap();
         });
     }
-
-    // ---------- 36. agy.test.ts:915 ----------
 
     #[test]
     fn enforces_the_60_line_and_6000_character_kitty_typing_limits() {
@@ -2274,8 +2207,6 @@ mod unix_agy {
             }
         });
     }
-
-    // ---------- 37. agy.test.ts:939 ----------
 
     #[test]
     fn verifies_single_and_chunked_folded_kitty_pastes_and_rejects_incomplete_folds_without_tail() {
@@ -2372,8 +2303,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 38. agy.test.ts:983 ----------
-
     #[test]
     fn unverified_text_waits_at_most_30_seconds_and_stays_unsent() {
         run(async {
@@ -2406,8 +2335,6 @@ mod unix_agy {
             f.host.close().await.unwrap();
         });
     }
-
-    // ---------- 39. agy.test.ts:1003 ----------
 
     #[test]
     fn verifies_wrapped_kitty_typing_and_rejects_partial_drafts_without_tail() {
@@ -2526,8 +2453,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 40. agy.test.ts:1041 ----------
-
     #[test]
     fn never_retries_or_clears_kitty_typing_when_text_event_target_or_return_proof_fails() {
         run(async {
@@ -2583,8 +2508,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 41. agy.test.ts:1068 ----------
-
     #[test]
     fn a_taken_file_without_pre_invocation_becomes_lost_taking_wins_over_60_minute_expiry() {
         run(async {
@@ -2613,8 +2536,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 42. agy.test.ts:1085 ----------
-
     #[test]
     fn a_file_missing_without_taken_marker_becomes_lost_only_after_ten_seconds() {
         run(async {
@@ -2636,8 +2557,6 @@ mod unix_agy {
             f.host.close().await.unwrap();
         });
     }
-
-    // ---------- 43. agy.test.ts:1102 ----------
 
     #[test]
     fn sends_delivered_receipt_only_for_proven_input_released_from_hold_and_drop_receipt_for_withdrawal() {
@@ -2747,8 +2666,6 @@ mod unix_agy {
             sender.close();
         });
     }
-
-    // ---------- 45. agy.test.ts:1201 ----------
 
     #[test]
     fn agy_and_mcode_restore_waiting_messages_during_two_hour_turn_in_order_and_receipt_only_proven() {
@@ -2871,8 +2788,6 @@ mod unix_agy {
         });
     }
 
-    // ---------- 46. agy.test.ts:1263 ----------
-
     #[test]
     fn enter_without_turn_proof_logs_only_text_shape() {
         run(async {
@@ -2888,8 +2803,6 @@ mod unix_agy {
             f.host.close().await.unwrap();
         });
     }
-
-    // ---------- 47. agy.test.ts:1274 (all 3 scenarios) ----------
 
     /// Plays a test with real time limits one more time when it fails: on a busy computer a limit can end first. The output has the texts of both.
     fn twice(play: impl Fn()) {
@@ -2988,8 +2901,6 @@ mod unix_agy {
             });
         });
     }
-
-    // ---------- 48 & 49. agy-reregister.test.ts (both tests) ----------
 
     #[test]
     fn three_contested_polls_keep_agy_receiver_and_deliver_each_in_flight_message_once() {

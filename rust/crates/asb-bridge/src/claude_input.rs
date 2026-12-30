@@ -1,4 +1,4 @@
-//! Native input into Claude Code sessions on Linux (`bridge/src/claude-input.ts`).
+//! Native input into Claude Code sessions on Linux.
 
 #[cfg(target_os = "linux")]
 use std::cell::RefCell;
@@ -65,7 +65,7 @@ pub type ExecFileFn = Rc<dyn Fn(String, Vec<String>) -> LocalFuture<'static, io:
 pub type ExecKittyFn = Rc<dyn Fn(Vec<String>, Option<String>) -> LocalFuture<'static, io::Result<String>>>;
 pub type PidfdGetFdFn = Rc<dyn Fn(u32, u32) -> Option<DupFds>>;
 
-/// Injectable dependencies mirroring `ClaudeInputDeps` in `bridge/src/claude-input.ts`.
+/// Injectable dependencies.
 pub struct ClaudeInputDeps {
     pub platform: Platform,
     pub non_block_flag: u64,
@@ -352,7 +352,7 @@ where
     None
 }
 
-/// Writes the whole payload; after the first byte goes out, any error still returns `Sent` (BRR-237).
+/// Writes the whole payload; after the first byte goes out, any error still returns `Sent`.
 fn write_all(fd: i32, payload: &[u8], write: &WriteSyncFn) -> io::Result<ClaudeNativeOutcome> {
     let mut off = 0;
     while off < payload.len() {
@@ -375,7 +375,7 @@ fn write_all(fd: i32, payload: &[u8], write: &WriteSyncFn) -> io::Result<ClaudeN
     Ok(ClaudeNativeOutcome::Sent)
 }
 
-/// Pastes text into a pty master with bracketed paste, retrying `EAGAIN` for up to 3 s, then presses Enter (BRR-253..264).
+/// Pastes text into a pty master with bracketed paste, retrying `EAGAIN` for up to 3 s, then presses Enter.
 async fn paste_to_pty(fd: i32, text: &str, write: &WriteSyncFn) -> io::Result<ClaudeNativeOutcome> {
     let payload = format!("\x1b[200~{}\x1b[201~", text.replace('\t', "    ").replace('\n', "\r")).into_bytes();
     let deadline = Instant::now() + PTY_PASTE_TIMEOUT;
@@ -407,8 +407,8 @@ async fn paste_to_pty(fd: i32, text: &str, write: &WriteSyncFn) -> io::Result<Cl
     Ok(ClaudeNativeOutcome::Sent)
 }
 
-/// Attempts native input delivery into a Claude Code session with injectable dependencies (`BRR-229`..`264`).
-/// Propagates `recheck` errors at pipe/kitty/tmux (outside `try` in 1.26.0) and converts them to `Fallback` inside socket/pty `try` blocks.
+/// Attempts native input delivery into a Claude Code session with injectable dependencies.
+/// Propagates `recheck` errors at pipe/kitty/tmux and converts them to `Fallback` for a socket or a pty.
 pub async fn deliver_claude_native_with_deps(
     pid: u32,
     entrypoint: Option<&str>,
@@ -464,7 +464,6 @@ pub async fn deliver_claude_native_with_deps(
             let Some(fds) = (deps.pidfd_get_fd)(peer_pid, peer_fd) else {
                 return Ok(ClaudeNativeOutcome::Fallback);
             };
-            // Inside `try { ... } catch { return 'fallback'; } finally { close(dupFd); close(pidfd); }` in 1.26.0.
             let outcome = match recheck() {
                 Ok(false) => ClaudeNativeOutcome::TargetChanged,
                 Ok(true) => write_all(fds.dup_fd, &payload, &deps.write_sync).unwrap_or(ClaudeNativeOutcome::Fallback),
@@ -594,7 +593,6 @@ pub async fn deliver_claude_native_with_deps(
             .await
             .ok()
             .and_then(|raw| pty_master_info(&raw, non_block));
-        // Inside `try { ... } catch { return 'fallback'; } finally { close(dupFd); close(pidfd); }` in 1.26.0.
         let outcome = if copy_info.is_none_or(|c| c.index != pts || !c.non_blocking) {
             ClaudeNativeOutcome::Fallback
         } else {

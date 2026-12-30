@@ -1,4 +1,4 @@
-//! `bridge/test/guard.test.ts`, and the database that several processes use.
+//! The guard of the peers, and the database that several processes use.
 
 use asb_bridge::guard::{BurstBudget, admit, create_peer_guard, transaction};
 use rusqlite::Connection;
@@ -33,7 +33,7 @@ fn the_native_30_message_bucket_refills_one_token_in_two_seconds_and_keeps_peers
     assert_eq!(admit(&database, "a", "long chain", &chain(29), None, now).unwrap(), Some("hop-runaway"));
 }
 
-/// No baseline test: the table keeps the newest 256 senders, and a transaction of the caller can end with no change.
+/// The table keeps the newest 256 senders, and a transaction of the caller can end with no change.
 #[test]
 fn the_table_keeps_256_senders_and_a_nested_transaction_goes_back() {
     let database = Connection::open_in_memory().unwrap();

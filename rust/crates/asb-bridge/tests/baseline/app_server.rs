@@ -1,5 +1,4 @@
-//! Ported tests from `bridge/test/app-server.test.ts` (except the hook/revive subprocess test in Step 2),
-//! Windows D-107 tests, and real-transport app-server tests from `protocol.test.ts` and `waits.test.ts`.
+//! The Codex app-server client with a real socket, and its refusal on Windows.
 
 use std::fs;
 
@@ -11,12 +10,12 @@ use asb_core::process::random_uuid;
 
 use crate::support::{make_dir, run, temporary, text};
 
-/// Verifies D-107 on both Linux and Windows: `check_socket_file` runs first (only `ENOENT` falls back),
+/// Runs on Linux and on Windows: `check_socket_file` runs first (only `ENOENT` falls back),
 /// and an existing socket file fails with `ECONNREFUSED` without connecting.
 #[test]
-fn windows_d107_discover_target_and_loaded_threads_never_connect() {
+fn windows_discover_target_and_loaded_threads_never_connect() {
     run(async {
-        let root = temporary("codex-win-d107-");
+        let root = temporary("codex-win-");
         let root_str = text(root.path());
         let dir = format!("{root_str}/app-server-control");
         make_dir(&dir);
@@ -34,7 +33,7 @@ fn windows_d107_discover_target_and_loaded_threads_never_connect() {
         assert_eq!(dir_err.to_string(), "Invalid socket path");
         fs::remove_dir(&sock_path).unwrap();
 
-        // 3. Regular file / reparse entry at socket path -> fails with exact D-107 error and code ECONNREFUSED.
+        // 3. Regular file / reparse entry at socket path -> fails with a clear error and code ECONNREFUSED.
         fs::write(&sock_path, b"").unwrap();
         let loaded_err = loaded_app_server_threads(&sock_path, Platform::Windows).await.unwrap_err();
         assert_eq!(loaded_err.code(), Some("ECONNREFUSED"));
@@ -1050,7 +1049,7 @@ mod unix_tests {
             let gen0 = bridge.begin_session(None).unwrap().unwrap();
             bridge.start(&sock_dir, &root_str, Some(&gen0)).await.unwrap();
 
-            // 1. waits.test.ts:21 with real watch_codex on app-server!
+            // 1. The real `watch_codex` on the app-server.
             let stop = watch_codex(
                 &Target::app_server(&srv.path),
                 &srv.thread_id,
@@ -1082,7 +1081,7 @@ mod unix_tests {
             })
             .await;
 
-            // 2. protocol.test.ts:368: app-server refusal clears unread input, sends dropped receipt, permits idle notice.
+            // 2. app-server refusal clears unread input, sends dropped receipt, permits idle notice.
             let addr = bridge.status().unwrap().to_value()["replyAddress"].as_str().unwrap().to_owned();
             srv.set_state("active", vec![]);
             until(|| (bridge.status().unwrap().to_value()["runtime"]["status"] == "busy").then_some(())).await;
@@ -1121,7 +1120,7 @@ mod unix_tests {
             })
             .await;
 
-            // 3. protocol.test.ts:397: app-server timeout / drop preserves unknown input and blocks idle notices.
+            // 3. app-server timeout / drop preserves unknown input and blocks idle notices.
             srv.state.borrow_mut().refuse_submission = false;
             srv.state.borrow_mut().withhold_ack = true;
             let unk_id = random_uuid();
@@ -1144,7 +1143,7 @@ mod unix_tests {
             .await;
             assert_eq!(bridge.status().unwrap().to_value()["unreadCount"], 1);
 
-            // 4. protocol.test.ts:125 (app-server path): peer header with inputId + consumption reduces unreadCount.
+            // 4. app-server path: peer header with inputId + consumption reduces unreadCount.
             srv.state.borrow_mut().withhold_ack = false;
             srv.set_state("idle", vec![]);
             let peer_path = socket_path(&peer_inbox.address).unwrap();

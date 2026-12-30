@@ -1,5 +1,5 @@
-//! Codex app-server WebSocket client over Unix sockets (Windows never reaches the app-server in 1.26.0; D-107).
-// On Windows, `open_transport` always returns D-107 before opening a socket, so the frame reader stays unused there.
+//! Codex app-server WebSocket client over Unix sockets.
+// On Windows, `open_transport` always fails before opening a socket, so the frame reader stays unused there.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use std::cell::{Cell, RefCell};
@@ -445,7 +445,7 @@ impl AppServer {
         req_map.insert("method".into(), Units::from(method).into());
         req_map.insert("params".into(), params);
 
-        // Bun's ws.send() does not throw on a closed socket; a request started after fail/close waits for its timeout.
+        // A closed socket gives no error here: a request started after fail/close waits for its timeout.
         self.0.send_json(&Lossless::Object(req_map));
 
         let res = match timeout(Duration::from_millis(self.0.timeout_ms), rx).await {
@@ -1310,7 +1310,7 @@ mod unix_ws {
                     Err(_) => return ReadOutcome::Close,
                 },
                 Ok(Message::Close(frame)) => {
-                    // Bun echoes code 1000 for an empty Close frame, and echoes code+reason otherwise.
+                    // Echo code 1000 for an empty Close frame, and code+reason otherwise.
                     // For an empty Close frame, tungstenite queues an empty reply internally without
                     // writing it yet, so write a masked Close(1000) frame directly before closing.
                     if frame.is_none() {

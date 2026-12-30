@@ -1,4 +1,4 @@
-//! `bridge/test/delivery.test.ts`
+//! The header of a peer message and the input of a phone.
 
 use asb_bridge::delivery::{header_input_id, peer_header};
 use asb_bridge::peer::{Frame, Peer, phone_input_frame, verify_phone_input};

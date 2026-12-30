@@ -1,4 +1,4 @@
-//! `bridge/test/tools.test.ts` without the tests of the MCP server (5B), and the list of `protocol.test.ts`.
+//! The tools with no MCP server.
 
 use asb_bridge::peer::inbox;
 use asb_bridge::tools::{SendMessage, SendTarget, list_sessions, send_message_input};
@@ -85,8 +85,6 @@ fn send_message_accepts_a_compact_reference_and_rejects_a_malformed_reference() 
     }
 }
 
-/// `send_message refuses a bad sessionId or reference with a tool error` of `protocol.test.ts`: the texts and their order. The part with a real
-/// caller is for 5B.
 #[test]
 fn send_message_checks_the_session_id_then_the_reference_and_then_the_count() {
     const SESSION: &str = "Input validation error: sessionId must be a UUID from list_sessions. Nothing sent.";
@@ -104,7 +102,7 @@ fn send_message_checks_the_session_id_then_the_reference_and_then_the_count() {
     assert_eq!(refusal(json!({ "sessionId": 3 })), "sessionId: expected text");
 }
 
-/// The list part of three tests of `protocol.test.ts` that start the MCP server there: the order, the shown fields, and the filter.
+/// The order, the shown fields, and the filter.
 #[cfg(target_os = "linux")]
 #[test]
 fn list_sessions_formats_orders_and_filters_local_sessions_and_excludes_the_caller_and_relay_proxies() {
@@ -152,7 +150,7 @@ fn list_sessions_formats_orders_and_filters_local_sessions_and_excludes_the_call
             assert_eq!(list(Some("AT")).await, listed[..1]);
             assert_eq!(list(Some("cOdE")).await, listed[1..2]);
         }
-        // As in the baseline, one row with a start time after the year 275760 is an error for the whole list.
+        // One row with a start time after the year 275760 is an error for the whole list.
         put(3, json!({ "startedAt": 8_640_000_000_000_001_i64 }));
         let error = list_sessions(&caller, &config_dir, None, &env).await.unwrap_err();
         assert_eq!(error.to_string(), "Invalid Date");

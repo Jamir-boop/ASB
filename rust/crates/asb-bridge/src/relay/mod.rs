@@ -1,4 +1,4 @@
-//! ASB message relay process (`bridge/src/relay.ts`).
+//! ASB message relay process.
 
 pub mod plan;
 pub mod receipts;

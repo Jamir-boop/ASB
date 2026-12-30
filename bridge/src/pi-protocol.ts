@@ -1,5 +1,4 @@
-// The private stdio protocol between the ASB Pi extension (Node, inside Pi) and its Bun sidecar: one JSON object per line.
-// It imports only Node modules, so both builds can use it.
+// The private stdio protocol between the ASB Pi extension (Node, inside Pi) and its sidecar: one JSON object per line.
 import type { Readable } from 'node:stream';
 
 // phone: the owner's plain text. peer: the text keeps its sender frame. connector: the text keeps its AI-account attribution.

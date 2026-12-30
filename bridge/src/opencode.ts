@@ -1,4 +1,4 @@
-// OpenCode 2 plugin entry. A plain object works today (V7); no @opencode/plugin import.
+// OpenCode 2 plugin entry. A plain object works today; no @opencode/plugin import.
 // One coordinator on globalThis holds the receivers; each setup() instance owns its location.
 import { lstatSync, readFileSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -262,7 +262,7 @@ const SESSION_KEY = /^[A-Za-z0-9_-]{1,128}$/;
 type ToolPart = { name: unknown; input: Record<string, unknown> };
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-// The tool part that a permission request names (`data.source`), from the session context at ask time (spike D1b).
+// The tool part that a permission request names (`data.source`), from the session context at ask time.
 async function toolPartOf(ctx: any, data: Record<string, unknown>): Promise<ToolPart | null> {
   const source = data.source;
   if (!record(source) || typeof source.messageID !== 'string' || typeof source.id !== 'string' || typeof ctx?.session?.context !== 'function') return null;

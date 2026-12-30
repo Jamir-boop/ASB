@@ -1,5 +1,4 @@
-//! Ported Bridge-level tests from `bridge/test/bridge.test.ts` and `bridge/test/protocol.test.ts`,
-//! plus agy/mcode queue, phone-input, and `can_write` error handling in `flush_idle`.
+//! The Bridge: messages, the queue of agy and mcode, phone input, and `can_write` errors in `flush_idle`.
 
 use std::cell::{Cell, RefCell};
 use std::fs::{self, OpenOptions};
@@ -1067,7 +1066,7 @@ fn client_id_collision_cannot_claim_real_user_input_and_guards_and_hold_capacity
         };
         until(|| has_frame(&f.frames, refused).then_some(())).await;
 
-        // `opencode.test.ts` 935: one sender has 30 messages at once, and then one more every two seconds.
+        // One sender has 30 messages at once, and then one more every two seconds.
         let limited = fixture().await;
         let mut ids = Vec::new();
         for number in 0..45 {

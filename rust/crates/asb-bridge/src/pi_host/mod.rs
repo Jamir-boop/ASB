@@ -1,4 +1,4 @@
-//! The ASB Pi extension sidecar (`bridge/src/pi-protocol.ts` and `bridge/src/pi-host.ts`).
+//! The ASB Pi extension sidecar.
 
 pub mod host;
 pub mod protocol;

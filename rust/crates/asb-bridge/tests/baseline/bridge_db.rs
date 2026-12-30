@@ -238,7 +238,7 @@ fn bridge_lifecycle_start_close_sessions_and_targets() {
         make_dir(&format!("{config_dir}/sessions"));
         make_dir(&sock_dir);
 
-        // Invalid thread_id fails with exact zod error.
+        // Invalid thread_id fails with a clear error.
         let bad_id = match Bridge::new(
             "not-a-uuid",
             &config_dir,
@@ -261,7 +261,7 @@ fn bridge_lifecycle_start_close_sessions_and_targets() {
         assert_eq!(bridge.target().unwrap(), Target { kind: "app-server".into(), path: "/tmp/app.sock".into() });
         assert!(bridge.set_target(&Target { kind: "other".into(), path: "/tmp/x".into() }).is_err());
 
-        // Invalid generation fails with zod error.
+        // Invalid generation fails with a clear error.
         assert!(
             bridge
                 .start(&sock_dir, &root_str, Some("bad-gen"))
@@ -344,7 +344,7 @@ fn bridge_lifecycle_start_close_sessions_and_targets() {
     });
 }
 
-/// No baseline test. It runs on each system: named pipes with a token on Windows, sockets elsewhere.
+/// It runs on each system: named pipes with a token on Windows, sockets elsewhere.
 #[test]
 fn two_receivers_exchange_messages_on_each_system() {
     run(async {

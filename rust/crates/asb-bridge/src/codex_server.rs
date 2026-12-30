@@ -1,4 +1,4 @@
-//! Codex MCP server over stdio (`asb codex-mcp`): port of `bridge/src/server.ts`.
+//! Codex MCP server over stdio (`asb codex-mcp`).
 //! Registers the five Codex tools (`session_start`, `list_sessions`, `send_message`, `status`, `inbox`),
 //! resolves caller thread identity from `_meta`, and schedules non-overlapping post-restart revive sweeps.
 

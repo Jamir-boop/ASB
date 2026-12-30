@@ -1,5 +1,5 @@
-//! The ASB Bridge processes. The baseline ran them with Bun 1.4.2, so the texts of `asb_core::runtime_text::bun` apply.
-//! The async functions need a `tokio::task::LocalSet` on one thread. As in JavaScript, nothing that started a send stops it.
+//! The ASB Bridge processes. Their error texts are those of `asb_core::runtime_text::bun`.
+//! The async functions need a `tokio::task::LocalSet` on one thread. Nothing that started a send stops it.
 
 pub mod abort;
 pub mod agy;

@@ -1,4 +1,4 @@
-//! `bridge/test/approval.test.ts`, and an engine that fails in the wait.
+//! The wait for an answer of the phone, and an engine that fails in the wait.
 
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
@@ -110,7 +110,7 @@ fn wait_for_decision_gives_none_with_no_engine_a_refusal_wait_false_or_a_bad_req
     });
 }
 
-/// The baseline test replaces `fetch`. Here the engine cuts each reply, which is the same fault for the loop; one good answer sets the count to 0.
+/// The engine cuts each reply; one good answer sets the count to 0.
 #[cfg(unix)]
 #[test]
 fn wait_for_decision_gives_none_when_the_engine_is_gone_for_3_polls_in_a_row() {
@@ -148,7 +148,6 @@ fn the_signal_ends_a_held_poll_at_once_with_none() {
     });
 }
 
-/// No baseline test in this file: the Codex questions have a list of answers.
 #[cfg(unix)]
 #[test]
 fn wait_for_question_gives_only_a_checked_list_of_answers() {

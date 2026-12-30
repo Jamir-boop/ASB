@@ -1,4 +1,4 @@
-//! The private servers and the client connections of the Bridge (`net` of Bun): Unix sockets, and named pipes on Windows.
+//! The private servers and the client connections of the Bridge: Unix sockets, and named pipes on Windows.
 
 use std::cell::RefCell;
 use std::io;
@@ -57,7 +57,7 @@ impl Server {
         Ok(Self { path, accept: RefCell::new(Some(accept)), connections })
     }
 
-    /// Ends the connections and then the server. As Bun does, it deletes the file at the path also when it is a new one.
+    /// Ends the connections and then the server. It deletes the file at the path also when it is a new one.
     pub(crate) async fn close(&self) -> io::Result<()> {
         let accept = self.accept.take().ok_or_else(|| io::Error::other("Server is not running."))?;
         accept.abort();
@@ -157,7 +157,7 @@ mod unix {
         let stream = stream.map_err(|error| io::Error::new(error.kind(), bun::connect_message(&error, path)))?;
         stream.set_nonblocking(true)?;
         let stream = UnixStream::from_std(stream)?;
-        // Bun sees the connect in its next turn: a server that ended the connection until then is a failed connect, so nothing was sent.
+        // Look again after one turn: a server that ended the connection until then is a failed connect, so nothing was sent.
         if stream.ready(Interest::WRITABLE).await?.is_write_closed() {
             return Err(io::Error::new(io::ErrorKind::ConnectionReset, format!("connect ECONNRESET {path}")));
         }

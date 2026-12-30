@@ -1,4 +1,4 @@
-//! The ASB Pi extension sidecar host and stdio loop (`bridge/src/pi-host.ts`).
+//! The ASB Pi extension sidecar host and stdio loop.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -41,8 +41,8 @@ pub const PI_ANSWER_TIMEOUT: &str = "The Pi extension did not answer; delivery m
 const DEFAULT_ANSWER_WAIT: Duration = Duration::from_millis(10_000);
 const LATE_KEPT: usize = 500;
 const READ_CHUNK_BYTES: usize = 64 * 1024;
-/// The program of 1.26.0 loads in about 50 ms. A Pi session that ends or changes in this time ended before the waiting messages went out, so their
-/// senders got a receipt. Without this pause, the messages would go to a Pi that no longer reads.
+/// When a Pi session ends or changes in this time, the waiting messages did not go out, so their senders get a
+/// receipt. Without this pause, the messages would go to a Pi that no longer reads.
 const START_PAUSE: Duration = Duration::from_millis(50);
 
 /// Classifies a delivery for Pi (`piKind`): non-phone is `peer`, phone with `CONNECTOR_LINE` at the start or
@@ -94,7 +94,7 @@ pub struct PiHostHandle(Rc<PiHostInner>);
 #[derive(Clone)]
 pub struct PiHost(Rc<PiHostInner>);
 
-/// Creates one Pi host and its controller handle (`createPiHost` in `pi-host.ts`).
+/// Creates one Pi host and its controller handle.
 pub fn create_pi_host(
     session_id: String,
     title: Option<String>,
@@ -160,7 +160,7 @@ impl PiHostHandle {
         let pending: Vec<(String, Waiting)> = self.0.waiting.borrow_mut().drain().collect();
         for (_, item) in pending {
             item.timer.abort();
-            // Open deliveries end as unknown (plain Error), not DeliveryRefused (BRH-324).
+            // Open deliveries end as unknown (plain Error), not DeliveryRefused.
             let _ = item.tx.send(Err(DeliveryError::Failed(io::Error::other("The Pi session ended."))));
         }
     }
@@ -356,7 +356,7 @@ where
             if sh.stopping.replace(true) {
                 return;
             }
-            // At once, so an answer in the next line comes too late, as in 1.26.0.
+            // At once, so an answer in the next line comes too late.
             if let Some((_, ref h)) = *sh.pi_host.borrow() {
                 h.close();
             }
@@ -568,7 +568,7 @@ where
             has_input = false;
             trigger_shutdown();
         }
-        // Before the next read, which can be the end of Pi: as in 1.26.0, a call up to here still sends its message.
+        // Before the next read, which can be the end of Pi: a call up to here still sends its message.
         call_handles.retain(|h| !h.is_finished());
         for mut call in started {
             if call.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending() {
@@ -577,7 +577,7 @@ where
         }
     }
 
-    // Abort remaining open tool calls immediately after shutdown completes (matching `exit(0)` in pi-host.ts).
+    // Abort remaining open tool calls immediately after shutdown completes.
     for h in call_handles {
         h.abort();
     }
@@ -591,7 +591,7 @@ where
 }
 
 /// Production CLI entrypoint for the Pi extension helper (`<helper> <folder>/host.js`). End the program with `program::exit` and without
-/// `program::finish`: 1.26.0 has `process.exit(0)` there, which does not wait for a Pi that reads nothing.
+/// `program::finish`, which waits for a Pi that reads nothing.
 pub async fn run_pi_cli(host_js_path: &str) -> i32 {
     let env = current_env();
     let platform = Platform::CURRENT;

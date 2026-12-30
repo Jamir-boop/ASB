@@ -1,4 +1,4 @@
-//! Step 3 tests for the stdio MCP server (`asb_bridge::mcp`).
+//! The stdio MCP server (`asb_bridge::mcp`).
 
 use std::cell::{Cell, RefCell};
 use std::io;
@@ -307,7 +307,7 @@ fn mcp_elicitation_timeout_cancels_and_ignores_late_reply() {
 #[test]
 fn mcp_ignores_batches_and_overflow_while_dialog_waits_fires_on_close_once_with_no_reply() {
     run(async {
-        // 1. Normal EOF does NOT call on_close (BRC-010); batch array is ignored with no reply.
+        // 1. Normal EOF does NOT call on_close; batch array is ignored with no reply.
         let closed_eof = Rc::new(Cell::new(0usize));
         let server_eof = Rc::new(McpServer::new(
             ServerConfig {

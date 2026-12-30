@@ -322,7 +322,7 @@ async fn serve(connection: ServerConnection, outbox: Rc<Outbox>) {
     let answer = match poll_fn(|context| Poll::Ready(answer.as_mut().poll(context))).await {
         Poll::Ready(answer) => answer,
         Poll::Pending => {
-            // Its own task: as in JavaScript, the end of the connection does not stop a send.
+            // Its own task: the end of the connection does not stop a send.
             let mut answer = tokio::task::spawn_local(answer);
             let mut deadline = Instant::now() + IDLE;
             loop {
@@ -537,7 +537,7 @@ pub async fn request_receiver(
                 Err(error) => return Err(call_error("read", &error).into()),
                 Ok(0) => return Err(disconnected()),
             },
-            // Bun has no limit while a part of the request waits.
+            // No limit while a part of the request waits.
             () = sleep_until(deadline), if is_written => return Err(disconnected()),
         }
         deadline = Instant::now() + IDLE;

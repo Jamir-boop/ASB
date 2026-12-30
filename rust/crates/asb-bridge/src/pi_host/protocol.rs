@@ -1,4 +1,4 @@
-//! Private stdio line protocol between the ASB Pi extension and its sidecar (`bridge/src/pi-protocol.ts`).
+//! Private stdio line protocol between the ASB Pi extension and its sidecar.
 //!
 //! One JSON object per line. Lines that are not valid JSON objects with a string `t` field are skipped.
 //! Only `\n` ends a line: JSON escapes it in a text, but not U+2028 and U+2029.

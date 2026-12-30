@@ -1,6 +1,5 @@
 //! Lightweight newline-delimited JSON-RPC MCP server over stdio matching
-//! `@modelcontextprotocol/sdk` 1.30.0 and `zod` 4.6.4 byte-for-byte.
-//! Shared by the Codex (`server.ts`), agy (`agy.ts`), and mcode (`mcode.ts`) servers.
+//! `@modelcontextprotocol/sdk` 1.30.0. Shared by the Codex, agy, and mcode servers.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -48,7 +47,7 @@ const CODEX_POLICY_ENUM_NAMES: [&str; 4] =
 /// Why `McpServer::run` returned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseReason {
-    /// Stdin reached normal EOF. For Codex, `on_close` is NOT invoked here (BRC-010).
+    /// Stdin reached normal EOF. For Codex, `on_close` is NOT invoked here.
     Eof,
     /// Input buffer exceeded `MAX_BUFFER_BYTES`; `on_close` was invoked once.
     BufferOverflow,
@@ -96,7 +95,7 @@ pub struct ElicitAnswer {
 pub type ToolHandler =
     Rc<dyn Fn(Lossless, Option<Lossless>, McpContext) -> LocalFuture<'static, io::Result<ToolResult>>>;
 
-/// One registered MCP tool with its advertised JSON Schema and runtime zod validator.
+/// One registered MCP tool with its advertised JSON Schema and its check.
 #[derive(Clone)]
 pub struct ToolSpec {
     pub name: &'static str,
@@ -153,7 +152,7 @@ impl Default for ServerConfig {
     }
 }
 
-/// Extracts and validates the Codex caller thread UUID from `_meta` (BRC-033..BRC-036).
+/// Extracts and validates the Codex caller thread UUID from `_meta`.
 ///
 /// Order:
 /// 1. `x-codex-turn-metadata` (object or JSON string) with valid UUID `thread_id`.
@@ -184,14 +183,14 @@ pub fn validate_tool_args(tool_name: &str, schema: &Schema, arguments: Option<&L
     })
 }
 
-/// Shared schema for `session_start`: `{ cwd: z.string().refine(isAbsolute) }`.
+/// The parameters of `session_start`.
 pub fn session_start_validator() -> &'static Schema {
     static SCHEMA: LazyLock<Schema> =
         LazyLock::new(|| Schema::Object(vec![("cwd", Field::Needed(Schema::Text(vec![TextRule::AbsolutePath])))]));
     &SCHEMA
 }
 
-/// Shared validator for `list_sessions`: `{ nameContains?: z.string().min(1).max(128) }`.
+/// The parameters of `list_sessions`.
 pub fn list_sessions_validator() -> &'static Schema {
     &LIST_SESSIONS_INPUT
 }
@@ -207,7 +206,7 @@ pub fn empty_object_validator() -> &'static Schema {
     &SCHEMA
 }
 
-/// Shared validator for `inbox`: `{ view: z.enum(['policy', 'held']) }`.
+/// The parameters of `inbox`.
 pub fn inbox_validator() -> &'static Schema {
     static SCHEMA: LazyLock<Schema> =
         LazyLock::new(|| Schema::Object(vec![("view", Field::Needed(zod::one_of(&["policy", "held"])))]));
@@ -285,7 +284,7 @@ pub fn inbox_policy_schema(enum_names: Option<&[&str]>) -> Lossless {
     }))
 }
 
-/// Policy elicitation schema used by Codex (`server.ts`, includes `enumNames`).
+/// Policy elicitation schema used by Codex (includes `enumNames`).
 pub fn codex_inbox_policy_schema() -> Lossless {
     inbox_policy_schema(Some(&CODEX_POLICY_ENUM_NAMES))
 }
@@ -295,7 +294,7 @@ pub fn simple_inbox_policy_schema() -> Lossless {
     inbox_policy_schema(None)
 }
 
-/// Exact tool metadata constants for Codex (`server.ts`), agy (`agy.ts`), and mcode (`mcode.ts`).
+/// Exact tool metadata constants for Codex, agy, and mcode.
 pub mod descriptions {
     pub const CODEX_SESSION_START: &str = "Bind the native SessionStart lifecycle hook and start the receiver.";
     pub const CODEX_LIST_SESSIONS: &str = "List agents here and on other machines of the group (remote: true). Send by reference if an entry has one, else by sessionId. Names, folders, and IDs can repeat: a sessionId goes to the local agent first. Status is idle or busy now only. agent is claude or codex. nameContains: part of name.";
@@ -636,7 +635,7 @@ impl McpServer {
         };
 
         // The running calls go to their end. After the end of stdin they still write their replies, and a waiting
-        // dialog waits for its timeout, as in 1.26.0. After a close or an overflow there is no reply.
+        // dialog waits for its timeout. After a close or an overflow there is no reply.
         if self.state.config.wait_calls_on_close {
             for handle in active_tasks {
                 let _ = handle.await;

@@ -1,4 +1,4 @@
-//! Pure proxy row planning and naming rules for the ASB message relay (`bridge/src/relay.ts`).
+//! Pure proxy row planning and naming rules for the ASB message relay.
 
 use std::collections::HashSet;
 

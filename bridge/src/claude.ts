@@ -144,7 +144,7 @@ export function uniqueName(configDir: string, base: string, sessionId: string) {
   return candidates.find(name => !taken.has(name)) ?? `${base}-${sessionId}`;
 }
 
-// The key file of a row (S3b): Claude on Windows reads the peer token from it and sends it as the auth line.
+// The key file of a row: Claude on Windows reads the peer token from it and sends it as the auth line.
 export function writePeerKey(sessions: string, pid: number, socketPath: string, peerToken: string, procStart: string) {
   const path = join(sessions, keyName(pid, socketPath));
   const temporary = `${path}.tmp.${randomBytes(8).toString('hex')}`;
@@ -189,7 +189,7 @@ export type RegisterIdentity = {
   extra?: Record<string, unknown>;
 };
 
-// The receiver's inbox checks the auth line with peerToken; Windows always needs one (plan 17.2).
+// The receiver's inbox checks the auth line with peerToken; Windows always needs one.
 export async function register(configDir: string, sessionId: string, address: string, cwd: string, status: string,
   peerToken = isWindows() ? randomBytes(16).toString('hex') : undefined,
   identity: RegisterIdentity) {
@@ -236,7 +236,7 @@ export async function register(configDir: string, sessionId: string, address: st
   };
 }
 
-// The first line of a connection when the receiver has a key file (S3b).
+// The first line of a connection when the receiver has a key file.
 export function authorized(value: unknown, token: string) {
   const given = z.object({ type: z.literal('auth'), token: z.string() }).safeParse(value).data?.token;
   if (given === undefined) return false;

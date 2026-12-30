@@ -1,4 +1,4 @@
-//! `bridge/test/engine.test.ts`, and more replies of a made-up engine.
+//! The engine client, with the replies of a made-up engine.
 
 use std::cell::RefCell;
 use std::rc::Rc;

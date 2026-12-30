@@ -12,7 +12,7 @@ export const bindingSchema = z.strictObject({ registryHome: z.string().min(1), r
   hostSessionId: z.string().regex(/^local_[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/).optional() });
 export type Binding = z.infer<typeof bindingSchema>;
 const frames = z.array(frameSchema).min(1).max(200);
-// The receipt of an exact member send, from the local ASB engine (src/machine-relay.mjs). It names this receiver process.
+// The receipt of an exact member send, from the local ASB engine. It names this receiver process.
 export const exactReceiptSchema = z.strictObject({ runtimeSessionId: uuid, pid: z.number().int().positive(), procStart: z.string().min(1),
   reference: z.string().max(384).regex(/^asb:[\x21-\x7e]+$/), msgIds: z.array(uuid).min(1).max(257),
   status: z.enum(['held', 'denied', 'expired', 'delivered', 'refused', 'dropped']), status_detail: z.string().max(64).optional(),

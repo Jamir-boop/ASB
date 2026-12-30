@@ -281,7 +281,7 @@ fn test_pi_sidecar_register_deliver_call_shutdown_and_orphan() {
     )
     .unwrap();
 
-    // 1. Full sidecar lifecycle over real OS pipes (`pi.test.ts:312`).
+    // 1. Full sidecar lifecycle over real OS pipes.
     let mut sidecar = Command::new(&exe)
         .arg(&host_js)
         .env("HOME", &root_s)
@@ -373,7 +373,7 @@ fn test_pi_sidecar_register_deliver_call_shutdown_and_orphan() {
     assert!(!Path::new(&key_path).exists());
     assert!(!Path::new(&sock_path).exists());
 
-    // 2. Orphan test (`pi.test.ts:351`): kill stand-in parent with SIGKILL; sidecar sees EOF, unregisters, exits.
+    // 2. Orphan test: kill stand-in parent with SIGKILL; sidecar sees EOF, unregisters, exits.
     let mut parent = Command::new(&exe)
         .args(["--fake-pi-parent", &exe, &host_js, PI_ID_2, &root_s])
         .env("HOME", &root_s)
@@ -558,7 +558,7 @@ fn test_pi_sidecar_signals_broken_stdout_and_deleted_cwd() {
         assert!(registry_jsons(&claude).is_empty());
     }
 
-    // Deleted start folder (D-40): succeeds with explicit absolute cwd; fails cleanly when cwd omitted.
+    // Deleted start folder: succeeds with explicit absolute cwd; fails cleanly when cwd omitted.
     for (with_cwd, expect_ok) in [(true, true), (false, false)] {
         let gone = join(&[&root_s, if with_cwd { "gone-with-cwd" } else { "gone-no-cwd" }]);
         make_dir(&gone);

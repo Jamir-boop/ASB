@@ -1,5 +1,4 @@
-//! Ported tests from `bridge/test/desktop.test.ts`, Desktop IPC edge cases,
-//! and real-transport Desktop tests from `bridge/test/protocol.test.ts`.
+//! Codex Desktop IPC: edge cases, and a real transport.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -698,7 +697,7 @@ mod unix_tests {
             desktop.close();
 
             // 4. Real Bridge with CodexHost on Desktop IPC: notLoaded refuses before any request,
-            //    and a later idle notice arrives once task becomes idle (protocol.test.ts:460).
+            //    and a later idle notice arrives once task becomes idle.
             let desktop = FakeDesktop::start("notLoaded", false, false).await;
             let root = temporary("desktop-bridge-");
             let root_str = text(root.path());
@@ -796,7 +795,7 @@ mod unix_tests {
     #[test]
     fn real_codex_bridge_protocol_desktop_headers_large_history_refusal_malformed_and_input_check() {
         run(async {
-            // 1. protocol.test.ts:125 (desktop path): peer header line + bare body + name sanitization.
+            // 1. desktop path: peer header line + bare body + name sanitization.
             let desktop = FakeDesktop::start("idle", false, false).await;
             let root = temporary("desktop-proto-");
             let root_str = text(root.path());
@@ -895,7 +894,7 @@ mod unix_tests {
                 .to_owned();
             assert_eq!(spaced, format!("Peer message from Fix board rows, sessionId {peer_id}\nnext spaced"));
 
-            // 2. protocol.test.ts:272: 17 MiB task history crosses real Desktop IPC on send_message and receive.
+            // 2. 17 MiB task history crosses real Desktop IPC on send_message and receive.
             desktop.set_history(json!({
                 "turns": [{ "items": [
                     { "type": "agentMessage", "id": random_uuid(), "text": "x".repeat(17 * 1024 * 1024) },
@@ -916,7 +915,7 @@ mod unix_tests {
             assert!(js::stringify(&desktop.submissions().last().unwrap().1).contains("large history pong"));
             desktop.set_history(json!({ "turns": [] }));
 
-            // 3. protocol.test.ts:425: Desktop refused vs malformed delivery keeps definite refusal separate from unknown.
+            // 3. Desktop refused vs malformed delivery keeps definite refusal separate from unknown.
             desktop.state.borrow_mut().submission_reply =
                 Some(json!({ "resultType": "error", "error": "Peer input rejected" }));
             let ref_id = random_uuid();
@@ -968,7 +967,7 @@ mod unix_tests {
 
             bridge.close().await.unwrap();
 
-            // 4. protocol.test.ts:443: Desktop input check stall and failure drop with one delivery-refused receipt.
+            // 4. Desktop input check stall and failure drop with one delivery-refused receipt.
             let bridge_short = Bridge::open_codex(
                 &desktop.thread_id,
                 &config_dir,

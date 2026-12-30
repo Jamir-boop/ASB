@@ -1,5 +1,5 @@
 // The ASB Pi extension, built for Node (Pi loads it with jiti). It writes the live record of its Pi session for the ASB engine,
-// runs one Bun sidecar (host.js) that holds the Bridge receiver, and gives Pi the three Bridge tools.
+// runs one sidecar (a copy of the asb program) that holds the Bridge receiver, and gives Pi the three Bridge tools.
 // No error may reach Pi: each handler is wrapped, nothing throws at load, and session_start never waits on the sidecar.
 import { spawn as spawnChild, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -38,7 +38,7 @@ const CALL_MS = 60_000;
 const TOOLS = { list_sessions: listSessionsInput, send_message: sendMessageInput, status: z.object({}) };
 // The delivery IDs kept: the host can send a delivery again after its answer wait, and Pi must get the text only once.
 const DELIVERED_KEPT = 500;
-// Pi's env can hold model API keys: the sidecar gets only the folders and paths, and the names that the pi-host.ts graph reads.
+// Pi's env can hold model API keys: the sidecar gets only the folders and paths, and the names that the sidecar reads.
 const SIDECAR_ENV = new Set(['HOME', 'USERPROFILE', 'PATH', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'LOCALAPPDATA', 'APPDATA', 'TMP', 'TEMP', 'TMPDIR',
   'SystemRoot', 'windir']);
 

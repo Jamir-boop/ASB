@@ -1,4 +1,4 @@
-//! Port of `bridge/test/mcode.test.ts` (all 16 tests) and unit tests of `bridge/test/mcode-keeper.test.ts`.
+//! The keeper and the host of mcode.
 //! Cross-platform pure and Windows-console tests run on both Linux and Windows; Unix-socket binding tests are `#[cfg(unix)]`.
 
 use std::cell::{Cell, RefCell};
@@ -75,7 +75,7 @@ fn make_record(id: &str, workspace: &str, identity: &KeeperIdentity) -> AgyRecor
     }
 }
 
-// ---------- mcode-keeper.test.ts unit tests ----------
+// ---------- The keeper ----------
 
 #[test]
 fn keeper_permits_only_parent_and_terminal_fields_and_a_small_environment() {
@@ -173,7 +173,7 @@ fn handover_checks_owner_mode_and_start_ticks_before_sigterm_and_preserves_anoth
     });
 }
 
-// ---------- mcode.test.ts: Windows console host tests (cross-platform) ----------
+// ---------- Windows console host tests (cross-platform) ----------
 
 struct ConsoleHarness {
     host: TerminalHost,
@@ -484,7 +484,7 @@ fn ended_in_store_returns_false_immediately_when_locked_and_treats_null_updated_
     assert!(ended_in_store(&db_path, &rec, 25_000.0));
 }
 
-// ---------- mcode.test.ts: WT file, UUID v5, resume, and store tests (Unix binding) ----------
+// ---------- WT file, UUID v5, resume, and store tests (Unix binding) ----------
 
 #[cfg(unix)]
 mod unix_mcode {

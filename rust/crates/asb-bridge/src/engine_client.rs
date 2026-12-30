@@ -54,7 +54,7 @@ pub static RUNTIME: LazyLock<Schema> = LazyLock::new(|| {
     ])
 });
 
-/// The rules of `readServiceRuntime` in `scripts/asb-instance.mjs`: a private folder, an own file with mode 0600 and exactly its keys, and a living
+/// The rules for `service.json`: a private folder, an own file with mode 0600 and exactly its keys, and a living
 /// process. Windows has no modes, but it takes no link.
 fn folder_runtime(folder: &str, platform: Platform) -> Option<EngineRuntime> {
     let file = join(&[folder, "service.json"]);

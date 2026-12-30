@@ -1,4 +1,4 @@
-//! Ported tests from `bridge/test/skills.test.ts`. Runs on Linux, macOS, and Windows.
+//! The skills in `bridge/agent-skills`. Runs on Linux, macOS, and Windows.
 
 use std::collections::BTreeMap;
 

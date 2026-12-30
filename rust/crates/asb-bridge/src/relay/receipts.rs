@@ -1,4 +1,4 @@
-//! Pure receipt splitting, agy phone drop validation, and forward outcome classification (`bridge/src/relay.ts`).
+//! Pure receipt splitting, agy phone drop validation, and forward outcome classification.
 
 use std::sync::LazyLock;
 

@@ -1,4 +1,4 @@
-//! Port of `bridge/test/waits.test.ts` (Bridge runtime approval/question wait columns and resets).
+//! The columns for open approvals and questions of the runtime, and their resets.
 
 use std::io;
 use std::rc::Rc;

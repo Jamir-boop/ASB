@@ -1,4 +1,4 @@
-// The parts of the peer transport that differ on Windows (plan 17.1, spikes S3b and S4). Windows has no uid or mode
+// The parts of the peer transport that differ on Windows. Windows has no uid or mode
 // bits and no Unix socket files for Claude: it uses cc-msg named pipes, a key file per process, and an auth line.
 import net from 'node:net';
 import { once } from 'node:events';
@@ -9,7 +9,7 @@ import { hostname } from 'node:os';
 import { dlopen, FFIType, ptr, read, type Pointer } from 'bun:ffi';
 
 const PIPE = '\\\\.\\pipe\\';
-// Claude's rule for a Windows messaging address (S3b).
+// Claude's rule for a Windows messaging address.
 const PEER_PIPE = /^\\\\\.\\pipe\\(?:LOCAL\\)?cc-msg-[0-9a-f]{32}$/i;
 // The pipe of a receiver's outbound server (outboxPath).
 const OUT_PIPE = /^\\\\\.\\pipe\\LOCAL\\asb-out-[0-9a-f]{32}$/;
@@ -89,7 +89,7 @@ export type WindowsApi = ReturnType<typeof openWindowsApi>;
 let windowsSymbols: WindowsApi | undefined;
 const windowsApi = () => windowsSymbols ??= openWindowsApi();
 
-// Claude on Windows records the creation FILETIME from GetProcessTimes as a decimal string (S3b).
+// Claude on Windows records the creation FILETIME from GetProcessTimes as a decimal string.
 function creationTime(api: WindowsApi, handle: Pointer | bigint) {
   const times = new BigUint64Array(4);
   if (!api.GetProcessTimes(handle, times.subarray(0, 1), times.subarray(1, 2), times.subarray(2, 3), times.subarray(3))) throw new Error('Cannot verify receiver process');
@@ -224,7 +224,7 @@ export function outboxPath(inbox: string, platform: string = process.platform) {
   return `${PIPE}LOCAL\\asb-out-${inbox.slice(-32).toLowerCase()}`;
 }
 
-// For a pipe, Claude hashes `\\.\pipe\` plus the lower-case pipe name (S3b); a socket path is hashed as it is.
+// For a pipe, Claude hashes `\\.\pipe\` plus the lower-case pipe name; a socket path is hashed as it is.
 export function keyName(pid: number, socketPath: string) {
   const canonical = socketPath.slice(0, PIPE.length).toLowerCase() === PIPE.toLowerCase()
     ? PIPE + socketPath.slice(PIPE.length).toLowerCase() : socketPath;

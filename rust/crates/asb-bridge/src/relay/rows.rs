@@ -1,4 +1,4 @@
-//! Proxy rows, placeholder processes, stale-row cleanup, and serialized row updates (`bridge/src/relay.ts`).
+//! Proxy rows, placeholder processes, stale-row cleanup, and serialized row updates.
 
 use std::cell::{Cell, RefCell};
 use std::future::{Future as _, poll_fn, ready};
@@ -114,12 +114,12 @@ impl Row {
 /// Callback invoked for each frame received on a proxy row's inbox socket.
 pub type FrameHandler = Rc<dyn Fn(Rc<RefCell<Row>>, Frame)>;
 
-/// Reads live local peers of `home`, returning empty on any error (BRR-119).
+/// Reads live local peers of `home`, returning empty on any error.
 pub fn live_peers(home: &str) -> Vec<Peer> {
     peers(home).unwrap_or_default()
 }
 
-/// Removes stale `asb-relay` rows left by a previous relay whose placeholder exited (BRR-101..103).
+/// Removes stale `asb-relay` rows left by a previous relay whose placeholder exited.
 pub async fn remove_stale_rows(home: &str, platform: Platform) {
     static ROW_FILE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[1-9][0-9]*\.json$"));
     static STALE_SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
@@ -150,14 +150,14 @@ pub async fn remove_stale_rows(home: &str, platform: Platform) {
         if process_exists(pid) && process_start(pid).await.ok().as_deref() == Some(proc_start.as_str()) {
             continue;
         }
-        // Only remove the key file if the row file was actually deleted (matches unlinkSync throwing first in 1.26.0).
+        // Only remove the key file if the row file was actually deleted.
         if unlink(&path).is_ok() {
             remove_peer_key(&join(&[&directory, &key_name(pid, &sock)]), &proc_start);
         }
     }
 }
 
-/// Finds the verified live non-relay local session that owns `from` in `home` (BRR-156).
+/// Finds the verified live non-relay local session that owns `from` in `home`.
 pub async fn find_sender(home: &str, from: &str) -> Option<Peer> {
     for peer in live_peers(home) {
         if peer.is_relay() {
@@ -174,7 +174,7 @@ pub async fn find_sender(home: &str, from: &str) -> Option<Peer> {
     None
 }
 
-/// Removes all `*.sock` files in `relay_dir`. Propagates an error when `relay_dir` itself cannot be read (BRR-099, BRR-362).
+/// Removes all `*.sock` files in `relay_dir`. Propagates an error when `relay_dir` itself cannot be read.
 pub fn remove_sockets(relay_dir: &str) -> io::Result<()> {
     for file in read_dir_sorted(relay_dir)? {
         if file.ends_with(".sock") {
@@ -241,7 +241,7 @@ impl RowStore {
         }
     }
 
-    /// Keeps an exact send ID, moving an existing ID to the end and evicting the oldest past `EXACT_IDS` (BRR-186).
+    /// Keeps an exact send ID, moving an existing ID to the end and evicting the oldest past `EXACT_IDS`.
     pub fn keep_exact(&self, id: String, entry: ExactEntry) {
         let mut map = self.exact_ids.borrow_mut();
         map.shift_remove(&id);
@@ -277,7 +277,7 @@ impl RowStore {
             let row_slot: Rc<RefCell<Option<Rc<RefCell<Row>>>>> = Rc::new(RefCell::new(None));
             let slot_cb = Rc::clone(&row_slot);
             let handler = Rc::clone(on_frame);
-            // Never return Err from the inbox callback (part-5a.md section 4): drop frames before row is ready (BRR-366).
+            // Never return Err from the inbox callback: drop frames before row is ready.
             let socket = inbox(
                 &self.relay_dir,
                 move |frame| {
@@ -354,7 +354,7 @@ impl RowStore {
         }
     }
 
-    /// Removes one proxy row, invalidating its exact IDs without letting them fall back to legacy (BRR-155, BRR-187).
+    /// Removes one proxy row, invalidating its exact IDs without letting them fall back to legacy.
     pub async fn remove_row(&self, row: Rc<RefCell<Row>>) {
         static CHECK: LazyLock<Schema> = LazyLock::new(|| {
             Schema::Object(vec![("pid", Field::Needed(zod::positive_int())), ("procStart", Field::Needed(zod::text()))])
@@ -405,7 +405,7 @@ impl RowStore {
     }
 
     /// The removal of all rows at the stop. It has its place in the queue at once, and nobody gets one after it. So a message that comes after the
-    /// stop has no reply, as in 1.26.0, and the engine does not take it as not sent.
+    /// stop has no reply, and the engine does not take it as not sent.
     pub fn begin_last_removal(self: &Rc<Self>) -> LocalFuture<'static, ()> {
         let store = Rc::clone(self);
         let mut removal: LocalFuture<'static, ()> = Box::pin(async move {
@@ -418,7 +418,7 @@ impl RowStore {
         }
     }
 
-    /// Updates a row's status in memory first, then atomically rewrites its file (baseline-bugs.md:371, BRR-153).
+    /// Updates a row's status in memory first, then atomically rewrites its file.
     pub fn set_status(&self, row: &Rc<RefCell<Row>>, status: Units) -> io::Result<()> {
         let now = js::now_ms() as f64;
         let (path, body) = {
@@ -431,7 +431,7 @@ impl RowStore {
         rename(&temporary, &path)
     }
 
-    /// Applies `plan` inside the serialized queue: removes unneeded rows first, then adds/updates in plan order (BRR-138, BRR-140).
+    /// Applies `plan` inside the serialized queue: removes unneeded rows first, then adds/updates in plan order.
     pub async fn apply(&self, plan: IndexMap<String, Vec<RemotePeer>>, on_frame: &FrameHandler) {
         if self.closing.get() {
             return;
@@ -468,7 +468,7 @@ impl RowStore {
         }
     }
 
-    /// Creates or refreshes the reverse row for `sender` in `home`, reading `self.remote` inside the queue (BRR-134, BRR-198..200, baseline-bugs.md:370).
+    /// Creates or refreshes the reverse row for `sender` in `home`, reading `self.remote` inside the queue.
     pub async fn reverse_row(
         &self,
         home: &str,
@@ -505,7 +505,7 @@ impl RowStore {
                 },
             }
         };
-        // baseline-bugs.md:370: saves new sender data BEFORE checking sender type change.
+        // Saves new sender data BEFORE checking sender type change.
         self.needs.borrow_mut().insert(
             key.clone(),
             ReverseNeed {

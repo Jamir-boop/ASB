@@ -1,4 +1,4 @@
-//! `bridge/test/trust.test.ts`: the local user is the limit of trust, and the address of a sender is no identity. Each test bends one property of a good
+//! The local user is the limit of trust, and the address of a sender is no identity. Each test bends one property of a good
 //! peer.
 
 use std::cell::RefCell;
@@ -134,7 +134,7 @@ fn discovery_drops_a_session_record_with_a_mismatched_registry_filename_or_missi
         std::fs::remove_file(f.row_path(999_999)).unwrap();
         f.write(json!({ "messagingSocketPath": format!("{}/somebody-else.sock", f.directory) }), std::process::id());
         assert_eq!(f.peers(), []);
-        // No baseline test: files that are no row, a row that is too large, and an owner name.
+        // Files that are no row, a row that is too large, and an owner name.
         f.write(json!({ "name": " Phone " }), std::process::id());
         for name in ["01.json", "x.json", "7.json.tmp"] {
             std::fs::copy(f.row_path(std::process::id()), format!("{}/{name}", f.sessions)).unwrap();
@@ -264,7 +264,7 @@ fn a_native_key_authenticates_only_the_process_that_the_row_names() {
     });
 }
 
-/// The baseline changes `getuid` for the wrong owner; here the folder is the one of root.
+/// The wrong owner is root.
 #[test]
 fn registration_refuses_an_unsafe_shared_registry_target() {
     run(async {

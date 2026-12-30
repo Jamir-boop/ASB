@@ -142,7 +142,7 @@ fn agy_and_mcode_mcp_elicitation_conversation_change_and_corrupted_registry_row(
             let mut line = String::new();
             r.read_line(&mut line).await.unwrap();
 
-            // BRH-354: empty/corrupted own registry row -> poll throws Bun JSON parse error, surfaced as isError with no prefix.
+            // Empty/corrupted own registry row -> poll gives a JSON parse error, surfaced as isError with no prefix.
             let own_row = join(&[&config, "sessions", &format!("{}.json", std::process::id())]);
             let saved_row = fs::read_to_string(&own_row).unwrap();
             fs::write(&own_row, "").unwrap();

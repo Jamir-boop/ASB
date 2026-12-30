@@ -1,4 +1,4 @@
-//! The part of `bridge/test/manifest.test.ts` for `version.ts`: the other tests name only files of the plugin.
+//! The version of the Bridge.
 
 use asb_bridge::version::VERSION;
 use asb_core::js;

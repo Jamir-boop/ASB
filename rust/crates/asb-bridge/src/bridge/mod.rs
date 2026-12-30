@@ -77,7 +77,7 @@ impl Policy {
     }
 }
 
-/// `policySchema = z.enum(['default', 'accept', 'hold', 'refuse'])`.
+/// The inbound policies.
 pub fn policy_schema() -> Schema {
     zod::one_of(&["default", "accept", "hold", "refuse"])
 }
@@ -91,7 +91,7 @@ pub struct SendResult {
 }
 
 impl SendResult {
-    /// Serializes with exact baseline key order: `messageId`, `subscriptionId`, `status`.
+    /// The keys in this order: `messageId`, `subscriptionId`, `status`.
     pub fn to_lossless(&self) -> Lossless {
         object([
             ("messageId", opt_str(self.message_id.as_deref())),
@@ -189,7 +189,7 @@ impl Bridge {
         Self::open_with_host(thread_id, config_dir, state_dir, ipc_path, Some(env), |_| host)
     }
 
-    /// Opens a Bridge with the default Codex host (`codexHost` of `bridge.ts`), reading `self.target()` on each call.
+    /// Opens a Bridge with the default Codex host, reading `self.target()` on each call.
     pub fn open_codex(
         thread_id: &str,
         config_dir: &str,
@@ -609,7 +609,7 @@ impl Bridge {
         Ok(matches.into_iter().next().expect("checked length 1"))
     }
 
-    /// Full status object in exact baseline key order.
+    /// The full status object.
     pub fn status(&self) -> io::Result<Lossless> {
         let receiver = peers(&self.0.config_dir)?.into_iter().find(|peer| {
             peer.session_id == self.0.thread_id && peer.entrypoint.as_deref() == Some(self.0.host.entrypoint())
@@ -695,7 +695,7 @@ impl Bridge {
         ]))
     }
 
-    /// Shuts down the receiver in baseline order: clear waits and timer, send end notices (if owner),
+    /// Shuts down the receiver in this order: clear waits and timer, send end notices (if owner),
     /// withdraw outbox/registration/inbox/claim, wait for the exclusive queue, withdraw again, close database.
     pub async fn close(&self) -> io::Result<()> {
         if self.0.closing.get() {

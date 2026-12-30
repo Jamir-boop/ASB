@@ -1,4 +1,4 @@
-//! Ported tests from `bridge/test/pi.test.ts` (protocol and host halves) plus BRH-311..BRH-330 and BRH-353 coverage.
+//! The protocol and the host of Pi.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -586,7 +586,7 @@ mod unix_pi {
             fs::create_dir_all(join(&[&claude2, "sessions"])).unwrap();
             fs::set_permissions(&claude2, fs::Permissions::from_mode(0o700)).unwrap();
             fs::set_permissions(join(&[&claude2, "sessions"]), fs::Permissions::from_mode(0o700)).unwrap();
-            // Custom folder via asb-bridge.json (BRH-319).
+            // Custom folder via asb-bridge.json.
             let ext2 = join(&[&r2, "ext"]);
             fs::create_dir_all(&ext2).unwrap();
             fs::write(

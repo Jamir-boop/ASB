@@ -1,4 +1,4 @@
-//! Relay HTTP server, engine client, forwarding, delivery routes, refresh loop, and lifecycle (`bridge/src/relay.ts`).
+//! Relay HTTP server, engine client, forwarding, delivery routes, refresh loop, and lifecycle.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -62,7 +62,7 @@ pub struct RelayConfig {
     pub refresh_ms: u64,
 }
 
-// --- Schemas (exact strict rules of bridge/src/relay.ts:17-50) ---
+// --- Schemas ---
 
 fn home_schema() -> Schema {
     Schema::Object(vec![
@@ -231,9 +231,9 @@ fn agent_of(peer: &Peer) -> &'static str {
     if peer.entrypoint.as_deref() == Some("codex-asb-bridge") { "codex" } else { "claude" }
 }
 
-// --- Direct loopback engine client (D-05: no proxy variables, reuses `engine_client::exchange`) ---
+// --- Direct loopback engine client (no proxy variables, reuses `engine_client::exchange`) ---
 
-/// Calls one loopback engine route directly (never through a proxy, D-05) with one total deadline (`BRR-121`).
+/// Calls one loopback engine route directly (never through a proxy) with one total deadline.
 pub async fn engine_call(
     engine_port: u16,
     source_token: &str,
@@ -256,7 +256,7 @@ pub async fn engine_call(
     js::read_lossless(&text).map_err(|_| ForwardError::Other)
 }
 
-// --- Constant-time comparison and HTTP/1.1 Server (BRR-110..115) ---
+// --- Constant-time comparison and HTTP/1.1 Server ---
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
@@ -269,7 +269,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-/// Parses a request target with WHATWG `URL` (`url::Url`), matching `new URL(request.url).pathname` in Bun 1.4.2.
+/// Parses a request target with WHATWG `URL` (`url::Url`).
 fn request_pathname(host: &str, target: &str) -> Option<String> {
     let parsed = if target.starts_with("http://") || target.starts_with("https://") {
         Url::parse(target).ok()?
@@ -366,7 +366,7 @@ impl RelayState {
             (r.key.clone(), r.home.clone(), r.address.clone(), r.peer.clone())
         };
 
-        // A Phone reverse row is write-only except for an exact agy drop receipt (BRR-188..191).
+        // A Phone reverse row is write-only except for an exact agy drop receipt.
         if row_peer.agent == RemoteAgent::Phone {
             if frame.kind != FrameKind::MessageStatus {
                 return Ok(());
@@ -622,7 +622,7 @@ impl RelayState {
             uninterrupted(|| std::fs::canonicalize(join(&[&item.path, "sessions"])))
                 .is_ok_and(|p| strip_windows_verbatim_path(&p.to_string_lossy()) == binding.registry_home)
         });
-        // Propagate `bound_peer` errors (e.g. unreadable sessions folder) as HTTP 500, matching 1.26.0.
+        // Propagate `bound_peer` errors (e.g. unreadable sessions folder) as HTTP 500.
         let target = match home.as_ref() {
             Some(h) => bound_peer(&h.path, &binding)?,
             None => None,
@@ -776,7 +776,7 @@ impl RelayState {
             self.call_engine("/api/relay/remote-peers", None),
         ) {
             Ok((h, p)) => {
-                // BRR-363: apply valid `homes` BEFORE validating `remote-peers`!
+                // Apply valid `homes` BEFORE validating `remote-peers`!
                 if let Some(parsed_homes) = parse_homes(&h) {
                     self.self_homes.replace(parsed_homes);
                     if let Some(parsed_peers) = parse_remote_peers(&p) {
@@ -831,7 +831,7 @@ impl RelayState {
     }
 }
 
-// --- Minimal HTTP/1.1 Server matching Bun 1.4.2 Relay Behavior (BRR-110..115) ---
+// --- Minimal HTTP/1.1 Server ---
 
 fn json_http_response(status: u16, reason: &str, body: &str, close: bool) -> Vec<u8> {
     let conn = if close { "Connection: close\r\n" } else { "" };
@@ -978,14 +978,14 @@ async fn serve_connection(
         }
         buf.drain(..head_end);
 
-        // BRR-111: Content-Length > 2 MiB + 1 KiB replies 413 Request Entity Too Large BEFORE token check and closes.
+        // Content-Length > 2 MiB + 1 KiB replies 413 Request Entity Too Large BEFORE token check and closes.
         if !chunked && content_length.is_some_and(|n| n > MAX_BODY_BYTES) {
             let _ = stream.write_all(b"HTTP/1.1 413 Request Entity Too Large\r\nConnection: close\r\n\r\n").await;
             let _ = stream.shutdown().await;
             return;
         }
 
-        // BRR-112: Constant-time Bearer token check + exact Host check before path or chunked body read.
+        // Constant-time Bearer token check + exact Host check before path or chunked body read.
         let auth_ok = auth.as_deref().is_some_and(|given| constant_time_eq(given, &expected_auth));
         let host_ok = host.as_deref() == Some(expected_host.as_str());
         if !auth_ok || !host_ok {
@@ -1068,7 +1068,7 @@ async fn serve_connection(
     }
 }
 
-/// Installs relay signal handlers: first SIGTERM/SIGINT runs `on_stop`; later signals do nothing (C-01 point 2, BRR-106).
+/// Installs relay signal handlers: first SIGTERM/SIGINT runs `on_stop`; later signals do nothing.
 fn install_relay_signals(on_stop: Rc<dyn Fn()>) -> Vec<AbortHandle> {
     let mut handles = Vec::new();
     #[cfg(unix)]
@@ -1136,7 +1136,7 @@ where
     let mut placeholder_env = config.env.clone();
     placeholder_env.shift_remove("ASB_SOURCE_TOKEN");
 
-    // Startup sequence before the first stdout line: any error logs `ASB relay: cannot start.` and exits 1 (BRR-098..101).
+    // Startup sequence before the first stdout line: any error logs `ASB relay: cannot start.` and exits 1.
     let startup = async {
         bun::create_private_dir(&relay_dir)?;
         let real_path = uninterrupted(|| std::fs::canonicalize(&relay_dir))?;
@@ -1240,7 +1240,7 @@ where
         }
     });
 
-    // First and only stdout line (BRR-104).
+    // First and only stdout line.
     log(&format!("{{\"port\":{port},\"token\":\"{token}\"}}"));
 
     let refresh_dur = Duration::from_millis(config.refresh_ms);
@@ -1273,7 +1273,7 @@ where
         stop_notify.notified().await;
     }
 
-    // Stop timer, wait for any in-flight row change, remove all rows in the queue, remove sockets, stop server (BRR-106, BRR-362).
+    // Stop timer, wait for any in-flight row change, remove all rows in the queue, remove sockets, stop server.
     let removal = removal.take();
     if let Some(removal) = removal {
         removal.await;
@@ -1297,7 +1297,7 @@ where
     exit_code
 }
 
-/// `asb bridge-process relay`: gives the exit code. As in relay.ts, the program ends without waiting for a reader thread.
+/// `asb bridge-process relay`: gives the exit code. The program ends without waiting for a reader thread.
 pub async fn run_relay_cli() -> i32 {
     let config = RelayConfig { env: current_env(), platform: Platform::CURRENT, refresh_ms: 5_000 };
     run_relay(config, StdinReader::spawn()).await

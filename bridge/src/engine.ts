@@ -1,4 +1,4 @@
-// Finds the local ASB engine through its service.json and calls its message relay routes (plan 16.4).
+// Finds the local ASB engine through its service.json and calls its message relay routes.
 // On Linux and Windows; macOS has no engine for the bridge yet.
 import { lstatSync } from 'node:fs';
 import { isAbsolute, join, win32 } from 'node:path';
@@ -13,7 +13,7 @@ const remotePeerSchema = z.object({ machineId: z.string().regex(/^[a-f0-9]{16}$/
   sessionId: uuid, name: z.string().min(1).max(128), agent: z.enum(['claude', 'codex']), status: z.string().max(32) });
 export type RemotePeer = z.infer<typeof remotePeerSchema>;
 
-// The same rules as readServiceRuntime in scripts/asb-instance.mjs: a private folder, an owned 0600 file, exact keys, a live PID.
+// A private folder, an owned 0600 file, exact keys, a live PID.
 // Windows has no modes: <LOCALAPPDATA>\asb\run\service.json, with no links (asb-core platform_paths runtimeDir).
 function folderRuntime(folder: string, platform: string): EngineRuntime | null {
   const file = join(folder, 'service.json');
@@ -33,7 +33,7 @@ export function engineRuntime(env: Record<string, string | undefined> = process.
     if (!env.LOCALAPPDATA || !win32.isAbsolute(env.LOCALAPPDATA)) return null;
     folders.push(join(env.LOCALAPPDATA, 'asb', 'run'));
   } else if (platform === 'linux') {
-    // An agent process can lack XDG_RUNTIME_DIR while the engine has it. An engine without it uses the state folder (plan L7).
+    // An agent process can lack XDG_RUNTIME_DIR while the engine has it. An engine without it uses the state folder.
     folders.push(join(env.XDG_RUNTIME_DIR && isAbsolute(env.XDG_RUNTIME_DIR) ? env.XDG_RUNTIME_DIR : `/run/user/${process.getuid?.()}`, 'asb'));
     const state = env.XDG_STATE_HOME && isAbsolute(env.XDG_STATE_HOME) ? env.XDG_STATE_HOME
       : env.HOME && isAbsolute(env.HOME) ? join(env.HOME, '.local', 'state') : '';

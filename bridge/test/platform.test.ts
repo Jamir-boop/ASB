@@ -113,7 +113,7 @@ test('placeholderSpawnOptions detaches only on Windows', async () => {
   expect('detached' in placeholderSpawnOptions('darwin')).toBe(false);
 });
 
-// A registered receiver with a token, as the Bridge makes it on Windows (plan 17.2).
+// A registered receiver with a token, as the Bridge makes it on Windows.
 async function receiver() {
   const root = temporary('asb-platform-trip-');
   const configDir = join(root, 'claude');
@@ -405,7 +405,7 @@ windowsOnly('a proved bound send through the receiver outbox answers written, an
   } finally { await close(); await sender.close(); await target.close(); }
 }, 60000);
 
-// The receipt write of POST /outbox in relay.ts: requestReceiver with the proof, to a receiver made only from the receipt fields.
+// The receipt write of POST /outbox of the relay: requestReceiver with the proof, to a receiver made only from the receipt fields.
 windowsOnly('a proved receipt reaches the receiver outbox, and a receipt for another PID or start time is not sent', async () => {
   const f = await receiver();
   let receipts = 0;

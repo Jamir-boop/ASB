@@ -1,4 +1,4 @@
-//! Shared terminal host for agy and MiniMax Code (`bridge/src/agy-host.ts`):
+//! Shared terminal host for agy and MiniMax Code:
 //! pure screen parsing (`screen`) and the queue / mailbox / kitty / console host (`host`).
 
 pub mod host;

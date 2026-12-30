@@ -132,7 +132,7 @@ fn check_time(deadline: Instant) -> io::Result<()> {
 }
 
 impl<A: WindowsApi + ?Sized> ProvedPipe<A> {
-    /// The deadline counts only after a pause: a write that goes out at once wins, as in the baseline.
+    /// The deadline counts only after a pause: a write that goes out at once wins.
     pub async fn write(&self, mut bytes: &[u8], deadline: Instant) -> io::Result<()> {
         while !bytes.is_empty() {
             let chunk = &bytes[..bytes.len().min(PIPE_CHUNK)];

@@ -277,7 +277,7 @@ impl Bridge {
         let mut frames: Vec<Lossless> = Vec::new();
         let message_frame = match (&id, text) {
             (Some(id), Some(text)) => {
-                // Read mode and hop token before awaiting outgoing_hops() so concurrent update_runtime matches 1.26.0.
+                // Read mode and hop token before awaiting outgoing_hops() so that a concurrent update_runtime does not change them.
                 let mode = self.runtime()?.mode;
                 let hop_token = self.own_hop()?;
                 let hops = self.outgoing_hops().await?;

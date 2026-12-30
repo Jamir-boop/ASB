@@ -47,14 +47,14 @@ fn make_record(
 
 #[test]
 fn screen_edge_cases_mcode_line_zero_same_above_empty_and_f7429168_fold() {
-    // BRH-343: mcode top border at line 0 slices `above` to `lines[..lines.len()-1]`.
+    // mcode top border at line 0 slices `above` to `lines[..lines.len()-1]`.
     let border = "─".repeat(16);
     let screen = format!("{border}\n › hi\n{border}\nx\ny");
     let layout = prompt_layout(&screen, Provider::Mcode);
     assert_eq!(layout.zone, Some(vec!["hi".to_owned()]));
     assert_eq!(layout.above, format!("{border}\n › hi\n{border}\nx"));
 
-    // BRH-110: same_above_tail with empty `before` requires empty `after`.
+    // same_above_tail with empty `before` requires empty `after`.
     assert!(same_above_tail("   \n│  \n", "\n  ❯ "));
     assert!(!same_above_tail("   \n", "new turn line"));
     assert!(same_above_tail("a\nb\nc\nd\ne\nf\ng", "x\nb\nc\nd\ne\nf\ng"));

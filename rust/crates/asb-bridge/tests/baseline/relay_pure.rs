@@ -1,4 +1,4 @@
-//! Ported pure tests from `bridge/test/relay.test.ts` and `bridge/test/claude-input.test.ts`.
+//! The pure rules of the relay and of the native input of Claude Code.
 
 use asb_bridge::claude_input::{
     PtyMasterInfo, claude_input_line, in_foreground, is_claude_target, is_stream_json, parse_ss_peer_inode,
@@ -66,7 +66,7 @@ fn make_home(path: &str, remote_claude: RemoteClaude, has_remote_control: bool) 
     Home { path: path.to_owned(), remote_claude, has_remote_control }
 }
 
-// --- Ported pure tests from bridge/test/relay.test.ts ---
+// --- The relay ---
 
 #[test]
 fn the_proxy_plan_follows_the_plan_9_6_matrix() {
@@ -363,7 +363,7 @@ fn only_the_matched_agy_phone_drop_and_its_reverse_row_survive_through_the_mailb
     );
 }
 
-// --- Ported pure tests from bridge/test/claude-input.test.ts ---
+// --- The native input of Claude Code ---
 
 #[test]
 fn is_claude_target_distinguishes_claude_targets_from_bridge_hosts_and_relay() {

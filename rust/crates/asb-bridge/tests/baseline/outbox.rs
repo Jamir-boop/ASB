@@ -1,4 +1,4 @@
-//! The names, the inbox, and the outbox of `bridge/test/protocol.test.ts`, as far as they need no Bridge.
+//! The names, the inbox, and the outbox, with no Bridge.
 
 use std::cell::{Cell, RefCell};
 use std::fs::OpenOptions;
@@ -248,7 +248,7 @@ fn a_row_keeps_its_name_while_its_base_holds_and_a_rename_needs_no_new_status() 
         base.replace("user".into());
         registration.update("busy", false).unwrap();
         assert_eq!((row().name, row().status), ((&*format!("peer-user-{end}")).into(), "busy".into()));
-        // The status that is in the memory after a failed write is not written again, as in the baseline.
+        // The status that is in the memory after a failed write is not written again.
         let sessions = format!("{}/sessions", f.config_dir);
         asb_core::safe_file::set_mode(&sessions, 0o500).unwrap();
         assert!(
@@ -270,7 +270,6 @@ fn a_row_keeps_its_name_while_its_base_holds_and_a_rename_needs_no_new_status() 
     });
 }
 
-/// `removeStaleReceivers` and `removeReceiverFiles`: the baseline tests them only through a Bridge.
 #[test]
 fn only_a_start_time_that_was_read_and_differs_removes_the_row_of_a_dead_receiver() {
     run(async {
@@ -483,7 +482,7 @@ fn the_outbox_refuses_a_bound_request_with_any_changed_field_and_applies_an_exac
         f.handlers.is_closing.set(true);
         let result = send_bound_via_receiver(&f.config_dir, &f.receiver, &binding, &frames).await;
         let stopped = "The receiver of this task stopped before the write. Nothing sent (receiver-stopped).";
-        // The code is only in the text here, as in the baseline.
+        // The code is only in the text here.
         assert_eq!(refused(result), (stopped.into(), None));
         assert!(!send_via_receiver(&f.config_dir, &f.receiver, &f.peer(), &frames).await.unwrap());
 
@@ -512,7 +511,6 @@ fn the_outbox_refuses_a_bound_request_with_any_changed_field_and_applies_an_exac
     });
 }
 
-/// The inbox part of the baseline test, whose Bridge then delivers the frames.
 #[test]
 fn leading_auth_lines_are_ignored_and_priority_now_later_and_next_deliver_alike() {
     run(async {

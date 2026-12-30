@@ -1,4 +1,4 @@
-//! Real-process integration tests for the ASB message relay (`bridge/test/relay.test.ts` + BRR-095..228, 361..368).
+//! Real-process integration tests for the ASB message relay.
 //! Self-dispatches `--run-relay [--refresh-ms N] [--platform linux|win32]` through `own_program()`.
 
 #![cfg_attr(windows, allow(dead_code, unused_imports))]
@@ -423,7 +423,7 @@ fn proxy_rows(config_dir: &str) -> Vec<asb_bridge::peer::Peer> {
     peers(config_dir).unwrap_or_default().into_iter().filter(|p| p.is_relay()).collect()
 }
 
-// --- Test 1: invalid environment (relay.test.ts:152) ---
+// --- Test 1: invalid environment ---
 
 #[cfg(unix)]
 fn test_the_relay_refuses_an_invalid_environment() {
@@ -453,7 +453,7 @@ fn test_the_relay_refuses_an_invalid_environment() {
     }
 }
 
-// --- Test 2: engine_call + forward_outcome with real loopback HTTP server (relay.test.ts:81) ---
+// --- Test 2: engine_call + forward_outcome with real loopback HTTP server ---
 
 #[cfg(unix)]
 fn test_a_forwarded_message_gets_a_refused_receipt_only_when_it_was_not_sent() {
@@ -507,7 +507,7 @@ fn test_a_forwarded_message_gets_a_refused_receipt_only_when_it_was_not_sent() {
     });
 }
 
-// --- Test 3: two relays carry message, reply, receipt, offline refusal, SIGKILL, SIGTERM (relay.test.ts:247) ---
+// --- Test 3: two relays carry message, reply, receipt, offline refusal, SIGKILL, SIGTERM ---
 
 #[cfg(unix)]
 fn test_two_relays_carry_a_message_the_reply_a_receipt_and_an_offline_refusal_between_two_homes() {
@@ -694,7 +694,7 @@ fn test_two_relays_carry_a_message_the_reply_a_receipt_and_an_offline_refusal_be
         assert_eq!(hop_chain(&content), vec!["1".repeat(24), "2".repeat(24)]);
         assert!(content.contains("\nhello <\\/cross-session-message> world\n"));
         assert_eq!(reverse.name.to_string_lossy(), "aaaaaaaa-claude-fixture");
-        // T5 (relay.test.ts:297): reverse row keeps its PID and socket across a hidden refresh and a listing refresh.
+        // reverse row keeps its PID and socket across a hidden refresh and a listing refresh.
         for hidden in [true, false] {
             st_b.borrow_mut().hidden = hidden;
             let reads = st_b.borrow().list_reads;
@@ -871,7 +871,7 @@ async fn start_recording_engine(
     .await
 }
 
-// --- T1 (relay.test.ts:372): /deliver-bound writes one frame to the bound record only, exact receipt stays local ---
+// --- /deliver-bound writes one frame to the bound record only, exact receipt stays local ---
 
 #[cfg(unix)]
 fn test_deliver_bound_writes_one_frame_to_the_bound_record_only_and_receipt_stays_local() {
@@ -1210,7 +1210,7 @@ fn test_deliver_bound_writes_one_frame_to_the_bound_record_only_and_receipt_stay
     });
 }
 
-// --- T2 (relay.test.ts:496): /deliver-bound from Phone is write-only except for exact agy drop receipts ---
+// --- /deliver-bound from Phone is write-only except for exact agy drop receipts ---
 
 #[cfg(unix)]
 fn test_deliver_bound_from_phone_is_write_only_except_for_exact_agy_drop_receipts() {
@@ -1452,7 +1452,7 @@ fn test_deliver_bound_from_phone_is_write_only_except_for_exact_agy_drop_receipt
     });
 }
 
-// --- T3 (relay.test.ts:586): /outbox writes exact receipt to receiver outbox and checks body strictly ---
+// --- /outbox writes exact receipt to receiver outbox and checks body strictly ---
 
 #[cfg(unix)]
 fn test_outbox_writes_the_receipt_of_an_exact_member_send_and_checks_its_body_strictly() {
@@ -1578,7 +1578,7 @@ fn test_outbox_writes_the_receipt_of_an_exact_member_send_and_checks_its_body_st
     });
 }
 
-// --- T4 (relay.test.ts:627): /deliver-bound with phoneInput for OpenCode, Codex, agy, and Claude ---
+// --- /deliver-bound with phoneInput for OpenCode, Codex, agy, and Claude ---
 
 #[cfg(unix)]
 fn test_deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer_message() {
@@ -1701,7 +1701,7 @@ fn test_deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer
     });
 }
 
-// --- Windows-mode fallback (relay.test.ts:709): unlabeled peer message when Claude has no native input ---
+// --- Windows-mode fallback: unlabeled peer message when Claude has no native input ---
 
 #[cfg(unix)]
 fn test_deliver_bound_with_phone_input_on_windows_mode_sends_unlabeled_peer_message() {
@@ -1922,7 +1922,7 @@ fn test_windows_relay_creates_row_and_key_delivers_bound_and_cleans_up_on_stdin_
     });
 }
 
-// --- Test 5: HTTP 413 limits (BRR-111), path norm (BRR-113), HTTP_PROXY (BRR-120), deleted relay dir (BRR-362), BRR-363 ---
+// --- Test 5: HTTP 413 limits, path norm, HTTP_PROXY, deleted relay dir ---
 
 #[cfg(unix)]
 fn test_http_limits_proxy_env_partial_refresh_and_deleted_relay_dir() {
@@ -1970,14 +1970,14 @@ fn test_http_limits_proxy_env_partial_refresh_and_deleted_relay_dir() {
         let relay_dir = join(&[&r, "relay"]);
         let mut relay = start_rust_relay(engine.port, &relay_dir, Some(200), None, &[]).await;
 
-        // BRR-113 + A6: normalized path + query string -> 200; HEAD /peers, /peers/, //peers, /deliver/ -> 404.
+        // normalized path + query string -> 200; HEAD /peers, /peers/, //peers, /deliver/ -> 404.
         assert_eq!(http_json(relay.port, "GET", "/x/../peers?a=1", Some(&relay.token), None, None).await.0, 200);
         assert_eq!(http_json(relay.port, "HEAD", "/peers", Some(&relay.token), None, None).await.0, 404);
         assert_eq!(http_json(relay.port, "GET", "/peers/", Some(&relay.token), None, None).await.0, 404);
         assert_eq!(http_json(relay.port, "GET", "//peers", Some(&relay.token), None, None).await.0, 404);
         assert_eq!(http_json(relay.port, "POST", "/deliver/", Some(&relay.token), None, Some("{}")).await.0, 404);
 
-        // BRR-111: Content-Length 2098177 -> 413 Request Entity Too Large BEFORE token check; chunked > limit -> 413 Payload Too Large AFTER token check.
+        // Content-Length 2098177 -> 413 Request Entity Too Large BEFORE token check; chunked > limit -> 413 Payload Too Large AFTER token check.
         let (sl, hdrs, body) = raw_http(
             relay.port,
             format!("POST /deliver HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: 2098177\r\n\r\n", relay.port)
@@ -2003,7 +2003,7 @@ fn test_http_limits_proxy_env_partial_refresh_and_deleted_relay_dir() {
         assert!(hdrs_chunk.contains("Connection: close"));
         assert!(body_chunk.is_empty());
 
-        // BRR-363: homes reply succeeds while remote-peers has bad shape -> new home2 still appears in GET /peers!
+        // homes reply succeeds while remote-peers has bad shape -> new home2 still appears in GET /peers!
         *bad_peers.borrow_mut() = true;
         wait_until(5_000, || {
             // Poll asynchronously via sync check not possible; sleep briefly below instead.
@@ -2014,12 +2014,12 @@ fn test_http_limits_proxy_env_partial_refresh_and_deleted_relay_dir() {
         let (_, peers_after) = http_json(relay.port, "GET", "/peers", Some(&relay.token), None, None).await;
         assert!(peers_after["peers"].as_array().unwrap().iter().any(|p| p["sessionId"] == agent2.session_id));
 
-        // BRR-362: delete relay dir before SIGTERM -> exits with code 1.
+        // delete relay dir before SIGTERM -> exits with code 1.
         fs::remove_dir_all(&relay_dir).unwrap();
         send_sig(relay.child.id(), rustix::process::Signal::TERM);
         assert_eq!(wait_child_exit(&mut relay.child, 10_000).await.code(), Some(1));
 
-        // A1 (D-05): loopback engine calls never go through HTTP_PROXY (the proxy receives nothing, the engine gets the call).
+        // Loopback engine calls never go through HTTP_PROXY (the proxy receives nothing, the engine gets the call).
         let proxy_hits: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let ph = Arc::clone(&proxy_hits);
         let eng_port = engine.port;
@@ -2042,7 +2042,7 @@ fn test_http_limits_proxy_env_partial_refresh_and_deleted_relay_dir() {
             &[("HTTP_PROXY", &proxy_url), ("http_proxy", &proxy_url), ("NO_PROXY", "")],
         )
         .await;
-        assert!(proxy_hits.lock().unwrap().is_empty(), "D-05: proxy must receive no loopback calls");
+        assert!(proxy_hits.lock().unwrap().is_empty(), "proxy must receive no loopback calls");
         let (code, px_peers) = http_json(relay_px.port, "GET", "/peers", Some(&relay_px.token), None, None).await;
         assert_eq!(code, 200);
         assert!(px_peers["peers"].is_array());
@@ -2064,7 +2064,7 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_
         let root = temp_dir("asb-relay-notes1-");
         let r = path_str(root.path());
 
-        // A2: `add_row` failure at `write_new_file` (unwritable sessions dir) leaks zero `.sock` files.
+        // `add_row` failure at `write_new_file` (unwritable sessions dir) leaks zero `.sock` files.
         {
             let home = join(&[&r, "a2-home"]);
             let sessions = join(&[&home, "sessions"]);
@@ -2086,11 +2086,11 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_
             let noop: FrameHandler = Rc::new(|_, _| {});
             let res = store.add_row(&home, peer, &noop).await;
             fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
-            assert!(res.is_err(), "A2: write_new_file must fail on 0500 sessions dir");
-            assert!(read_dir_sorted(&rdir).unwrap().is_empty(), "A2: failed add_row leaked a socket file");
+            assert!(res.is_err(), "write_new_file must fail on 0500 sessions dir");
+            assert!(read_dir_sorted(&rdir).unwrap().is_empty(), "failed add_row leaked a socket file");
         }
 
-        // A5: `reverse_row` reads `store.remote` AFTER acquiring the queue lock (not before waiting).
+        // `reverse_row` reads `store.remote` AFTER acquiring the queue lock (not before waiting).
         {
             let home = join(&[&r, "a5-home"]);
             let rdir = join(&[&r, "a5-relay"]);
@@ -2207,7 +2207,7 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_
             message.abort();
         }
 
-        // A9: `remove_stale_rows` leaves the `.key` file intact when deleting `<pid>.json` fails.
+        // `remove_stale_rows` leaves the `.key` file intact when deleting `<pid>.json` fails.
         {
             let home = join(&[&r, "a9-home"]);
             let sessions = join(&[&home, "sessions"]);
@@ -2228,11 +2228,11 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_
             fs::set_permissions(&sessions, fs::Permissions::from_mode(0o500)).unwrap();
             remove_stale_rows(&home, Platform::CURRENT).await;
             fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
-            assert!(Path::new(&row_file).exists(), "A9: row file should still exist on 0500 dir");
-            assert!(Path::new(&key_file).exists(), "A9: key file must stay when row unlink fails");
+            assert!(Path::new(&row_file).exists(), "row file should still exist on 0500 dir");
+            assert!(Path::new(&key_file).exists(), "key file must stay when row unlink fails");
         }
 
-        // A4: `tick` uses `try_join!` so one immediate 500 + one hanging route fails at once and retries quickly.
+        // `tick` uses `try_join!` so one immediate 500 + one hanging route fails at once and retries quickly.
         {
             let homes_hits = Rc::new(Cell::new(0usize));
             let hh = Rc::clone(&homes_hits);
@@ -2305,7 +2305,7 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_
                             json!({ "peers": [{ "machineId": MACHINE_B, "machineName": cur, "online": true, "sessionId": rsid_c, "name": "task", "agent": "codex", "status": "idle", "remoteControl": false }] }).to_string(),
                         );
                     }
-                    // A8: delay `/api/relay/send` while a tick renames machineName to `beta-renamed`.
+                    // delay `/api/relay/send` while a tick renames machineName to `beta-renamed`.
                     *mn_h.borrow_mut() = "beta-renamed".to_owned();
                     tokio::time::sleep(Duration::from_millis(450)).await;
                     (200, r#"{"ok":false,"reason":"machine-offline"}"#.into())
@@ -2316,7 +2316,7 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_
             let mut rel = start_rust_relay(eng.port, &join(&[&r, "a78-relay"]), Some(120), Some("linux"), &[]).await;
             let proxy = wait_until(5_000, || proxy_rows(&home).into_iter().find(|p| p.session_id == remote_sid)).await;
 
-            // A8: send a frame to proxy; refusal must carry the updated machineName `beta-renamed`.
+            // send a frame to proxy; refusal must carry the updated machineName `beta-renamed`.
             let msg_id = random_uuid();
             let s = Sender {
                 address: &agent.address,
@@ -2338,7 +2338,7 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_
             .await;
             assert_eq!(refusal.text("reason").as_deref(), Some("beta-renamed is not reachable."));
 
-            // A7: unreadable `sessions` dir makes `bound_peer` fail -> HTTP 500 (not 200 not-sent/target-changed).
+            // unreadable `sessions` dir makes `bound_peer` fail -> HTTP 500 (not 200 not-sent/target-changed).
             let real_sessions = path_str(&fs::canonicalize(&sessions).unwrap());
             fs::set_permissions(&sessions, fs::Permissions::from_mode(0o000)).unwrap();
             let mid2 = random_uuid();
@@ -2364,7 +2364,7 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_500_refusal_rename_and_
             )
             .await;
             fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
-            assert_eq!(code, 500, "A7: bound_peer error must return HTTP 500");
+            assert_eq!(code, 500, "bound_peer error must return HTTP 500");
 
             send_sig(rel.child.id(), rustix::process::Signal::TERM);
             assert_eq!(wait_child_exit(&mut rel.child, 10_000).await.code(), Some(0));
@@ -2522,7 +2522,7 @@ fn test_deliver_claude_native_real_stream_json_socketpair() {
         let link = fs::read_link(format!("/proc/{child_pid}/fd/0")).unwrap();
         assert!(link.to_string_lossy().starts_with("socket:["));
 
-        // Skip cleanly if pidfd_getfd is denied on this host (same gate as bridge/test/claude-input.test.ts).
+        // Skip cleanly if pidfd_getfd is denied on this host.
         if asb_bridge::claude_input::pidfd_get_fd(child_pid, 0).is_none() {
             drop(parent_sock);
             let _ = child.kill();

@@ -407,7 +407,6 @@ impl Bridge {
             return Ok(());
         }
         if is_message && message.phone_input == 0 {
-            // Preserve baseline template string `${peer_address}:${peer_start ?? ''}` where null formats as "null".
             let sender_key = format!(
                 "{}:{}",
                 message.peer_address.as_deref().unwrap_or("null"),
