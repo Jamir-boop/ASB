@@ -252,6 +252,67 @@ fn oracle_recorded_mcp_exchanges_match_byte_for_byte() {
     });
 }
 
+/// Only `protocolVersion` and `capabilities.elicitation` have a use here. A client with an odd form of another field still gets its tools.
+#[test]
+fn mcp_initialize_needs_only_a_protocol_version_and_reads_no_form_support_from_an_odd_capability() {
+    let ask = |params: Option<Value>| {
+        let has_form = Rc::new(Cell::new(false));
+        let seen = Rc::clone(&has_form);
+        let reply = run(async move {
+            let tool = ToolSpec {
+                name: "form",
+                description: "",
+                input_schema_json: status_schema_json(),
+                validator: empty_object_validator(),
+                annotations: None,
+                meta: None,
+                handler: Rc::new(move |_, _, context| {
+                    seen.set(context.supports_form_elicitation());
+                    Box::pin(async { Ok(ToolResult::Empty) })
+                }),
+            };
+            let server = Rc::new(McpServer::new(ServerConfig::default(), vec![tool]));
+            let (mut client, input) = duplex(4096);
+            let (output, replies) = duplex(4096);
+            let ended = spawn_local({
+                let server = Rc::clone(&server);
+                async move { server.run(input, output).await }
+            });
+            let mut lines = BufReader::new(replies).lines();
+            let mut first = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" });
+            first.as_object_mut().unwrap().extend(params.map(|params| ("params".to_owned(), params)));
+            let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "form", "arguments": {} } });
+            client.write_all(format!("{first}\n").as_bytes()).await.unwrap();
+            let reply: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            client.write_all(format!("{call}\n").as_bytes()).await.unwrap();
+            lines.next_line().await.unwrap().unwrap();
+            server.close();
+            ended.await.unwrap().unwrap();
+            reply
+        });
+        (reply, has_form.get())
+    };
+    let bad = [json!([]), json!("x"), Value::Null, json!({}), json!({ "protocolVersion": 1, "capabilities": {} })];
+    for params in [None].into_iter().chain(bad.map(Some)) {
+        let error = json!({ "code": -32602, "message": "Invalid params: initialize needs a protocolVersion text." });
+        assert_eq!(ask(params.clone()), (json!({ "jsonrpc": "2.0", "id": 1, "error": error }), false), "{params:?}");
+    }
+    let client = json!({ "name": 5, "title": null, "icons": [{ "src": 5 }] });
+    for (rest, has_form) in [
+        (json!({}), false),
+        (json!({ "clientInfo": client, "_meta": 7 }), false),
+        (json!({ "capabilities": null }), false),
+        (json!({ "capabilities": { "roots": true, "elicitation": true } }), false),
+        (json!({ "capabilities": { "elicitation": { "form": null } } }), false),
+        (json!({ "capabilities": { "elicitation": { "form": {} } }, "clientInfo": client }), true),
+    ] {
+        let mut params = json!({ "protocolVersion": "2025-06-18" });
+        params.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+        let (reply, seen) = ask(Some(params.clone()));
+        assert_eq!((&reply["result"]["protocolVersion"], seen), (&json!("2025-06-18"), has_form), "{params}");
+    }
+}
+
 #[test]
 fn mcp_elicitation_timeout_cancels_and_ignores_late_reply() {
     run(async {

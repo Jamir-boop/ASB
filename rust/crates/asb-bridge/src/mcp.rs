@@ -424,14 +424,14 @@ impl McpContext {
             .is_some_and(|elicit| matches!(elicit, Lossless::Object(_)))
     }
 
-    /// True if the client supports form elicitation (SDK 1.30.0 rule: `elicitation.form` is present
+    /// True if the client supports form elicitation (SDK 1.30.0 rule: `elicitation.form` is an object
     /// or `elicitation` is an empty object `{}`).
     pub fn supports_form_elicitation(&self) -> bool {
         let caps = self.0.client_capabilities.borrow();
         let Some(Lossless::Object(elicit)) = caps.as_ref().and_then(|c| c.get("elicitation")) else {
             return false;
         };
-        elicit.contains_key(&Units::from("form")) || elicit.is_empty()
+        matches!(elicit.get(&Units::from("form")), Some(Lossless::Object(_))) || elicit.is_empty()
     }
 
     /// Sends one `elicitation/create` form request, waits up to `config.elicit_timeout` (default 60 s),
@@ -834,18 +834,15 @@ impl McpServer {
     ) {
         match method {
             "initialize" => {
-                let issues = validate_initialize_params(params.as_ref());
-                if !issues.is_empty() {
-                    self.send_error(id, -32603, &serde_json::to_string_pretty(&issues).unwrap());
+                let requested = params.as_ref().and_then(|params| text_of(params, "protocolVersion"));
+                let Some((params, requested)) = params.zip(requested) else {
+                    self.send_error(id, -32602, "Invalid params: initialize needs a protocolVersion text.");
                     return;
-                }
-                let params = params.unwrap();
+                };
                 if let Some(caps) = params.get("capabilities") {
                     self.state.client_capabilities.replace(Some(caps.clone()));
                 }
-                let requested = text_of(&params, "protocolVersion");
-                let negotiated = requested
-                    .as_deref()
+                let negotiated = Some(requested.as_str())
                     .filter(|v| KNOWN_PROTOCOL_VERSIONS.contains(v))
                     .unwrap_or(LATEST_PROTOCOL_VERSION);
                 let result = object([
@@ -1029,13 +1026,15 @@ fn parse_jsonrpc_message(value: Lossless) -> Option<RpcMessage> {
         let Lossless::String(method_u) = map.swap_remove(&Units::from("method"))? else {
             return None;
         };
+        let method = method_u.to_string_lossy();
         let params = map.swap_remove(&Units::from("params"));
+        // The client gets an error for wrong params of its first request.
         if let Some(p) = &params
+            && method != "initialize"
             && !is_object_with_valid_meta(p)
         {
             return None;
         }
-        let method = method_u.to_string_lossy();
         if has_id {
             let id = map.swap_remove(&Units::from("id"))?;
             if !is_valid_id(&id) {
@@ -1135,214 +1134,6 @@ fn validate_tools_call_params(params: Option<&Lossless>) -> Vec<Value> {
         issues.push(invalid_type_issue("record", &["params", "arguments"], lossless_type_name(args)));
     }
     issues
-}
-
-struct InitValidator {
-    issues: Vec<Value>,
-    path: Vec<Value>,
-}
-
-impl InitValidator {
-    fn new() -> Self {
-        Self { issues: Vec::new(), path: vec![json!("params")] }
-    }
-
-    fn push_type(&mut self, expected: &str, received: &str) {
-        self.issues.push(json!({
-            "expected": expected,
-            "code": "invalid_type",
-            "path": self.path,
-            "message": format!("Invalid input: expected {expected}, received {received}")
-        }));
-    }
-
-    fn push_custom(&mut self) {
-        self.issues.push(json!({
-            "code": "custom",
-            "path": self.path,
-            "message": "Invalid input"
-        }));
-    }
-
-    fn in_field(&mut self, key: &str, f: impl FnOnce(&mut Self)) {
-        self.path.push(json!(key));
-        f(self);
-        self.path.pop();
-    }
-
-    fn in_index(&mut self, idx: usize, f: impl FnOnce(&mut Self)) {
-        self.path.push(json!(idx));
-        f(self);
-        self.path.pop();
-    }
-
-    fn req_str(&mut self, map: &IndexMap<Units, Lossless>, key: &str) {
-        self.in_field(key, |v| match map.get(&Units::from(key)) {
-            Some(Lossless::String(_)) => {}
-            Some(other) => v.push_type("string", lossless_type_name(other)),
-            None => v.push_type("string", "undefined"),
-        });
-    }
-
-    fn opt_str(&mut self, map: &IndexMap<Units, Lossless>, key: &str) {
-        if let Some(val) = map.get(&Units::from(key))
-            && !matches!(val, Lossless::String(_))
-        {
-            self.in_field(key, |v| v.push_type("string", lossless_type_name(val)));
-        }
-    }
-
-    fn opt_bool(&mut self, map: &IndexMap<Units, Lossless>, key: &str) {
-        if let Some(val) = map.get(&Units::from(key))
-            && !matches!(val, Lossless::Bool(_))
-        {
-            self.in_field(key, |v| v.push_type("boolean", lossless_type_name(val)));
-        }
-    }
-
-    /// `AssertObjectSchema`: accepts objects and arrays (`typeof v === 'object' && v !== null`).
-    fn opt_assert_object(&mut self, map: &IndexMap<Units, Lossless>, key: &str) {
-        if let Some(val) = map.get(&Units::from(key))
-            && !matches!(val, Lossless::Object(_) | Lossless::Array(_))
-        {
-            self.in_field(key, Self::push_custom);
-        }
-    }
-
-    fn opt_object(
-        &mut self,
-        map: &IndexMap<Units, Lossless>,
-        key: &str,
-        f: impl FnOnce(&mut Self, &IndexMap<Units, Lossless>),
-    ) {
-        if let Some(val) = map.get(&Units::from(key)) {
-            self.in_field(key, |v| match val {
-                Lossless::Object(inner) => f(v, inner),
-                other => v.push_type("object", lossless_type_name(other)),
-            });
-        }
-    }
-
-    fn opt_record_of_assert_objects(&mut self, map: &IndexMap<Units, Lossless>, key: &str) {
-        if let Some(val) = map.get(&Units::from(key)) {
-            self.in_field(key, |v| match val {
-                Lossless::Object(rec) => {
-                    for (rk, rv) in rec {
-                        if !matches!(rv, Lossless::Object(_) | Lossless::Array(_)) {
-                            v.in_field(&rk.to_string_lossy(), Self::push_custom);
-                        }
-                    }
-                }
-                other => v.push_type("record", lossless_type_name(other)),
-            });
-        }
-    }
-}
-
-fn validate_initialize_params(params: Option<&Lossless>) -> Vec<Value> {
-    let Some(Lossless::Object(p)) = params else {
-        return vec![invalid_type_issue("object", &["params"], "undefined")];
-    };
-    let mut v = InitValidator::new();
-    v.req_str(p, "protocolVersion");
-    v.in_field("capabilities", |v| match p.get(&Units::from("capabilities")) {
-        Some(Lossless::Object(caps)) => {
-            v.opt_record_of_assert_objects(caps, "experimental");
-            v.opt_object(caps, "sampling", |v, s| {
-                v.opt_assert_object(s, "context");
-                v.opt_assert_object(s, "tools");
-            });
-            if let Some(elicit) = caps.get(&Units::from("elicitation")) {
-                v.in_field("elicitation", |v| match elicit {
-                    Lossless::Object(e) if e.is_empty() => {}
-                    Lossless::Object(e) => {
-                        if let Some(form) = e.get(&Units::from("form")) {
-                            v.in_field("form", |v| match form {
-                                Lossless::Object(f) => v.opt_bool(f, "applyDefaults"),
-                                other => {
-                                    let got = lossless_type_name(other);
-                                    v.push_type("object", got);
-                                    v.push_type("record", got);
-                                }
-                            });
-                        }
-                        v.opt_assert_object(e, "url");
-                    }
-                    other => {
-                        let got = lossless_type_name(other);
-                        v.push_type("object", got);
-                        v.push_type("record", got);
-                    }
-                });
-            }
-            v.opt_object(caps, "roots", |v, r| v.opt_bool(r, "listChanged"));
-            v.opt_object(caps, "tasks", |v, t| {
-                v.opt_assert_object(t, "list");
-                v.opt_assert_object(t, "cancel");
-                v.opt_object(t, "requests", |v, req| {
-                    v.opt_object(req, "sampling", |v, s| v.opt_assert_object(s, "createMessage"));
-                    v.opt_object(req, "elicitation", |v, e| v.opt_assert_object(e, "create"));
-                });
-            });
-            v.opt_record_of_assert_objects(caps, "extensions");
-        }
-        Some(other) => v.push_type("object", lossless_type_name(other)),
-        None => v.push_type("object", "undefined"),
-    });
-    v.in_field("clientInfo", |v| match p.get(&Units::from("clientInfo")) {
-        Some(Lossless::Object(ci)) => {
-            v.req_str(ci, "name");
-            v.opt_str(ci, "title");
-            if let Some(icons) = ci.get(&Units::from("icons")) {
-                v.in_field("icons", |v| match icons {
-                    Lossless::Array(items) => {
-                        for (idx, item) in items.iter().enumerate() {
-                            v.in_index(idx, |v| match item {
-                                Lossless::Object(icon) => {
-                                    v.req_str(icon, "src");
-                                    v.opt_str(icon, "mimeType");
-                                    if let Some(sizes) = icon.get(&Units::from("sizes")) {
-                                        v.in_field("sizes", |v| match sizes {
-                                            Lossless::Array(arr) => {
-                                                for (j, elem) in arr.iter().enumerate() {
-                                                    if !matches!(elem, Lossless::String(_)) {
-                                                        v.in_index(j, |v| {
-                                                            v.push_type("string", lossless_type_name(elem));
-                                                        });
-                                                    }
-                                                }
-                                            }
-                                            other => v.push_type("array", lossless_type_name(other)),
-                                        });
-                                    }
-                                    if let Some(theme) = icon.get(&Units::from("theme"))
-                                        && !matches!(theme, Lossless::String(u) if matches!(u.to_string_lossy().as_str(), "light" | "dark"))
-                                    {
-                                        v.in_field("theme", |v| {
-                                            v.issues.push(json!({
-                                                "code": "invalid_value",
-                                                "values": ["light", "dark"],
-                                                "path": v.path,
-                                                "message": "Invalid option: expected one of \"light\"|\"dark\""
-                                            }));
-                                        });
-                                    }
-                                }
-                                other => v.push_type("object", lossless_type_name(other)),
-                            });
-                        }
-                    }
-                    other => v.push_type("array", lossless_type_name(other)),
-                });
-            }
-            v.req_str(ci, "version");
-            v.opt_str(ci, "websiteUrl");
-            v.opt_str(ci, "description");
-        }
-        Some(other) => v.push_type("object", lossless_type_name(other)),
-        None => v.push_type("object", "undefined"),
-    });
-    v.issues
 }
 
 fn send_result_with(state: &Rc<ServerState>, id: Lossless, result: Lossless) {
