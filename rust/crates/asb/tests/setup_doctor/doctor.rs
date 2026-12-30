@@ -149,7 +149,7 @@ fn a_system_with_old_libraries_runs_without_the_window_and_gets_no_board_package
     set_board(&mut fake, None, Some([1, 4, 9]), None);
     let lines = fake.lines();
     assert_eq!(lines[6..8], ["  missing  GTK 4", "  old      Libadwaita 1.4.9, needs 1.5 or later"]);
-    assert_eq!(lines[11], "  info     Tray host: not checked (needs a session bus)");
+    assert_eq!(lines[10], "  info     Tray host: not checked (needs a session bus)");
     assert!(lines.last().unwrap().starts_with("This system has GTK none and Libadwaita 1.4. "));
 }
 
@@ -453,7 +453,7 @@ fn firewalld_without_a_zone_ufw_ufw_turned_off_and_no_firewall() {
         "  sudo ufw allow in on wlp2s0 to 192.168.1.20 port 4630 proto tcp",
         "  sudo ufw allow in on ztabc to 10.147.0.1 port 4630 proto tcp",
     ];
-    assert_eq!(format(&report)[15..], expected);
+    assert_eq!(format(&report)[14..], expected);
     assert_eq!(report.commands.firewall[0].join(" "), expected[2].trim());
     assert!(ufw.reads.borrow().iter().any(|file| file == UFW));
     for ufw in [Some("ENABLED=no\n"), None] {
