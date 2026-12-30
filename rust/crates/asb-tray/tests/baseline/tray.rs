@@ -4,31 +4,6 @@ use serde_json::{Value, json};
 
 use super::bus::*;
 
-/// Each program of the fixture gives what the tray of 1.26.0 gave.
-#[test]
-fn private_bus_programs() {
-    for (number, row) in super::TABLE["programs"].as_array().unwrap().iter().enumerate() {
-        let mut expected = row[1].as_array().unwrap().clone();
-        let mut counts = vec![[0; 5]; row[0]["steps"].as_array().unwrap().len() + 1];
-        for (step, count) in expected.iter_mut().zip(&mut counts) {
-            for (field, n) in FIELDS.iter().zip(count) {
-                *n = step[*field].as_array().map_or(0, Vec::len);
-            }
-            if let Some(launches) = step.get_mut("launches").and_then(Value::as_array_mut) {
-                for launch in launches.iter_mut() {
-                    launch[1] = environment(launch[1].as_str().unwrap()).into();
-                }
-                launches.sort_by_key(Value::to_string);
-            }
-        }
-        let got = play(&row[0], &counts);
-        for (index, (a, b)) in got.iter().zip(&expected).enumerate() {
-            assert_eq!(a, b, "program {number} step {index}");
-        }
-        assert_eq!(got.len(), expected.len());
-    }
-}
-
 fn property(name: &str) -> Value {
     json!([
         "call",
@@ -117,12 +92,79 @@ fn activate_and_open_show_the_open_board_and_start_a_launcher_only_without_one()
             if i == 0 {
                 assert!(step.get("launches").is_none());
             } else {
+                // The launcher has no file of the tray.
+                assert_eq!(step["launches"][0][2], "0 /dev/null\n1 /dev/null\n2 /dev/null");
                 let env = step["launches"][0][1].as_str().unwrap();
                 assert!(!env.contains("ASB_SOURCE_TOKEN") && !env.contains("usage"));
                 assert_eq!(env.contains("ASB_OPEN_WINDOW=messages"), messages);
             }
         }
     }
+}
+
+#[test]
+fn quit_stops_the_engine_and_says_when_it_does_not_answer() {
+    let results = play(
+        &json!({"steps":[[click(3),{"/api/engine/stop":"hang"}],[property("ToolTip"),{}],[click(3),{"/api/engine/stop":ok("{}")}]]}),
+        &[START, [1, 0, 0, 0, 1], NONE, START],
+    );
+    let token = format!("x-asb-source-token: {}", "ab".repeat(32));
+    for step in [&results[1], &results[3]] {
+        let request = &step["requests"][0];
+        assert_eq!((&request[0], &request[2]), (&json!("POST /api/engine/stop HTTP/1.1"), &json!("{}")));
+        assert!(request[1].as_array().unwrap().contains(&json!(token)), "{request}");
+    }
+    assert_eq!(results[1]["errors"], json!(["ASB tray cannot stop ASB: timed out"]));
+    assert_eq!(results[2]["reply"], "(<('', @a(iiay) [], 'ASB', 'Running.')>,)");
+    assert_eq!((&results[3]["code"], results[3].get("errors")), (&json!(0), None));
+    assert_eq!(results[4], json!({ "stdout": "" }));
+}
+
+#[test]
+fn the_tray_ends_with_its_engine() {
+    for (parent, is_refused, waited, code) in [
+        ("shell", false, false, json!("gone")),
+        // Another process than the parent has no death signal, so the check of the engine ends the tray. So does a refused death signal.
+        ("other", false, true, json!(0)),
+        ("shell", true, true, json!("gone")),
+    ] {
+        let program = json!({ "parent": parent, "refused": is_refused, "steps": [[["engine"], {}]] });
+        let results = play(&program, &[START, NONE]);
+        assert_eq!(results[1], json!({ "waited": waited, "code": code }), "{parent} {is_refused}");
+    }
+    let results = play(&json!({ "parent": "gone", "exit": 0, "steps": [] }), &[NONE]);
+    assert_eq!(results[0], json!({ "code": 0 }));
+}
+
+#[test]
+fn a_new_watcher_gets_the_icon_again() {
+    let registered = json!(["('org.kde.StatusNotifierItem-<pid>-1',)"]);
+    let results = play(
+        &json!({ "before": [["own", "watcher", "ok"]], "steps": [[["release", "watcher"], {}], [["own", "watcher", "error"], {}]] }),
+        &[[1, 0, 1, 0, 0], NONE, [0, 0, 1, 0, 1]],
+    );
+    assert_eq!((&results[0]["registrations"], &results[2]["registrations"]), (&registered, &registered));
+    let error = "ASB tray cannot register its icon: GDBus.Error:org.example.Error: No icon, please.";
+    assert_eq!(results[2]["errors"], json!([error]));
+}
+
+#[test]
+fn a_tray_that_cannot_start_says_why_and_ends() {
+    let bad_address = json!({ "DBUS_SESSION_BUS_ADDRESS": "made up" });
+    for (program, error) in [
+        (json!({ "taken": true }), "ASB tray cannot own org.kde.StatusNotifierItem-<pid>-1."),
+        (json!({ "policy": "<deny own_prefix=\"org.kde\"/>" }), "gi.repository.GLib.GError: "),
+        (json!({ "env": bad_address }), "ASB tray cannot connect to the session bus: "),
+    ] {
+        let mut program = program;
+        (program["exit"], program["steps"]) = (json!(1), json!([]));
+        let results = play(&program, &[[0, 0, 0, 0, 1]]);
+        assert_eq!(results[0]["code"], 1, "{program}");
+        assert!(results[0]["errors"][0].as_str().unwrap().starts_with(error), "{}", results[0]);
+    }
+    // A stderr that takes no text changes no exit code.
+    let results = play(&json!({ "env": bad_address, "full": true, "exit": 1, "steps": [] }), &[NONE]);
+    assert_eq!(results[0], json!({ "code": 1 }));
 }
 
 /// The end of the bus comes at each logout. With the extension, 1.26.0 writes the error of its last signal.

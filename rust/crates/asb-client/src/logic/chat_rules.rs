@@ -53,8 +53,6 @@ pub const REPLACED_REQUEST: &str = "Replaced by a newer request.";
 pub const HOOK_CLOSED_TEXTS: [&str; 2] = ["This question is closed.", "This request is closed."];
 pub const ANSWER_NOT_TAKEN: &str = "The PC did not take this answer.";
 pub const ANSWERED_ON_PC: &str = "Answered on the PC";
-/// The card states in which the choices cannot change.
-pub const ANSWER_LOCKED: [&str; 4] = ["sending", "sent", "closed", "replaced"];
 /// The error text of a route that the engine does not have, or that is off.
 pub const ROUTE_NOT_AVAILABLE: &str = "Route is not available.";
 

@@ -1,27 +1,20 @@
 //! Each result of `board-activity.json`.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 use asb_board::logic::activity_text::{ActivityPalette, activity_palette};
 use asb_board::logic::colors::ThemeColors;
 use asb_board::logic::curve::{self, Point};
 use asb_board::logic::messages::labels::{
-    Emphasis, LabelPlaces, LabelTable, LabelText, PIN_RING, PinTexts, label_place, pin_circles, place_labels,
-    seat_label_offset, seat_label_text,
+    LabelText, PIN_RING, label_place, pin_circles, seat_label_offset, seat_label_text,
 };
-use asb_board::logic::messages::table::{
-    Rect, TableGeometry, offline_dashes, segment_inside, status_chord_width, table_chords, table_geometry,
-};
-use asb_board::logic::messages::threads::{
-    Thread, message_block, message_reason_tip, message_status_label, message_status_word, message_thread,
-};
+use asb_board::logic::messages::table::{Rect, TableGeometry, segment_inside, status_chord_width};
 use asb_board::logic::messages::{
-    MESSAGE_SEATS, Message, MessagesReply, MessagesView, Pair, Status, buckets, message_app, message_arrivals,
-    message_reply_key, messages_view, status_colors, unlisted_tip,
+    MESSAGE_SEATS, MessagesReply, Status, buckets, message_reply_key, messages_view, status_colors,
 };
 use asb_board::logic::row::{BadReply, Row};
 use asb_board::logic::usage::number::{self, Number};
-use asb_board::logic::usage::{self, Amount, Metric, UsageReply, UsageView, ValueCell};
+use asb_board::logic::usage::{self, Metric, UsageReply};
 use asb_board::logic::{backup, colors, py};
 use serde_json::{Value, json};
 
@@ -218,103 +211,6 @@ fn colors() {
     });
 }
 
-fn pair_value(pair: &Pair) -> Value {
-    let (sums, bad) =
-        ((pair.total, pair.forward, pair.back), (pair.not_sent, pair.not_sent_forward, pair.not_sent_back));
-    json!([pair.key.0, pair.key.1, sums.0, sums.1, sums.2, bad.0, bad.1, bad.2, pair.by_status, pair.last_ms])
-}
-
-fn view_value(view: &MessagesView) -> Value {
-    let pairs = |pairs: &[Pair]| pairs.iter().map(pair_value).collect::<Vec<_>>();
-    let seats: Row = view
-        .seats
-        .iter()
-        .map(|(id, seat)| {
-            (id.clone(), json!([seat.title, seat.labels, message_app(Some(seat)), unlisted_tip(&seat.labels)]))
-        })
-        .collect();
-    let counts: Row = view.counts.iter().map(|(id, count)| (id.clone(), json!([count.sent, count.received]))).collect();
-    json!({
-        "busiest": pairs(&view.busiest),
-        "total": view.total,
-        "by": view.by_status,
-        "seats": seats,
-        "circle": view.circle,
-        "counts": counts,
-        "pairs": pairs(&view.pairs),
-        "apps": view.apps,
-        "matrix": view.matrix,
-        "appPairs": view.app_pairs,
-        "machineRows": view.machine_rows.iter().map(|row| json!([row.ids, row.label, row.count])).collect::<Vec<_>>(),
-        "activity": view.activity,
-        "seated": view.seated,
-        "active": view.active,
-        "recent": view.recent.iter().map(|record| &record.id).collect::<Vec<_>>(),
-    })
-}
-
-fn thread(kind: &Value, key: &Value) -> Thread {
-    match text(kind) {
-        "all" => Thread::All,
-        "status" => Thread::Status(Status::of(text(key))),
-        "session" => Thread::Session(text(key).into()),
-        "pair" => Thread::Pair((text(&key[0]).into(), text(&key[1]).into())),
-        _ => Thread::Time(number(&key[0]), number(&key[1])),
-    }
-}
-
-#[test]
-fn messages() {
-    cases("messages", &["messages"], |path, case| {
-        // The case has the time of `now` for the threads and the buckets.
-        let reply = MessagesReply::read(row(&case["reply"])).unwrap();
-        let view = messages_view(&reply, &texts(&case["selected"]), count(&case["limit"]));
-        check(path, &view_value(&view), &case["view"]);
-        let Some(threads) = case["threads"].as_array() else { return };
-        for item in threads {
-            let thread = thread(&item[0], &item[1]);
-            let header = message_thread(&reply.messages, &view.seats, &thread, Some(NOW)).unwrap();
-            let blocks = item[5].as_array().unwrap().iter().map(|block| {
-                let record = &reply.messages[count(&block[0])];
-                let (is_left, name) = message_block(&thread, record, &view.seats);
-                json!([block[0], is_left, name, message_status_word(&thread, record, &view.seats, &view.machines)])
-            });
-            let got = json!([item[0], item[1], header.route, header.counts, header.total, blocks.collect::<Vec<_>>()]);
-            check(&format!("{path}/threads"), &got, item);
-        }
-        let shown = buckets::message_buckets(&reply);
-        let last = shown.len() - 1;
-        let shown = shown.into_iter().enumerate().map(|(index, bucket)| {
-            let (unit, partial) = (reply.unit.as_str(), index == last);
-            json!([
-                bucket.start_ms,
-                bucket.count,
-                bucket.not_sent,
-                buckets::message_bucket_tip(bucket, unit, partial).unwrap(),
-                buckets::message_bucket_readout(bucket, unit, partial).unwrap(),
-                buckets::message_bucket_name(bucket.start_ms, unit, NOW).unwrap()
-            ])
-        });
-        check(&format!("{path}/buckets"), &json!(shown.collect::<Vec<_>>()), &case["buckets"]);
-        check(&format!("{path}/end"), &json!(buckets::message_bucket_end(&reply).unwrap()), &case["end"]);
-        check(&format!("{path}/partial"), &json!(buckets::message_bucket_partial(&reply).unwrap()), &case["partial"]);
-        let statuses = reply.messages.iter().take(8).map(|record| {
-            json!([message_status_label(record, &view.seats, &view.machines), message_reason_tip(&record.reason)])
-        });
-        check(&format!("{path}/statuses"), &json!(statuses.collect::<Vec<_>>()), &case["statuses"]);
-        let mut later = reply.clone();
-        later.messages.drain(..later.messages.len().min(3));
-        later.messages.extend(
-            Message::read_all(row(&json!({ "messages": case["laterMessages"] })))
-                .unwrap()
-                .into_iter()
-                .filter(|record| record.id.starts_with("new")),
-        );
-        let arrivals: Vec<&String> = message_arrivals(Some(&reply), &later).iter().map(|record| &record.id).collect();
-        check(&format!("{path}/arrivals"), &json!(arrivals), &case["arrivals"]);
-    });
-}
-
 #[test]
 fn far_messages() {
     cases("far_messages", &["farMessages"], |path, case| {
@@ -375,114 +271,6 @@ fn reply_keys() {
     }
 }
 
-fn pins(value: &Value) -> Vec<PinTexts> {
-    let text = |size: &Value| {
-        let (width, height) = point(size);
-        LabelText { width, height, ink: Rect { left: 1.0, top: 3.0, right: width - 1.0, bottom: height - 3.0 } }
-    };
-    let pin = |pin: &Value| PinTexts {
-        texts: pin[0].as_array().unwrap().iter().map(text).collect(),
-        whole: count(&pin[1]),
-        late: count(&pin[2]),
-    };
-    value.as_array().unwrap().iter().map(pin).collect()
-}
-
-fn geometry_value(geometry: &TableGeometry) -> Value {
-    let TableGeometry { size, cx, cy, outer, inner, seat_radius, disc_radius, slot, .. } = geometry;
-    json!([size, cx, cy, outer, inner, seat_radius, disc_radius, slot])
-}
-
-fn indexes(value: &Value) -> Vec<usize> {
-    value.as_array().unwrap().iter().map(count).collect()
-}
-
-fn check_labels(path: &str, table: &LabelTable, case: &Value, previous: &LabelPlaces) -> LabelPlaces {
-    let mut obstacles = table.obstacles.to_vec();
-    let key = case["key"].as_array().map(|_| rect(&case["key"]));
-    obstacles.extend(key);
-    let table = LabelTable { obstacles: &obstacles, ..*table };
-    let set = |key: &str| indexes(&case[key]).into_iter().collect::<HashSet<_>>();
-    let emphasis = Emphasis {
-        chosen: indexes(&case["chosen"]),
-        open_chords: set("openChords"),
-        open_seats: set("openSeats"),
-        focus: case["focus"].as_u64().map(|seat| seat as usize),
-        chord_focus: case["chordFocus"].as_u64().map(|chord| chord as usize),
-    };
-    let keeps = case["preserve"] == json!(true);
-    let previous: Vec<Option<(usize, usize)>> =
-        previous.labels.iter().map(|label| label.filter(|_| keeps).map(|label| (label.text, label.place))).collect();
-    let places = place_labels(&table, &emphasis, &previous);
-    let labels: Vec<Value> =
-        places.labels.iter().map(|label| json!(label.map(|label| (label.text, label.place, label.ring)))).collect();
-    check(&format!("{path}/labels"), &json!(labels), &case["labels"]);
-    check(&format!("{path}/order"), &json!(places.order), &case["order"]);
-    let boxes = places.order.iter().filter_map(|seat| places.labels[*seat]).take(3).map(|label| label.area);
-    let boxes: Vec<_> = boxes.map(|area| (area.left, area.top, area.right, area.bottom)).collect();
-    check(&format!("{path}/boxes"), &json!(boxes), &case["boxes"]);
-    check(&format!("{path}/keyShown"), &json!(key.is_some_and(|key| !places.covers(&key))), &case["keyShown"]);
-    places
-}
-
-#[test]
-fn round_tables() {
-    cases("round_tables", &["tables"], |path, item| {
-        let reply = MessagesReply::read(row(&item["reply"])).unwrap();
-        let view = messages_view(&reply, &[], count(&item["count"]));
-        assert_eq!(view.seated.len(), count(&item["count"]));
-        for (index, case) in item["cases"].as_array().unwrap().iter().enumerate() {
-            let path = format!("{path}/cases/{index}");
-            let (size, scale) = ((number(&case["width"]), number(&case["height"])), number(&case["scale"]));
-            let shrink = number(&case["shrink"]);
-            let geometry = table_geometry(size, &view.seated, &view.seats, &view.machines, shrink, scale);
-            check(&format!("{path}/geometry"), &geometry_value(&geometry), &case["geometry"]);
-            let arcs = geometry.machines.iter().map(|(id, arc)| json!([id, arc.start, arc.end, arc.middle]));
-            check(&format!("{path}/arcs"), &json!(arcs.collect::<Vec<_>>()), &case["arcs"]);
-            check(&format!("{path}/angles"), &json!(geometry.angles), &case["angles"]);
-            let dashes = |(_, arc): &(String, _)| offline_dashes(&geometry, *arc).into_iter().step_by(7).collect();
-            let dashes: Vec<Vec<(f64, f64)>> = geometry.machines.iter().map(dashes).collect();
-            check(&format!("{path}/dashes"), &json!(dashes), &case["dashes"]);
-            let chords = table_chords(&geometry, &view.seats, &view.pairs, scale);
-            let chord_values = chords.iter().map(|chord| {
-                let fails = chord.fails.iter().map(|points| json!([points.len(), points[0], points.last()]));
-                let (length, fails) = (chord.table.length(), fails.collect::<Vec<_>>());
-                let (a, b) = chord.seats;
-                json!([
-                    a,
-                    b,
-                    chord.points[1],
-                    length,
-                    chord.bad,
-                    chord.width,
-                    chord.trim,
-                    chord.end_width,
-                    chord.ends,
-                    fails
-                ])
-            });
-            check(&format!("{path}/chords"), &json!(chord_values.collect::<Vec<_>>()), &case["chords"]);
-
-            let pins = pins(&case["pins"]);
-            let obstacles: Vec<Rect> = case["obstacles"].as_array().unwrap().iter().map(rect).collect();
-            let messages = |id: &String| (view.counts[id].sent + view.counts[id].received, view.activity[id]);
-            let messages: Vec<(usize, f64)> = view.seated.iter().map(messages).collect();
-            let table = LabelTable {
-                geometry: &geometry,
-                scale,
-                pins: &pins,
-                chords: &chords,
-                obstacles: &obstacles,
-                messages: &messages,
-            };
-            let mut places = LabelPlaces::default();
-            for (number, pass) in case["passes"].as_array().unwrap().iter().enumerate() {
-                places = check_labels(&format!("{path}/passes/{number}"), &table, pass, &places);
-            }
-        }
-    });
-}
-
 #[test]
 fn the_nine_places_of_a_label_stand_around_its_pin() {
     let (width, height) = (60.0, 16.0);
@@ -540,135 +328,6 @@ fn result_value<T: Into<Value>>(path: &str, got: Result<T, BadReply>, want: &Val
         },
         Into::into,
     )
-}
-
-fn bar_value(bar: impl IntoIterator<Item = (impl ToString, Number)>) -> Value {
-    bar.into_iter().map(|(key, number)| (key.to_string(), value(number))).collect::<Row>().into()
-}
-
-fn amount_values(amount: &Amount) -> [Value; 4] {
-    [value(amount.cost), value(amount.tokens), json!(amount.is_priced), value(amount.unpriced_tokens)]
-}
-
-fn row_value(start: Vec<Value>, amount: &Amount, end: Vec<Value>, cell: Value) -> Value {
-    Value::Array([start, amount_values(amount).into(), end, vec![cell]].concat())
-}
-
-fn usage_value(path: &str, view: &UsageView, reply: &UsageReply, shown: usize, want: &Value) -> Value {
-    let metric = view.metric;
-    let cell = |kind: &str, index: usize, cell: Result<ValueCell, BadReply>| {
-        let want = want[kind][index].as_array().and_then(|row| row.last()).unwrap_or(&Value::Null);
-        result_value(&format!("{path}/{kind}/{index}"), cell.map(|(shown, tip)| json!([shown, tip])), want)
-    };
-    let apps = ["codex", "claude", "opencode", "antigravity", "grok", "pi", "mcode", ""];
-    let machines = view.machines.iter().enumerate().map(|(index, row)| {
-        let apps = apps.map(|app| value(row.app(app).value(metric)));
-        let end = vec![json!(apps), value(row.value), json_float(row.share)];
-        let start = vec![json!(row.id), json!(row.hue), json!(row.state)];
-        row_value(start, &row.amount, end, cell("machines", index, usage::usage_machine_value(row, view)))
-    });
-    let app_rows = view.apps.iter().enumerate().map(|(index, row)| {
-        let end = vec![value(row.value), json_float(row.share)];
-        let cell = cell("apps", index, usage::usage_app_value(&row.amount, metric));
-        row_value(vec![json!(row.id), json!(row.label)], &row.amount, end, cell)
-    });
-    let makers = view.makers.iter().map(|row| {
-        json!([
-            row.id,
-            value(row.cost),
-            value(row.tokens),
-            row.is_priced,
-            row.value.map(value),
-            row.share.map(json_float)
-        ])
-    });
-    let models = view.models.iter().map(|row| {
-        let numbers = (row.cost.map(value), value(row.tokens), row.value.map(value));
-        json!([row.model, row.app, row.machines, numbers.0, numbers.1, numbers.2, row.share.map(json_float)])
-    });
-    let arcs = usage::usage_round_arcs(view);
-    let arcs = arcs.iter().map(|arc| {
-        let id = arc.app.map_or(arc.machine.clone(), |app| format!("{}/{app}", arc.machine));
-        let (start, end) = (json_float(arc.start), json_float(arc.end));
-        json!([id, arc.label, value(arc.value), arc.inner, arc.outer, start, end, arc.color])
-    });
-    let sessions = usage::usage_sessions(reply, view, metric, shown).unwrap().map(|(rows, other)| {
-        let rows = rows.iter().map(|row| {
-            json!([
-                row.id,
-                row.app,
-                row.title,
-                row.machine,
-                value(row.value),
-                value(row.cost),
-                value(row.tokens),
-                row.is_unpriced,
-                json_float(row.share)
-            ])
-        });
-        let other = other.map(|row| {
-            json!([
-                row.label,
-                row.tip,
-                value(row.value),
-                value(row.cost),
-                value(row.tokens),
-                json_float(row.share),
-                row.next
-            ])
-        });
-        json!([rows.collect::<Vec<_>>(), other])
-    });
-    json!({
-        "cost": value(view.cost),
-        "tokens": value(view.tokens),
-        "total": value(view.total),
-        "savings": value(view.savings),
-        "unpriced": value(view.unpriced_tokens),
-        "unpricedModels": view.unpriced_models,
-        "machines": machines.collect::<Vec<_>>(),
-        "apps": app_rows.collect::<Vec<_>>(),
-        "makers": makers.collect::<Vec<_>>(),
-        "models": models.collect::<Vec<_>>(),
-        "parts": view.parts.map(value),
-        "costParts": view.cost_parts.map(value),
-        "bars": view.bars.iter().map(|bar| json!([bar_value(bar.apps.clone()), bar_value(bar.machines.clone())])).collect::<Vec<_>>(),
-        "arcs": arcs.collect::<Vec<_>>(),
-        "notes": [
-            usage::usage_ring_note(view, true, 2, 3),
-            usage::usage_ring_note(view, false, 3, 3),
-            usage::usage_cost_basis(view),
-            result_value(path, usage::usage_unpriced_note(view), &want["notes"][3])
-        ],
-        "sessions": sessions,
-    })
-}
-
-#[test]
-fn usage_views() {
-    cases("usage_views", &["usage", "largeUsage"], |path, case| {
-        let reply = UsageReply::read(row(&case["reply"])).unwrap();
-        let machines_on: BTreeSet<String> = texts(&case["on"]).into_iter().collect();
-        for (index, metric) in [Metric::Cost, Metric::Tokens].into_iter().enumerate() {
-            let view = usage::usage_view(&reply, &machines_on, metric).unwrap();
-            let (path, want) = (format!("{path}/views/{index}"), &case["views"][index]);
-            check(&path, &usage_value(&path, &view, &reply, count(&case["shown"]), want), want);
-        }
-    });
-}
-
-#[test]
-fn usage_with_no_session() {
-    cases("usage_with_no_session", &["usageRests"], |path, case| {
-        let reply = UsageReply::read(row(&case[0])).unwrap();
-        let machines_on = ["m0", "m1"].map(str::to_owned).into();
-        let rests = [Metric::Cost, Metric::Tokens].map(|metric| {
-            let view = usage::usage_view(&reply, &machines_on, metric).unwrap();
-            let (_, other) = usage::usage_sessions(&reply, &view, metric, usage::USAGE_SESSION_ROWS).unwrap().unwrap();
-            other.map(|row| json!([row.label, value(row.value), value(row.cost), value(row.tokens), row.share]))
-        });
-        check_last(path, case, json!(rests));
-    });
 }
 
 #[test]

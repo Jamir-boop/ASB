@@ -326,10 +326,14 @@ fn bridge_state_lines_details_actions_cover_every_state_and_unknown_values() {
             }
         }
     }
-    for (provider, detail) in
-        [("claude-desktop-code", "Update. New Claude sessions use it."), ("opencode", "Update, then restart OpenCode.")]
-    {
-        assert_eq!(bridge_detail(&row! { "state": "update", "provider": provider }), Some(detail));
+    for (provider, state, detail) in [
+        ("claude-desktop-code", "update", "Update. New Claude sessions use it."),
+        ("opencode", "update", "Update, then restart OpenCode."),
+        ("antigravity", "update", "Update. New agy sessions use it."),
+        ("antigravity", "hooks", "Run asb agent agy-hook install."),
+        ("antigravity", "off", "Turn on asb-bridge in agy."),
+    ] {
+        assert_eq!(bridge_detail(&row! { "state": state, "provider": provider }), Some(detail));
     }
 }
 
@@ -518,6 +522,43 @@ fn mute_active_checks_the_end_and_rejects_non_integer_ends() {
         assert_eq!(mute_active(&row! { "muted": true, "mutedUntilMs": until }, NOW), is_active, "{until}");
     }
     assert!(!mute_active(&row! { "muted": false, "mutedUntilMs": MS + 1 }, NOW));
+}
+
+#[test]
+fn the_time_of_a_mute_steps_through_its_choices_and_stops_at_the_ends() {
+    let step = |name, step| mute_step(&MUTE_CHOICES, name, step);
+    assert_eq!([step("30m", 1), step("30m", -1), step("8h", 9), step("always", -1)], ["1h", "30m", "always", "1d"]);
+    let row = row! { "muted": true };
+    assert_eq!((mute_flag_text(&row, NOW).as_str(), mute_button_tip(&row, "1h", NOW).as_str()), ("Muted", "Unmute"));
+    let ended = row! { "muted": true, "mutedUntilMs": MS };
+    assert_eq!(mute_flag_text(&ended, NOW), "");
+    assert_eq!(mute_button_tip(&ended, "1h", NOW), "Mute for 1 hour");
+}
+
+#[test]
+fn a_card_offers_the_drawer_and_rests_by_its_attention() {
+    let question = row! { "state": "waiting", "questionAttention": true };
+    let read_wait = row! { "state": "waiting", "actionRequired": true };
+    let unread = row! { "state": "idle", "unread": true };
+    let idle = row! { "state": "idle" };
+    // The drawer takes a card that waits or that has a result, one time.
+    assert!(drawer_offer(&question) && drawer_offer(&unread) && !drawer_offer(&idle));
+    assert!(!drawer_offer(&with(&unread, row! { "drawer": true })));
+    assert_eq!(question_wait_note(&question), "The session still waits for your answer.");
+    let asks = with(&read_wait, row! { "actionAttention": true });
+    assert_eq!(question_wait_note(&asks), "The session still waits for your permission.");
+    assert_eq!((question_wait_note(&read_wait), question_wait_note(&unread)), ("", ""));
+    assert!(quiet_card(&idle) && quiet_card(&read_wait) && !quiet_card(&unread) && !quiet_card(&question));
+    assert!(!quiet_card(&row! { "state": "working" }));
+    let remote = |state: &str| row! { "state": state, "remote": true };
+    assert_eq!([remote("working"), remote("idle")].map(|row| view_only_tone(&row)), [Some("quiet"), Some("rest")]);
+    assert_eq!((view_only_tone(&idle), view_only_tone(&with(&remote("idle"), unread.clone()))), (None, None));
+    // The dot of a profile shows only when the app has more than one.
+    let profile = row! { "sourceColor": "#d97757", "sourceCount": 2 };
+    assert_eq!(source_marker_color(&profile).as_deref(), Some("#d97757"));
+    for change in [row! { "sourceCount": 1 }, row! { "sourceShowMarker": false }, row! { "sourceColor": "red" }] {
+        assert_eq!(source_marker_color(&with(&profile, change.clone())), None, "{change:?}");
+    }
 }
 
 #[test]

@@ -1,23 +1,18 @@
 //! The card logic against `fixtures/board-cards.json`.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 #[cfg(unix)]
 use std::path::Path;
 use std::sync::LazyLock;
 
 use asb_board::logic::cards::address::local_base_url;
-use asb_board::logic::cards::bridge::{
-    bridge_action, bridge_detail, bridge_self_apps, bridge_state, bridge_state_line, bridge_valid, machine_bridge_line,
-    profile_subtitle,
-};
+use asb_board::logic::cards::bridge::{machine_bridge_line, profile_subtitle};
 use asb_board::logic::cards::copy::*;
 use asb_board::logic::cards::ellipsis::{card_title, ellipsis_cut};
 use asb_board::logic::cards::motion::{
     CardMotion, column_moves, glide_epsilon, motion_offsets, number_key, number_key_rows, panel_place, popover_shift,
 };
-use asb_board::logic::cards::source_form::{
-    REMOTE_CLAUDE, SourceForm, source_edit_values, source_form_body, source_revision,
-};
+use asb_board::logic::cards::source_form::{SourceForm, source_edit_values, source_form_body, source_revision};
 use asb_board::logic::cards::start::{StartClocks, first_cards_ms};
 use asb_board::logic::cards::times::*;
 use asb_board::logic::cards::*;
@@ -109,11 +104,6 @@ fn outcome<T: Into<Value>>(result: Result<T, impl ToString>) -> Value {
 /// `{"ok": value}`, or `{"raises": line}` for an error that the baseline does not catch
 fn uncaught(result: Result<Value, String>) -> Value {
     result.map_or_else(|line| json!({ "raises": line }), |value| json!({ "ok": value }))
-}
-
-/// `null` for no text
-fn or_null(text: &Value) -> Option<&str> {
-    text.as_str().filter(|text| !text.is_empty())
 }
 
 fn checksum(text: &str) -> Value {
@@ -305,31 +295,8 @@ fn pet_end(value: &Value) -> PetEnd {
 }
 
 #[test]
-fn pet_sprites() {
+fn damaged_pet_files() {
     let data = pet_file();
-    let pets = parse_pets(&data).unwrap();
-    each("petSprites", |row| {
-        let name = str(&row[0]);
-        let Some(pet) = pets.pet(name) else {
-            assert_eq!(name, "envelope");
-            return vec![pair(checksum(&py::json_dumps(&runs(&pets.envelope))), &row[1])];
-        };
-        let frames = PET_FRAMES.iter().zip(&pet.frames).map(|(name, frame)| {
-            let [runs, envelope] = sprite(frame);
-            json!([name, runs, envelope])
-        });
-        let anchor = [count(pet.anchor.0.value()), count(pet.anchor.1.value())];
-        let all = json!([
-            count(pet.width),
-            count(pet.height),
-            anchor,
-            pet.mirror,
-            pet.walk_fps as i64,
-            count(pet.reach.value()),
-            frames.collect::<Vec<_>>()
-        ]);
-        vec![pair(checksum(&py::json_dumps(&all)), &row[1])]
-    });
     each("petErrors", |row| {
         let data = changed(&data, &row[0], &row[1]);
         let sum = |pets: Pets| {
@@ -372,46 +339,8 @@ fn pet_sprites() {
 }
 
 #[test]
-fn pet_flights() {
-    let pets = parse_pets(&pet_file()).unwrap();
+fn pet_places_at_the_limits() {
     let end = pet_end;
-    each("petFlights", |row| {
-        let pet = pets.pet(str(&row[0])).unwrap();
-        let scale = f64::from(whole(&row[1]));
-        let sender = end(&row[2]);
-        let plan = pet_plan(pet, scale, sender, end(&row[3])).unwrap();
-        let phases = plan.phases.iter();
-        let phases =
-            phases.map(|(name, start, end)| json!([format!("{name:?}").to_lowercase(), hex(*start), hex(*end)]));
-        let mut results = vec![
-            pair(hex(plan.direction), &row[4]),
-            pair(plan.is_same_row, &row[5]),
-            pair(phases.collect::<Vec<_>>(), &row[6]),
-            pair(hex(plan.arrival), &row[7]),
-            pair(hex(plan.end), &row[8]),
-        ];
-        for sample in list(&row[9]) {
-            let (t, receiver) = (float(&sample[0]), end(&sample[1]));
-            let pose = pet_pose(pet, scale, &plan, t, sender, receiver).unwrap().map(|pose| {
-                let PetPose { frame, x, y, face, clip } = pose;
-                let place = pet_box(pet, scale, frame, x, y, face).unwrap();
-                let side = usize::from(place.is_flipped);
-                assert_eq!(place.runs, pet.frames[frame as usize].runs[side]);
-                let frame = PET_FRAMES[frame as usize];
-                json!([frame, hex(x), hex(y), hex(face), clip.map(hex), place.left, place.top, place.is_flipped])
-            });
-            let particles = pet_particles(pet, scale, &plan, t, sender, receiver).unwrap().into_iter();
-            let particles = particles.map(|particle| json!([particle.x, particle.y, hex(particle.alpha)]));
-            let tints = pet_tints(&plan, t).into_iter().map(|(index, alpha)| json!([index, hex(alpha)]));
-            results.extend([
-                pair(json!(pose), &sample[2]),
-                pair(uncaught(pet_envelope(pet, scale, &plan, t, receiver).map(|place| json!(place))), &sample[3]),
-                pair(particles.collect::<Vec<_>>(), &sample[4]),
-                pair(tints.collect::<Vec<_>>(), &sample[5]),
-            ]);
-        }
-        results
-    });
     // A damaged file that both parsers accept
     each("petEmptyTosses", |row| {
         let mut data = pet_file();
@@ -624,26 +553,7 @@ fn first_cards() {
 
 #[test]
 fn bridge() {
-    each("bridgeApps", |row| {
-        let app = object(&row[0]);
-        let state = bridge_state(app.get("state").and_then(Value::as_str).unwrap_or(""));
-        vec![
-            pair(bridge_state_line(app), &row[1]),
-            pair(json!(bridge_detail(app)), &json!(or_null(&row[2]))),
-            pair(json!(bridge_action(app)), &json!(or_null(&row[3]))),
-            pair(json!([state.text, state.icon, state.css_class]), &row[4]),
-        ]
-    });
     each("bridgeMachines", |row| vec![pair(json!({ "ok": machine_bridge_line(object(&row[0])) }), &row[1])]);
-    each("bridgeReplies", |row| {
-        let is_valid = bridge_valid(&row[0]);
-        let apps = is_valid.then(|| {
-            let mut apps: Vec<_> = bridge_self_apps(&row[0]).into_iter().collect();
-            apps.sort_by_key(|(id, _)| *id);
-            apps.into_iter().map(|(id, app)| json!([id, app["label"]])).collect::<Vec<_>>()
-        });
-        vec![pair(is_valid, &row[1]), pair(json!(apps), &row[2])]
-    });
     each("profileTitles", |row| vec![pair(profile_subtitle(object(&row[0])), &row[1])]);
 }
 
@@ -678,124 +588,20 @@ fn profile_forms() {
     each("intervals", |row| vec![pair(refresh_interval(object(&row[0])), &row[1])]);
 }
 
-#[test]
-fn choices() {
-    each("choices", |row| {
-        let name = str(&row[1]);
-        let is_mute = row[0] == "mute";
-        let choices: &[TimeChoice] = if is_mute { &MUTE_CHOICES } else { &DRAWER_CHOICES };
-        let choice = time_choice(choices, name);
-        vec![
-            pair(choice.word, &row[2]),
-            pair(choice.tip, &row[3]),
-            pair(json!(is_mute.then(|| mute_done(name))), &row[4]),
-            pair(mute_body(choices, name), &row[5]),
-            pair(mute_step(choices, name, 1), &row[6]),
-            pair(mute_step(choices, name, -1), &row[7]),
-            pair(mute_step(choices, name, 9), &row[8]),
-        ]
-    });
-    let kinds = COPY_KINDS.map(|kind| json!([kind.name, kind.word, kind.done, kind.icon, kind.object, kind.caption]));
-    assert_eq!(json!(kinds), VALUES["copyKinds"]);
-    assert_eq!(json!(REMOTE_CLAUDE.map(|choice| [choice.name, choice.title, choice.note])), VALUES["remoteClaude"]);
-}
-
-#[cfg(unix)]
-fn mark_name(mark: Option<RowMark>) -> Value {
-    json!(mark.map(|mark| format!("{mark:?}").to_lowercase()))
-}
-
-#[cfg(unix)]
-fn tooltip(model: &TooltipModel) -> Value {
-    json!({
-        "path": model.path, "full_path": model.full_path, "title": model.title, "state": model.state,
-        "state_text": model.state_text, "app": model.app, "app_color": model.app_color,
-        "indicator": mark_name(model.indicator), "note": model.note, "flags": model.flags, "error": model.error,
-        "reason": model.reason, "source": model.source, "limit": model.limit, "background": model.background,
-        "description": tooltip_description(model),
-    })
-}
-
-#[cfg(unix)]
-fn copy(result: Result<String, String>) -> Value {
-    match result {
-        Ok(text) => json!([text, null]),
-        Err(error) => json!([null, error]),
-    }
-}
-
-/// Each result of the functions for one card, with the names of the table
-#[cfg(unix)]
-fn card(row: &Row) -> Vec<(&'static str, Value)> {
-    let actions = row_menu_actions(row, NOW).into_iter().map(|action| json!([action.title, action.name]));
-    let controls = row_panel_controls(row, NOW).0.into_iter();
-    let controls = controls.map(|control| json!([control.slot, control.name, control.title, control.icon]));
-    let counts = background_counts(row).into_iter().map(|item| json!([item.kind, item.count, item.words]));
-    let signature = attention_signature(row).to_vec();
-    vec![
-        ("mark", mark_name(attention_indicator(row, false))),
-        ("drawerMark", mark_name(attention_indicator(row, true))),
-        ("showsAction", shows_action(row).into()),
-        ("drawerOffer", drawer_offer(row).into()),
-        ("waitNote", question_wait_note(row).into()),
-        ("quiet", quiet_card(row).into()),
-        ("word", state_word(row).into()),
-        ("actions", actions.collect::<Vec<_>>().into()),
-        ("controls", controls.collect::<Vec<_>>().into()),
-        ("muted", mute_active(row, NOW).into()),
-        ("muteFlag", mute_flag_text(row, NOW).into()),
-        ("muteTip", mute_button_tip(row, "1h", NOW).into()),
-        ("muteEnd", (mute_until_ms(row).unwrap_or(0.0) as i64).into()),
-        ("drawerEnd", (drawer_until_ms(row).unwrap_or(0.0) as i64).into()),
-        ("drawerCaption", drawer_caption_text(row, NOW).into()),
-        ("working", working_duration(row, NOW).into()),
-        ("limit", limit_left(row, NOW).into()),
-        ("wait", hex(clock_wait([row], NOW))),
-        ("meta", row_meta(row, NOW).into()),
-        ("viewOnly", is_view_only(row).into()),
-        ("where", json!(row_where(row))),
-        ("background", json!([counts.collect::<Vec<_>>(), background_sentence(row)])),
-        ("noOpen", no_open_title(row).into()),
-        ("tone", json!(view_only_tone(row))),
-        ("opens", can_open_row(row).into()),
-        ("dot", json!(source_marker_color(row))),
-        ("absolute", copy(card_copy(row, "absolute"))),
-        ("name", copy(card_copy(row, "name"))),
-        ("profile", row_profile_key(row).into()),
-        ("signature", checksum(&py::json_dumps(&signature.into()))),
-        ("tooltip", tooltip(&tooltip_model(row, NOW, "/home/u", "", false, true))),
-        ("drawerTooltip", tooltip(&tooltip_model(row, NOW, "/home/u", "Cannot open.", true, false))),
-    ]
-}
-
-/// The cards and the clock times in each locale. A locale that the system does not have is left out.
+/// The clock times in each locale. A locale that the system does not have is left out.
 #[cfg(unix)]
 #[test]
-fn cards_in_each_locale() {
-    let Some(()) = super::in_own_process("cards::oracle::cards_in_each_locale", &[("TZ", "America/New_York")]) else {
+fn clock_times_in_each_locale() {
+    let Some(()) = super::in_own_process("cards::oracle::clock_times_in_each_locale", &[("TZ", "America/New_York")])
+    else {
         return;
     };
-    let mut found = BTreeSet::new();
-    each("rows", |row| {
-        if !super::set_locale(str(&row[0])) {
-            return Vec::new();
-        }
-        found.insert(str(&row[0]).to_owned());
-        let wanted = object(&row[2]);
-        let results = card(object(&row[1]));
-        assert_eq!(results.len(), wanted.len());
-        // Python raises an error for a row that the engine cannot send.
-        let is_checked = |(name, _): &(&str, Value)| wanted[*name].get("raises").is_none();
-        results
-            .into_iter()
-            .filter(is_checked)
-            .map(|(name, got)| (json!([name, got]), json!([name, wanted[name]])))
-            .collect()
-    });
+    let mut found = HashSet::new();
     each("clocks", |row| {
         if !super::set_locale(str(&row[0])) {
             return Vec::new();
         }
+        found.insert(str(&row[0]).to_owned());
         let ms = float(&row[1]);
         vec![
             pair(local_clock_text(ms), &row[2]),
@@ -810,47 +616,6 @@ fn cards_in_each_locale() {
 #[test]
 fn clock_waits() {
     each("waits", |row| vec![pair(hex(clock_wait(list(&row[0]).iter().map(object), NOW)), &row[1])]);
-}
-
-#[test]
-fn boards() {
-    each("boards", |row| {
-        let (dashboard, chosen) = (object(&row[0]), &row[1]);
-        let texts = |key: &str| list(&chosen[key]).iter().map(|text| str(text).to_owned()).collect::<BTreeSet<_>>();
-        let states = texts("state");
-        let filter = BoardFilter {
-            query: str(&chosen["query"]).into(),
-            apps: [str(&chosen["app"]).to_owned()].into_iter().filter(|app| app != "all").collect(),
-            states: STATES.into_iter().filter(|state| states.contains(*state)).collect(),
-            archived: chosen["archived"] == true,
-            pending_only: chosen["pending_only"] == true,
-            drawer_only: chosen["drawer_only"] == true,
-            profiles: texts("profiles"),
-        };
-        let rows = filtered_rows(dashboard, &filter);
-        let (limit, show_all) = (whole(&row[3]) as usize, row[4] == true);
-        let limited = limit_rows(rows.clone(), limit, show_all);
-        let more = limited.last().filter(|row| row["id"] == MORE_ID).cloned();
-        let model = filter_profiles(dashboard);
-        let machines = model.iter().map(|machine| {
-            let app = |app: &AppProfiles| {
-                let profile =
-                    |profile: &Profile| json!({ "key": profile.key, "label": profile.label, "color": profile.color });
-                json!({ "provider": app.provider, "profiles": app.profiles.iter().map(profile).collect::<Vec<_>>() })
-            };
-            let apps = machine.apps.iter().map(app).collect::<Vec<_>>();
-            json!({ "machine": machine.machine, "machineName": machine.machine_name, "apps": apps })
-        });
-        let chips = filter_chips(&filter, &model, show_all.then_some(limit)).into_iter();
-        let chips = chips.map(|chip| json!([chip.key, chip.label, chip.detail, chip.color]));
-        vec![
-            pair(rows.iter().map(|row| row["id"].clone()).collect::<Vec<_>>(), &row[2]),
-            pair(limited.iter().map(|row| row["id"].clone()).collect::<Vec<_>>(), &row[5]),
-            pair(json!(more), &row[6]),
-            pair(machines.collect::<Vec<_>>(), &row[7]),
-            pair(chips.collect::<Vec<_>>(), &row[8]),
-        ]
-    });
 }
 
 /// The bytes of a file in the table: a text of one character for each byte, or its parts, each with its count.

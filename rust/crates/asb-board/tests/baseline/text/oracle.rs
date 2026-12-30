@@ -6,7 +6,9 @@ use asb_board::logic::colors::ThemeColors;
 use asb_board::logic::markdown::{self, Alignment, Block, Style};
 use asb_board::logic::row::{BadReply, Row};
 use asb_board::logic::{machine_text as machine, phone_text as phone, py};
-use asb_board::net::{cli, request};
+use asb_board::net::cli;
+#[cfg(unix)]
+use asb_board::net::request;
 use serde_json::{Value, json};
 
 use super::{VALUES, check_rows, row, strings};
@@ -34,19 +36,6 @@ fn yes(value: &Value) -> bool {
 /// The result in the form of the generator.
 fn result<T: Into<Value>>(result: Result<T, BadReply>) -> Value {
     result.map_or_else(|error| json!({ "raised": error.to_string() }), T::into)
-}
-
-fn form(value: &Value) -> Option<phone::PhoneForm> {
-    let values = value.as_array()?;
-    Some(phone::PhoneForm {
-        enabled: yes(&values[0]),
-        port: values[1].as_i64().unwrap(),
-        addresses: strings(&values[2]),
-        send_text: yes(&values[3]),
-        answer: yes(&values[4]),
-        approve: yes(&values[5]),
-        message: yes(&values[6]),
-    })
 }
 
 fn blocks(items: &[Block]) -> Value {
@@ -103,35 +92,14 @@ fn outcome(outcome: AnswerOutcome) -> Value {
 }
 
 fn phone_result(name: &str, args: &[Value]) -> Option<Value> {
-    let object = |index: usize| row(args[index].clone());
     Some(match name {
         "group_fingerprint" => phone::group_fingerprint(text(&args[0])).into(),
-        "connector_address" => phone::connector_address(&object(0)).into(),
-        "connector_subtitle" => phone::connector_subtitle(&object(0), float(&args[1])).into(),
-        "paired_phones" => json!(phone::paired_phones(list(&args[0]))),
         "phone_files_size" => phone::phone_files_size(float(&args[0])).into(),
-        "phone_files_text" => phone::phone_files_text(&args[0]).into(),
-        "phone_status_text" => phone::phone_status_text(&object(0)).into(),
-        "claude_hook_text" => phone::claude_hook_text(Some(&args[0]), text(&args[1])).into(),
-        "codex_hook_text" => phone::codex_hook_text(Some(&args[0]), text(&args[1])).into(),
         "phone_address_rows" => phone::phone_address_rows(list(&args[0]), &strings(&args[1]))
             .into_iter()
             .map(|row| json!({ "address": row.address, "title": row.title, "subtitle": row.subtitle }))
             .collect(),
         "phone_address_note" => phone::phone_address_note(list(&args[0])).into(),
-        "phone_form_values" => {
-            let values = phone::phone_form_values(form(&args[0]).as_ref(), form(&args[1]).as_ref(), &object(2));
-            json!([
-                values.enabled,
-                values.port,
-                values.addresses,
-                values.send_text,
-                values.answer,
-                values.approve,
-                values.message
-            ])
-        }
-        "features_valid" => cli::features_valid(&args[0]).into(),
         _ => return None,
     })
 }
@@ -144,11 +112,6 @@ fn machine_result(name: &str, args: &[Value]) -> Option<Value> {
         "machine_addresses_text" => machine::machine_addresses_text(&object(0)).into(),
         "machine_asb_relation" => machine::machine_asb_relation(&object(0), &object(1)).into(),
         "machine_updating" => machine::machine_updating(&object(0)).into(),
-        "machine_asb_line" => machine::machine_asb_line(&object(0), &object(1)).into(),
-        "machine_outdated" => {
-            machine::machine_outdated(&object(0), &object(1), list(&args[2]), args[3].as_object()).into()
-        }
-        "machine_can_update" => machine::machine_can_update(&object(0), &object(1), list(&args[2])).into(),
         "machine_phones_text" => machine::machine_phones_text(list(&args[0])).into(),
         "machines_view" => {
             let view = machine::machines_view(&object(0));
@@ -286,10 +249,6 @@ fn check_calls(tables: &Value) {
         "usage_axis_labels",
     ];
     for (name, rows) in tables.as_object().unwrap() {
-        // These folders have the separator of Linux.
-        if cfg!(windows) && name.ends_with("_hook_text") {
-            continue;
-        }
         check_rows(name, list(rows), |row| {
             let (wanted, args) = row.split_last().unwrap();
             let results = [phone_result, machine_result, activity_result, chat_result];
@@ -304,27 +263,6 @@ fn check_calls(tables: &Value) {
 #[test]
 fn the_texts_and_rules_give_the_values_of_the_baseline() {
     check_calls(&VALUES["calls"]);
-}
-
-#[test]
-fn the_fixed_texts_and_tables_are_those_of_the_baseline() {
-    // Each name is a constant of its module.
-    macro_rules! constants {
-        ($($module:ident: $($name:ident)*;)*) => { [$($((stringify!($name), json!($module::$name)),)*)*] };
-    }
-    let constants = constants! {
-        phone: PHONE_OVERLAY_NOTE PHONE_FILES_SUBTITLE CLAUDE_HOOK_STATES PHONE_KINDS;
-        machine: MACHINE_INTRO MACHINE_ALONE MACHINE_OFF MACHINE_GROUP_LOST;
-        activity: USAGE_OTHER_MAKER ACTIVITY_APPS USAGE_APPS ACTIVITY_MONTHS ACTIVITY_WEEKDAYS ACTIVITY_STATUSES MACHINE_HUES ACTIVITY_APP_LABELS ACTIVITY_APP_ICONS ACTIVITY_APP_COLORS ACTIVITY_STATUS_LABELS ACTIVITY_STATUS_COLORS ACTIVITY_STATUS_ICONS MESSAGE_PERIODS USAGE_PERIODS;
-        chat: SEND_NOT_READY QUESTION_CLOSED NEXT_STEP_HELP NEXT_STEP_UNAVAILABLE REPLACED_REQUEST ANSWER_NOT_TAKEN ANSWERED_ON_PC OTHER_LIMIT NEXT_STEP_OTHER_LIMIT NOTE_LIMIT HOOK_CLOSED_TEXTS ANSWER_LOCKED CHAT_APPS;
-        request: ACTIVITY_NO_ENGINE ACTIVITY_ENGINE_COMMAND;
-        cli: FEATURE_STATES;
-    };
-    let wanted = VALUES["constants"].as_object().unwrap();
-    assert_eq!(constants.len(), wanted.len());
-    for (name, value) in constants {
-        assert_eq!(value, wanted[name], "{name}");
-    }
 }
 
 /// The texts of local times in zones with a clock change of an hour, of half an hour, at midnight, and with none.

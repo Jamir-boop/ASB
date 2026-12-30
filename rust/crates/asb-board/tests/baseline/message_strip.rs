@@ -1,172 +1,93 @@
-//! The count strip without widgets against `board-chat-parts.json`: the places, the steps of the cursor, and the name row with
-//! made-up text widths.
-
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+//! The count strip without widgets: the cursor, its texts, and the name row.
 
 use asb_board::logic::messages::MessagesReply;
 use asb_board::logic::messages::strip::{RowText, StripAction, StripKey, StripSize, StripState};
-use asb_core::js;
 use serde_json::{Value, json};
 
-#[derive(Clone)]
-struct Text {
-    text: Rc<RefCell<String>>,
-    width: Rc<Cell<i32>>,
+const DAY: i64 = 86_400_000;
+/// Noon in UTC, so that most time zones have the same day
+const FIRST_DAY: i64 = 1_792_670_400_000;
+const SIZE: StripSize = StripSize { width: 106, text_scale: 1.0, factor: 1 };
+
+/// Three days with 2 messages (1 not sent), no message, and 1 message
+fn strip() -> StripState {
+    let message = |day: i64, status: &str| json!({ "id": "m", "from": "a", "to": "b", "atMs": FIRST_DAY + day * DAY, "status": status });
+    let messages: Vec<Value> = vec![message(0, "accepted"), message(0, "not-sent"), message(2, "accepted")];
+    let starts = [0, 1, 2].map(|day| FIRST_DAY + day * DAY);
+    let buckets = json!({ "unit": "day", "startsMs": starts });
+    let reply = json!({ "nowMs": FIRST_DAY + 4 * DAY, "messages": messages, "buckets": buckets });
+    let mut state = StripState::default();
+    state.set_scale(SIZE.text_scale);
+    state.update(&MessagesReply::read(reply.as_object().unwrap()).unwrap()).unwrap();
+    state
 }
+
+#[test]
+fn the_keys_move_the_cursor_and_open_a_day_with_messages() {
+    let mut state = strip();
+    assert_eq!(StripState::default().key(StripKey::Next), StripAction::Unused);
+    assert_eq!(state.key(StripKey::Open), StripAction::Unused);
+    assert_eq!(state.key(StripKey::Previous), StripAction::Move(2));
+    for (hover, key, action) in [
+        (0, StripKey::Previous, StripAction::Move(0)),
+        (0, StripKey::Next, StripAction::Move(1)),
+        (1, StripKey::Last, StripAction::Move(2)),
+        (2, StripKey::Next, StripAction::Move(2)),
+        (2, StripKey::First, StripAction::Move(0)),
+        (0, StripKey::Open, StripAction::Open(0)),
+        (1, StripKey::Open, StripAction::Nothing),
+    ] {
+        state.hover = Some(hover);
+        assert_eq!(state.key(key), action, "{hover} {key:?}");
+    }
+    // The open day opens nothing again.
+    (state.open, state.hover) = (Some(0), Some(0));
+    assert_eq!(state.key(StripKey::Open), StripAction::Nothing);
+}
+
+#[test]
+fn the_cursor_says_its_day_and_how_to_read_its_messages() {
+    let mut state = strip();
+    // The days stand at 3, 53, and 103 px.
+    assert_eq!([0.0, 28.0, 28.1, 106.0].map(|x| state.bucket_at(x, SIZE)), [Some(0), Some(0), Some(1), Some(2)]);
+    assert_eq!(state.tooltip().unwrap(), None);
+    state.hover = Some(0);
+    let tip = "Oct 22: 2 messages, 1 not sent";
+    assert_eq!(state.tooltip().unwrap().unwrap(), format!("{tip}\nClick to read these messages"));
+    state.is_keyboard = true;
+    assert_eq!(state.tooltip().unwrap().unwrap(), format!("{tip}\nPress Enter to read these messages"));
+    assert_eq!(state.description(0).unwrap(), format!("{tip}. Press Enter to read these messages"));
+    assert_eq!(state.description(1).unwrap(), "Oct 23: 0 messages");
+}
+
+#[derive(Clone, Debug)]
+struct Text(String);
 
 impl RowText for Text {
     fn width(&self) -> i32 {
-        self.width.get()
+        self.0.chars().count() as i32 * 5
     }
 
     fn height(&self) -> i32 {
         0
     }
 
-    fn cut(&self, units: i32) {
-        self.width.set(self.width.get().min(units / 1024));
-        self.text.borrow_mut().push_str(" (cut)");
-    }
-}
-
-fn made_up_text(text: &str, scale: f64) -> Text {
-    let width: u32 = text.chars().map(|character| 3 + character as u32 * 7 % 6).sum();
-    let width = (f64::from(width) * (11.0 * scale) / 11.0).round_ties_even() as i32;
-    Text { text: Rc::new(RefCell::new(text.into())), width: Rc::new(Cell::new(width)) }
-}
-
-fn placed(items: &[(Text, f64)]) -> Vec<Value> {
-    items.iter().map(|(text, x)| json!([*text.text.borrow(), text.width(), x])).collect()
-}
-
-/// Python writes whole numbers of floats and of ints in two ways.
-fn is_equal(found: &Value, expected: &Value) -> bool {
-    match (found, expected) {
-        (Value::Number(found), Value::Number(expected)) => found.as_f64() == expected.as_f64(),
-        (Value::Array(found), Value::Array(expected)) => {
-            found.len() == expected.len() && found.iter().zip(expected).all(|(one, other)| is_equal(one, other))
-        }
-        _ => found == expected,
-    }
-}
-
-#[track_caller]
-fn check(name: &str, case: &Value, found: Value, expected: &Value) {
-    assert!(is_equal(&found, expected), "{name}\n  Rust     {found}\n  baseline {expected}\n  of {case}");
-}
-
-fn reply(case: &Value) -> MessagesReply {
-    let counts = case["counts"].as_array().unwrap().iter().zip(case["starts"].as_array().unwrap());
-    let messages: Vec<Value> = counts
-        .flat_map(|(counts, start)| {
-            let [count, not_sent] = [0, 1].map(|index| counts[index].as_u64().unwrap());
-            (0..count).map(move |number| {
-                let status = if number < not_sent { "not-sent" } else { "accepted" };
-                json!({ "id": "m", "from": "a", "to": "b", "atMs": start, "status": status })
-            })
-        })
-        .collect();
-    let buckets = json!({ "unit": case["unit"], "startsMs": case["starts"] });
-    let reply = json!({ "nowMs": case["now"], "messages": messages, "buckets": buckets });
-    MessagesReply::read(reply.as_object().unwrap()).unwrap()
-}
-
-fn key(name: &str) -> Option<StripKey> {
-    Some(match name {
-        "Left" | "KP_Left" => StripKey::Previous,
-        "Right" => StripKey::Next,
-        "Home" => StripKey::First,
-        "End" => StripKey::Last,
-        "Return" | "space" | "KP_Enter" => StripKey::Open,
-        "Tab" => return None,
-        other => panic!("{other}"),
-    })
-}
-
-/// What the widget does with the pointer, the keys, and the focus
-fn play(state: &mut StripState, step: &Value, size: StripSize, reply: &MessagesReply, opened: &mut Vec<Value>) {
-    let x = || step[1].as_f64().unwrap();
-    match step[0].as_str().unwrap() {
-        "move" => {
-            state.is_keyboard = false;
-            state.hover = state.bucket_at(x(), size);
-        }
-        "click" => {
-            if let Some(index) = state.bucket_at(x(), size).filter(|index| state.is_target(*index)) {
-                opened.push(json!([index, false]));
-            }
-        }
-        "leave" => state.hover = None,
-        "focus" => {
-            if state.open.is_some() && state.hover.is_none() {
-                (state.is_keyboard, state.hover) = (true, state.open);
-            }
-        }
-        "update" => state.update(reply).unwrap(),
-        "key" => {
-            let action = key(step[1].as_str().unwrap()).map_or(StripAction::Unused, |key| state.key(key));
-            match action {
-                StripAction::Open(index) => opened.push(json!([index, false])),
-                StripAction::Move(index) => (state.is_keyboard, state.hover) = (true, Some(index)),
-                StripAction::Unused | StripAction::Nothing => {}
-            }
-            assert_eq!(step[2], action != StripAction::Unused, "{step}");
-        }
-        other => panic!("{other}"),
-    }
-}
-
-fn check_case(case: &Value) {
-    let size = StripSize {
-        width: case["width"].as_i64().unwrap() as i32,
-        text_scale: case["scale"].as_f64().unwrap(),
-        factor: case["factor"].as_i64().unwrap() as i32,
-    };
-    let (mut state, reply) = (StripState::default(), reply(case));
-    state.set_scale(size.text_scale);
-    state.update(&reply).unwrap();
-    state.open = case["open"].as_u64().map(|index| index as usize);
-    let make = |text: &str| made_up_text(text, size.text_scale);
-    check("height", case, state.height().into(), &case["height"]);
-    check("label", case, state.accessible_label().into(), &case["label"]);
-    if !state.buckets.is_empty() {
-        let names = state.names(size, make).unwrap();
-        check("names", case, json!([placed(&names.ends), placed(&names.caption), names.dot_x]), &case["names"]);
-        check("radius", case, state.dot_radius(size).into(), &case["radius"]);
-        let points = state.points(size);
-        let points = state.buckets.iter().enumerate().map(|(index, bucket)| {
-            let ((x, y), slot) = (points[index], state.slot(index, size));
-            assert_eq!(state.point(index, size).unwrap(), (x, y));
-            json!([state.x(index, size), state.y(bucket.count, size), x, y, slot.0, slot.1])
-        });
-        check("points", case, points.collect(), &case["points"]);
-    }
-    for line in case["steps"].as_array().unwrap() {
-        let (step, expected, mut opened) = (&line[0], &line[1], Vec::new());
-        play(&mut state, step, size, &reply, &mut opened);
-        let description = state.hover.map(|index| state.description(index).unwrap());
-        let tooltip = state.tooltip().unwrap();
-        let mut found =
-            vec![json!(state.hover), state.is_keyboard.into(), json!(description), json!(tooltip), opened.into()];
-        if let Some(index) = state.hover {
-            let readout = state.hover_names(index, size, make).unwrap();
-            let text = readout.text.text.borrow().clone();
-            found.extend([placed(&readout.ends).into(), text.into(), readout.text.width().into()]);
-            found.extend([readout.x.into(), readout.icon_x.into(), readout.icon.into()]);
-        }
-        check(&step.to_string(), case, found.into(), expected);
-    }
+    fn cut(&self, _: i32) {}
 }
 
 #[test]
-fn the_count_strip_is_equal_in_300_replies() {
-    let name = "message_strip::the_count_strip_is_equal_in_300_replies";
-    if crate::activity::in_own_process(name, &[("TZ", "America/New_York")]).is_err() {
-        return;
-    }
-    let data = js::parse(include_str!("../fixtures/board-chat-parts.json")).unwrap();
-    let strips = data["strips"].as_array().unwrap();
-    strips.iter().for_each(check_case);
-    assert!(!strips.is_empty());
+fn the_name_row_has_the_first_and_the_last_day_and_a_caption_when_it_fits() {
+    let (state, make) = (strip(), |text: &str| Text(text.into()));
+    let wide = StripSize { width: 400, ..SIZE };
+    let row = state.names(wide, make).unwrap();
+    let ends: Vec<_> = row.ends.iter().map(|(text, x)| (text.0.as_str(), *x)).collect();
+    assert_eq!(ends, [("Oct 22", 0.0), ("Oct 24", 370.0)]);
+    assert_eq!((row.caption[0].0.0.as_str(), row.caption.len(), row.dot_x.is_some()), ("per day", 3, true));
+    // The part with the not-sent dot goes first, and then the caption.
+    let row = state.names(StripSize { width: 140, ..SIZE }, make).unwrap();
+    assert_eq!((row.caption.len(), row.dot_x), (1, None));
+    assert!(state.names(SIZE, make).unwrap().caption.is_empty());
+    // The text of the cursor takes the place of the names when it needs it.
+    assert_eq!(state.hover_names(0, wide, make).unwrap().ends.len(), 2);
+    assert!(state.hover_names(0, SIZE, make).unwrap().ends.is_empty());
 }

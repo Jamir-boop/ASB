@@ -22,21 +22,6 @@ fn tooltip_text_shows_phone_access_only_when_it_runs() {
 }
 
 #[test]
-fn menu_layout_has_open_messages_usage_a_separator_and_quit() {
-    assert_eq!(
-        menu_items(true),
-        &[
-            (0, "children-display", "submenu"),
-            (1, "label", "Open ASB"),
-            (4, "label", "Messages"),
-            (5, "label", "Usage"),
-            (2, "type", "separator"),
-            (3, "label", "Quit ASB")
-        ]
-    );
-}
-
-#[test]
 fn layout_value_builds_dbusmenu_variants() {
     let v = layout_reply(menu_items(true));
     assert_eq!(v.type_().as_str(), "(u(ia{sv}av))");

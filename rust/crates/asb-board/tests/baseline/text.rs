@@ -8,7 +8,9 @@ mod oracle;
 use std::path::MAIN_SEPARATOR;
 use std::sync::LazyLock;
 
-use asb_board::logic::activity_text::{format_cost, format_count, format_share, format_tokens};
+use asb_board::logic::activity_text::{
+    ACTIVITY_STATUSES, MESSAGE_PERIODS, USAGE_PERIODS, format_cost, format_count, format_share, format_tokens,
+};
 use asb_board::logic::chat_rules::{
     self, ChatEntry, activation_body, approval_labels, chat_body, chat_entries, chat_moved, chat_new_reply,
     chat_run_label, draft_notes, fit_chat_history, question_answers, selected_option_color,
@@ -19,12 +21,13 @@ use asb_board::logic::markdown::{
     md_inline, md_link_target,
 };
 use asb_board::logic::phone_text::{
-    CLAUDE_HOOK_STATES, PhoneForm, claude_hook_text, codex_hook_text, connector_address, connector_subtitle,
-    group_fingerprint, paired_phones, phone_files_text, phone_form_values, phone_status_text, qr_matrix,
+    CLAUDE_HOOK_STATES, PHONE_KINDS, PhoneForm, claude_hook_text, codex_hook_text, connector_address,
+    connector_subtitle, group_fingerprint, paired_phones, phone_files_text, phone_form_values, phone_status_text,
+    qr_matrix,
 };
 use asb_board::logic::py;
 use asb_board::logic::row::Row;
-use asb_board::net::cli::{features_valid, launcher_address};
+use asb_board::net::cli::{FEATURE_STATES, features_valid, launcher_address};
 use regex::Regex;
 use serde_json::{Value, json};
 
@@ -94,7 +97,7 @@ fn android_source(files: &[&str]) -> String {
 
 #[test]
 fn remote_chat_android_constants() {
-    let android = android_source(&["ChatScreen.kt", "Composer.kt"]);
+    let android = android_source(&["ChatScreen.kt", "Composer.kt", "QuestionCard.kt", "ApprovalCard.kt"]);
     let constant = |name: &str| {
         let pattern = Regex::new(&format!(r"const val {name} = (.+)")).unwrap();
         let literal = pattern.captures(&android).unwrap()[1].trim_end().to_owned();
@@ -130,6 +133,9 @@ fn remote_chat_android_constants() {
         ("MESSAGE_LIMIT", chat_rules::MESSAGE_LIMIT),
         ("AGY_MESSAGE_LIMIT", chat_rules::AGY_MESSAGE_LIMIT),
         ("DRAFT_LIMIT", chat_rules::DRAFT_LIMIT),
+        ("OTHER_LIMIT", chat_rules::OTHER_LIMIT),
+        ("NEXT_STEP_OTHER_LIMIT", chat_rules::NEXT_STEP_OTHER_LIMIT),
+        ("NOTE_LIMIT", chat_rules::NOTE_LIMIT),
     ] {
         assert_eq!(constant(name), number.to_string(), "{name}");
     }
@@ -139,6 +145,23 @@ fn remote_chat_android_constants() {
     assert_eq!(notes(3600, 4000), pair("3,600 / 4,000", ""));
     assert_eq!(notes(4000, 4000), pair("4,000 / 4,000 · Limit reached", ""));
     assert_eq!(notes(4001, 4000), pair("4,001 / 4,000", "Shorten to 4,000 characters to send."));
+}
+
+/// The engine sends or takes these words.
+#[test]
+fn the_board_knows_the_words_of_the_engine() {
+    fn keys<const N: usize>(table: [(&str, &str); N]) -> [String; N] {
+        table.map(|(key, _)| key.into())
+    }
+    assert_eq!(ACTIVITY_STATUSES, ["accepted", "written", "held", "not-sent", "unknown"]);
+    assert_eq!(keys(MESSAGE_PERIODS), ["24h", "7d", "30d"]);
+    assert_eq!(keys(USAGE_PERIODS), ["24h", "7d", "30d", "90d", "all"]);
+    assert_eq!(keys(PHONE_KINDS), ["lan", "zerotier", "tailscale"]);
+    assert_eq!(keys(FEATURE_STATES), ["on", "partial", "off", "unavailable"]);
+    assert_eq!(chat_rules::HOOK_CLOSED_TEXTS, ["This question is closed.", "This request is closed."]);
+    let states =
+        ["installed", "installed (questions only)", "not installed", "other launcher", "invalid settings", "not found"];
+    assert_eq!(CLAUDE_HOOK_STATES, states);
 }
 
 #[test]

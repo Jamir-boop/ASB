@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, Permissions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -100,7 +99,7 @@ impl Drop for Bus {
 
 #[derive(Default)]
 struct EngineState {
-    /// The raw reply of each route, `*` for all others. `hang` never answers, and `reset` ends the connection with an error.
+    /// The raw reply of each route, `*` for all others. `hang` never answers.
     replies: Map<String, Value>,
     requests: Vec<Value>,
     active: usize,
@@ -171,40 +170,18 @@ fn answer(mut client: TcpStream, state: &Mutex<EngineState>) {
     state.requests.push(json!([first, headers, String::from_utf8(body).unwrap()]));
     match reply.as_str() {
         "hang" => state.held.push(client),
-        "reset" => end_with_error(&client),
         _ => client.write_all(&latin1(&reply)).unwrap(),
     }
 }
 
-/// The close of the connection then sends a reset.
-#[allow(unsafe_code)]
-fn end_with_error(client: &TcpStream) {
-    let linger = libc::linger { l_onoff: 1, l_linger: 0 };
-    // The standard library has no stable form of this call. The value lives until the call returns, and the size is its size.
-    let result = unsafe {
-        libc::setsockopt(
-            client.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_LINGER,
-            (&raw const linger).cast(),
-            size_of::<libc::linger>() as libc::socklen_t,
-        )
-    };
-    assert_eq!(result, 0);
-}
-
-pub fn reply(body: &str, status: &str) -> String {
-    format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len())
-}
-
 pub fn ok(body: &str) -> String {
-    reply(body, "200 OK")
+    format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len())
 }
 
 /// How many requests, signals, registrations, launches, and lines of errors a step causes. The test waits for them, so a slow PC changes no result.
 pub type Counts = [usize; 5];
 
-pub const FIELDS: [&str; 5] = ["requests", "signals", "registrations", "launches", "errors"];
+const FIELDS: [&str; 5] = ["requests", "signals", "registrations", "launches", "errors"];
 
 struct Run<'a> {
     program: &'a Value,
@@ -283,9 +260,6 @@ impl<'a> Run<'a> {
     }
 
     fn play(mut self, counts: &[Counts]) -> Vec<Value> {
-        if let Some(first) = self.program["first"].as_str() {
-            self.engine.state.lock().unwrap().replies.insert("*".into(), first.into());
-        }
         self.pid = self.printed_pid(0);
         if self.program["taken"] == true {
             let taken = self.bus.connect();
@@ -461,13 +435,7 @@ impl<'a> Run<'a> {
         if let Some(step) = step {
             let replies = step[1].as_object().unwrap();
             self.engine.state.lock().unwrap().replies = replies.clone();
-            if let Some(mut reply) = self.act(&step[0]) {
-                // An answer to `Introspect` names the version of GLib, and the fixture has this one.
-                if let Some((start, rest)) = reply.split_once("<!-- GDBus ")
-                    && let Some((_, end)) = rest.split_once(" -->")
-                {
-                    reply = format!("{start}<!-- GDBus 2.84.4 -->{end}");
-                }
+            if let Some(reply) = self.act(&step[0]) {
                 found.insert("reply".into(), reply.into());
             }
             if replies.values().any(|reply| reply == "hang") {
@@ -478,6 +446,8 @@ impl<'a> Run<'a> {
             None => self.program.get("exit").is_some(),
             // The shell starts the tray with a SIGINT that is ignored.
             Some(step) if step[0][0] == "signal" => !self.is_grandchild(),
+            // An engine that takes the stop ends the tray.
+            Some(step) if step[1].get("/api/engine/stop").is_some_and(|reply| reply != "hang") => true,
             Some(step) => matches!(step[0][0].as_str(), Some("bus" | "engine")),
         };
         let acted = Instant::now();
@@ -556,7 +526,7 @@ impl<'a> Run<'a> {
 }
 
 /// The variables in the order of their names, without the ones that some shells add. The shell between the test and the tray changes the order.
-pub fn environment(text: &str) -> String {
+fn environment(text: &str) -> String {
     let own = ["_=", "SHLVL=", "OLDPWD="];
     let mut lines: Vec<&str> = text.lines().filter(|line| !own.iter().any(|name| line.starts_with(name))).collect();
     lines.sort_unstable();

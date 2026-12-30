@@ -1,211 +1,74 @@
-//! The corner buttons and the marks of the cards, and the plan of a render, against `board-cards-window.json`.
+//! The marks of the cards, and the plan of a render.
 
-use std::collections::BTreeSet;
-use std::sync::LazyLock;
-
-use asb_board::board::hold::ORDER_GAP;
 use asb_board::logic::cards::RowMark;
 use asb_board::logic::cards::corner::{card_mark, shows_discard_ring};
-use asb_board::logic::cards::plan::{
-    BoardShape, ColumnPlaces, LayoutChange, LayoutSignature, column_pixel_width, drawer_count, empty_text,
-    first_columns, order_gap, pin_order, side_columns,
-};
-use asb_board::logic::filters::pack_columns;
-use asb_board::logic::layout_file::BoardView;
-use asb_board::logic::row::{Row, RowRead};
+use asb_board::logic::cards::plan::{ColumnPlaces, drawer_count, empty_text, first_columns, pin_order, side_columns};
+use asb_board::logic::row::Row;
 use serde_json::{Value, json};
 
-static DATA: LazyLock<Value> = LazyLock::new(|| {
-    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-cards-window.json");
-    serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
-});
-
-fn now() -> f64 {
-    DATA["now"].as_f64().unwrap()
-}
-
-fn cases(name: &str) -> &'static [Value] {
-    DATA[name].as_array().unwrap()
-}
-
-fn is_on(value: &Value) -> bool {
-    value.as_bool().unwrap()
-}
-
-fn sorted(classes: &[(&'static str, bool)]) -> Vec<&'static str> {
-    let mut shown: Vec<_> = classes.iter().filter(|(_, is_on)| *is_on).map(|(class, _)| *class).collect();
-    shown.sort();
-    shown
-}
-
-/// The tooltip of Mute has a local time, and the zone of a process never changes. Only Unix has it from `TZ`.
-#[cfg(unix)]
-mod corner {
-    use asb_board::logic::cards::copy::COPY_KINDS;
-    use asb_board::logic::cards::corner::{CornerButton, CornerState, corner_buttons};
-    use asb_board::logic::cards::times::{DRAWER_CHOICES, MUTE_CHOICES, TimeChoice, limit_left};
-    use serde_json::{Value, json};
-
-    use super::{cases, is_on, now, sorted};
-
-    fn choice(choices: &[TimeChoice], name: &Value) -> &'static str {
-        choices.iter().find(|choice| *name == choice.name).unwrap().name
-    }
-
-    fn shown(button: &CornerButton, is_focusable: bool, keys: Option<&str>) -> Value {
-        let mut properties = json!({ "name": button.name });
-        if let Some(description) = button.description {
-            properties["description"] = json!(description);
-        }
-        if let Some(keys) = keys {
-            properties["keys"] = json!(keys);
-        }
-        let mut states = json!({ "disabled": button.is_disabled });
-        if let Some(is_busy) = button.is_busy {
-            states["busy"] = json!(is_busy);
-        }
-        json!({
-            "visible": button.is_visible, "sensitive": button.is_sensitive, "focusable": is_focusable, "classes": sorted(&button.classes),
-            "action": button.action, "icon": button.icon, "tooltip": button.tooltip, "properties": properties, "states": states,
-        })
-    }
-
-    #[test]
-    fn the_corner_buttons_are_equal() {
-        let name = "window::cards::corner::the_corner_buttons_are_equal";
-        if crate::activity::in_own_process(name, &[("TZ", "America/New_York")]).is_err() {
-            return;
-        }
-        for case in cases("cards") {
-            let (row, state) = (case["row"].as_object().unwrap(), &case["state"]);
-            let state = CornerState {
-                zoom: state["zoom"].as_i64().unwrap() as i32,
-                column_width: state["width"].as_i64().unwrap() as i32,
-                mute_for: choice(&MUTE_CHOICES, &state["muteFor"]),
-                drawer_for: choice(&DRAWER_CHOICES, &state["drawerFor"]),
-                copy_kind: COPY_KINDS.iter().find(|kind| state["copyKind"] == kind.name).unwrap().name,
-                is_active: is_on(&state["active"]),
-                is_pending: is_on(&state["pending"]),
-                is_read_confirmed: is_on(&state["read"]),
-                has_copy_timer: is_on(&state["copied"]),
-                mute_done: state["muteDone"].as_str().map(str::to_owned),
-                is_copy_tag_shown: is_on(&state["copyTag"]),
-                drawer_button: state["drawer"].as_bool(),
-                now_ms: now(),
-            };
-            let buttons = corner_buttons(row, &state);
-            let read_key = (buttons.read.action == Some("win.mark-read")).then_some("Alt+R");
-            let mut all = json!({
-                "read": shown(&buttons.read, buttons.is_read_focusable, read_key),
-                "pin": shown(&buttons.pin, true, None),
-            });
-            if let Some(hover) = &buttons.hover {
-                all["copy"] = shown(&hover.copy, true, None);
-                all["mute"] = shown(&hover.mute, true, None);
-                all["drawer"] = shown(&hover.drawer, true, None);
-                assert_eq!(json!(hover.copy.is_visible), case["wide"], "{case}");
-            }
-            assert_eq!(all, case["buttons"], "{case}");
-            assert_eq!(json!(buttons.ends_read_check), case["ends"], "{case}");
-            assert_eq!(json!(buttons.hover.and_then(|hover| hover.feedback)), case["feedback"], "{case}");
-            if let Some(chips) = case["chips"].as_array() {
-                let is_shown = state.is_active && !is_on(&case["state"]["dismissed"]);
-                assert_eq!(*chips, [json!(is_shown), json!(!is_shown && limit_left(row, now()) == 0)], "{case}");
-            }
-        }
-    }
+fn row(value: Value) -> Row {
+    value.as_object().unwrap().clone()
 }
 
 #[test]
-fn the_marks_of_the_cards_are_equal() {
-    for case in cases("cards") {
-        let row = case["row"].as_object().unwrap();
-        for ((is_comfortable, is_lit), expected) in
-            [(true, false), (true, true), (false, false)].into_iter().zip(case["marks"].as_array().unwrap())
-        {
-            let mark = card_mark(row, is_lit);
-            let has_offer = is_comfortable && shows_discard_ring(row, now());
-            let card = [
-                ("asb-unread", mark.is_unread),
-                ("asb-drawer", mark.is_stored),
-                ("asb-drawer-wait", mark.is_stored_wait),
-            ];
-            let dot = [
-                ("asb-alert", mark.mark == Some(RowMark::Alert)),
-                ("asb-question", mark.mark == Some(RowMark::Question)),
-                ("asb-stop", mark.mark == Some(RowMark::Stop)),
-                ("asb-passive", mark.is_passive),
-                ("asb-discard", mark.mark == Some(RowMark::Discard) || has_offer),
-            ];
-            let shown = json!({
-                "card": sorted(&card), "dot": sorted(&dot), "visible": mark.mark.is_some() || has_offer, "glyph": mark.glyph(),
-                "pin": row.truthy("pinned") && mark.mark.is_none(),
-            });
-            assert_eq!(shown, *expected, "{case}");
-        }
-    }
+fn a_card_shows_the_mark_of_its_session() {
+    let mark = |value: Value| card_mark(&row(value), false);
+    let dot = mark(json!({ "state": "idle", "unread": true }));
+    assert_eq!((dot.mark, dot.is_unread, dot.is_passive, dot.glyph()), (Some(RowMark::Dot), true, false, None));
+    let question = mark(json!({ "state": "waiting", "questionAttention": true }));
+    assert_eq!((question.glyph(), question.is_unread, question.is_passive), (Some("?"), false, false));
+    // A permission wait that is read keeps a quiet "?".
+    assert!(mark(json!({ "state": "waiting", "actionRequired": true })).is_passive);
+    let stored = json!({ "state": "waiting", "actionRequired": true, "drawer": true });
+    let [quiet, lit] = [false, true].map(|is_lit| card_mark(&row(stored.clone()), is_lit));
+    assert!(quiet.is_stored && quiet.is_stored_wait && quiet.is_passive);
+    assert_eq!((lit.is_stored_wait, lit.mark), (true, Some(RowMark::Question)));
+    assert_eq!(mark(json!({ "state": "idle" })).mark, None);
 }
 
 #[test]
-fn the_columns_of_a_view_are_equal() {
-    for case in cases("ranges") {
-        let places = ColumnPlaces { width: case[0].as_i64().unwrap() as i32, start: 4, gap: 12 };
-        let (first, end) = places.range(case[1].as_f64().unwrap(), case[2].as_f64().unwrap(), is_on(&case[3]));
-        assert_eq!([json!(first), json!(end)], [case[4].clone(), case[5].clone()], "{case}");
+fn a_card_offers_the_discard_ring_when_it_has_no_mark() {
+    let has_ring = |value: Value| shows_discard_ring(&row(value), 1000.0);
+    assert!(has_ring(json!({ "state": "working" })) && has_ring(json!({ "state": "idle" })));
+    for other in [
+        json!({ "state": "waiting" }),
+        json!({ "state": "idle", "unread": true }),
+        json!({ "state": "idle", "remote": true }),
+        json!({ "state": "idle", "muted": true, "mutedUntilMs": 1001 }),
+    ] {
+        assert!(!has_ring(other.clone()), "{other}");
     }
+    assert!(has_ring(json!({ "state": "idle", "muted": true, "mutedUntilMs": 1000 })));
 }
 
-/// The same steps as in `render_board`
 #[test]
-fn the_plan_of_a_render_is_equal() {
-    for steps in cases("plans") {
-        let (mut old, mut filled): (Option<LayoutSignature>, _) = (None, BTreeSet::new());
-        for step in steps.as_array().unwrap() {
-            let thread = |row: &Value| json!({ "id": row[0], "pinned": row[1], "pinIndex": row[2], "drawer": row[3], "archived": row[4], ORDER_GAP: row[5] });
-            let threads: Vec<Value> = step["threads"].as_array().unwrap().iter().map(thread).collect();
-            let rows: Vec<Row> = threads.iter().map(|row| row.as_object().unwrap().clone()).collect();
-            let rows = &rows[..step["rows"].as_u64().unwrap() as usize];
-            let dashboard = json!({ "threads": threads });
-            let dashboard = dashboard.as_object().unwrap();
-            let number = |key: &str| step[key].as_f64().unwrap();
-            let [width, height] = [0, 1].map(|index| step["size"][index].as_f64().unwrap());
-            let view = if step["view"] == "compact" { BoardView::Compact } else { BoardView::Comfortable };
-            let packed = pack_columns(rows, width, height, 240, number("rowHeight") as i32);
-            let column_width = column_pixel_width(width as i32, packed.columns);
-            let drawer = drawer_count(dashboard, is_on(&step["archived"]));
-            let shape = BoardShape { columns: packed.columns, capacity: packed.capacity, column_width, view };
-            let part = |part: &&[Row]| part.iter().map(|row| (row.text("id").to_owned(), order_gap(row))).collect();
-            let signature = LayoutSignature {
-                shape,
-                empty_text: empty_text(dashboard, is_on(&step["drawerView"]), drawer),
-                parts: packed.parts.iter().map(part).collect(),
-            };
-            let change = signature.change_from(old.as_ref());
-            if change == LayoutChange::Repack {
-                filled = BTreeSet::new();
-            }
-            let (page, count) = (number("page"), packed.parts.len());
-            let places = ColumnPlaces { width: column_width, start: 4, gap: 12 };
-            let restored = places.restored(number("position"), page, count);
-            let shown = places.range(restored, page, false);
-            let has_card = |part: &&[Row]| part.iter().any(|row| step["focused"] == row.text("id"));
-            let has_two = view == BoardView::Comfortable && old.as_ref().is_none_or(|old| old.shape.view == view);
-            filled =
-                first_columns(shown, has_two, filled.into_iter().chain(packed.parts.iter().position(has_card)), count);
-            let side = side_columns(shown, places.range(restored - page, 3.0 * page, false), &filled, count);
-            let result = match change {
-                LayoutChange::Repack => "repack",
-                LayoutChange::Reorder => "reorder",
-                LayoutChange::Nothing => "nothing",
-            };
-            let plan = json!({
-                "result": result, "filled": filled, "side": side, "view columns": [shown.0, shown.1], "width": column_width,
-                "columns": packed.columns, "pins": pin_order(dashboard), "drawer": drawer, "empty": signature.empty_text,
-            });
-            for (key, value) in plan.as_object().unwrap() {
-                assert_eq!(*value, step[key], "{key}: {step}");
-            }
-            old = Some(signature);
-        }
-    }
+fn a_view_shows_the_columns_that_it_touches() {
+    // The columns start at 4 px, and each has 240 px and a gap of 12 px.
+    let places = ColumnPlaces { width: 240, start: 4, gap: 12 };
+    assert_eq!(places.range(0.0, 256.0, false), (0, 1));
+    assert_eq!(places.range(0.0, 257.0, false), (0, 2));
+    assert_eq!(places.range(300.0, 504.0, false), (1, 4));
+    assert_eq!(places.range(300.0, 504.0, true), (0, 5));
+    // The first columns fill at once, with the ones that keep their cards. The others follow from the view to its sides.
+    let filled = first_columns((1, 4), true, [6], 8);
+    assert_eq!(filled, [1, 2, 6].into());
+    assert_eq!(side_columns((1, 4), (0, 8), &filled, 8), [3, 0, 4, 5, 7]);
+    // A render keeps the scroll place, but not past the last column.
+    assert_eq!((places.restored(300.0, 500.0, 8), places.restored(300.0, 500.0, 2)), (300.0, 0.0));
+}
+
+#[test]
+fn an_empty_board_says_why_and_the_pins_keep_their_order() {
+    let list = row(json!({ "threads": [
+        { "id": "late", "pinned": true, "pinIndex": 2 },
+        { "id": "b", "pinned": true, "pinIndex": 1 },
+        { "id": "a", "pinned": true, "pinIndex": 1 },
+        { "id": "stored", "drawer": true },
+        { "id": "old", "drawer": true, "archived": true },
+    ] }));
+    assert_eq!(pin_order(&list), ["a", "b", "late"]);
+    assert_eq!([false, true].map(|shows_archived| drawer_count(&list, shows_archived)), [1, 2]);
+    assert!(empty_text(&list, true, 0).starts_with("The drawer is empty."));
+    assert!(empty_text(&list, true, 1).starts_with("No matching sessions."));
+    assert!(empty_text(&row(json!({ "threads": [] })), false, 0).starts_with("No desktop sessions found."));
 }

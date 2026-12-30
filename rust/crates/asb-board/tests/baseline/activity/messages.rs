@@ -1,9 +1,15 @@
 use std::collections::{BTreeSet, HashMap};
 
 use asb_board::logic::messages::buckets::{Bucket, message_bucket_tip, message_buckets};
+use asb_board::logic::messages::labels::{Emphasis, LabelTable, LabelText, PinTexts, place_labels};
+use asb_board::logic::messages::round_table::{
+    chord_accessible_name, chord_tooltip, layout_geometry_with_overflow, seat_accessible_label,
+    seat_base_accessible_label, seat_label_texts, seat_tip, seat_title,
+};
+use asb_board::logic::messages::table::{Rect, table_chords};
 use asb_board::logic::messages::threads::{
     End, MESSAGE_NO_TEXT, MESSAGE_NO_TEXT_TIP, Thread, message_block, message_end_title, message_status_label,
-    message_thread,
+    message_status_word, message_thread,
 };
 use asb_board::logic::messages::{
     MESSAGE_SEATS, Message, MessagesReply, MessagesView, PairKey, Seat, SeatCounts, Seats, Status, message_arrivals,
@@ -163,6 +169,44 @@ fn chords_join_seated_pairs() {
 }
 
 #[test]
+fn the_names_at_the_table_do_not_touch() {
+    let reply = sample_messages("30d", &[]);
+    let view = view(&reply);
+    let size = |text: &str, height: f64| (text.chars().count() as f64 * height / 2.0, height);
+    for (width, height) in [(680.0, 620.0), (1200.0, 900.0)] {
+        let mut measure = |text: &str, height: f64, _: bool| size(text, height);
+        let (seats, machines) = (&view.seats, &view.machines);
+        let geometry =
+            layout_geometry_with_overflow(width, height, false, 0.0, &view.seated, seats, machines, 1.0, &mut measure);
+        let chords = table_chords(&geometry, seats, &view.pairs, 1.0);
+        let pins = view.seated.iter().map(|id| {
+            let texts = seat_label_texts(seat_title(&view, id));
+            let text = |name: &String| {
+                let (width, height) = size(name, 12.0);
+                LabelText { width, height, ink: Rect { left: 0.0, top: 0.0, right: width, bottom: height } }
+            };
+            PinTexts { texts: texts.names.iter().map(text).collect(), whole: texts.whole, late: texts.late }
+        });
+        let (pins, messages): (Vec<_>, _) = (pins.collect(), vec![(1, 0.0); view.seated.len()]);
+        let table = LabelTable {
+            geometry: &geometry,
+            scale: 1.0,
+            pins: &pins,
+            chords: &chords,
+            obstacles: &[],
+            messages: &messages,
+        };
+        let places = place_labels(&table, &Emphasis::default(), &[]);
+        let areas: Vec<Rect> = places.labels.iter().flatten().map(|label| label.area).collect();
+        assert!(areas.len() * 2 > view.seated.len(), "{} of {}", areas.len(), view.seated.len());
+        for (index, area) in areas.iter().enumerate() {
+            assert!(area.left >= 0.0 && area.top >= 0.0 && area.right <= width && area.bottom <= height, "{area:?}");
+            assert!(areas[..index].iter().all(|other| !area.touches(other)), "{area:?}");
+        }
+    }
+}
+
+#[test]
 fn the_other_row_and_column_only_when_needed() {
     let mut reply = sample_messages("7d", &[]);
     assert!(!view(&reply).apps.contains(&""));
@@ -215,6 +259,38 @@ fn thread_headers_count_the_records() {
     assert_eq!(message_thread(&[], &seats, &Thread::Status(Status::Held), None).unwrap().counts, "0 messages");
     assert_eq!(message_thread(&[failed[0].clone()], &seats, &of_status, None).unwrap().counts, "1 message");
     assert_eq!(message_block(&of_status, failed[0], &seats), (true, format!("{} → {}", failed[0].from, failed[0].to)));
+}
+
+#[test]
+fn a_seat_and_a_line_of_the_table_say_their_messages() {
+    let machines = json!([{ "machineId": "m1", "name": "Desk" }]);
+    let seat = |id: &str| json!({ "id": id, "title": id, "app": "codex", "machineId": "m1" });
+    let message = |id: &str, from: &str, to: &str, status: &str| json!({ "id": id, "from": from, "to": to, "atMs": 1000, "status": status, "reason": "Refused" });
+    let messages = [
+        message("1", "docs", "tests", "accepted"),
+        message("2", "docs", "tests", "not-sent"),
+        message("3", "tests", "docs", "accepted"),
+    ];
+    let reply = json!({ "machines": machines, "seats": [seat("docs"), seat("tests")], "messages": messages });
+    let reply = MessagesReply::read(row(&reply)).unwrap();
+    let view = view(&reply);
+    let pair = view.pair(&view.pairs[0].key).unwrap();
+    assert_eq!(chord_accessible_name(&view, pair), "docs and tests: 3 messages");
+    let ways = "docs → tests: 2\ntests → docs: 1";
+    assert_eq!(chord_tooltip(&view, pair, None, None).unwrap(), format!("{ways}\nNot sent: 1"));
+    let failed = Thread::Status(Status::NotSent);
+    assert_eq!(chord_tooltip(&view, pair, Some(&failed), Some(1)).unwrap(), format!("{ways}\nNot sent: 1"));
+    let name = seat_base_accessible_label("docs", "codex", "Desk", SeatCounts { sent: 2, received: 1 });
+    assert_eq!(seat_accessible_label(&name, 0, 2), "docs, Codex, Desk: 2 outgoing, 1 incoming, seat 1 of 2");
+    // The seat of unlisted sessions names at most 5 of them.
+    let labels: Vec<String> = ["a", "b", "c", "d", "e", "f"].map(str::to_owned).into();
+    assert_eq!(seat_tip("Other", &labels), "Other\na, b, c, d, e, …");
+    // A thread of one status shows only the reason, and an accepted message shows no word.
+    let word = |thread: &Thread, index: usize| {
+        message_status_word(thread, &reply.messages[index], &view.seats, &view.machines)
+    };
+    assert_eq!((word(&failed, 1).as_deref(), word(&Thread::All, 0)), (Some("Refused by Desk"), None));
+    assert_eq!(word(&Thread::All, 1).as_deref(), Some("Not sent · Refused by Desk"));
 }
 
 #[test]

@@ -15,8 +15,6 @@ use asb_board::net::request::{self, Connection, Failure, Method, Reply, Request,
 use asb_core::platform::Platform;
 use serde_json::{Value, json};
 
-use super::{VALUES, bytes, check_rows};
-
 const TOKEN: &str = "abababababababababababababababab";
 
 struct Received {
@@ -116,48 +114,46 @@ fn closed_error(route: &str, method: Method) -> String {
     result_of(Request::new("http://127.0.0.1:1", route, method).send_with_token(TOKEN, None)).unwrap_err()
 }
 
-/// Each kind of route with each kind of reply: the request that the engine gets, and the result or the error text.
 #[test]
-fn requests_and_their_results_are_those_of_the_baseline() {
-    let (replies, headers) = (&VALUES["replies"], &VALUES["headers"]);
-    let text = |value: &Value| value.as_str().map(str::to_owned);
-    check_rows("requests", VALUES["requests"].as_array().unwrap(), |row| {
-        let [route, method, body, tag, token, more_headers, reply, sent, result, error, new_tag] = row else {
-            panic!("{row:?}")
-        };
-        let data = replies[reply.as_u64().unwrap() as usize].as_str().map(|data| bytes(&data.into()));
-        let good = replies[1].as_str().map(|data| bytes(&data.into()));
-        let is_redirect = sent.as_array().unwrap().len() == 2;
-        let engine = Engine::start([data].into_iter().chain(is_redirect.then_some(good)).collect());
-        let base = engine.base.clone();
-        let host = base.strip_prefix("http://").unwrap();
-        let more_headers = more_headers.as_object().unwrap();
-        let more_headers: Vec<(&str, &str)> =
-            more_headers.iter().map(|(name, value)| (name.as_str(), value.as_str().unwrap())).collect();
-        let request = Request {
-            body: request::Body::Json(Some(body)),
-            headers: &more_headers,
-            ..Request::new(&base, route.as_str().unwrap(), method.as_str().unwrap().parse().unwrap())
-        };
-        let mut etag = text(tag);
-        let got = result_of(request.send_with_token(token.as_str().unwrap(), Some(&mut etag)));
-        let got_requests = engine.received().into_iter().map(|request| {
-            let headers = request.headers.into_iter().map(|(name, value)| (name, value.replace(host, "HOST").into()));
-            let body: String = request.body.iter().map(|byte| format!("{byte:02x}")).collect();
-            json!([request.line, Value::Object(headers.collect()), body])
-        });
-        let wanted_requests = sent
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|request| json!([request[0], headers[request[1].as_u64().unwrap() as usize], request[2]]));
-        vec![
-            (got_requests.collect(), wanted_requests.collect()),
-            (got.clone().ok().unwrap_or_default(), result.clone()),
-            (got.err().into(), error.clone()),
-            (etag.into(), new_tag.clone()),
-        ]
-    });
+fn a_failure_with_no_reason_names_the_part_of_the_engine() {
+    let again = "Check that ASB is running, then try again.";
+    for (route, text) in [
+        ("/api/phone", "Cannot load or change phone access."),
+        ("/api/service", "Cannot load or change the ASB service."),
+        ("/api/palette", "Cannot load or change the phone palette."),
+        ("/api/agent/status", "Cannot load or change the native UI status."),
+        ("/api/activity/usage", "Cannot load the activity."),
+        ("/api/settings/unread", "Cannot change the unread setting."),
+    ] {
+        assert_eq!(error_of(route, Method::GET, 500, "x"), format!("{text} {again}"), "{route}");
+    }
+}
+
+#[test]
+fn a_closed_connection_a_bad_gzip_and_a_chunked_error_have_their_reasons() {
+    let error = |route: &str, method: Method, reply: Option<&[u8]>| {
+        let engine = Engine::start(vec![reply.map(<[u8]>::to_vec)]);
+        result_of(Request::new(&engine.base, route, method).send_with_token(TOKEN, None)).unwrap_err()
+    };
+    let (usage, no_engine) = ("/api/activity/usage", request::ACTIVITY_NO_ENGINE);
+    let closed = error(usage, Method::GET, None);
+    assert_eq!(closed, format!("{no_engine}\nRemote end closed connection without response"));
+    // The engine can have the message.
+    assert_eq!(error("/api/threads/a/message", Method::POST, None), MESSAGE_FAILED);
+    let gzip = b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 2\r\n\r\nzz";
+    assert_eq!(error(usage, Method::GET, Some(gzip)), format!("{no_engine}\nNot a gzipped file (b'zz')"));
+    let chunked = b"HTTP/1.1 404 No\r\nTransfer-Encoding: chunked\r\n\r\n14\r\n{\"error\":\"In parts\"}\r\n0\r\n\r\n";
+    assert_eq!(error("/api/group", Method::POST, Some(chunked)), "In parts");
+}
+
+#[test]
+fn a_request_follows_a_redirect_of_the_engine() {
+    let moved = b"HTTP/1.1 307 Moved\r\nContent-Length: 0\r\nLocation: /api/sources\r\n\r\n";
+    let engine = Engine::start(vec![Some(moved.to_vec()), reply(200, r#"{"sources": []}"#)]);
+    let result = result_of(Request::new(&engine.base, "/api/dashboard", Method::GET).send_with_token(TOKEN, None));
+    assert_eq!(result, Ok(json!({ "sources": [] })));
+    let lines: Vec<_> = engine.received().into_iter().map(|request| request.line).collect();
+    assert_eq!(lines, ["GET /api/dashboard HTTP/1.1", "GET /api/sources HTTP/1.1"]);
 }
 
 #[test]

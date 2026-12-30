@@ -3,8 +3,9 @@ use std::collections::BTreeSet;
 use asb_board::logic::py;
 use asb_board::logic::usage::number::{self, Number};
 use asb_board::logic::usage::{
-    Metric, USAGE_PARTS, USAGE_SESSION_ROWS, UsageReply, UsageView, usage_cost_basis, usage_round_arcs, usage_sessions,
-    usage_toggle, usage_unpriced_note, usage_view,
+    Metric, USAGE_PARTS, USAGE_SESSION_ROWS, UsageReply, UsageView, usage_app_value, usage_cost_basis,
+    usage_machine_value, usage_ring_note, usage_round_arcs, usage_sessions, usage_toggle, usage_unpriced_note,
+    usage_view,
 };
 use serde_json::{Value, json};
 
@@ -208,6 +209,32 @@ fn the_unpriced_note() {
     assert_eq!(order.len(), 2);
     assert_eq!(usage_unpriced_note(&view).unwrap(), "2 unpriced models: 349.3M tokens not in the cost.");
     assert_consistent(&view);
+}
+
+#[test]
+fn a_row_with_no_price_or_no_report_says_so() {
+    let machine = |id: &str, state: &str| json!({ "machineId": id, "name": id, "state": state, "lastReportAtMs": 1 });
+    let record = |id: &str, app: &str, cost: Value| {
+        let tokens = json!({ "uncached": 1_000_000, "cacheRead": 0, "cacheWrite": 0, "output": 0 });
+        json!({ "machineId": id, "app": app, "model": app, "maker": "Made-up", "bucket": 0, "tokens": tokens, "cost": cost })
+    };
+    let cost = json!({ "uncached": 2, "cacheRead": 0, "cacheWrite": 0, "output": 0, "total": 2, "savings": 0 });
+    let reply = json!({
+        "machines": [machine("desk", "online"), machine("studio", "offline")],
+        "buckets": { "unit": "day", "startsMs": [1000] },
+        "records": [record("desk", "codex", cost), record("desk", "pi", Value::Null)],
+        "sessions": [],
+    });
+    let view = view(&reply, &["desk", "studio"], Metric::Cost);
+    let machine =
+        |id: &str| usage_machine_value(view.machines.iter().find(|row| row.id == id).unwrap(), &view).unwrap();
+    assert_eq!(machine("desk"), (None, Some("Without 1.0M unpriced tokens".into())));
+    assert_eq!(machine("studio"), (Some("No data"), Some("No report from studio in this period".into())));
+    let app = |id: &str| usage_app_value(&view.apps.iter().find(|row| row.id == id).unwrap().amount, Metric::Cost);
+    assert_eq!(app("codex").unwrap(), (None, None));
+    assert_eq!(app("pi").unwrap(), (Some("Unpriced"), Some("1.0M tokens with no price".into())));
+    let note = usage_ring_note(&view, true, 1, 2).replace('\u{a0}', " ");
+    assert_eq!(note, "still reading · 1 of 2 machines · without 1 unpriced model");
 }
 
 type Section = Option<asb_board::logic::usage::SessionsSection>;

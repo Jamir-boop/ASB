@@ -1,4 +1,4 @@
-//! The Windows tray with lists of events. Also the tests of
+//! The Windows tray with a made-up system. Also the tests of
 //! `test/asb-windows.test.mjs` and `test/asb-win32-files.test.mjs` that name the tray and its files.
 
 use std::cell::{Cell, RefCell};
@@ -121,60 +121,100 @@ impl System for Fake {
     }
 }
 
-fn play(events: &[Value]) -> Vec<String> {
+/// A tray with a running engine, which is process 1. Its log is empty.
+fn started() -> Tray<Fake> {
     let tray = Tray::start(Fake::default()).unwrap();
-    let fake = &tray.system;
     tray.watch_engine().unwrap();
-    fake.add("show ASB".into());
-    let mut has_timer = false;
-    for event in events {
-        if fake.log.borrow().last().is_some_and(|line| line == "stop") {
-            break;
-        }
-        let text = |place: usize| event[place].as_str().unwrap_or_default();
-        let is_on = text(1) == "1";
-        let take_reply = || fake.reply.replace((text(1).parse().unwrap(), text(2).into()));
-        match text(0) {
-            "start fails" => fake.start_fails.set(is_on),
-            "clipboard fails" => fake.clipboard_fails.set(is_on),
-            "engine stays" => fake.engine_stays.set(is_on),
-            "time" => fake.ticks.set(fake.ticks.get() + text(1).parse::<i64>().unwrap()),
-            "left" | "right" => {
-                take_reply();
-                tray.mouse(if text(0) == "left" { LEFT_UP } else { RIGHT_UP });
-            }
-            "ends" => fake.process_ends(text(1).parse().unwrap(), text(2).parse().unwrap()),
-            "event" => {
-                let process = fake.ended.borrow_mut().pop_front();
-                if let Some(process) = process {
-                    tray.ended(process);
-                }
-            }
-            "timer" => {
-                if std::mem::take(&mut has_timer) {
-                    tray.stop();
-                }
-            }
-            label => {
-                take_reply();
-                let item = MENU.iter().flatten().find(|(text, _)| *text == label).unwrap().1;
-                tray.select(item);
-            }
-        }
-        has_timer |= fake.log.borrow().last().is_some_and(|line| line.starts_with("stop later"));
-    }
-    tray.system.log.into_inner()
+    assert_eq!(steps(&tray), ["start engine", "watch 1"]);
+    tray
+}
+
+fn steps(tray: &Tray<Fake>) -> Vec<String> {
+    tray.system.log.take()
+}
+
+/// The newest process ends, and the tray gets its event.
+fn newest_ends(tray: &Tray<Fake>, code: i32) {
+    tray.system.process_ends(0, code);
+    let process = tray.system.ended.borrow_mut().pop_front();
+    tray.ended(process.unwrap());
+}
+
+fn item(label: &str) -> Item {
+    MENU.iter().flatten().find(|(text, _)| *text == label).unwrap().1
 }
 
 #[test]
-fn each_list_of_events_has_the_steps_of_the_script() {
-    let table = std::fs::read(package_file("rust/crates/asb-tray/tests/fixtures/board-windows.json")).unwrap();
-    let table: Value = serde_json::from_slice(&table).unwrap();
-    assert_eq!(json!(MENU.map(|item| item.map(|(label, _)| label))), table["menu"]);
-    let cases = table["cases"].as_array().unwrap();
-    assert!(!cases.is_empty());
-    for case in cases {
-        assert_eq!(json!(play(case[0].as_array().unwrap())), case[1], "{}", case[0]);
+fn a_crash_starts_the_engine_again_at_most_5_times_in_10_minutes() {
+    let tray = started();
+    // The first failure is 10 minutes old at the last one, so it does not count.
+    for process in 2..=7 {
+        newest_ends(&tray, 1);
+        assert_eq!(steps(&tray), ["start engine".to_owned(), format!("watch {process}")]);
+        if process == 2 {
+            tray.system.ticks.set(10 * 60 * 10_000_000);
+        }
+    }
+    newest_ends(&tray, -1_073_741_819);
+    let stopped = "balloon 10000 ASB Error ASB stopped after repeated failures.";
+    assert_eq!(steps(&tray), [stopped, "stop later 10000"]);
+    // A stop of the engine ends the tray.
+    let tray = started();
+    newest_ends(&tray, 0);
+    assert_eq!(steps(&tray), ["hide", "stop"]);
+}
+
+#[test]
+fn quit_ends_the_engine_and_then_the_tray() {
+    for (stays, end) in [(false, &["hide", "stop"][..]), (true, &["kill 1", "hide", "stop"])] {
+        let tray = started();
+        tray.system.engine_stays.set(stays);
+        tray.select(item("Quit ASB"));
+        assert_eq!(steps(&tray), [&["post /api/engine/stop {}", "wait 1 10000"], end].concat());
+        // Its end is no crash now.
+        newest_ends(&tray, 1);
+        assert!(steps(&tray).is_empty());
+    }
+}
+
+#[test]
+fn a_click_starts_one_board_when_none_shows_the_window() {
+    let tray = started();
+    let post = "post /api/engine/show-window {\"window\":\"messages\"}";
+    tray.system.reply.replace((200, "{\"shown\":true}".into()));
+    tray.select(item("Messages"));
+    assert_eq!(steps(&tray), [post]);
+    tray.system.reply.replace((200, "{\"shown\":false}".into()));
+    tray.select(item("Messages"));
+    assert_eq!(steps(&tray), [post, "start launcher messages", "watch 2"]);
+    // The board of the first click starts now.
+    tray.select(item("Messages"));
+    assert_eq!(steps(&tray), [post]);
+    newest_ends(&tray, 0);
+    tray.select(item("Open ASB"));
+    let board = "post /api/engine/show-window {\"window\":\"board\"}";
+    assert_eq!(steps(&tray), [board, "start launcher", "watch 3"]);
+    newest_ends(&tray, 0);
+    tray.system.start_fails.set(true);
+    tray.select(item("Open ASB"));
+    let failed = "balloon 5000 ASB Warning ASB cannot open its window.";
+    assert_eq!(steps(&tray), [board, "start launcher", failed]);
+}
+
+#[test]
+fn the_pairing_link_goes_to_the_clipboard_or_a_balloon_says_why_not() {
+    let tray = started();
+    let no_link = "balloon 5000 ASB Warning ASB cannot make a pairing link.";
+    for (status, reply, clipboard_fails, expected) in [
+        (200, r#"{"uri":"asb://a"}"#, false, &["clipboard asb://a"][..]),
+        (200, r#"{"uri":"asb://a"}"#, true, &["clipboard asb://a", no_link]),
+        (409, r#"{"error":"Turn on phone access."}"#, false, &["balloon 5000 ASB Warning Turn on phone access."]),
+        (0, "", false, &[no_link]),
+    ] {
+        tray.system.reply.replace((status, reply.into()));
+        tray.system.clipboard_fails.set(clipboard_fails);
+        tray.select(item("Copy phone pairing link"));
+        assert_eq!(steps(&tray), [&["post /api/phone/pairing {}"], expected].concat(), "{status} {reply}");
     }
 }
 
