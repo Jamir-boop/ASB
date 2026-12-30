@@ -17,7 +17,6 @@ use crate::names::{valid_name, valid_phone_name};
 use crate::path;
 use crate::platform::{Env, Platform};
 use crate::platform_paths::config_dir;
-use crate::row::v8_sort::sorted_order;
 use crate::runtime_text::{SystemCall as _, read_text, remove_file, uninterrupted};
 use crate::safe_file::{TemporaryFile, create_private_dir, set_mode};
 use crate::uri::{decode_component, encode_component};
@@ -199,8 +198,7 @@ pub fn machine_id_of(fingerprint: &str) -> &str {
     fingerprint.get(..16).unwrap_or(fingerprint)
 }
 
-/// An entry with an ID that can have a gap in its type (see `is_hex_value`): a phone or a tombstone. The baseline compares a list by its identity,
-/// which is here the one of the entry.
+/// A phone or a tombstone. Its ID can be another value than a text (see `is_hex_value`), and is compared as text.
 type Entry = Arc<Lossless>;
 
 fn removed_entry(value: &Lossless) -> Result<bool, NoPrimitive> {
@@ -269,32 +267,16 @@ pub fn is_text(entry: &Lossless, name: &str, text: &str) -> bool {
     matches!(entry.get(name), Some(Lossless::String(own)) if *own == Units::from(text))
 }
 
-/// The key of a `Map` or a `Set`.
-#[derive(PartialEq, Eq, Hash)]
-enum Key {
-    Text(String),
-    Number(u64),
-    Identity(*const Lossless),
-}
-
-fn device_key(entry: &Entry) -> Key {
-    match entry.get("deviceId") {
-        Some(Lossless::String(id)) => Key::Text(id.to_string_lossy()),
-        Some(Lossless::Number(id)) => Key::Number(id.to_bits()),
-        _ => Key::Identity(Arc::as_ptr(entry)),
-    }
-}
-
 fn js_text(value: Option<&Lossless>) -> String {
     js::string_of(&value.map(Lossless::to_value).unwrap_or_default()).into_owned()
 }
 
-fn removed_id(entry: &Entry) -> String {
-    format!("{}:{}", js_text(entry.get("machineId")), js_text(entry.get("certFingerprint")))
+fn device_key(entry: &Entry) -> String {
+    js_text(entry.get("deviceId"))
 }
 
-fn removed_key(entry: &Entry) -> Key {
-    Key::Text(removed_id(entry))
+fn removed_key(entry: &Entry) -> String {
+    format!("{}:{}", js_text(entry.get("machineId")), js_text(entry.get("certFingerprint")))
 }
 
 fn is_unique<T, K: Eq + Hash>(list: &[T], key: impl Fn(&T) -> K) -> bool {
@@ -357,7 +339,7 @@ impl Group {
             _ => None,
         };
         let entries =
-            |name: &str, limit: usize, check: fn(&Lossless) -> Result<bool, NoPrimitive>, key: fn(&Entry) -> Key| {
+            |name: &str, limit: usize, check: fn(&Lossless) -> Result<bool, NoPrimitive>, key: fn(&Entry) -> String| {
                 let Some(items) = list(name, limit) else { return Ok(None) };
                 let mut entries: Vec<Entry> = Vec::with_capacity(items.len());
                 for item in items {
@@ -469,7 +451,7 @@ impl Group {
 
     /// The phones with no tombstone.
     pub fn active_phones(&self) -> impl Iterator<Item = &Entry> {
-        self.phones.iter().filter(|phone| !self.removed_phones.iter().any(|item| is_same_device(item, phone)))
+        self.phones.iter().filter(|phone| !self.removed_phones.iter().any(|item| device_key(item) == device_key(phone)))
     }
 
     pub fn has_phone(&self, device_id: &str) -> bool {
@@ -483,22 +465,14 @@ impl Group {
         }
         let older_removed = older("removedAtMs", "removedBy");
         let older_added = older("addedAtMs", "addedBy");
-        let device = |entry: &Entry| entry.get("deviceId").cloned().unwrap_or(Lossless::Null);
-        let removed = newest(union(
-            [&self.removed, &remote.removed],
-            removed_key,
-            |entry| text(&removed_id(entry)),
-            &older_removed,
-        ));
-        let removed_phones =
-            newest(union([&self.removed_phones, &remote.removed_phones], device_key, device, &older_removed));
+        let removed = newest(union([&self.removed, &remote.removed], removed_key, &older_removed));
+        let removed_phones = newest(union([&self.removed_phones, &remote.removed_phones], device_key, &older_removed));
         let members = union(
             [&self.members, &remote.members],
-            |member| Key::Text(member.machine_id.clone()),
-            |member| text(&member.machine_id),
+            |member| member.machine_id.clone(),
             |left, right| older_added(&left.value, &right.value),
         );
-        let phones = union([&self.phones, &remote.phones], device_key, device, |left, right| older_added(left, right));
+        let phones = union([&self.phones, &remote.phones], device_key, older_added);
         let mut merged = Self {
             order: vec!["schema", "groupId", "self", "members", "removed", "phones", "removedPhones"],
             group_id: self.group_id.clone(),
@@ -518,70 +492,31 @@ impl Group {
     }
 }
 
-/// `left.deviceId === right.deviceId`
-fn is_same_device(left: &Entry, right: &Entry) -> bool {
-    let id = |entry: &Entry| match entry.get("deviceId") {
-        Some(id @ (Lossless::String(_) | Lossless::Number(_))) => Some(id.clone()),
-        _ => None,
-    };
-    id(left).is_some_and(|left| id(right) == Some(left))
-}
-
-/// `left < right` of JavaScript: two texts by their units, a number with the number of the other side, and a list by its text.
-fn is_less(left: &Lossless, right: &Lossless) -> bool {
-    let (left, right) = (left.to_value(), right.to_value());
-    if left.is_number() || right.is_number() {
-        let number = |value| js::parse_number(&js::string_of(value));
-        return number(&left) < number(&right);
-    }
-    js::utf16_compare(&js::string_of(&left), &js::string_of(&right)).is_lt()
-}
-
 /// The older entry wins: the smaller time, then the smaller author ID.
 fn older(time_key: &'static str, by_key: &'static str) -> impl Fn(&Lossless, &Lossless) -> Ordering {
     let time = move |entry: &Lossless| match entry.get(time_key) {
         Some(Lossless::Number(time)) => *time,
         _ => 0.0,
     };
-    let author = move |entry: &Lossless| entry.get(by_key).cloned().unwrap_or(Lossless::Null);
-    move |left, right| {
-        let by_time = time(left).partial_cmp(&time(right)).unwrap_or(Ordering::Equal);
-        by_time.then_with(|| {
-            let (left, right) = (author(left), author(right));
-            if is_less(&left, &right) {
-                Ordering::Less
-            } else if is_less(&right, &left) {
-                Ordering::Greater
-            } else {
-                Ordering::Equal
-            }
-        })
-    }
+    let author = move |entry: &Lossless| js_text(entry.get(by_key));
+    move |left, right| time(left).total_cmp(&time(right)).then_with(|| author(left).cmp(&author(right)))
 }
 
-/// Each entry one time, the older one of two with the same key, sorted by `order` and then by the key.
+/// Each entry one time, the older one of two with the same key, sorted by `order` and then by the key: all machines get the same list.
 fn union<T>(
     lists: [&Vec<Arc<T>>; 2],
-    key: impl Fn(&Arc<T>) -> Key,
-    sort_key: impl Fn(&Arc<T>) -> Lossless,
+    key: impl Fn(&Arc<T>) -> String,
     order: impl Fn(&T, &T) -> Ordering,
 ) -> Vec<Arc<T>> {
-    let mut kept: IndexMap<Key, Arc<T>> = IndexMap::new();
+    let mut kept: IndexMap<String, Arc<T>> = IndexMap::new();
     for item in lists.into_iter().flatten() {
         let current = kept.entry(key(item)).or_insert_with(|| item.clone());
         if order(item, current).is_lt() {
             *current = item.clone();
         }
     }
-    let items: Vec<(Lossless, Arc<T>)> = kept.into_values().map(|item| (sort_key(&item), item)).collect();
-    let is_before = |left: usize, right: usize| {
-        let ((left_key, left), (right_key, right)) = (&items[left], &items[right]);
-        order(left, right)
-            .then_with(|| if is_less(left_key, right_key) { Ordering::Less } else { Ordering::Greater })
-            .is_lt()
-    };
-    // IDs of mixed types have no total order, and the sort of std can panic then.
-    sorted_order(items.len(), &is_before).into_iter().map(|index| items[index].1.clone()).collect()
+    kept.sort_by(|left_key, left, right_key, right| order(left, right).then_with(|| left_key.cmp(right_key)));
+    kept.into_values().collect()
 }
 
 /// Full tombstone lists drop their oldest entries first.

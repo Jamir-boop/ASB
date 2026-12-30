@@ -155,6 +155,22 @@ fn the_merge_is_a_union_where_the_older_entry_wins_and_tombstones_win_and_stay()
 }
 
 #[test]
+fn two_machines_get_the_same_order_from_their_merges() {
+    // The check of the file also takes a number of 12 digits as an ID.
+    let with_id = |id: Value, at_ms: i64| with(phone(""), json!({ "deviceId": id, "addedAtMs": at_ms }));
+    let phones = [json!("a23456789012"), json!(123_456_789_012_i64), json!("0b3456789012"), json!("223456789012")];
+    let [one, two] = [&phones[..2], &phones[1..]].map(|phones| {
+        let phones: Vec<Value> = phones.iter().map(|id| with_id(id.clone(), 10)).collect();
+        read(&without_self(group(json!({ "phones": phones }))), false).unwrap()
+    });
+    let merged = one.merge(&two).to_json();
+    assert_eq!(merged, two.merge(&one).to_json());
+    let ids: Vec<Lossless> = [2, 1, 3, 0].map(|index| phones[index].clone().into()).into();
+    let Some(Lossless::Array(phones)) = merged.get("phones") else { panic!("no phones") };
+    assert_eq!(phones.iter().map(|phone| phone.get("deviceId").unwrap().clone()).collect::<Vec<_>>(), ids);
+}
+
+#[test]
 fn the_merge_keeps_the_newest_256_tombstones_and_32_members() {
     // The lists here are longer than a valid group has, so two valid groups give them.
     let removed = |range: std::ops::Range<i64>| -> Vec<Value> {

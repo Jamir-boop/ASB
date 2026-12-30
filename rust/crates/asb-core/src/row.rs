@@ -2,8 +2,6 @@
 //! has (`src/switchboard.mjs`).
 
 use std::borrow::Cow;
-use std::cmp::Ordering;
-use std::mem;
 
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
@@ -11,8 +9,6 @@ use serde_json::{Map, Value};
 use crate::js::{self, Lossless};
 use crate::limits::TITLE_LIMIT;
 use crate::thread::Field;
-
-pub(crate) mod v8_sort;
 
 /// The names of the JSON fields of a row, in the order of the engine.
 pub mod key {
@@ -288,27 +284,13 @@ impl Serialize for Row {
     }
 }
 
-/// `rows.sort(byRowTime)`: newest sent row time first, then the row ID. Two scans with the same sent values give the same order.
+/// Newest sent row time first, then the row ID: two scans with the same sent values give the same order. A row with no time is at the end.
 pub fn sort_by_row_time(rows: &mut [Row]) {
-    if !rows.iter().any(|row| updated_at_ms(row).is_nan()) {
-        return rows.sort_by(by_row_time);
-    }
-    // A member of another program can send a row with no time. Such a row compares only by its ID, which is no total order, and the sort of
-    // std can panic then.
-    let order = v8_sort::sorted_order(rows.len(), &|a, b| by_row_time(&rows[a], &rows[b]).is_lt());
-    let mut sorted: Vec<Row> = order.into_iter().map(|index| mem::take(&mut rows[index])).collect();
-    rows.swap_with_slice(&mut sorted);
-}
-
-fn by_row_time(a: &Row, b: &Row) -> Ordering {
-    let difference = updated_at_ms(b) - updated_at_ms(a);
-    let by_time = difference.partial_cmp(&0.0).unwrap_or(Ordering::Equal);
-    by_time.then_with(|| js::utf16_compare(a.text(key::ID), b.text(key::ID)))
-}
-
-/// `Number(row.updatedAtMs)`: NaN when the row has no time.
-fn updated_at_ms(row: &Row) -> f64 {
-    row.fields.get(key::UPDATED_AT_MS).map_or(f64::NAN, js::number_of)
+    let time = |row: &Row| {
+        let time = row.fields.get(key::UPDATED_AT_MS).map_or(f64::NAN, js::number_of);
+        if time.is_nan() { f64::NEG_INFINITY } else { time }
+    };
+    rows.sort_by(|a, b| time(b).total_cmp(&time(a)).then_with(|| js::utf16_compare(a.text(key::ID), b.text(key::ID))));
 }
 
 /// A stored title can hold a whole prompt; a row and its tooltip show only the start.

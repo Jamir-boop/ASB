@@ -267,25 +267,24 @@ fn messages_names_and_row_values_have_the_results_of_the_baseline() {
         let [opencode, codex, agy, pi] = [1, 2, 3, 4].map(|index| arguments[index] == true);
         row::phone_message_source(enabled, BridgeCoverage { opencode, codex, agy, pi }).into()
     });
-    each("rowTimes", |arguments| {
-        let mut rows: Vec<Row> = arguments[0].as_array().unwrap().iter().map(row_of).collect();
-        row::sort_by_row_time(&mut rows);
-        json!(rows)
-    });
-    each("mergedRowTimes", |arguments| {
-        let row = |(place, values): (usize, &Value)| {
-            let mut row = Row::default();
-            row.set(row::key::ID, format!("r{}", values[1]));
-            row.set("place", place);
-            if values[0] != -1 {
-                row.set(row::key::UPDATED_AT_MS, values[0].clone());
-            }
-            row
-        };
-        let mut rows: Vec<Row> = arguments[0].as_array().unwrap().iter().enumerate().map(row).collect();
-        row::sort_by_row_time(&mut rows);
-        rows.iter().map(|row| row.fields["place"].clone()).collect()
-    });
+}
+
+/// A member of another version can send a row with no time.
+#[test]
+fn rows_with_no_time_go_to_the_end_in_the_same_order_from_each_start() {
+    let row = |id: &str, at_ms: Option<i64>| {
+        let mut row = Row::default();
+        row.set(row::key::ID, id);
+        at_ms.into_iter().for_each(|at_ms| row.set(row::key::UPDATED_AT_MS, at_ms));
+        row
+    };
+    let mut rows = vec![row("d", None), row("a", Some(1)), row("c", Some(2)), row("b", None), row("b", Some(1))];
+    for _ in 0..rows.len() {
+        rows.rotate_left(1);
+        let mut sorted = rows.clone();
+        row::sort_by_row_time(&mut sorted);
+        assert_eq!(sorted.iter().map(|row| row.text(row::key::ID)).collect::<String>(), "cabbd");
+    }
 }
 
 #[test]
