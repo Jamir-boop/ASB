@@ -1298,7 +1298,7 @@ mod unix_tests {
                     "P11: close did not stop handshake: {:?}",
                     t0.elapsed()
                 );
-                assert!(err.is_disconnected(), "expected disconnected error, got: {err}");
+                assert!(matches!(err, AppServerError::Disconnected(_)), "expected disconnected error, got: {err}");
                 server.await.unwrap();
                 assert!(!saw_init.get(), "P11: must not send initialize after close");
             }

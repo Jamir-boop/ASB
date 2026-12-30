@@ -30,7 +30,7 @@ url.workspace = true
 zstd.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-# The calls that rustix does not have: the account record, the signal state, and `execve`.
+# The calls that rustix does not have: the account record, the signals, and the open files of a new program.
 libc.workspace = true
 rustix = { workspace = true, features = ["net"] }
 

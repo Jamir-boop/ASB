@@ -57,10 +57,6 @@ impl AppServerError {
         matches!(self, Self::ThreadUnavailable(_))
     }
 
-    pub fn is_disconnected(&self) -> bool {
-        matches!(self, Self::Disconnected(_))
-    }
-
     pub fn clone_lossy(&self) -> Self {
         match self {
             Self::ThreadUnavailable(m) => Self::ThreadUnavailable(m.clone()),

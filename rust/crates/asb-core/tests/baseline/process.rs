@@ -20,15 +20,12 @@ fn output(stdout: &str, stderr: &str) -> RunOutput {
 /// Runs a script that writes "a" and then waits, with a time limit. `LATER` is a time in seconds after the limit. When the computer is so busy that
 /// the script or ASB is late, all times double.
 fn sh_at_limit(script: &str, options: RunOptions) -> Result<RunOutput, RunError> {
-    sh_from_limit(Duration::from_millis(200), script, options)
-}
-
-fn sh_from_limit(mut limit: Duration, script: &str, options: RunOptions) -> Result<RunOutput, RunError> {
+    let mut limit = Duration::from_millis(200);
     loop {
         let script = script.replace("LATER", &(limit * 3).as_secs_f64().to_string());
         let result = sh(&script, RunOptions { timeout: Some(limit), ..options });
         let stdout = result.as_ref().map_or_else(|error| &error.stdout, |output| &output.stdout);
-        if stdout == "a\n" || limit > Duration::from_secs(10) {
+        if stdout.starts_with("a\n") || limit > Duration::from_secs(10) {
             return result;
         }
         limit *= 2;
