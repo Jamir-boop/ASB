@@ -675,9 +675,11 @@ ASB keeps a change for 30 days. After a longer time offline, a machine can bring
 
 The message relay lets agents on different machines send messages to each other. It also writes messages from the phone and the board into local sessions. It runs on Linux and Windows.
 
-**How it works.** The engine starts the relay as a separate process. The relay adds an entry for each remote session, a proxy row, to the session registry of the local Claude homes. Claude then sees it as a local session. Path: local relay, local engine, member engine, member relay, session. The relay listens only on loopback, with a random token. It never logs message text.
+**How it works.** The relay is a part of the engine, with no port and no process of its own. It adds an entry for each remote session, a proxy row, to the session registry of the local Claude homes. Claude then sees it as a local session. Path: local relay, member engine, member relay, session. The relay never logs message text.
 
-The relay runs while the group has another machine, or this PC has an app that takes phone messages. After 5 restarts in 10 minutes it stops for some time (see `asb group status`).
+The relay runs while the group has another machine, or this PC has an app that takes phone messages. `asb group status` shows if it runs. After a fault, the check that comes every 30 s starts it again.
+
+A time limit ends only the wait, never the write: a session must not get half a message. So a write into a session must never block, because it would stop the whole engine.
 
 **The target.** An agent can name a session in two ways:
 
