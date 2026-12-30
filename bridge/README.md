@@ -195,7 +195,7 @@ What is missing compared with Claude Code is in [PROTOCOL-COVERAGE.md](PROTOCOL-
 
 ## Development
 
-The bridge is the crate `rust/crates/asb-bridge`. Its processes start as `asb codex-mcp`, `asb codex-hook`, and `asb bridge-process ...`. Test it with `cargo test -p asb-bridge` in `rust/`.
+The bridge is the crate `rust/crates/asb-bridge`. Its processes start as `asb codex-mcp` and `asb codex-hook`, and its message relay runs inside the engine. Test it with `cargo test -p asb-bridge` in `rust/`.
 
 Only the OpenCode plugin (`src/opencode.ts`) and the Pi extension (`src/pi.ts`) are JavaScript, because these apps load them. To test and build them, use Bun:
 

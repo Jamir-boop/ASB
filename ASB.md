@@ -191,7 +191,7 @@ A card from another machine shows that machine's name in the bottom line. Its ap
 
 ### Messages between machines (Linux and Windows)
 
-Claude Code sessions and Codex tasks on one machine can message the sessions on the other machines of the group. A Codex task also needs ASB Bridge. The engine starts its message relay by itself while the group has at least one other machine. `asb group status` shows the state in its last line, `Message relay: running.`, `Message relay: not running.`, or `Message relay: stopped after 5 restarts in 10 minutes.` `asb group status --json` has the same state in the field `relay`.
+Claude Code sessions and Codex tasks on one machine can message the sessions on the other machines of the group. A Codex task also needs ASB Bridge. The engine starts its message relay by itself while the group has at least one other machine. `asb group status` shows the state in its last line, `Message relay: running.` or `Message relay: not running.` `asb group status --json` has the same state in the field `relay`.
 
 - In Claude Code, `/list-agents` shows each session of another machine as `<machine>-<session>`, for example `laptop-codex-fix-tests-3f`. Ask Claude to message it as usual.
 - For each Claude profile, **Remote Claude sessions** in Preferences > Profiles sets how Claude reaches Claude sessions on other machines. Claude Remote Control works per session: with **Automatic** or **Claude Remote Control only**, a local session that is not on Remote Control does not see a remote Claude session that ASB leaves out.
