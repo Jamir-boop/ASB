@@ -32,7 +32,7 @@ use tempfile::TempDir;
 const REPOSITORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 const CODEX_STEP: &str = "Next: open Codex, go to Plugins > ASB Bridge, and trust both hooks. Then restart Codex.";
 const OPENCODE_STEP: &str =
-    "OpenCode loads the plugin by itself. A session shows to other agents after it runs a turn.";
+    "Restart OpenCode to load the plugin. A session shows to other agents after it runs a turn.";
 const GUIDE_STEP: &str = "Use $bridge in Codex and /bridge in Claude Code when you want the usage guide.";
 const UPGRADE_STEP: &str = "After an ASB upgrade, run the install command again with the same targets.";
 /// The answer of `codex plugin add`, for a stand-in.
@@ -1128,11 +1128,16 @@ fn opencode_install_writes_the_plugin_bundle_and_skill_and_leaves_opencode_json_
         json!({ "name": "asb-bridge", "version": version(), "type": "module", "exports": { ".": "./index.js" } });
     assert_eq!(read_json(format!("{plugin}/package.json")), package);
     let state = f.at("home/.local/state/opencode/plugin-state/asb-bridge");
-    let baked = json!({ "schema": 1, "claudeConfigDir": f.claude, "stateDir": state });
+    let baked = json!({ "schema": 1, "claudeConfigDir": f.claude, "stateDir": state, "program": f.copy() });
     assert_eq!(read_json(format!("{plugin}/asb-bridge.json")), baked);
+    assert_eq!(read(f.copy()), "made-up asb\n");
     assert_eq!(fs::read(format!("{plugin}/index.js")).unwrap(), repository("bridge/dist/opencode.js"));
     assert_eq!(read(format!("{}/opencode.json", f.opencode)), settings);
-    assert_eq!(without(snapshot(&f.home), &[".config/opencode"]), without(before, &[".config/opencode"]));
+    let after = snapshot(&f.home);
+    let own = [".config/opencode", ".local"];
+    assert_eq!(without(after.clone(), &own), without(before, &own));
+    f.run(&["install", "--opencode"]).passed();
+    assert_eq!(snapshot(&f.home), after);
 }
 
 #[test]
@@ -1161,6 +1166,7 @@ fn opencode_all_installs_only_when_the_config_folder_exists_and_uninstall_remove
     f.run(&["uninstall", "--opencode"]).passed();
     assert!(!Path::new(&f.opencode).join("plugins/asb-bridge").exists());
     assert!(!Path::new(&f.opencode).join("skills/bridge").exists());
+    assert!(f.copies().is_empty());
 }
 
 #[test]

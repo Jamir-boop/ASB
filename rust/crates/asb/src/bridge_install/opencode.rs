@@ -12,11 +12,14 @@ use asb_core::safe_file::{contents, remove_all, safe_parents};
 use indexmap::IndexMap;
 use regex::Regex;
 
+use super::program_copy::ProgramCopy;
 use super::skill::{Files, check_skill, copy_skill, replace_folder, skill_files, skill_state};
 use super::status::entries;
 use super::{
     BridgeOptions, OPENCODE_SKILL, absolute, json, object, package_version, read_json, run_program, runtime_file,
 };
+
+const SETTINGS: &str = "asb-bridge.json";
 
 /// The folders of OpenCode for its settings and its state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,7 +118,11 @@ pub(super) fn check_install(paths: &OpencodePaths, force: bool) -> io::Result<()
     Ok(())
 }
 
-pub(super) fn install_opencode(options: &BridgeOptions, paths: OpencodePaths) -> io::Result<OpencodeInstall> {
+pub(super) fn install_opencode(
+    options: &BridgeOptions,
+    paths: OpencodePaths,
+    copy: &ProgramCopy,
+) -> io::Result<OpencodeInstall> {
     let root = options.checked_root()?;
     check_install(&paths, options.force)?;
     let version = package_version(&root)?;
@@ -131,12 +138,15 @@ pub(super) fn install_opencode(options: &BridgeOptions, paths: OpencodePaths) ->
         ("schema", json(1)),
         ("claudeConfigDir", json(&*claude_config_dir)),
         ("stateDir", json(paths.bridge_state())),
+        // The plugin starts it for each session.
+        ("program", json(copy.file())),
     ]);
     let files: Files = vec![
         ("index.js".into(), bundle),
         ("package.json".into(), pretty_file(&package)),
-        ("asb-bridge.json".into(), pretty_file(&settings)),
+        (SETTINGS.into(), pretty_file(&settings)),
     ];
+    copy.write_for(&path::join(&[&paths.plugin(), SETTINGS]), None)?;
     replace_folder(&paths.plugin(), &files, 0o666)?;
     copy_skill(&skill_files(&path::join(&[&root, OPENCODE_SKILL]))?, &paths.skill(), options.force)?;
     Ok(OpencodeInstall { config: paths.config, state: paths.state, version, claude_config_dir })
@@ -156,9 +166,8 @@ pub(super) fn uninstall_opencode(options: &BridgeOptions, paths: OpencodePaths) 
     check_uninstall(&paths, options.force)?;
     let mut claude_config_dir = options.claude_home()?;
     // No good record: the Claude home of the command line counts.
-    if let Some(Lossless::String(folder)) = read_json(&path::join(&[&paths.plugin(), "asb-bridge.json"]))
-        .as_ref()
-        .and_then(|file| file.get("claudeConfigDir"))
+    if let Some(Lossless::String(folder)) =
+        read_json(&path::join(&[&paths.plugin(), SETTINGS])).as_ref().and_then(|file| file.get("claudeConfigDir"))
         && let Ok(folder) = absolute(&folder.to_string_lossy())
     {
         claude_config_dir = folder;

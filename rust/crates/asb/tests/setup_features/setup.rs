@@ -42,7 +42,7 @@ const FEATURE_LINES: [&str; 10] = [
 const CODEX_NEXT: &str = "Next: open Codex, go to Plugins > ASB Bridge, and trust both hooks. Then restart Codex.";
 const CODEX_GUIDE: &str = "Use $bridge in Codex when you want the usage guide.";
 const OPENCODE_NEXT: &str =
-    "OpenCode loads the plugin by itself. A session shows to other agents after it runs a turn.";
+    "Restart OpenCode to load the plugin. A session shows to other agents after it runs a turn.";
 const UPGRADE_NEXT: &str = "After an ASB upgrade, run the install command again with the same targets.";
 const NETWORK_IS_ON: &str = "Network access is on, port 4630: 192.168.1.10 (lan).";
 const CANNOT_RUN: &str =

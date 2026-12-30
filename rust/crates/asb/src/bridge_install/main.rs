@@ -11,7 +11,7 @@ use tokio::task::LocalSet;
 use super::codex::{install_codex, uninstall_codex};
 use super::opencode::{OpencodeUninstall, install_opencode, uninstall_opencode};
 use super::pi::{PiExtension, install_pi, uninstall_pi};
-use super::program_copy::{lock_copies, remove_unused_copies};
+use super::program_copy::{ProgramCopy, lock_copies, remove_unused_copies};
 use super::{
     AgyStatus, BridgeOptions, ClaudeHomeStatus, CodexResult, CodexStatus, OpencodeInstall, PiInstall, SkillState,
     Status, absolute, agy, claude, detect_targets, link_claude_registry, mcode, opencode, opencode_paths, pi, status,
@@ -55,7 +55,7 @@ pub fn next_steps(codex: bool, claude: bool, opencode: bool) -> String {
     let lines = [
         codex.then_some("Next: open Codex, go to Plugins > ASB Bridge, and trust both hooks. Then restart Codex."),
         opencode
-            .then_some("OpenCode loads the plugin by itself. A session shows to other agents after it runs a turn."),
+            .then_some("Restart OpenCode to load the plugin. A session shows to other agents after it runs a turn."),
         guide,
         Some("After an ASB upgrade, run the install command again with the same targets."),
     ];
@@ -91,18 +91,21 @@ pub fn install(options: &BridgeOptions) -> io::Result<Installed> {
         claude::check_claude(home, options.force)?;
     }
     let paths = options.opencode.then(|| opencode_paths(options)).transpose()?;
-    if let Some(paths) = &paths {
-        opencode::check_install(paths, options.force)?;
-    }
+    let opencode = match paths {
+        Some(paths) => {
+            opencode::check_install(&paths, options.force)?;
+            Some((paths, ProgramCopy::read(options)?))
+        }
+        None => None,
+    };
     let codex = codex_homes.iter().map(|home| install_codex(home, options)).collect::<io::Result<_>>()?;
     let claude = claude_home(options).map(|home| claude::install_claude(home, options)).transpose()?;
-    let opencode = paths.map(|paths| install_opencode(options, paths)).transpose()?;
-    let has_copy = agy.is_some() || pi.is_some() || mcode.is_some();
+    let has_copy = opencode.is_some() || agy.is_some() || pi.is_some() || mcode.is_some();
     let lock = if has_copy { lock_copies(options, true) } else { None };
     let installed = Installed {
         codex,
         claude,
-        opencode,
+        opencode: opencode.map(|(paths, copy)| install_opencode(options, paths, &copy)).transpose()?,
         agy: agy.map(|target| agy::install_agy(target, &root, options)).transpose()?,
         pi: pi.map(|target| install_pi(target, &root, options)).transpose()?,
         mcode: mcode.map(|target| mcode::install_mcode(target, &root, options)).transpose()?,
@@ -136,9 +139,11 @@ pub fn uninstall(options: &BridgeOptions) -> io::Result<Uninstalled> {
         pi: pi.map(uninstall_pi).transpose()?,
         mcode: mcode.map(|target| mcode::uninstall_mcode(target, options)).transpose()?,
     };
-    if (uninstalled.agy.is_some() || uninstalled.pi.is_some() || uninstalled.mcode.is_some())
-        && let Some(lock) = lock_copies(options, false)
-    {
+    let had_copy = uninstalled.opencode.is_some()
+        || uninstalled.agy.is_some()
+        || uninstalled.pi.is_some()
+        || uninstalled.mcode.is_some();
+    if had_copy && let Some(lock) = lock_copies(options, false) {
         remove_unused_copies(options, &lock);
     }
     Ok(uninstalled)

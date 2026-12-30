@@ -1,4 +1,4 @@
-//! The private copy of `asb` that agy, mcode, and Pi start. An update or an uninstall of the ASB package takes its programs away, but these apps keep
+//! The private copy of `asb` that agy, mcode, Pi, and OpenCode start. An update or an uninstall of the ASB package takes its programs away, but these apps keep
 //! the path in their own files, so the copy is outside the package, and outside the folders that a reinstall of one app writes again.
 //!
 //! `~/.local/share/asb-bridge/bin/<version>-<first 12 of the SHA-256>/asb`: one copy for all apps. `entries.json` next to it names the files that start
