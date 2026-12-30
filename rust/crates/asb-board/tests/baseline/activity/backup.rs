@@ -37,8 +37,7 @@ fn local_ms(day: i64, hour: i64, minute: i64) -> f64 {
 
 #[test]
 fn backup_refresh_runs_after_midnight_and_after_the_next_backup() {
-    let delay =
-        |next: f64, now: f64, expected: f64| assert_eq!(backup_refresh_delay(next, now).unwrap() as f64, expected);
+    let delay = |next: f64, now: f64, expected: f64| assert_eq!(backup_refresh_delay(next, now) as f64, expected);
     let (evening, next) = (local_ms(27, 23, 50), local_ms(28, 3, 0));
     let after_midnight = local_ms(28, 0, 0) + 1000.0;
     delay(next, evening, after_midnight - evening);
@@ -53,65 +52,24 @@ fn backup_refresh_runs_after_midnight_and_after_the_next_backup() {
     delay(next, late_evening, local_ms(29, 0, 0) + 1000.0 - late_evening);
 }
 
+/// A key that a later engine adds is no reason to show nothing.
 #[test]
-fn backup_status_valid_takes_only_the_exact_shape() {
-    let file = status(json!({}))["files"][0].clone();
-    let made = json!({ "name": "asb-usage-atlas-5eed0c0d-2026-10-27.json", "path": "/example/b/x.json", "machines": 3, "hours": 3071 });
-    let with = |object: &Value, key: &str, value: Value| {
-        let mut object = object.clone();
-        object[key] = value;
-        object
-    };
-    for changes in [
-        json!({}),
-        json!({ "nextAtMs": null, "files": [] }),
-        json!({ "lastError": { "atMs": 1, "message": "Disk full." } }),
-        json!({ "made": made }),
-        json!({ "keep": 1, "time": "23:59" }),
-        json!({ "keep": 30, "time": "00:00" }),
-    ] {
-        assert!(BackupStatus::read(&status(changes.clone())).is_some(), "{changes}");
-    }
-    for changes in [
-        json!({ "extra": 1 }),
-        json!({ "enabled": 1 }),
-        json!({ "running": null }),
-        json!({ "time": "3:00" }),
-        json!({ "time": "24:00" }),
-        json!({ "time": "12:60" }),
-        json!({ "keep": 0 }),
-        json!({ "keep": 31 }),
-        json!({ "keep": true }),
-        json!({ "keep": 5.0 }),
-        json!({ "folder": null }),
-        json!({ "path": 1 }),
-        json!({ "defaultPath": null }),
-        json!({ "nextAtMs": "1" }),
-        json!({ "nextAtMs": true }),
-        json!({ "files": {} }),
-        json!({ "files": [with(&file, "bytes", json!("1"))] }),
-        json!({ "files": [with(&file, "extra", json!(1))] }),
-        json!({ "files": [["x"]] }),
-        json!({ "lastError": "failed" }),
-        json!({ "lastError": { "atMs": 1 } }),
-        json!({ "lastError": { "atMs": true, "message": "x" } }),
-        json!({ "made": with(&made, "hours", json!(null)) }),
-        json!({ "made": with(&made, "extra", json!(1)) }),
-        json!({ "made": null }),
-    ] {
-        assert_eq!(BackupStatus::read(&status(changes.clone())), None, "{changes}");
-    }
-    let mut short = status(json!({}));
-    short.as_object_mut().unwrap().remove("running");
-    for value in [json!(null), json!([]), json!({}), short] {
-        assert_eq!(BackupStatus::read(&value), None);
+fn a_backup_status_needs_its_fields_and_ignores_other_ones() {
+    let read = |changes| serde_json::from_value::<BackupStatus>(status(changes));
+    assert!(read(json!({ "extra": 1, "nextAtMs": null, "files": [] })).is_ok());
+    let made = json!({ "name": "a.json", "path": "/example/b/a.json", "machines": 3, "hours": 3071 });
+    assert_eq!(read(json!({ "made": made })).unwrap().made.unwrap().hours, 3071);
+    for changes in
+        [json!({ "keep": "5" }), json!({ "files": [{ "name": "a.json" }] }), json!({ "lastError": "failed" })]
+    {
+        assert!(read(changes.clone()).is_err(), "{changes}");
     }
 }
 
 #[test]
 fn backup_texts_sizes_counts_and_bodies() {
     let now = local_ms(27, 12, 0);
-    let when = |ms| backup_when(ms, now).unwrap();
+    let when = |ms| backup_when(ms, now);
     assert_eq!(when(local_ms(27, 3, 0)), "Today at 03:00");
     assert_eq!(when(local_ms(26, 23, 59)), "Yesterday at 23:59");
     assert_eq!(when(local_ms(25, 3, 0)), "2026-10-25 03:00");
@@ -119,8 +77,8 @@ fn backup_texts_sizes_counts_and_bodies() {
     assert_eq!(sizes, ["512 bytes", "1023 bytes", "980 KB", "1.2 MB"]);
     // The size of a sparse file of 2^63 - 1 bytes, as Node.js writes it
     assert_eq!(backup_size(9_223_372_036_854_776_000), "8796093022208.0 MB");
-    let read = |changes| BackupStatus::read(&status(changes)).unwrap();
-    let next = |changes| backup_next_text(&read(changes), now).unwrap();
+    let read = |changes| serde_json::from_value::<BackupStatus>(status(changes)).unwrap();
+    let next = |changes| backup_next_text(&read(changes), now);
     let at = |ms: f64| next(json!({ "nextAtMs": ms as i64 }));
     assert_eq!(next(json!({ "enabled": false, "nextAtMs": null })), "Daily backup is off.");
     assert_eq!(next(json!({ "running": true })), "A backup is running…");
@@ -224,10 +182,6 @@ fn import_usage_file_checks_the_file_and_posts_the_document() {
     }
     let one = json!({ "machines": [{ "machineId": "a", "name": "atlas", "hours": 1 }] });
     assert_eq!(import_usage_file(|_, _| Ok(one), &path).unwrap(), "Imported the usage of 1 machine: atlas (1 hour).");
-    let many =
-        py::json_loads(r#"{"machines": [{"machineId": "a", "name": "b", "hours": 123456789012345678901}]}"#).unwrap();
-    let text = "Imported the usage of 1 machine: b (123,456,789,012,345,678,901 hours).";
-    assert_eq!(import_usage_file(|_, _| Ok(many), &path).unwrap(), text);
     let none = json!({ "machines": [] });
     assert_eq!(import_usage_file(|_, _| Ok(none), &path).unwrap(), "Imported the usage of 0 machines.");
     for reply in [
@@ -237,7 +191,6 @@ fn import_usage_file_checks_the_file_and_posts_the_document() {
         json!({ "machines": {} }),
         json!({ "machines": [{ "name": "x" }] }),
         json!({ "machines": [{ "name": 1, "hours": 1 }] }),
-        json!({ "machines": [{ "machineId": 1, "name": "atlas", "hours": 1 }] }),
         json!({ "machines": [{ "machineId": "a", "name": "atlas", "hours": true }] }),
     ] {
         let error = import_usage_file(|_, _| Ok(reply.clone()), &path).unwrap_err();

@@ -6,7 +6,6 @@ use asb_board::logic::activity_text::{
     self, AxisLayout, Buckets, machine_hue, machine_last_report, machine_state_text, usage_axis_labels,
     usage_bucket_progress, usage_partial_first,
 };
-use asb_board::logic::backup::{BackupStatus, backup_next_text, backup_refresh_delay, usage_export_name};
 use asb_board::logic::cards::times::{local_clock_text, local_end_text};
 use asb_board::logic::messages::buckets::{Bucket, message_bucket_end, message_bucket_name, message_bucket_tip};
 use asb_board::logic::messages::threads::{Thread, message_thread};

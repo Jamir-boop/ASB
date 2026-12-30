@@ -2062,19 +2062,16 @@ pub fn usage_backup_loads_applies_backs_up_handles_errors_and_runs_file_jobs() {
     assert_eq!(
         file_rows,
         vec![
-            (
-                "asb-usage-atlas-5eed0c0d-2025-03-04.json".into(),
-                format!("{} · 1.2 MB", backup_when(old, NOW as f64).unwrap())
-            ),
+            ("asb-usage-atlas-5eed0c0d-2025-03-04.json".into(), format!("{} · 1.2 MB", backup_when(old, NOW as f64))),
             (
                 "asb-usage-atlas-5eed0c0d-2025-03-03.json".into(),
-                format!("{} · 512 bytes", backup_when(old - 86_400_000.0, NOW as f64).unwrap())
+                format!("{} · 512 bytes", backup_when(old - 86_400_000.0, NOW as f64))
             ),
         ]
     );
     assert!(backup.files.get_visible() && !backup.empty.get_visible());
-    let parsed = asb_board::logic::backup::BackupStatus::read(&status).unwrap();
-    assert_eq!(backup.next_label.label(), backup_next_text(&parsed, NOW as f64).unwrap());
+    let parsed = serde_json::from_value::<asb_board::logic::backup::BackupStatus>(status).unwrap();
+    assert_eq!(backup.next_label.label(), backup_next_text(&parsed, NOW as f64));
     assert_eq!(
         (backup.last_error.label().as_str(), backup.last_error.get_visible()),
         ("Last backup failed: Disk full.", true)

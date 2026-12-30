@@ -394,7 +394,7 @@ impl UsageBackupEditor {
         self.default_row.set_visible(!folder.is_empty());
     }
 
-    fn render_status(&self, status: BackupStatus, sync_form: bool) -> Step {
+    fn render_status(&self, status: BackupStatus, sync_form: bool) {
         self.status.replace(Some(status.clone()));
         if sync_form {
             let (hour, minute) = status
@@ -405,27 +405,19 @@ impl UsageBackupEditor {
             self.enabled.set_active(status.enabled);
             self.hour.set_value(f64::from(hour));
             self.minute.set_value(f64::from(minute));
-            self.keep.set_value(status.keep as f64);
+            self.keep.set_value(status.keep.into());
             self.folder.replace(status.folder.clone());
         }
         let folder = self.folder.borrow().clone();
         self.set_folder(&folder);
         let now = now_ms();
-        let next_text = backup_next_text(&status, now).map_err(|error| {
-            print_error(error);
-            Stopped
-        })?;
-        self.next_label.set_label(c_text(&next_text));
+        self.next_label.set_label(c_text(&backup_next_text(&status, now)));
         let error_text = backup_error_text(&status);
         self.last_error.set_label(c_text(&error_text));
         self.last_error.set_visible(!error_text.is_empty());
         clear_list(&self.files);
         for file in &status.files {
-            let when = backup_when(file.modified_at_ms, now).map_err(|error| {
-                print_error(error);
-                Stopped
-            })?;
-            let subtitle = format!("{when} · {}", backup_size(file.bytes));
+            let subtitle = format!("{} · {}", backup_when(file.modified_at_ms, now), backup_size(file.bytes));
             let row = adw::ActionRow::builder()
                 .title(c_text(&file.name))
                 .subtitle(c_text(&subtitle))
@@ -436,26 +428,22 @@ impl UsageBackupEditor {
         }
         self.files.set_visible(!status.files.is_empty());
         self.empty.set_visible(status.files.is_empty());
-        self.schedule_refresh(&status, now)
+        self.schedule_refresh(&status, now);
     }
 
-    fn schedule_refresh(&self, status: &BackupStatus, now: f64) -> Step {
+    fn schedule_refresh(&self, status: &BackupStatus, now: f64) {
         self.refresh_timer.stop();
         if !status.enabled || !self.is_active.get() || self.is_done() {
-            return Ok(());
+            return;
         }
-        let Some(next_at_ms) = status.next_at_ms else { return Ok(()) };
-        let delay = backup_refresh_delay(next_at_ms as f64, now).map_err(|error| {
-            print_error(error);
-            Stopped
-        })?;
+        let Some(next_at_ms) = status.next_at_ms else { return };
+        let delay = Duration::from_millis(backup_refresh_delay(next_at_ms, now));
         let editor = self.this.clone();
-        self.refresh_timer.set(glib::timeout_add_local_once(Duration::from_millis(delay.max(0) as u64), move || {
+        self.refresh_timer.set(glib::timeout_add_local_once(delay, move || {
             if let Some(editor) = editor.upgrade() {
                 run(|| editor.refresh_now());
             }
         }));
-        Ok(())
     }
 
     pub fn refresh_now(&self) -> Step {
@@ -488,7 +476,8 @@ impl UsageBackupEditor {
             editor.is_loading.set(false);
             match reply {
                 Ok(reply) => {
-                    let parsed = BackupStatus::read(&Value::Object(reply))
+                    let parsed = serde_json::from_value::<BackupStatus>(reply.into())
+                        .ok()
                         .filter(|status| kind != BackupRequest::Now || status.made.is_some());
                     if let Some(status) = parsed {
                         let feedback = match kind {
@@ -501,7 +490,7 @@ impl UsageBackupEditor {
                         };
                         let sync_form = !editor.is_loaded.get() || kind == BackupRequest::Apply;
                         editor.is_loaded.set(true);
-                        editor.render_status(status, sync_form)?;
+                        editor.render_status(status, sync_form);
                         editor.message.set_label(c_text(&feedback));
                         editor.retry.set_visible(false);
                     } else {
