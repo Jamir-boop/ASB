@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::classification::subagent_info;
 use crate::js;
@@ -39,18 +39,6 @@ fn only_text(row: &Row, column: &str) -> String {
 /// `String(row[column] || other)`
 fn text_or(row: &Row, column: &str, other: String) -> String {
     row.get(column).filter(|value| js::truthy(value)).map_or(other, |value| js::string_of(value).into_owned())
-}
-
-/// `JSON.parse(JSON.stringify(value))` of a column: a BLOB is a `Uint8Array` in the baseline, which JSON shows as an object with a key for each
-/// byte.
-pub fn column_json(value: &Value) -> Value {
-    match value {
-        Value::Array(bytes) => {
-            let bytes = bytes.iter().enumerate().map(|(index, byte)| (index.to_string(), byte.clone()));
-            Value::Object(bytes.collect::<Map<_, _>>())
-        }
-        value => value.clone(),
-    }
 }
 
 /// The title of a row, which is no text when a damaged database has a number or a BLOB there. A thread that has no name of its own gets the

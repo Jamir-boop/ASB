@@ -8,10 +8,8 @@ use serde_json::Value;
 
 use super::database::{StateFiles, THREAD_LIMIT, discover_codex_state_database};
 use super::native_read::{GlobalState, codex_native_read_status};
-use super::rollout::{
-    BlobPaths, CodexCacheStats, DEFAULT_INITIAL_BYTES, DEFAULT_MAX_BYTES, LogPath, RolloutOptions, RolloutReader,
-};
-use super::signals::{MAX_ARGUMENTS, RolloutSignals, limit_stop_resets_at_ms};
+use super::rollout::{CodexCacheStats, DEFAULT_INITIAL_BYTES, DEFAULT_MAX_BYTES, RolloutOptions, RolloutReader};
+use super::signals::{RolloutSignals, limit_stop_resets_at_ms};
 use crate::bridge_rows::{BridgeView, apply_bridge_waits, invalidate_bridge_messages, read_bridge_messages};
 use crate::concurrency::map_with_concurrency;
 use crate::insights::{SessionTitles, ThreadTree, enrich_threads};
@@ -126,22 +124,12 @@ struct KeptLoad {
     /// The baseline copies the list at the end of the load. All loads of a scan take turns on its one thread, so the other sources have noted their
     /// first logs by then. Here a source can end before another one has begun, so this is the list of the scan itself.
     files: SeenFiles,
-    /// See `LogPath`.
-    blobs: Arc<BlobPaths>,
 }
 
 impl KeptLoad {
-    /// No log changed. The baseline fails for a path that is no text.
-    fn can_reuse_files(&self, scan: &FileScan) -> Result<bool, LoadError> {
-        for file in self.files.files().keys() {
-            if self.blobs.contains(file) {
-                return Err(LoadError::new("filePath.startsWith is not a function"));
-            }
-            if !scan.can_reuse(file) {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+    /// No log changed.
+    fn can_reuse_files(&self, scan: &FileScan) -> bool {
+        self.files.files().keys().all(|file| scan.can_reuse(file))
     }
 }
 
@@ -209,7 +197,7 @@ impl CodexReader {
                 && kept.inputs.is_same(&inputs)
                 && (kept.at_ms..kept.until_ms).contains(&now_ms)
                 && scan.unchanged(codex_dir)
-        }) && kept.can_reuse_files(scan)?
+        }) && kept.can_reuse_files(scan)
         {
             kept.files.files().iter().for_each(|(file, signature)| scan.note_status_file(file, *signature));
             return Ok(kept.loaded.clone());
@@ -243,7 +231,7 @@ impl CodexReader {
         let bridge = read_bridge_messages(codex_dir, now_ms - SESSION_MESSAGE_WINDOW_MS as f64, &options.cache_scope);
         apply_bridge(&mut threads, &bridge);
 
-        let until_ms = end_of_load(&threads, &bridge, now_ms)?;
+        let until_ms = end_of_load(&threads, &bridge, now_ms);
         let loaded = Loaded { provider, threads: threads.into_iter().map(Arc::new).collect::<Threads>() };
         // A change during this load can be missing in it. The older one does not have the change either, and no later scan reports it again.
         let load = (self.rollouts.generation() == generation).then(|| {
@@ -254,7 +242,6 @@ impl CodexReader {
                 at_ms: now_ms,
                 until_ms,
                 files: scan.seen_files(),
-                blobs: scan.shared(),
             })
         });
         self.kept.of(source_id, source_settings, |kept| kept.load = load);
@@ -270,13 +257,12 @@ impl CodexReader {
         }
         let is_shown =
             |thread: &Thread| options.reads_log_of(thread) || (!thread.archived && linked.contains(&*thread.id));
-        let candidates: Vec<(usize, LogPath)> = (0..threads.len())
+        let candidates: Vec<(usize, &str)> = (0..threads.len())
             .filter(|&index| is_shown(&threads[index]))
-            .filter_map(|index| Some((index, LogPath::of_column(column(rows[index], "rollout_path"))?)))
+            .filter_map(|index| Some((index, column(rows[index], "rollout_path").as_str()?)))
+            .filter(|(_, log)| !log.is_empty())
             .take(options.max_rollouts)
             .collect();
-        // The engine trusts a scan only while the watch of the Codex folder has no failure.
-        let is_trusted = scan.unchanged_except(path::dirname(&options.database_path), |_| true);
         let rollout_options = RolloutOptions {
             initial_bytes: options.initial_rollout_bytes,
             max_bytes: options.max_rollout_bytes,
@@ -284,7 +270,7 @@ impl CodexReader {
             cache_scope: &options.cache_scope,
         };
         map_with_concurrency(&candidates, SIGNAL_CONCURRENCY, |(index, path), _| {
-            (*index, self.rollouts.read_log(path, &rollout_options, scan, is_trusted))
+            (*index, self.rollouts.read(path, &rollout_options, scan))
         })
     }
 }
@@ -417,15 +403,13 @@ fn apply_bridge(threads: &mut [Thread], bridge: &BridgeView) {
 }
 
 /// The first time after `now_ms` when the same files give another result: a message comes into its window or goes out of it, or a wait needs its
-/// next check. The baseline gives each time to `Math.min` as one argument.
-fn end_of_load(threads: &[Thread], bridge: &BridgeView, now_ms: f64) -> Result<f64, LoadError> {
+/// next check.
+fn end_of_load(threads: &[Thread], bridge: &BridgeView, now_ms: f64) -> f64 {
     let messages = threads.iter().flat_map(|thread| &thread.incoming_messages);
     let times = messages
         .flat_map(|message| [message.at_ms - EARLY_MESSAGE_MS, message.at_ms + SESSION_MESSAGE_WINDOW_MS as f64])
         .map(|time| time + 1.0)
         .filter(|time| *time > now_ms);
     let wait_check = (!bridge.waits.is_empty()).then_some(now_ms + WAIT_CHECK_MS);
-    let (count, end) =
-        times.chain(wait_check).fold((0, f64::INFINITY), |(count, end), time| (count + 1, end.min(time)));
-    if count > MAX_ARGUMENTS { Err(LoadError::new("Maximum call stack size exceeded")) } else { Ok(end) }
+    times.chain(wait_check).fold(f64::INFINITY, f64::min)
 }

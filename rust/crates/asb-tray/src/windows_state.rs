@@ -1,7 +1,6 @@
 //! What the Windows tray decides, with no call of Windows (port of `scripts/asb-tray.ps1`): the order of its steps, its texts, and its limits.
 //! `windows.rs` carries it out.
 
-use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::io;
@@ -120,8 +119,8 @@ pub trait System {
     fn exit_code(&self, process: u32) -> Option<i32>;
     /// Waits for the end of the process, and kills it after the limit.
     fn end(&self, process: u32, limit: Duration);
-    /// Text for the clipboard; `None` clears it. False when Windows refuses it.
-    fn set_clipboard(&self, text: Option<&str>) -> bool;
+    /// Text for the clipboard. False when Windows refuses it.
+    fn set_clipboard(&self, text: &str) -> bool;
     fn show_balloon(&self, text: &str, icon: Icon, time: Duration);
     fn show_menu(&self);
     /// `Tray::stop` comes after this time.
@@ -248,7 +247,7 @@ impl<S: System> Tray<S> {
     /// An open board shows the window itself; without one, a new board opens with it.
     fn show_window(&self, window: &'static str) {
         let reply = self.system.post("/api/engine/show-window", &format!(r#"{{"window":"{window}"}}"#));
-        if reply.is_ok_and(|reply| is_true(&member(&reply, "shown"))) {
+        if reply.is_ok_and(|reply| reply["shown"] == true) {
             return;
         }
         if let Some(launcher) = self.launcher.get() {
@@ -267,29 +266,20 @@ impl<S: System> Tray<S> {
     }
 
     fn copy_pairing_link(&self) {
-        let text = match self.system.post("/api/phone/pairing", "{}") {
+        let text: String = match self.system.post("/api/phone/pairing", "{}") {
             Ok(reply) => {
-                // `Set-Clipboard` clears the clipboard for no value, takes a list as lines, and refuses an empty text.
-                let link = match member(&reply, "uri") {
-                    Value::Null => None,
-                    Value::Array(lines) if lines.is_empty() => None,
-                    Value::Array(lines) => Some(lines.iter().map(text_of).collect::<Vec<_>>().join("\r\n")),
-                    link => Some(text_of(&link)),
-                };
-                if link.as_deref() != Some("") && self.system.set_clipboard(link.as_deref()) {
+                let link = reply["uri"].as_str().unwrap_or_default();
+                if !link.is_empty() && self.system.set_clipboard(link) {
                     return;
                 }
                 NO_PAIRING_LINK.into()
             }
-            Err(body) => {
-                let error = member(&js::parse(&body).unwrap_or_default(), "error");
-                if is_truthy(&error) { text_of(&error) } else { NO_PAIRING_LINK.into() }
-            }
+            Err(body) => match js::parse(&body).unwrap_or_default()["error"].as_str() {
+                Some(error) if !error.is_empty() => error.to_owned(),
+                _ => NO_PAIRING_LINK.into(),
+            },
         };
-        // `ShowBalloonTip` refuses an empty text, which an empty object gives.
-        if !text.is_empty() {
-            self.system.show_balloon(&text, Icon::Warning, SHORT);
-        }
+        self.system.show_balloon(&text, Icon::Warning, SHORT);
     }
 
     fn quit(&self) {
@@ -297,79 +287,5 @@ impl<S: System> Tray<S> {
         let _ = self.system.post("/api/engine/stop", "{}");
         self.system.end(self.engine.get(), LONG);
         self.system.stop();
-    }
-}
-
-/// `$value.name`: PowerShell takes a name in any case, reads it through a list, and gives null for a name that is not there.
-fn member(value: &Value, name: &str) -> Value {
-    match value {
-        Value::Object(object) => {
-            let found = object.iter().find(|(key, _)| key.eq_ignore_ascii_case(name));
-            found.map_or(Value::Null, |(_, value)| value.clone())
-        }
-        Value::Array(entries) => {
-            let mut found = members(entries, name);
-            if found.len() > 1 { Value::Array(found) } else { found.pop().unwrap_or_default() }
-        }
-        _ => Value::Null,
-    }
-}
-
-/// The values of all objects in the list, also in its inner lists. A value that is a list gives its entries.
-fn members(entries: &[Value], name: &str) -> Vec<Value> {
-    let mut found = Vec::new();
-    for entry in entries {
-        match entry {
-            Value::Array(entries) => found.extend(members(entries, name)),
-            entry if js::is_object(entry) => match member(entry, name) {
-                Value::Array(values) => found.extend(values),
-                value => found.push(value),
-            },
-            _ => {}
-        }
-    }
-    found
-}
-
-/// `[string]$value`
-fn text_of(value: &Value) -> String {
-    match value {
-        Value::Array(entries) => entries.iter().map(inner_text).collect::<Vec<_>>().join(" "),
-        Value::Object(object) if js::is_object(value) && !object.is_empty() => {
-            let entries: Vec<_> = object.iter().map(|(name, value)| format!("{name}={}", inner_text(value))).collect();
-            format!("@{{{}}}", entries.join("; "))
-        }
-        _ => inner_text(value).into(),
-    }
-}
-
-/// The text of a value in a list or an object: PowerShell shows no content of a further list or object there.
-// shortcut: a number has its JavaScript text, which differs with an exponent or more than 15 digits (`1E+15`); upgrade if the engine sends one.
-fn inner_text(value: &Value) -> Cow<'_, str> {
-    match value {
-        Value::Null => "".into(),
-        Value::Bool(value) => if *value { "True" } else { "False" }.into(),
-        Value::Array(_) => "System.Object[]".into(),
-        value if js::is_object(value) => "".into(),
-        value => js::string_of(value),
-    }
-}
-
-/// `if ($value)`: a list with one entry counts as its entry.
-fn is_truthy(value: &Value) -> bool {
-    match value.as_array().map(Vec::as_slice) {
-        Some([]) => false,
-        Some([Value::Array(entries)]) => !entries.is_empty(),
-        Some([entry]) => js::truthy(entry),
-        _ => js::truthy(value),
-    }
-}
-
-/// `$value -eq $true`: PowerShell changes the right side to the type of the left side. For a list, one equal entry is enough.
-fn is_true(value: &Value) -> bool {
-    match value {
-        Value::String(text) => text.eq_ignore_ascii_case("true"),
-        Value::Array(entries) => entries.iter().any(|entry| !entry.is_array() && is_true(entry)),
-        _ => *value == Value::Bool(true) || value.as_f64() == Some(1.0),
     }
 }

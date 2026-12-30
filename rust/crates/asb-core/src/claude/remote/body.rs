@@ -1,17 +1,16 @@
 //! The body of a cached reply of claude.ai: a session list, or a stream of server-sent events (`parseClaudeRemoteBody`).
 
 use std::collections::HashSet;
+use std::io::{ErrorKind, Read};
 use std::sync::LazyLock;
 
 use base64::Engine as _;
-use base64::alphabet::STANDARD;
-use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
-use flate2::{Decompress, FlushDecompress, Status};
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use flate2::read::MultiGzDecoder;
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 use serde_json::Value;
 use url::Url;
-use zstd::stream::raw::{Decoder, Operation};
 
 use super::super::pattern;
 use super::super::registry::is_bridge_session;
@@ -22,9 +21,6 @@ use crate::text::compact_inline_text;
 pub(super) const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DECODED_BYTES: usize = 16 * 1024 * 1024;
 pub(super) const MAX_SESSIONS: usize = 5000;
-const GZIP_WINDOW_BITS: u8 = 15;
-const OUTPUT_BYTES: usize = 128 * 1024;
-const NODE_BLOCK_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BodyKind {
@@ -89,19 +85,9 @@ fn timestamp(value: &Value, key: &str) -> f64 {
 fn cursor_time(cursor: &str) -> f64 {
     static CURSOR: LazyLock<Regex> = LazyLock::new(|| pattern("^([A-Za-z0-9+/]{4,80})={0,2}$"));
     static DIGITS: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9]{18,20}$"));
-    const BASE64: GeneralPurpose = GeneralPurpose::new(
-        &STANDARD,
-        GeneralPurposeConfig::new()
-            .with_decode_allow_trailing_bits(true)
-            .with_decode_padding_mode(DecodePaddingMode::RequireNone),
-    );
     let Some(found) = CURSOR.captures(cursor) else { return 0.0 };
-    // Node.js ignores a last character that is alone.
-    let digits = &found[1];
-    let digits = if digits.len() % 4 == 1 { &digits[..digits.len() - 1] } else { digits };
-    let bytes = BASE64.decode(digits).unwrap_or_default();
-    // `toString('ascii')` drops the high bit.
-    let decoded: String = bytes.into_iter().map(|byte| char::from(byte & 0x7f)).collect();
+    let decoded = STANDARD_NO_PAD.decode(&found[1]).unwrap_or_default();
+    let decoded = String::from_utf8(decoded).unwrap_or_default();
     if !DIGITS.is_match(&decoded) {
         return 0.0;
     }
@@ -193,66 +179,19 @@ impl Records {
     }
 }
 
-/// `gunzipSync`: joined members, and no more data after a zero byte behind one. An incomplete body gives the text until its end.
-fn gunzip(body: &[u8], incomplete: bool) -> Option<Vec<u8>> {
+/// The text of a packed body; `None` when it is damaged or too long. An incomplete body gives the text until its end.
+fn unpack(body: impl Read, incomplete: bool) -> Option<Vec<u8>> {
     let mut text = Vec::new();
-    let mut rest = body;
-    loop {
-        let mut member = Decompress::new_gzip(GZIP_WINDOW_BITS);
-        loop {
-            text.reserve(OUTPUT_BYTES);
-            let read_before = member.total_in();
-            let status = member.decompress_vec(rest, &mut text, FlushDecompress::None).ok()?;
-            rest = &rest[(member.total_in() - read_before) as usize..];
-            if text.len() > MAX_DECODED_BYTES {
-                return None;
-            }
-            if status == Status::StreamEnd {
-                break;
-            }
-            if text.len() < text.capacity() {
-                // The member needs more input than there is.
-                return incomplete.then_some(text);
-            }
-        }
-        if rest.first().is_none_or(|byte| *byte == 0) {
-            return Some(text);
-        }
-    }
-}
-
-/// `zstdDecompressSync`: the first frame. Node.js reads the next one too when the last one gave text and the whole text fills its output blocks of
-/// 16 KiB; other bytes there are an error.
-fn unpack_zstd(body: &[u8]) -> Option<Vec<u8>> {
-    let mut decoder = Decoder::new().ok()?;
-    let mut block = vec![0; OUTPUT_BYTES];
-    let mut text = Vec::new();
-    let mut rest = body;
-    let mut start_of_frame = 0;
-    loop {
-        let step = decoder.run_on_buffers(rest, &mut block).ok()?;
-        rest = &rest[step.bytes_read..];
-        text.extend_from_slice(&block[..step.bytes_written]);
-        if text.len() > MAX_DECODED_BYTES {
-            return None;
-        }
-        if step.remaining == 0 {
-            if rest.is_empty() || text.len() == start_of_frame || !text.len().is_multiple_of(NODE_BLOCK_BYTES) {
-                return Some(text);
-            }
-            start_of_frame = text.len();
-            continue;
-        }
-        if rest.is_empty() && step.bytes_written < block.len() {
-            return None;
-        }
+    match body.take(MAX_DECODED_BYTES as u64 + 1).read_to_end(&mut text) {
+        Err(error) if !incomplete || error.kind() != ErrorKind::UnexpectedEof => None,
+        _ => (text.len() <= MAX_DECODED_BYTES).then_some(text),
     }
 }
 
 fn decode_body(body: &[u8], incomplete: bool) -> Option<String> {
     let bytes = match body {
-        [0x1f, 0x8b, ..] => gunzip(body, incomplete)?,
-        [0x28, 0xb5, 0x2f, 0xfd, ..] => unpack_zstd(body)?,
+        [0x1f, 0x8b, ..] => unpack(MultiGzDecoder::new(body), incomplete)?,
+        [0x28, 0xb5, 0x2f, 0xfd, ..] => unpack(zstd::Decoder::new(body).ok()?, false)?,
         _ if incomplete => return None,
         _ => body.to_vec(),
     };

@@ -9,7 +9,6 @@ use std::time::Duration;
 use regex::Regex;
 
 use super::live::{is_mcode_session_id, read_mcode_ask_at_ms};
-use super::marks::mark_above;
 use crate::agy::records::{AgyRecord, AgyState, read_agy_record};
 use crate::agy::request::{
     AnswerItem, Approval, Decision, DisplayItem, KeyOutcome, Question, compact_includes, compact_units, position_of,
@@ -290,81 +289,6 @@ pub fn mcode_target(records_dir: &str, id: &str, tools: &KittyTools) -> Option<(
     Some((record, target))
 }
 
-/// `part.toLocaleLowerCase()` of V8, where `part` is `whole` or a cut of it (`split`, `trim`), and `whole` comes from JSON. V8 uses the rules of the
-/// system language only for a text with a character above U+00FF and for a cut of 13 or more units, which points into its source
-/// (`SlicedString`). So in Turkish the label `INDIGO COLOR ONE` gets an `i`, and the same text before a comma gets an `ı`.
-fn locale_lower_case(part: &str, whole: &str) -> String {
-    const MIN_SLICE: usize = 13;
-    let is_slice = part.len() < whole.len() && js::utf16_len(part) >= MIN_SLICE;
-    if !is_slice && part.chars().all(|char| char <= '\u{ff}') {
-        return part.to_lowercase();
-    }
-    match system_language(|name| std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())).as_str() {
-        "tr" | "tur" | "az" | "aze" => turkish_dots(part).to_lowercase(),
-        "lt" | "lit" => lithuanian_dots(part).to_lowercase(),
-        _ => part.to_lowercase(),
-    }
-}
-
-/// The language of the locale variables that ICU reads in Node, as it is written there: also a code of three letters, for example `tur`. The sort
-/// order of `js::locale_compare` does not tell it: the collator has no Azerbaijani order in az_IR (D-17). Windows has no such variables, but there
-/// ASB refuses each Other text (`mcode_answer_input`).
-fn system_language(variable: impl Fn(&str) -> Option<String>) -> String {
-    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(variable).unwrap_or_default();
-    let name = locale.split(['.', '@']).next().unwrap_or_default();
-    name.split(['_', '-']).next().unwrap_or_default().to_ascii_lowercase()
-}
-
-/// The capitals whose dot has a rule in Turkish and Azerbaijani (`tr` and `az` in `SpecialCasing.txt`), in lower case: `I` is the capital of `ı`, or
-/// of `i` when a dot follows, which then goes away.
-fn turkish_dots(text: &str) -> String {
-    let mut result = String::new();
-    let mut chars = text.chars();
-    while let Some(char) = chars.next() {
-        match char {
-            'İ' => result.push('i'),
-            'I' => {
-                let rest = chars.as_str();
-                if let Some((at, DOT_ABOVE)) = mark_above(rest) {
-                    result.push('i');
-                    result.push_str(&rest[..at]);
-                    chars = rest[at + DOT_ABOVE.len_utf8()..].chars();
-                } else {
-                    result.push('ı');
-                }
-            }
-            _ => result.push(char),
-        }
-    }
-    result
-}
-
-/// The same for Lithuanian (`lt`): the dot stays before another accent above.
-fn lithuanian_dots(text: &str) -> String {
-    let mut result = String::new();
-    for (index, char) in text.char_indices() {
-        let accent = match char {
-            'Ì' => Some('\u{300}'),
-            'Í' => Some('\u{301}'),
-            'Ĩ' => Some('\u{303}'),
-            _ => None,
-        };
-        let has_accent = || mark_above(&text[index + char.len_utf8()..]).is_some();
-        if accent.is_some() {
-            result.extend(['i', DOT_ABOVE]);
-            result.extend(accent);
-        } else if matches!(char, 'I' | 'J' | 'Į') && has_accent() {
-            result.extend(char.to_lowercase());
-            result.push(DOT_ABOVE);
-        } else {
-            result.push(char);
-        }
-    }
-    result
-}
-
-const DOT_ABOVE: char = '\u{307}';
-
 /// mcode reads an Other text that is an option number, label, or a comma list of them as those options (`Z3`): such a text is refused.
 fn is_other_text(value: &Units, question: &Question) -> bool {
     let text = screen_text(value);
@@ -374,11 +298,8 @@ fn is_other_text(value: &Units, question: &Question) -> bool {
     let count = question.options.len() as f64;
     let is_option = |part: &str| {
         let number = js::parse_number(part);
-        let lower = locale_lower_case(part, &text);
-        let is_label = |label| {
-            let label = screen_text(label);
-            locale_lower_case(js::trim(&label), &label) == lower
-        };
+        let lower = part.to_lowercase();
+        let is_label = |label| js::trim(&screen_text(label)).to_lowercase() == lower;
         (number.fract() == 0.0 && (1.0..=count).contains(&number)) || question.options.iter().any(is_label)
     };
     if question.multi_select {
@@ -590,28 +511,4 @@ fn type_decision(
     }
     keys.press("enter")?;
     Ok(done_unless(mcode_save_rule_view(&keys.settled_screen()?, tool)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::system_language;
-
-    /// The language of `Intl.DateTimeFormat().resolvedOptions().locale` of Node.js 24 with only these variables, where it is Turkish or not.
-    #[test]
-    fn the_first_locale_variable_that_is_set_gives_the_language() {
-        for (variables, expected) in [
-            (&[][..], ""),
-            (&[("LANG", "tr_TR.UTF-8")], "tr"),
-            (&[("LC_CTYPE", "tr_TR.UTF-8")], ""),
-            (&[("LC_MESSAGES", "tr"), ("LANG", "en_US.UTF-8")], "tr"),
-            (&[("LC_ALL", "C.UTF-8"), ("LC_MESSAGES", "tr_TR")], "c"),
-            (&[("LC_ALL", ""), ("LANG", "tr_TR.UTF-8")], ""),
-            (&[("LC_ALL", "tr@x.UTF-8")], "tr"),
-            (&[("LC_ALL", "tr TR")], "tr tr"),
-        ] {
-            let variable =
-                |name: &str| variables.iter().find(|(key, _)| *key == name).map(|(_, value)| (*value).to_owned());
-            assert_eq!(system_language(variable), expected, "{variables:?}");
-        }
-    }
 }

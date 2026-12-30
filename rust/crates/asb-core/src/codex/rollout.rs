@@ -1,15 +1,13 @@
 //! The reads of the Codex session logs (rollouts): the tail of a log, the scan of a whole log for what is older than the tail, and the logs that
 //! Codex compressed (`src/codex-data.mjs`).
 
-use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use regex::Regex;
-use serde_json::Value;
 
 use super::database::THREAD_LIMIT;
 use super::positions::{ActivityPositions, GUARD_BYTES, SavedActivity, SavedTail, TailPositions};
@@ -32,44 +30,6 @@ const STREAM_LINE_BYTES: usize = 1024 * 1024;
 const QUESTION_CALL_NEEDLE: &str = "request_user_input";
 const QUESTION_CALL_PREFIX_BYTES: usize = 128;
 
-/// The `rollout_path` of a thread. A damaged database can have a BLOB there, whose bytes are the path for Node.js, or a number, which is no
-/// path.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LogPath {
-    /// The path as a text, which names the log in the caches.
-    name: String,
-    file: Option<PathBuf>,
-    is_text: bool,
-}
-
-impl LogPath {
-    /// `None` when the thread has no log.
-    pub fn of_column(value: &Value) -> Option<Self> {
-        let file = match value {
-            Value::String(text) => Some(text.into()),
-            Value::Array(bytes) => Some(path_of_bytes(bytes.iter().filter_map(|byte| byte.as_u64()?.try_into().ok()))),
-            _ => None,
-        };
-        js::truthy(value).then(|| Self { name: js::string_of(value).into_owned(), file, is_text: value.is_string() })
-    }
-
-    /// The check of a trusted scan is only for a text: `None` where the baseline throws for another path.
-    fn can_reuse(&self, scan: &FileScan, is_trusted: bool) -> Option<bool> {
-        if self.is_text { Some(scan.can_reuse(&self.name)) } else { (!is_trusted).then_some(false) }
-    }
-}
-
-#[cfg(unix)]
-fn path_of_bytes(bytes: impl Iterator<Item = u8>) -> PathBuf {
-    use std::os::unix::ffi::OsStringExt;
-    std::ffi::OsString::from_vec(bytes.collect()).into()
-}
-
-#[cfg(not(unix))]
-fn path_of_bytes(bytes: impl Iterator<Item = u8>) -> PathBuf {
-    String::from_utf8_lossy(&bytes.collect::<Vec<_>>()).into_owned().into()
-}
-
 /// The limits of one log read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RolloutOptions<'a> {
@@ -90,20 +50,6 @@ impl Default for RolloutOptions<'_> {
             signal_cache_limit: THREAD_LIMIT,
             cache_scope: "",
         }
-    }
-}
-
-/// The status files of a scan that are no text (see `LogPath`).
-#[derive(Default)]
-pub(super) struct BlobPaths(Mutex<HashSet<String>>);
-
-impl BlobPaths {
-    pub fn contains(&self, file: &str) -> bool {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).contains(file)
-    }
-
-    fn insert(&self, file: &str) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(file.to_owned());
     }
 }
 
@@ -183,8 +129,8 @@ struct Activity {
 }
 
 impl Activity {
-    fn new(lifecycle: Lifecycle, questions: &Questions) -> Result<Self, Unreadable> {
-        Ok(Self { questions: questions.signals()?, lifecycle })
+    fn new(lifecycle: Lifecycle, questions: &Questions) -> Self {
+        Self { questions: questions.signals(), lifecycle }
     }
 }
 
@@ -270,8 +216,8 @@ pub fn read_tail(file_path: impl AsRef<Path>, max_bytes: u64, size: u64) -> io::
 
 /// The file of a log now. Codex deletes the plain log when it compresses it and keeps the plain path in its database; the plain log wins when
 /// both exist.
-fn log_file(rollout_path: &str, plain_file: &Path) -> io::Result<(String, StatSignature)> {
-    match path_signature(plain_file) {
+fn log_file(rollout_path: &str) -> io::Result<(String, StatSignature)> {
+    match path_signature(rollout_path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let file = format!("{rollout_path}.zst");
             path_signature(&file).map(|signature| (file, signature)).map_err(|_| error)
@@ -486,27 +432,11 @@ impl RolloutReader {
     /// The signals of a log. A log that cannot be read has empty signals, which show the card as Unknown, and the mark `unreadable`, which lets
     /// the source status say why.
     pub fn read(&self, rollout_path: &str, options: &RolloutOptions, scan: &FileScan) -> Arc<RolloutSignals> {
-        LogPath::of_column(&rollout_path.into())
-            .map_or_else(Arc::default, |path| self.read_log(&path, options, scan, false))
-    }
-
-    /// `read` for a column of a database. `is_trusted` is for `LogPath::can_reuse`.
-    pub fn read_log(
-        &self,
-        path: &LogPath,
-        options: &RolloutOptions,
-        scan: &FileScan,
-        is_trusted: bool,
-    ) -> Arc<RolloutSignals> {
-        // The scan knows the log before its read ends, because another source can finish its load in this time.
-        let note = |file: &str, signature| {
-            if !path.is_text {
-                scan.shared::<BlobPaths>().insert(file);
-            }
-            scan.note_status_file(file, signature);
-        };
-        LogRead::new(self, path, options)
-            .and_then(|log| log.signals(path.can_reuse(scan, is_trusted), note))
+        if rollout_path.is_empty() {
+            return Arc::default();
+        }
+        LogRead::new(self, rollout_path, options)
+            .signals(scan)
             .unwrap_or_else(|Unreadable| Arc::new(unreadable_signals()))
     }
 }
@@ -519,7 +449,6 @@ fn unreadable_signals() -> RolloutSignals {
 struct LogRead<'a> {
     reader: &'a RolloutReader,
     rollout_path: &'a str,
-    plain_file: &'a Path,
     initial_bytes: u64,
     max_bytes: u64,
     cache_limit: usize,
@@ -532,14 +461,12 @@ struct LogRead<'a> {
 }
 
 impl<'a> LogRead<'a> {
-    fn new(reader: &'a RolloutReader, path: &'a LogPath, options: &RolloutOptions<'a>) -> Result<Self, Unreadable> {
+    fn new(reader: &'a RolloutReader, rollout_path: &'a str, options: &RolloutOptions<'a>) -> Self {
         let RolloutOptions { initial_bytes, max_bytes, signal_cache_limit, cache_scope } = *options;
-        let rollout_path = &*path.name;
         let state = reader.state();
-        Ok(Self {
+        Self {
             reader,
             rollout_path,
-            plain_file: path.file.as_deref().ok_or(Unreadable)?,
             initial_bytes,
             max_bytes,
             cache_limit: signal_cache_limit.min(THREAD_LIMIT),
@@ -548,31 +475,24 @@ impl<'a> LogRead<'a> {
             generation: state.generation,
             activity_positions: state.activity_positions.clone(),
             tail_positions: state.tail_positions.clone(),
-        })
-    }
-
-    fn open(&self, log: &str) -> io::Result<LogFile> {
-        LogFile::open(if log == self.rollout_path { self.plain_file } else { Path::new(log) })
+        }
     }
 
     fn counters(&self) -> &Counters {
         &self.reader.counters
     }
 
-    fn signals(
-        &self,
-        can_reuse: Option<bool>,
-        note: impl FnOnce(&str, StatSignature),
-    ) -> Result<Arc<RolloutSignals>, Unreadable> {
+    fn signals(&self, scan: &FileScan) -> Result<Arc<RolloutSignals>, Unreadable> {
         let cached = self.reader.state().signals.get(&self.cache_key, self.cache_scope, Some(self.cache_limit));
         let (log, signature) = match cached.as_ref().filter(|kept| !kept.invalidated) {
-            Some(kept) if can_reuse.ok_or(Unreadable)? => (kept.entry.file.clone(), kept.entry.signature),
+            Some(kept) if scan.can_reuse(self.rollout_path) => (kept.entry.file.clone(), kept.entry.signature),
             _ => {
                 self.mark_cached(true);
-                log_file(self.rollout_path, self.plain_file)?
+                log_file(self.rollout_path)?
             }
         };
-        note(&log, signature);
+        // The scan knows the log before its read ends, because another source can finish its load in this time.
+        scan.note_status_file(&log, signature);
         if let Some(kept) = cached.as_ref().filter(|kept| kept.entry.signature == signature) {
             self.mark_cached(false);
             self.touch_activity();
@@ -652,7 +572,7 @@ impl<'a> LogRead<'a> {
         if !is_same {
             return None;
         }
-        let file = self.open(log).ok()?;
+        let file = LogFile::open(log).ok()?;
         let guard = file.read_guard(signature.size as i64, record.guard_bytes, &self.counters().bytes_read).ok()??;
         (source.digest(&guard) == record.guard_digest).then_some((record.signals, guard))
     }
@@ -665,7 +585,7 @@ impl<'a> LogRead<'a> {
         let mut guard = None;
         let (mut signals, mut question_history_complete) = (RolloutSignals::default(), false);
         while bytes_to_read > 0 {
-            let tail = read_tail(self.plain_file, bytes_to_read, size)?;
+            let tail = read_tail(self.rollout_path, bytes_to_read, size)?;
             tail_start = tail.start;
             guard = tail.guard;
             count(&self.counters().bytes_read, tail.bytes_read);
@@ -710,7 +630,7 @@ impl<'a> LogRead<'a> {
         if !is_same_file || (now.size == then.size && !is_unchanged) {
             return None;
         }
-        let file = LogFile::open(self.plain_file).ok()?;
+        let file = LogFile::open(self.rollout_path).ok()?;
         let guard =
             file.read_guard(then.size as i64, record.guard_bytes, &self.counters().lifecycle_bytes_read).ok()??;
         (source.digest(&guard) == record.guard_digest).then(|| ActivityEntry {
@@ -753,9 +673,9 @@ impl<'a> LogRead<'a> {
             None => (0, Scan { lifecycle: Lifecycle::default(), questions: Questions::default() }),
         };
         if start == size {
-            return Activity::new(scan.lifecycle, &scan.questions);
+            return Ok(Activity::new(scan.lifecycle, &scan.questions));
         }
-        let file = LogFile::open(self.plain_file)?;
+        let file = LogFile::open(self.rollout_path)?;
         // The last line without a newline is applied now and read again after the next append.
         let last_line = self.scan_lines(&file, start, size, full, &mut scan)?;
         let guard = match self.activity_positions {
@@ -763,7 +683,6 @@ impl<'a> LogRead<'a> {
             None => None,
         };
         scan.apply_line(&last_line)?;
-        // The baseline keeps the scan state also when it then throws for the questions.
         let activity = Activity::new(scan.lifecycle.clone(), &scan.questions);
         self.remember_activity(ActivityEntry {
             signature: *signature,
@@ -773,7 +692,7 @@ impl<'a> LogRead<'a> {
             full,
             saved: guard.map(SavedGuard::new),
         });
-        activity
+        Ok(activity)
     }
 
     /// Applies the lines from `start` to `size`, and gives the last one when it has no newline.

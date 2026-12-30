@@ -335,7 +335,7 @@ impl System for Windows {
         });
     }
 
-    fn set_clipboard(&self, text: Option<&str>) -> bool {
+    fn set_clipboard(&self, text: &str) -> bool {
         let is_open = (0..=CLIPBOARD_TRIES).any(|number| {
             if number > 0 {
                 thread::sleep(CLIPBOARD_DELAY);
@@ -345,7 +345,7 @@ impl System for Windows {
         if !is_open {
             return false;
         }
-        let is_set = unsafe { EmptyClipboard() } != 0 && text.is_none_or(put_on_clipboard);
+        let is_set = unsafe { EmptyClipboard() } != 0 && put_on_clipboard(text);
         unsafe { CloseClipboard() };
         is_set
     }

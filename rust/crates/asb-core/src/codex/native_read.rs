@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::insights::column_json;
 use crate::js::{self, JsonSyntaxError, NoPrimitive};
 use crate::references::is_uuid;
 
@@ -95,6 +94,6 @@ pub fn codex_native_read_status(
 }
 
 fn creator_identity(account_id: &Value, user_id: &Value) -> String {
-    let creator = js::stringify(&json!(["chatgpt", column_json(account_id), column_json(user_id)]));
+    let creator = js::stringify(&json!(["chatgpt", account_id, user_id]));
     Sha256::digest(creator).iter().map(|byte| format!("{byte:02x}")).collect()
 }

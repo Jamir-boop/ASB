@@ -101,8 +101,8 @@ impl System for Fake {
         }
     }
 
-    fn set_clipboard(&self, text: Option<&str>) -> bool {
-        self.add(text.map_or("clear clipboard".into(), |text| format!("clipboard {text}")));
+    fn set_clipboard(&self, text: &str) -> bool {
+        self.add(format!("clipboard {text}"));
         !self.clipboard_fails.get()
     }
 

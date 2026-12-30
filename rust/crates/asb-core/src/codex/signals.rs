@@ -13,10 +13,6 @@ use crate::js::{self, NoPrimitive};
 /// Codex refused at 94-98 percent in the observed logs. A window below this level cannot explain a stop.
 const LIMIT_STOP_USED_PERCENT: f64 = 90.0;
 
-/// The most arguments of a call in Node.js: more (`Math.max(...list)`) end its stack. The exact number depends on what the stack has already:
-/// between 123,283 and 123,468, and it changes with the process and the call.
-pub(super) const MAX_ARGUMENTS: usize = 123_400;
-
 /// The place where the baseline throws, which makes a log unreadable. No code looks at the cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unreadable;
@@ -209,21 +205,17 @@ impl Questions {
         self.0.is_empty()
     }
 
-    /// The baseline gives the time of each question to `Math.max` as one argument.
-    pub fn signals(&self) -> Result<QuestionSignals, Unreadable> {
-        if self.0.len() > MAX_ARGUMENTS {
-            return Err(Unreadable);
-        }
+    pub fn signals(&self) -> QuestionSignals {
         let latest = |blocking_only: bool| {
             let questions = self.0.values().filter(|question| !(blocking_only && question.is_async));
             questions.map(|question| question.at_ms).fold(0.0, f64::max)
         };
-        Ok(QuestionSignals {
+        QuestionSignals {
             awaiting_user_input: !self.is_empty(),
             user_question_blocking: self.0.values().any(|question| !question.is_async),
             latest_user_question_at_ms: latest(false),
             latest_blocking_question_at_ms: latest(true),
-        })
+        }
     }
 
     /// `true` when the entry ends every earlier question, so that the history before it does not count.
@@ -443,7 +435,7 @@ impl SignalParser {
     }
 
     pub fn finish(mut self) -> Result<RolloutSignals, Unreadable> {
-        self.signals.questions = self.questions.signals()?;
+        self.signals.questions = self.questions.signals();
         self.signals.lifecycle.finalize(self.signals.latest_event_at_ms);
         Ok(self.signals)
     }
