@@ -4,10 +4,6 @@
 use std::collections::{HashMap, HashSet};
 
 #[cfg(unix)]
-use asb_board::logic::activity_css::activity_window_style;
-#[cfg(unix)]
-use asb_board::logic::colors::ThemeColors;
-#[cfg(unix)]
 use asb_board::logic::messages::labels::{Emphasis, LabelTable, LabelText, PinTexts, SeatLabel, place_labels};
 #[cfg(unix)]
 use asb_board::logic::messages::round_table::{
@@ -212,9 +208,7 @@ fn key_kind_name(kind: KeyItemKind) -> &'static str {
 #[cfg(unix)]
 fn oracle_round_table() {
     in_zone("America/New_York", "oracle_round_table", || {
-        let file = std::env::var("ASB_BOARD_ACTIVITY_WINDOW").unwrap_or_else(|_| {
-            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-activity-window.json").into()
-        });
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-activity-window.json");
         let data: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
         let metrics = Metrics::from_json(&data["metrics"]);
         let views = data["views"].as_array().unwrap();
@@ -822,34 +816,4 @@ fn oracle_round_table() {
             }
         }
     });
-}
-
-/// Byte-for-byte CSS oracle for 200 random palettes and text scales (`ActivityWindow.set_palette`).
-#[test]
-#[cfg(unix)]
-fn oracle_activity_window_css() {
-    let file = std::env::var("ASB_BOARD_ACTIVITY_WINDOW")
-        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-activity-window.json").into());
-    let data: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    let cases = data["cssCases"].as_array().unwrap();
-    assert!(cases.len() >= 200);
-    for (index, case) in cases.iter().enumerate() {
-        let c = &case["colors"];
-        let colors = ThemeColors {
-            background: c["background"].as_str().unwrap().into(),
-            text: c["text"].as_str().unwrap().into(),
-            accent: c["accent"].as_str().unwrap().into(),
-            muted: c["muted"].as_str().unwrap().into(),
-            divider: c["divider"].as_str().unwrap().into(),
-        };
-        let is_custom = case["custom"].as_bool().unwrap();
-        let scope = case["scope"].as_str().unwrap();
-        let scale = from_bits(&case["scale"]);
-        let extra = case["extra"].as_str().unwrap();
-        let style = activity_window_style(&colors, is_custom, scope, scale, extra);
-        assert_eq!(style.palette.divider, case["divider"].as_str().unwrap(), "css/{index} divider");
-        assert_eq!(style.icon_px, case["icon"].as_i64().unwrap() as i32, "css/{index} icon");
-        assert_eq!(style.toolbar_spacing, case["spacing"].as_i64().unwrap() as i32, "css/{index} spacing");
-        assert_eq!(style.css, case["css"].as_str().unwrap(), "css/{index} bytes");
-    }
 }

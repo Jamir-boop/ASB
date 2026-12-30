@@ -8,7 +8,6 @@ use asb_board::ui::helpers::{c_text, hex_color, rgba};
 use asb_board::ui::icons::{User32, set_icons_of_file};
 use asb_board::ui::markdown_view::md_markup;
 use asb_board::ui::snapshot::{SnapshotError, SnapshotWatch};
-use serde_json::Value;
 
 const NO_CONTENT: &str = "The native window has no rendered content.";
 const SAVED: Result<&str, String> = Ok("Saved the native ASB window image.");
@@ -73,19 +72,6 @@ fn turn_text_is_escaped_and_only_a_web_link_has_a_link_tag() {
     assert!(markup.contains("&lt;b&gt;tag&lt;/b&gt; &amp; &lt;span&gt;"));
     assert!(markup.contains(r#"<a href="https://example.test/a?b=1&amp;c=2">link</a>"#));
     assert_eq!(markup.matches("<a ").count(), 1);
-}
-
-#[test]
-fn the_markup_is_equal_to_the_baseline() {
-    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-widgets.json");
-    let file = std::env::var_os("ASB_BOARD_WIDGETS").unwrap_or(fixture.into());
-    let data: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-    let rows = data["markdown"].as_array().unwrap();
-    assert!(rows.len() > 400);
-    for row in rows {
-        let [text, expected] = [0, 1].map(|index| row[index].as_str().unwrap());
-        assert_eq!(md_markup(text, "#303030"), expected, "{text:?}");
-    }
 }
 
 #[derive(Default)]

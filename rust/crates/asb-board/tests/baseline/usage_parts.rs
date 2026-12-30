@@ -157,8 +157,7 @@ impl Metrics {
 
 #[cfg(unix)]
 fn load_oracle() -> Value {
-    let file = std::env::var("ASB_BOARD_USAGE_PARTS")
-        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-usage-parts.json").into());
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-usage-parts.json");
     serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 

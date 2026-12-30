@@ -10,8 +10,7 @@ use asb_core::js::{self, LocalFields};
 use serde_json::{Value, json};
 
 static VALUES: LazyLock<Value> = LazyLock::new(|| {
-    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-py.json");
-    let file = std::env::var("ASB_BOARD_PY").unwrap_or_else(|_| default.into());
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-py.json");
     js::parse(&std::fs::read_to_string(file).unwrap()).unwrap()
 });
 

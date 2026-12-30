@@ -10,8 +10,7 @@ use gtk::prelude::*;
 use serde_json::json;
 
 use crate::engine::Engine;
-use crate::harness::{run_for, wait_until};
-use crate::window_scenes::custom_theme;
+use crate::harness::{custom_theme, run_for, wait_until};
 
 /// The board in the folders of an installed package
 fn program(package: &Path) -> PathBuf {

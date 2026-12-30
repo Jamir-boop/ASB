@@ -23,12 +23,12 @@ use asb_board::ui::helpers::{hex_color, rgba, theme_color};
 use gtk::{cairo, gdk, gio, glib, pango};
 use serde_json::{Value, json};
 
-use crate::comparison::{accessible_text, show_style};
 use crate::engine::Engine;
-use crate::harness::{FixedClock, advance_clock, run_for, settle, wait_until};
-use crate::preferences_scenes::{FakeOwner, FakePreferences, HeldEngine, clipboard_text, widgets};
+use crate::harness::preferences::{FakeOwner, FakePreferences, HeldEngine, clipboard_text, widgets};
+use crate::harness::{
+    FixedClock, NOW, Settings, accessible_text, advance_clock, dashboard, run_for, settle, show_style, wait_until,
+};
 use crate::window::Board;
-use crate::window_scenes::{NOW, Settings, dashboard};
 
 const MINUTE: i64 = 60_000;
 
@@ -597,7 +597,7 @@ pub fn source_requests_serialize_keep_failed_form_and_refresh_after_changes() {
 
 pub fn profiles_show_remote_claude_sessions_only_for_claude_and_save_the_choice() {
     let editor = Profiles::new(900);
-    show_style(0);
+    show_style();
     let window = &editor.page.preferences.window;
     assert_eq!(editor.message(), "Loading profiles…");
     assert!(!editor.bridge_header.get_visible() && editor.editor.dialog().is_none());

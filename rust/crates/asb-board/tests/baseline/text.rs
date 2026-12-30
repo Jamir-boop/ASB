@@ -31,8 +31,7 @@ use serde_json::{Value, json};
 const NOW: f64 = 1_797_900_000_000.0;
 
 static VALUES: LazyLock<Value> = LazyLock::new(|| {
-    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-text.json");
-    let file = std::env::var("ASB_BOARD_TEXT").unwrap_or_else(|_| default.into());
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-text.json");
     py::json_loads(&std::fs::read_to_string(file).unwrap()).unwrap()
 });
 

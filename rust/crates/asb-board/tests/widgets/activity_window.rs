@@ -22,9 +22,8 @@ use gtk::gdk;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::comparison::accessible_text;
 use crate::engine::Engine;
-use crate::harness::{run_for, run_idle_work, settle, wait_until};
+use crate::harness::{accessible_text, run_for, run_idle_work, settle, wait_until};
 
 const TEST_SPEC: ActivitySpec = ActivitySpec {
     kind: "messages",

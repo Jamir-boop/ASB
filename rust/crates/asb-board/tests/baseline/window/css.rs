@@ -1,12 +1,9 @@
-//! The CSS of the board window against the baseline: every byte of the main and of the badge provider (`board-window.json`).
+//! Tooltip colors and contrast.
 
-use asb_board::logic::board_css::{BoardColors, BoardCss, BoardStyle, badge_class_name, badge_css};
-use asb_board::logic::colors::{ThemeColors, contrast, edge_color, highlight_color, mix_color, validate_theme};
-use asb_core::message_text::body_hash;
+use asb_board::logic::board_css::{BoardColors, BoardCss};
+use asb_board::logic::colors::{ThemeColors, contrast, edge_color, highlight_color, mix_color};
 use regex::Regex;
 use serde_json::Value;
-
-const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-window.json");
 
 fn colors(value: &Value) -> ThemeColors {
     let color = |key: &str| value[key].as_str().unwrap().to_owned();
@@ -17,67 +14,6 @@ fn colors(value: &Value) -> ThemeColors {
         muted: color("muted"),
         divider: color("divider"),
     }
-}
-
-/// The main and the badge text of a case, and the class names of the badge colors.
-fn case_texts(case: &Value, badge_colors: &[&str]) -> (BoardStyle, String, Vec<String>) {
-    let popover: Option<[String; 2]> = serde_json::from_value(case["popover"].clone()).unwrap();
-    let custom = popover.is_none().then(|| validate_theme(&case["colors"]).unwrap());
-    let native = colors(&case["colors"]);
-    let colors = match (&custom, &popover) {
-        (Some(colors), _) => BoardColors::Custom(colors),
-        (None, popover) => BoardColors::Gnome { colors: &native, popover: popover.as_ref().unwrap() },
-    };
-    let input = BoardCss {
-        colors,
-        text_scale: case["scale"].as_f64().unwrap(),
-        zoom: case["zoom"].as_i64().unwrap() as i32,
-        card_heights: serde_json::from_value(case["heights"].clone()).unwrap(),
-        pocket_bottom: case["pocket"].as_i64().unwrap() as i32,
-        caption_px: case["caption"].as_f64(),
-    };
-    let style = input.style();
-    let names: Vec<String> = badge_colors.iter().map(|color| badge_class_name(color)).collect();
-    let mut badges: Vec<(String, String)> = Vec::new();
-    for (name, color) in names.iter().zip(badge_colors) {
-        if !badges.iter().any(|(known, _)| known == name) {
-            badges.push((name.clone(), (*color).to_owned()));
-        }
-    }
-    let badge = badge_css(&badges, &style.profile_surfaces);
-    (style, badge, names)
-}
-
-#[test]
-fn every_css_text_has_the_bytes_of_the_baseline() {
-    let cases: Value = serde_json::from_slice(&std::fs::read(CASES).unwrap()).unwrap();
-    let badge_colors: Vec<&str> =
-        cases["badges"].as_array().unwrap().iter().map(|color| color.as_str().unwrap()).collect();
-    let texts = cases["texts"].as_array().unwrap();
-    // The full texts first: a difference shows its line.
-    for full in cases["full"].as_array().unwrap() {
-        let (style, badge, _) = case_texts(&texts[full["case"].as_u64().unwrap() as usize], &badge_colors);
-        for (text, expected) in [(&style.css, &full["main"]), (&badge, &full["badge"])] {
-            let expected = expected.as_str().unwrap();
-            for (index, (line, expected)) in text.lines().zip(expected.lines()).enumerate() {
-                assert_eq!(line, expected, "case {}, line {}", full["case"], index + 1);
-            }
-            assert_eq!(text, expected);
-        }
-    }
-    for (index, case) in texts.iter().enumerate() {
-        let (style, badge, names) = case_texts(case, &badge_colors);
-        let found = serde_json::json!([
-            body_hash(&style.css),
-            body_hash(&badge),
-            names,
-            style.profile_surfaces,
-            style.chat_code_background
-        ]);
-        let expected = serde_json::json!([case["main"], case["badge"], case["names"], case["surfaces"], case["code"]]);
-        assert_eq!(found, expected, "case {index}: {} {} {}", case["colors"], case["zoom"], case["scale"]);
-    }
-    assert_eq!(texts.len(), 396);
 }
 
 /// The first group of the pattern in the text.

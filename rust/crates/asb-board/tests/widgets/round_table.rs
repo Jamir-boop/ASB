@@ -17,10 +17,9 @@ use gtk::glib::translate::IntoGlib;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::activity_scenes::{SceneTableHost, make_empty_reply, make_rich_reply};
-use crate::comparison::accessible_text;
 use crate::engine::Engine;
-use crate::harness::{node, run_for, run_idle_work, settle, wait_until};
+use crate::harness::table::{SceneTableHost, make_empty_reply, make_rich_reply};
+use crate::harness::{accessible_text, node, run_for, run_idle_work, settle, wait_until};
 
 const NOW_MS: f64 = 1_784_028_600_000.0;
 

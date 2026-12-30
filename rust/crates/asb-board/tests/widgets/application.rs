@@ -21,11 +21,10 @@ use tempfile::TempDir;
 
 use crate::controls::HELD_KEYS;
 use crate::engine::Engine;
-use crate::harness::{run_for, run_idle_work, settle, wait_until};
+use crate::harness::{Settings, dashboard, run_for, run_idle_work, settle, wait_until};
 use crate::messages_window::Sample;
 use crate::usage_window;
 use crate::window::DASHBOARD;
-use crate::window_scenes::{Settings, dashboard};
 
 const REPORT: &str = "/api/activity/messages";
 

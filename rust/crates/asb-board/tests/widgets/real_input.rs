@@ -18,12 +18,11 @@ use serde_json::{Value, json};
 
 use crate::cards::{board_of, session};
 use crate::chat::{approval_card, approval_request, open, page, remote, say, wait};
-use crate::control_scenes::{
-    animate, chip, clear_focus, filter_row, focus, pinned, popover, three_machines, within_seconds,
-};
 use crate::controls::order;
-use crate::harness::{is_input_display, run_for, settle, wait_until};
-use crate::panel_scenes::{close_panel, context_menu};
+use crate::harness::{
+    animate, chip, clear_focus, close_panel, context_menu, filter_row, focus, is_input_display, pinned, popover,
+    run_for, settle, three_machines, wait_until, within_seconds,
+};
 use crate::panels::{
     check_keys_on_the_buttons, clipboard_text, say_list, sent, sessions_with_buttons, wait_for_answers,
     wait_for_requests, with_pins,
@@ -508,7 +507,7 @@ pub fn round_table_tab_and_arrow_keys() {
     use asb_board::logic::messages::round_table::ProxyKey;
     use asb_board::logic::messages::{MESSAGE_SEATS, MessagesReply, messages_view};
 
-    use crate::activity_scenes::{SceneTableHost, make_rich_reply};
+    use crate::harness::table::{SceneTableHost, make_rich_reply};
 
     let host = SceneTableHost::new(None, 1.0);
     let reply = MessagesReply::read(&make_rich_reply(false)).unwrap();
@@ -566,7 +565,7 @@ pub fn round_table_clicks_pin_chord_and_empty() {
     use asb_board::logic::messages::threads::Thread;
     use asb_board::logic::messages::{MESSAGE_SEATS, MessagesReply, messages_view};
 
-    use crate::activity_scenes::{SceneTableHost, make_rich_reply};
+    use crate::harness::table::{SceneTableHost, make_rich_reply};
 
     let host = SceneTableHost::new(None, 1.0);
     let reply = MessagesReply::read(&make_rich_reply(false)).unwrap();
@@ -1257,8 +1256,8 @@ pub mod messages_input {
     use asb_board::logic::messages::threads::Thread;
 
     use super::{Pointer, xdotool};
+    use crate::harness::buttons;
     use crate::harness::run_for;
-    use crate::messages_scenes::buttons;
     use crate::messages_window::{Live, Sample, Shown};
 
     pub(super) fn press(keys: &str) {
@@ -1295,7 +1294,7 @@ pub mod messages_input {
             assert!(preferences.is_open());
             assert!(board.widgets().search.text().is_empty());
             preferences.window().set_visible(false);
-            crate::control_scenes::clear_focus(&board);
+            crate::harness::clear_focus(&board);
         }
         focus();
         press("ctrl+w");

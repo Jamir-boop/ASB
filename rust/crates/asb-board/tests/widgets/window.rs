@@ -25,11 +25,12 @@ use asb_core::platform::Platform;
 use gtk::{gdk, glib};
 use serde_json::{Value, json};
 
-use crate::comparison::accessible_text;
 use crate::engine::Engine;
-use crate::harness::{run_for, settle, wait_until, without_new_threads};
+use crate::harness::{
+    Activity, Settings, TOKEN, accessible_text, account, application, board_start, dashboard, is_idle, run_for, settle,
+    wait_until, without_new_threads,
+};
 use crate::real_input::Pointer;
-use crate::window_scenes::{Activity, Settings, TOKEN, account, application, board_start, dashboard, is_idle};
 
 const REPORT: &str = "/api/agent/ui";
 pub const DASHBOARD: &str = "/api/dashboard";

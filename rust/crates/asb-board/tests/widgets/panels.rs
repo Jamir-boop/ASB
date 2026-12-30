@@ -1,5 +1,4 @@
 //! The row panel, the actions, the opens, and the toast over time, ported from test/asb_native_test.py and test/asb_native_logic_test.py.
-//! `panel_scenes` compares the looks and the texts of the panel with the baseline.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -15,13 +14,12 @@ use gtk::{gdk, glib, graphene};
 use serde_json::{Value, json};
 
 use crate::cards::{board_of, parts, point, session, small_board, without};
-use crate::comparison::accessible_text;
-use crate::control_scenes::{animate, card, clear_focus, focus};
 use crate::controls::{HELD_KEYS, children, ink, name_of, order};
-use crate::harness::{FixedClock, run_for, settle, wait_until};
-use crate::panel_scenes::{close_panel, context_menu, show_panel, title_of};
+use crate::harness::{
+    FixedClock, accessible_text, animate, card, clear_focus, close_panel, context_menu, dashboard, focus, run_for,
+    settle, show_panel, title_of, wait_until,
+};
 use crate::window::{Board, DASHBOARD, NOW, assert_window_ends, row, sessions};
-use crate::window_scenes::dashboard;
 
 const NONE: gdk::ModifierType = gdk::ModifierType::empty();
 
@@ -50,7 +48,7 @@ pub fn say_list(board: &Board, threads: &[Value]) {
 }
 
 fn change(threads: &mut [Value], id: &str, fields: Value) {
-    crate::card_scenes::change_row(threads, id, fields);
+    crate::harness::change_row(threads, id, fields);
 }
 
 fn thread(threads: &[Value], id: &str) -> Value {
@@ -131,7 +129,7 @@ fn mixed_sessions() -> Vec<Value> {
 
 // The panel
 
-/// `test_native_context_menu_keyboard_and_disabled_open`, without the looks that `panel_scenes` compares
+/// `test_native_context_menu_keyboard_and_disabled_open`
 pub fn the_row_panel_opens_with_the_keys_and_follows_its_session() {
     let mut threads = mixed_sessions();
     let board = board_of(&threads, 0, (900, 700));
@@ -404,8 +402,7 @@ fn icon_of(widget: &gtk::Widget) -> String {
     widget.downcast_ref::<gtk::Image>().unwrap().icon_name().unwrap().into()
 }
 
-/// `test_row_panel_copy_name_and_has_the_raised_surface`: the colors, also of a row under the pointer, a pressed row, and a row with the key focus,
-/// are in `panel_scenes`
+/// `test_row_panel_copy_name_and_has_the_raised_surface`
 pub fn a_copy_in_the_row_panel_shows_its_check_and_its_error() {
     let id = "claude-proxy-1:local_aa";
     let mut threads = vec![session(id, json!({ "externalId": "local_aa" }))];
@@ -1056,7 +1053,7 @@ pub fn drawer_card_clock_and_take_out_caption() {
     close_panel(window);
 }
 
-/// `test_row_panel_mute_tag_opens_a_list_of_times`: the sizes of the pages are in `panel_scenes`
+/// `test_row_panel_mute_tag_opens_a_list_of_times`
 pub fn row_panel_mute_tag_opens_a_list_of_times() {
     let board = times_board();
     let (window, state) = (&board.window, board.window.state());

@@ -22,10 +22,10 @@ use gtk::{gdk, pango};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::comparison::{accessible_text, clear_style};
 use crate::engine::Engine;
-use crate::harness::{draw_frames, node, run_for, run_idle_work, settle, wait_until};
-use crate::messages_scenes::{NoBoard, buttons};
+use crate::harness::{
+    NoBoard, accessible_text, buttons, clear_style, draw_frames, node, run_for, run_idle_work, settle, wait_until,
+};
 
 const REPORT: &str = "/api/activity/messages";
 const THREAD: &str = "/api/activity/thread";
@@ -640,6 +640,32 @@ pub fn escape_on_the_dashboard_closes_the_window() {
     let other = Shown::new();
     assert!(!other.window_key(gdk::Key::Left, gdk::ModifierType::ALT_MASK));
     assert!(!other.window_key(gdk::Key::Left, gdk::ModifierType::empty()));
+}
+
+pub fn the_step_buttons_go_through_the_times_with_messages() {
+    let window = Shown::new();
+    let buckets = window.stats.count_strip.state().buckets;
+    let full: Vec<usize> = (0..buckets.len()).filter(|index| buckets[*index].count > 0).collect();
+    assert!(full.len() > 1);
+    let start = |index: usize| buckets[index].start_ms;
+    let shown = || match window.kind() {
+        Some(Thread::Time(start, _)) => start,
+        other => panic!("{other:?}"),
+    };
+    window.open_bucket(full[full.len() - 1], false).unwrap();
+    window.rest();
+    assert!(window.page.up.get_sensitive() && !window.page.down.get_sensitive());
+    for index in full.iter().rev().skip(1) {
+        window.page.up.grab_focus();
+        window.page.up.emit_clicked();
+        window.rest();
+        assert_eq!(shown(), start(*index));
+    }
+    // At the first one the focus goes to the other button.
+    assert!(!window.page.up.get_sensitive() && window.page.down.has_focus());
+    window.page.down.emit_clicked();
+    window.rest();
+    assert_eq!(shown(), start(full[1]));
 }
 
 pub fn an_empty_period_shows_the_machines_and_a_way_to_a_longer_period() {

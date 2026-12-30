@@ -1,5 +1,4 @@
-//! The corner buttons and the marks of the cards, and the plan of a render, against `board-cards-window.json`. Set
-//! `ASB_BOARD_CARDS_WINDOW=<file>` for a longer check.
+//! The corner buttons and the marks of the cards, and the plan of a render, against `board-cards-window.json`.
 
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -17,8 +16,7 @@ use asb_board::logic::row::{Row, RowRead};
 use serde_json::{Value, json};
 
 static DATA: LazyLock<Value> = LazyLock::new(|| {
-    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-cards-window.json");
-    let file = std::env::var_os("ASB_BOARD_CARDS_WINDOW").unwrap_or(fixture.into());
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-cards-window.json");
     serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
 });
 

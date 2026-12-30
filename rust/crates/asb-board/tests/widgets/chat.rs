@@ -1,7 +1,6 @@
 //! The chat pane over real requests to the made-up engine, ported from test/asb_native_test.py: `test_remote_chat_jump_and_tools`,
 //! `test_remote_chat_requests`, `test_chat_opens_only_for_remote_cards`, `test_chat_draft_and_failure`, `test_chat_older_and_pin`,
-//! `test_chat_markdown`, and `test_remote_chat`. The cases of `answer_outcome` are in tests/baseline/text/oracle.rs, and the look of the pane is in
-//! `chat_programs.rs`.
+//! `test_chat_markdown`, and `test_remote_chat`. The cases of `answer_outcome` are in tests/baseline/text/oracle.rs.
 
 use std::rc::Rc;
 
@@ -17,11 +16,9 @@ use gtk::{gdk, glib, graphene};
 use serde_json::{Value, json};
 
 use crate::cards::{board_of, session};
-use crate::comparison::accessible_text;
-use crate::harness::{run_for, settle, wait_until, without_new_threads};
+use crate::harness::{accessible_text, dashboard, run_for, settle, wait_until, without_new_threads};
 use crate::panels::say_list;
 use crate::window::{Board, NOW};
-use crate::window_scenes::dashboard;
 
 pub fn remote(id: &str, fields: Value) -> Value {
     let mut row =
@@ -643,6 +640,24 @@ pub fn chat_markdown() {
     let again = markdown_blocks(&chat);
     assert_ne!(again[3], parts[3]);
     assert_eq!(code_state(&again[3]), (29, "Show fewer lines".into(), true));
+}
+
+pub fn a_double_click_on_send_posts_the_draft_once() {
+    let board = board_of(&[remote("a", json!({}))], 1, (900, 550));
+    say(&board, "a", "chat", 200, &page(&[]));
+    say(&board, "a", "message", 200, &json!({ "sent": true }));
+    let chat = open(&board, "a");
+    chat.buffer().set_text("First line\nSecond line");
+    chat.parts.send_button.emit_clicked();
+    chat.parts.send_button.emit_clicked();
+    wait(&board, &chat);
+    let texts: Vec<_> = requests(&board)
+        .into_iter()
+        .filter(|(route, _)| route == "POST /api/threads/a/message")
+        .map(|(_, body)| body["text"].clone())
+        .collect();
+    assert_eq!(texts, ["First line\nSecond line"]);
+    assert_eq!(chat.draft(), "");
 }
 
 pub fn remote_chat() {

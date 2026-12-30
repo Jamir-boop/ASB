@@ -22,11 +22,11 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::engine::Engine;
-use crate::harness::{advance_clock, draw_frames, run_for, run_idle_work, settle, wait_until};
-use crate::messages_scenes::{NOW_MS, NoBoard, map_of};
+use crate::harness::{
+    NOW_MS, NoBoard, advance_clock, draw_frames, make_reply, map_of, run_for, run_idle_work, settle, wait_until,
+};
 use crate::messages_window::{OpenBoard, Settings, labels, memory_kb, spoken, tree};
 use crate::popovers::{activate, leave};
-use crate::usage_window_scenes::make_reply;
 
 pub const REPORT: &str = "/api/activity/usage";
 
@@ -741,7 +741,6 @@ pub fn fifty_opens_and_closes_of_the_usage_window_keep_no_memory() {
     assert!(growth < 6000, "{growth} KB");
 }
 
-///
 pub fn a_reply_with_60_models_and_200_sessions_shows_at_once() {
     let (_settings, folder) = (sample_settings(), TempDir::new().unwrap());
     let midnight = NOW_MS - (11 * 60 + 30) * 60_000;

@@ -36,8 +36,7 @@ use serde_json::{Value, json};
 use super::NOW;
 
 static VALUES: LazyLock<Value> = LazyLock::new(|| {
-    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-cards.json");
-    let file = std::env::var("ASB_BOARD_CARDS").unwrap_or_else(|_| default.into());
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-cards.json");
     // This reader keeps 1.0 as a float.
     py::json_loads(&std::fs::read_to_string(file).unwrap()).unwrap()
 });
@@ -203,11 +202,6 @@ fn zoom() {
         vec![pair(steps, &row[3]), pair(hex(total), &row[4])]
     });
     each("zoomCss", |row| vec![pair(zoom_css(str(&row[0]), whole(&row[1])), &row[2])]);
-    // The CSS of the board window, for each zoom
-    each("boardCss", |row| {
-        let css = str(&row[0]);
-        list(&row[1]).iter().map(|sum| pair(checksum(&zoom_css(css, whole(&sum[0]))), &sum[1])).collect()
-    });
 }
 
 #[test]

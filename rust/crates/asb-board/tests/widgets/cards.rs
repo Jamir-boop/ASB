@@ -1,5 +1,4 @@
 //! The cards and their columns over time, ported from the tests of the cards in test/asb_native_test.py and test/asb_native_logic_test.py.
-//! `card_scenes` compares the cards with the baseline, picture by picture.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -18,12 +17,11 @@ use asb_board::ui::labels::SentenceLabel;
 use gtk::{glib, pango};
 use serde_json::{Value, json};
 
-use crate::control_scenes::{animate, card, clear_focus, within_seconds};
 use crate::controls::{change, children, name_of, order, wheel};
-use crate::harness::{run_for, settle, wait_until};
-use crate::panel_scenes::context_menu;
+use crate::harness::{
+    animate, card, clear_focus, context_menu, dashboard, run_for, settle, wait_until, within_seconds,
+};
 use crate::window::{Board, DASHBOARD, NOW, assert_window_ends, row, sessions};
-use crate::window_scenes::dashboard;
 
 /// A board on the screen with these sessions
 pub fn board_of(threads: &[Value], view: u32, (width, height): (i32, i32)) -> Board {

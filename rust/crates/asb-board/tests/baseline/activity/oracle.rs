@@ -54,8 +54,7 @@ fn check(path: &str, got: &Value, want: &Value) {
 }
 
 fn oracle(name: &str) -> Vec<Value> {
-    let file = std::env::var("ASB_BOARD_ACTIVITY")
-        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-activity.json").into());
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-activity.json");
     let all = py::json_loads(&std::fs::read_to_string(file).unwrap()).unwrap();
     all[name].as_array().unwrap().clone()
 }

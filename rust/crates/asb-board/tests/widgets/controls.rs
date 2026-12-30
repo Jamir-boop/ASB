@@ -1,5 +1,5 @@
 //! The controls of the board over time, ported from the tests of the toolbar, the filters, the zoom, the order hold, and the keys in
-//! test/asb_native_test.py and test/asb_native_logic_test.py. `control_scenes` compares the same controls with the baseline, picture by picture.
+//! test/asb_native_test.py and test/asb_native_logic_test.py.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -18,11 +18,10 @@ use asb_board::ui::host::Card;
 use gtk::{gdk, glib};
 use serde_json::{Value, json};
 
-use crate::comparison::accessible_text;
-use crate::control_scenes::{
-    animate, card, chip, clear_focus, filter_row, focus, pinned, popover, threads, three_machines,
+use crate::harness::{
+    accessible_text, animate, card, chip, clear_focus, filter_row, focus, node, pinned, png, popover, run_for, settle,
+    threads, three_machines, wait_until,
 };
-use crate::harness::{node, png, run_for, settle, wait_until};
 use crate::window::{Board, NOW, assert_window_ends, row, sessions, texts};
 
 const NONE: gdk::ModifierType = gdk::ModifierType::empty();
@@ -748,6 +747,77 @@ fn place_cards(board: &Board, first: usize) {
     // The next read of the list gives the empty one of the engine.
     board.window.state().refresh.timer.stop();
     board.take_list(pinned((0..100).map(|index| (index + first) % 100)));
+}
+
+pub fn the_view_choice_changes_the_cards_and_is_saved() {
+    let board = Board::shown();
+    let window = &board.window;
+    for (choice, view) in [(1, BoardView::Comfortable), (0, BoardView::Compact)] {
+        window.pages().view_filter.set_selected(choice);
+        assert_eq!(window.has_css_class("asb-comfortable"), view == BoardView::Comfortable);
+        assert_eq!(read_layout(&board.folder.path().join("layout.json")).unwrap().view, view);
+    }
+}
+
+pub fn the_pointer_on_the_drawer_pill_lights_the_cards_in_the_drawer() {
+    let board = Board::shown();
+    let window = &board.window;
+    let row = |id: &str, drawer: bool| json!({ "id": id, "provider": "codex", "state": "idle", "drawer": drawer });
+    board.take_list(json!({ "threads": [row("in", true), row("out", false)] }));
+    let lit = || ["in", "out"].map(|id| card(window, id).has_css_class("asb-drawer-lit"));
+    assert_eq!(lit(), [false, false]);
+    window.set_drawer_peek(true);
+    assert_eq!(lit(), [true, false]);
+    window.set_drawer_peek(false);
+    assert_eq!(lit(), [false, false]);
+}
+
+pub fn alt_n_moves_the_focus_to_the_next_pending_card_and_wraps() {
+    let board = Board::shown();
+    let window = &board.window;
+    let row = |id: &str, pending: bool| json!({ "id": id, "provider": "codex", "state": "idle", "pending": pending });
+    board.take_list(json!({ "threads": [row("one", true), row("two", false), row("three", true)] }));
+    settle(window);
+    let pending: Vec<_> = order(window).into_iter().filter(|id| id != "two").collect();
+    clear_focus(window);
+    for expected in [&pending[0], &pending[1], &pending[0]] {
+        assert!(window.window_key(gdk::Key::n, gdk::ModifierType::ALT_MASK).is_stop());
+        assert_eq!(window.focus_key().as_ref(), Some(expected));
+    }
+}
+
+pub fn only_a_released_control_key_hides_the_numbers() {
+    let board = board_with_cards(1);
+    let (window, keys) = (&board.window, &board.window.state().keys);
+    let _ = window.window_key(gdk::Key::Control_L, NONE);
+    wait_until(|| keys.are_numbers_shown.get());
+    window.window_key_released(gdk::Key::a);
+    assert!(keys.are_numbers_shown.get());
+    window.window_key_released(gdk::Key::Control_L);
+    assert!(!keys.are_numbers_shown.get());
+}
+
+pub fn dragging_a_divider_saves_the_unzoomed_width_on_release() {
+    let board = board_with_cards(1);
+    let window = &board.window;
+    window.set_board_zoom(125);
+    board.rest();
+    let drag = gtk::GestureDrag::new();
+    let width = || read_layout(&board.folder.path().join("layout.json")).unwrap().column_width;
+    let start = width();
+    let divider = f64::from(window.state().geometry.column_pixel_width.get() + 6);
+    window.column_drag_begin(&drag, 10.0, 10.0);
+    window.column_drag_update(50.0);
+    window.column_drag_end();
+    assert_eq!(width(), start);
+    window.column_drag_begin(&drag, divider, 10.0);
+    for (offset, expected) in [(1000.0, 600), (-1000.0, 160), (50.0, start + 40)] {
+        window.column_drag_update(offset);
+        assert_eq!(window.pages().width_control.value_as_int(), expected);
+        assert_eq!(width(), start);
+    }
+    window.column_drag_end();
+    assert_eq!(width(), start + 40);
 }
 
 pub fn wheel(window: &SwitchboardWindow, delta: f64) {

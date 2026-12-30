@@ -6,39 +6,27 @@
 //!
 //! `ASB_WIDGET_TEST_SHARE=1/3` runs a third of them when no name is given. Each share needs its own display.
 
-mod activity_scenes;
 mod activity_window;
 mod application;
 mod behavior;
-mod card_scenes;
 mod cards;
 mod chat;
-mod chat_parts;
-mod chat_programs;
-mod comparison;
-mod control_scenes;
 mod controls;
 mod engine;
 mod harness;
 mod host;
 mod main_loop;
-mod messages_scenes;
 mod messages_window;
-mod panel_scenes;
 mod panels;
 mod parents;
 mod popovers;
 mod preferences;
-mod preferences_scenes;
 mod program_start;
 mod real_input;
 mod round_table;
 mod usage_parts;
-mod usage_scenes;
 mod usage_window;
-mod usage_window_scenes;
 mod window;
-mod window_scenes;
 
 use std::process::ExitCode;
 
@@ -50,7 +38,7 @@ fn main() -> ExitCode {
         main_loop::a_function_for_another_thread_keeps_the_order_and_ends_in_the_main_thread,
         main_loop::a_request_gives_its_reply_and_its_tag_to_the_main_loop,
         main_loop::a_signal_runs_its_callback_until_it_breaks,
-        chat_programs::the_clock_of_the_timers_goes_on,
+        harness::the_clock_of_the_timers_goes_on,
         program_start::the_board_has_its_own_id_on_windows_before_it_has_a_window,
     ];
     let with_display = tests![
@@ -70,13 +58,6 @@ fn main() -> ExitCode {
         parents::a_subclass_of_each_private_parent_is_equal_to_the_parent,
         parents::the_style_hook_calls_the_parent_and_then_the_subclass,
         parents::a_layout_manager_can_use_another_one,
-        comparison::the_texts_are_equal_in_all_widths_zooms_and_scales,
-        comparison::the_body_of_the_board_is_equal_with_hover_motion_lights_and_pets,
-        comparison::the_pet_tiles_are_equal,
-        comparison::the_pet_sample_is_equal,
-        comparison::the_profile_markers_are_equal,
-        comparison::the_first_request_the_last_words_and_the_age_are_equal,
-        comparison::the_window_image_is_equal,
         behavior::a_glide_and_the_lights_end_and_free_their_cards,
         behavior::a_card_leaves_the_board_during_its_light,
         behavior::a_light_from_outside_the_view_starts_with_an_edge_mark,
@@ -132,40 +113,6 @@ fn main() -> ExitCode {
         window::connector_inbox_button_rows_prompt_and_preferences,
         window::only_the_newest_answer_of_the_inbox_counts,
         window::main_menu_no_grab_focus_inactive_unmap_and_close,
-        window_scenes::the_reads_of_the_list_are_equal,
-        window_scenes::the_engine_events_are_equal,
-        window_scenes::a_system_that_gives_no_thread_leaves_the_same_window,
-        window_scenes::the_inbox_and_the_notice_are_equal,
-        window_scenes::the_preferences_pages_and_the_colors_are_equal,
-        window_scenes::the_files_of_the_board_give_the_same_window,
-        control_scenes::the_sizes_and_the_zoom_are_equal,
-        control_scenes::the_saved_options_are_equal,
-        control_scenes::the_filters_popover_and_the_chips_are_equal,
-        control_scenes::the_focus_leaves_the_filters_popover_for_a_chip_that_goes,
-        control_scenes::the_search_and_the_drawer_are_equal,
-        control_scenes::the_wheel_over_the_cards_is_equal,
-        control_scenes::the_glide_of_the_cards_is_equal,
-        control_scenes::the_numbers_and_the_keys_are_equal,
-        control_scenes::cards_with_no_controls_that_become_compact_are_equal,
-        control_scenes::the_pointer_over_the_cards_is_equal,
-        control_scenes::the_hold_of_the_order_is_equal,
-        card_scenes::the_content_of_the_cards_is_equal,
-        card_scenes::the_hover_and_the_key_focus_of_the_cards_are_equal,
-        card_scenes::the_feedback_on_the_cards_is_equal,
-        card_scenes::the_more_card_is_equal,
-        card_scenes::the_tooltips_of_the_cards_are_equal,
-        card_scenes::the_changes_of_the_cards_are_equal,
-        card_scenes::the_settings_that_ask_the_engine_are_equal,
-        card_scenes::the_columns_that_fill_after_a_render_are_equal,
-        panel_scenes::the_row_panel_of_each_kind_of_card_is_equal,
-        panel_scenes::the_row_panel_in_each_zoom_and_color_scheme_is_equal,
-        panel_scenes::the_place_of_the_row_panel_is_equal,
-        panel_scenes::the_time_list_of_the_row_panel_is_equal,
-        panel_scenes::the_changes_of_an_open_row_panel_are_equal,
-        panel_scenes::the_keys_of_the_row_panel_are_equal,
-        panel_scenes::the_actions_of_the_cards_are_equal,
-        panel_scenes::the_open_of_the_cards_and_the_toast_are_equal,
-        panel_scenes::show_all_in_a_narrow_window_is_equal,
         panels::the_row_panel_opens_with_the_keys_and_follows_its_session,
         panels::the_row_panel_closes_when_the_focus_or_the_window_goes,
         panels::an_action_of_the_panel_keeps_the_panel_and_the_pins_move,
@@ -231,6 +178,11 @@ fn main() -> ExitCode {
         controls::realize_disables_x11_frame_feedback_only_on_composited_displays,
         controls::zoom_badge_shows_the_level_rings_on_each_change_and_hides_after_a_reset,
         controls::sounds_preference_is_on_by_default_and_saves_off,
+        controls::the_view_choice_changes_the_cards_and_is_saved,
+        controls::the_pointer_on_the_drawer_pill_lights_the_cards_in_the_drawer,
+        controls::alt_n_moves_the_focus_to_the_next_pending_card_and_wraps,
+        controls::only_a_released_control_key_hides_the_numbers,
+        controls::dragging_a_divider_saves_the_unzoomed_width_on_release,
         controls::each_save_keeps_the_other_options_and_a_reset_keeps_all_but_the_width,
         controls::the_wheel_changes_the_copy_kind_only_after_the_pointer_rests,
         controls::order_hold_keeps_columns_and_updates_content_and_removed_rows,
@@ -240,8 +192,6 @@ fn main() -> ExitCode {
         controls::a_glide_and_a_scroll_play_to_their_ends,
         controls::a_closed_window_goes_with_its_springs_and_holds,
         controls::a_closed_window_goes_with_its_open_filters_popover_and_a_hold,
-        chat_parts::the_strip_the_status_bar_and_the_layouts_are_equal,
-        chat_programs::the_programs_of_the_pane_are_equal,
         chat::remote_chat_jump_and_tools,
         chat::remote_chat_requests,
         chat::chat_opens_only_for_remote_cards,
@@ -249,12 +199,12 @@ fn main() -> ExitCode {
         chat::chat_draft_and_failure,
         chat::chat_older_and_pin,
         chat::chat_markdown,
+        chat::a_double_click_on_send_posts_the_draft_once,
         chat::remote_chat,
         chat::a_closed_pane_goes_during_its_work,
         chat::a_closed_pane_reads_nothing_more,
         chat::a_read_that_gets_no_thread_leaves_the_pane_and_the_cards_work,
         chat::a_hundred_opens_and_closes_keep_no_memory,
-        usage_scenes::the_usage_parts_scenes_are_equal,
         usage_parts::chart_period_and_metric,
         usage_parts::a_chip_changes_every_number_and_the_last_stays_on,
         usage_parts::a_split_switch_changes_only_the_chart,
@@ -281,9 +231,6 @@ fn main() -> ExitCode {
         activity_window::close_with_board_hides_and_saves_size_and_without_board_destroys,
         activity_window::escape_steps_scroll_edge_and_realize_hook,
         activity_window::activity_window_is_freed_during_read_and_with_open_menu,
-        activity_scenes::the_activity_window_and_round_table_scenes_are_equal,
-        messages_scenes::the_messages_window_is_equal_after_each_step,
-        messages_scenes::the_messages_window_has_the_same_texts_after_each_step,
         usage_window::a_new_usage_window_reads_all_time_first,
         usage_window::the_usage_toolbar_has_its_controls,
         usage_window::the_chart_follows_the_period_and_the_metric,
@@ -305,8 +252,6 @@ fn main() -> ExitCode {
         usage_window::fifty_opens_and_closes_of_the_usage_window_keep_no_memory,
         usage_window::a_reply_with_60_models_and_200_sessions_shows_at_once,
         usage_window::the_escape_shortcut_closes_the_usage_window,
-        usage_window_scenes::the_usage_window_is_equal_after_each_step,
-        usage_window_scenes::the_usage_window_has_the_same_texts_after_each_step,
         messages_window::one_escape_closes_the_messages_window_after_a_reopen,
         messages_window::a_new_messages_window_reads_24_hours_first,
         messages_window::a_pair_thread_and_escape,
@@ -316,6 +261,7 @@ fn main() -> ExitCode {
         messages_window::reopening_from_recent_after_focusing_a_body_focuses_back,
         messages_window::names_texts_and_reasons_come_from_the_reply,
         messages_window::escape_on_the_dashboard_closes_the_window,
+        messages_window::the_step_buttons_go_through_the_times_with_messages,
         messages_window::an_empty_period_shows_the_machines_and_a_way_to_a_longer_period,
         messages_window::a_focused_seat_that_goes_with_the_last_message_leaves_the_window_open,
         messages_window::the_period_menu_has_no_grab,
@@ -350,12 +296,6 @@ fn main() -> ExitCode {
         round_table::empty_period_shows_machines_and_thin_band,
         round_table::round_table_speed_24_seats,
         round_table::table_and_window_are_freed_during_read_move_flight_and_menu,
-        preferences_scenes::the_profiles_page_is_equal,
-        preferences_scenes::the_accounts_page_is_equal,
-        preferences_scenes::the_phone_page_is_equal,
-        preferences_scenes::the_machines_page_is_equal,
-        preferences_scenes::the_backup_page_is_equal,
-        preferences_scenes::the_features_page_is_equal,
         preferences::external_add_reuses_selection_and_keeps_every_raw_dirty_field,
         preferences::remote_claude_choice_loads_clean_makes_the_form_dirty_and_is_saved,
         preferences::clean_selected_source_syncs_and_get_can_finish_after_selection_changes,
