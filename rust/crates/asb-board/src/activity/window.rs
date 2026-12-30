@@ -62,10 +62,9 @@ pub trait EscapeCursor {
 
 /// Specialization hooks implemented by `MessagesWindow` (P13) and `UsageWindow` (P15).
 pub trait ActivityWindowImpl {
-    /// Renders a fresh reply (`data`) with the previous reply (`None` after a period change). An error prints and ends this refresh: a refresh that
-    /// waits stays in the queue, as after an exception in 1.26.0.
+    /// Renders a fresh reply (`data`) with the previous reply (`None` after a period change). An error prints.
     fn render(&self, data: &Rc<Row>, previous: Option<&Rc<Row>>) -> Result<(), BadReply>;
-    /// Called on HTTP 304 after `nowMs` has moved to the PC clock. An error ends this refresh, as in `render`.
+    /// Called on HTTP 304 after `nowMs` has moved to the PC clock. An error prints.
     fn time_changed(&self) -> Result<(), BadReply> {
         Ok(())
     }
@@ -1053,19 +1052,15 @@ impl ActivityWindow {
             }
             Ok(Reply::NotModified) if !is_sync_fetch => {
                 let now = (self.clock)();
+                // With no data, the period changed and changed back during this read, and the refresh in the queue brings the data.
                 let has_data = self.data.borrow_mut().as_mut().map(|data| {
                     Rc::make_mut(data).insert("nowMs".into(), Value::from(now));
                 });
-                if has_data.is_none() {
-                    // The period changed and changed back during this read. As in 1.26.0, the queued refresh waits for the next poll or event.
-                    print_error("TypeError: 'NoneType' object does not support item assignment");
-                    return;
-                }
-                if let Some(delegate) = self.delegate()
+                if has_data.is_some()
+                    && let Some(delegate) = self.delegate()
                     && let Err(error) = delegate.time_changed()
                 {
                     print_error(error);
-                    return;
                 }
             }
             Ok(Reply::Data(data)) => {
@@ -1077,7 +1072,6 @@ impl ActivityWindow {
                     && let Err(error) = delegate.render(&data, previous.as_ref())
                 {
                     print_error(error);
-                    return;
                 }
             }
             Ok(Reply::NotModified) => {}

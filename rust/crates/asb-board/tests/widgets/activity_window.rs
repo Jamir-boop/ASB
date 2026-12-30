@@ -489,9 +489,8 @@ pub fn period_change_and_reconnect_during_held_read_drop_old_reply() {
     win.finish();
 }
 
-/// The period changes and changes back during a read with a tag, and the engine answers 304: there is no data to keep. As in 1.26.0, the refresh in the
-/// queue does not run at once, and the next one runs two times.
-pub fn a_304_with_no_data_leaves_the_loading_page_until_the_next_refresh() {
+/// The period changes and changes back during a read with a tag, and the engine answers 304: the refresh in the queue brings the data.
+pub fn a_304_with_no_data_reads_the_data_again() {
     let dir = TempDir::new().unwrap();
     let engine = Engine::new();
     engine.say_with("/api/activity/messages", 200, &json!({"nowMs": 100}), Some("\"first\""));
@@ -505,19 +504,13 @@ pub fn a_304_with_no_data_leaves_the_loading_page_until_the_next_refresh() {
     win.set_period("30d").unwrap();
     win.set_period("7d").unwrap();
     engine.hold(false);
-    run_for(400);
-    assert_eq!(engine.count("/api/activity/messages"), 2);
-    assert!(win.data().is_none());
-    assert_eq!(win.stack().visible_child_name().as_deref(), Some("loading"));
-
-    win.refresh();
-    wait_until(|| engine.count("/api/activity/messages") == 4);
+    wait_until(|| del.renders.borrow().len() == 2);
+    assert_eq!(engine.count("/api/activity/messages"), 3);
     assert_eq!(win.stack().visible_child_name().as_deref(), Some("data"));
     win.finish();
 }
 
-/// An error in the render of a window ends this refresh: the refresh in the queue waits for the next one.
-pub fn an_error_in_a_render_keeps_the_queued_refresh_for_the_next_one() {
+pub fn an_error_in_a_render_loses_no_queued_refresh() {
     let dir = TempDir::new().unwrap();
     let engine = Engine::new();
     engine.say("/api/activity/messages", &json!({"n": 1}));
@@ -529,11 +522,8 @@ pub fn an_error_in_a_render_keeps_the_queued_refresh_for_the_next_one() {
     wait_until(|| engine.count("/api/activity/messages") == 1);
     win.refresh();
     engine.hold(false);
-    run_for(400);
-    assert_eq!((engine.count("/api/activity/messages"), del.renders.borrow().len()), (1, 1));
-
-    win.refresh();
-    wait_until(|| del.renders.borrow().len() == 3);
+    wait_until(|| del.renders.borrow().len() == 2);
+    assert_eq!(engine.count("/api/activity/messages"), 2);
     win.finish();
 }
 
