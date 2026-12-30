@@ -1,6 +1,6 @@
 //! `test/asb-desktop.test.mjs`: the launcher with fakes, and the follow mode of the board. `process/` has the tests with real programs.
 //! "a failed asb-engine.mjs import ends the launcher ..." has no port: there is no module to load. "launcher exit ... stops its synthetic native
-//! process" is a signal here (`process/oracle.rs`), because the launcher has no other end while its board runs.
+//! process" is a signal here, because the launcher has no other end while its board runs.
 
 use std::cell::{Cell, RefCell};
 use std::future::{Future, pending, ready};

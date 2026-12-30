@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read};
-use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -403,24 +403,6 @@ impl Fake {
             }
         }
         files
-    }
-
-    /// Makes the files that `files` gave.
-    pub fn write_files(&self, files: &Value) {
-        // The sorted names have each folder before what is in it.
-        for (name, value) in files.as_object().unwrap() {
-            let file = format!("{}/{name}", self.folder);
-            if let Some(target) = value["link"].as_str() {
-                symlink(target, &file).unwrap();
-                continue;
-            }
-            let mode = value["folder"].as_u64().or(value["mode"].as_u64()).unwrap() as u32;
-            match value["text"].as_str() {
-                Some(text) => fs::write(&file, text).unwrap(),
-                None => fs::create_dir_all(&file).unwrap(),
-            }
-            fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
-        }
     }
 }
 

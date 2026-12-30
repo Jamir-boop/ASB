@@ -1,5 +1,5 @@
 //! The tests of `asb-service.test.mjs`, `asb-package-launcher.test.mjs`, `asb-windows.test.mjs` (the dispatcher and the log), and
-//! `linux-system.test.mjs:238` that need the real command. `oracle.rs` has the ones that compare with 1.26.0.
+//! `linux-system.test.mjs:238` that need the real command.
 
 use std::fs;
 use std::io::Write as _;
@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use asb::engine::{EngineRun, run_engine};
 use asb::engine_windows::log_to_file;
 use asb::instance::{InstanceReply, ServiceRuntime};
 use asb_core::folder::read_dir_sorted;
@@ -20,7 +21,7 @@ use asb_core::js;
 use asb_core::memory_trim::MALLOC_ENV;
 #[cfg(target_env = "gnu")]
 use asb_core::memory_trim::TRIM_SETTLE_MS;
-use asb_core::platform::{Env, Runtime, current_env};
+use asb_core::platform::{Env, Platform, Runtime, current_env};
 #[cfg(target_env = "gnu")]
 use asb_core::process::{RunOptions, run_command};
 use asb_core::program;
@@ -99,12 +100,27 @@ fn open_board(world: &World) {
     assert_eq!(world.request("/api/agent/ui", Some(&board.to_string())).unwrap().status_code, 200);
 }
 
-/// `EngineRun` with another removal of the runtime record (`oracle::engine_with_another_removal`).
-fn engine_with_removal(world: &World, removal: &str) -> Program {
+/// The engine of the next function: the removal of its runtime record never ends.
+#[test]
+fn engine_with_a_removal_that_hangs() {
+    let env = current_env();
+    if !env.contains_key("ASB_TEST_REMOVAL") {
+        return;
+    }
+    program::start(Runtime::Node);
+    let mut options = EngineRun::new(&env, &env["HOME"], Platform::Linux, &env["ASB_TEST_ROOT"]);
+    options.remove_record = |_, _, _| loop {
+        std::thread::park();
+    };
+    let runtime = asb_engine::runtime().unwrap();
+    let _ = tokio::task::LocalSet::new().block_on(&runtime, run_engine(options));
+}
+
+fn start_engine_with_a_removal_that_hangs(world: &World) -> Program {
     let mut command = Command::new(std::env::current_exe().unwrap());
-    command.args(["--exact", "oracle::engine_with_another_removal", "--nocapture", "--test-threads=1"]);
+    command.args(["--exact", "command::engine_with_a_removal_that_hangs", "--nocapture", "--test-threads=1"]);
     let package = world.path("pkg").to_str().unwrap().to_owned();
-    let env = [("ASB_TEST_REMOVAL", removal), ("ASB_TEST_ROOT", &*package)];
+    let env = [("ASB_TEST_REMOVAL", "hang"), ("ASB_TEST_ROOT", &*package)];
     world.start(&mut command, &env.map(|(name, value)| (name.into(), value.into())).into_iter().collect(), "")
 }
 
@@ -113,7 +129,7 @@ fn engine_with_removal(world: &World, removal: &str) -> Program {
 fn the_engine_starts_and_stops_in_the_order_of_the_contract() {
     let mut world = World::new();
     world.set(&TRAY);
-    let engine = engine_with_removal(&world, "hang");
+    let engine = start_engine_with_a_removal_that_hangs(&world);
     let has = |text: &str| world.log().contains(text);
     let mut events = Vec::new();
     // The runtime record and the port are there before the probe of the tray, and the line on stdout comes after it.

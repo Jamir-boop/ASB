@@ -32,10 +32,6 @@ mod registry;
 mod skill;
 mod status;
 
-#[cfg(all(test, unix))]
-#[path = "../../tests/bridge_fixture/mod.rs"]
-mod bridge_fixture;
-
 pub use agy::{AgyStatus, status_agy};
 pub use codex::{CodexResult, codex_bun_on_path, has_old_plugin};
 pub use main::{install, main, next_steps, run_bridge_process, uninstall};

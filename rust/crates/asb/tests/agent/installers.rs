@@ -364,6 +364,41 @@ fn codex_status_install_and_remove_on_an_explicit_home() {
     assert_eq!(home.tree(), before);
 }
 
+#[test]
+fn mcode_status_install_and_remove_of_a_given_file_and_bad_command_lines_change_nothing() {
+    let home = Folder::new();
+    let file = home.profile("mcode", "hooks.json", &json!({ "other": 1, "hooks": {} }));
+    let file = format!("{file}/hooks.json");
+    let run = |action: &str| {
+        let output = home.run(&["mcode-hook", action, "--file", &file, "--json"]);
+        assert_eq!((output.code, &*output.stderr), (0, ""), "{action}");
+        output.json()
+    };
+    assert_eq!(run("status"), json!({ "file": file, "state": "not installed" }));
+    assert_eq!(run("install"), json!({ "file": file, "result": "installed" }));
+    let saved = home.value("mcode/hooks.json");
+    assert_eq!((&saved["enabled"], &saved["other"]), (&json!(true), &json!(1)));
+    assert!(saved["hooks"].to_string().contains(&format!("'{LAUNCHER}' agent mcode-hook")), "{saved}");
+    assert_eq!(run("status"), json!({ "file": file, "state": "installed" }));
+    let before = home.tree();
+    for (args, code, stderr) in [
+        (&["mcode-hook", "install", "--file", "hooks.json"][..], 2, "Usage: asb agent mcode-hook"),
+        (&["mcode-hook", "install", "--data-dir", "data"], 2, "Usage: asb agent mcode-hook"),
+        (&["mcode-hook", "install", "--other", "/x"], 2, "Usage: asb agent mcode-hook"),
+    ] {
+        let output = home.run(args);
+        assert_eq!((output.code, output.stderr.contains(stderr)), (code, true), "{args:?} {output:?}");
+    }
+    for (launcher, text) in [("", "from the installed asb"), ("/opt/asb'\n", "cannot run the mcode hook")] {
+        let env = home.env(&[("ASB_INSTALLED_LAUNCHER", launcher)]);
+        let output = home.run_in(&env, &["mcode-hook", "install", "--file", &file]);
+        assert_eq!((output.code, output.stderr.contains(text)), (1, true), "{launcher:?} {output:?}");
+    }
+    assert_eq!(home.tree(), before);
+    assert_eq!(run("remove"), json!({ "file": file, "result": "removed" }));
+    assert_eq!(run("status"), json!({ "file": file, "state": "not installed" }));
+}
+
 /// `test/asb-phone-api.test.mjs` 92: the command. `part_wiring/engine.rs` has the engine with the same sources.
 #[test]
 fn the_codex_targets_are_the_enabled_homes_of_the_asb_sources() {

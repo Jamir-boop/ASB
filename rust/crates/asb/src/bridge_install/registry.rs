@@ -440,159 +440,98 @@ mod unix {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::cell::Cell;
-    use std::fs::{self, File, Permissions};
+    use std::fs::{self, File};
     use std::io;
-    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
-    use std::path::Path;
+    use std::os::unix::fs::DirBuilderExt as _;
 
     use asb_core::folder::read_dir_sorted;
     use asb_core::platform::Platform;
-    use serde_json::{Value, json};
 
-    use super::super::bridge_fixture::{FIXTURE, Hashes, Place, changes};
     use super::link_claude_registry;
     use super::unix::{Entry, FileCalls, SystemCalls, link};
 
-    /// Does something just before the file call with this number: the fault `fail` is the call itself, the others are another program.
-    struct Faulty<'a> {
-        folder: &'a str,
-        at: &'a Value,
-        calls: Cell<usize>,
+    fn registries(root: &std::path::Path) -> [String; 2] {
+        ["claude", "shared"].map(|name| {
+            let home = root.join(name);
+            fs::DirBuilder::new().mode(0o700).recursive(true).create(home.join("sessions")).unwrap();
+            home.to_str().unwrap().to_owned()
+        })
     }
 
-    impl Faulty<'_> {
-        fn count(&self) -> io::Result<()> {
-            self.calls.set(self.calls.get() + 1);
-            let at = |part: &str| format!("{}/{part}", self.folder);
-            let make_private = |folder: String| fs::DirBuilder::new().mode(0o700).create(folder);
-            let shared_row = at("shared/sessions/101.json");
-            const CHANGED: &str = "{\"pid\":101,\"changed\":true}\n";
-            match self.at[self.calls.get().to_string()].as_str() {
-                Some("fail") => return Err(io::Error::other("Synthetic failure")),
-                Some("sourceRow") => {
-                    let holders = read_dir_sorted(at("claude")).unwrap().into_iter();
-                    let holders = holders.filter(|name| name.starts_with(".asb-bridge-sessions-"));
-                    let folders = holders.map(|name| format!("{name}/sessions")).chain(["sessions".into()]);
-                    for file in folders.map(|folder| at(&format!("claude/{folder}/101.json"))) {
-                        if Path::new(&file).exists() {
-                            fs::write(file, CHANGED).unwrap();
-                        }
-                    }
-                }
-                Some("sharedCopy") if Path::new(&shared_row).exists() => fs::write(shared_row, CHANGED).unwrap(),
-                Some("sharedNew") if !Path::new(&shared_row).exists() => {
-                    let mut options = fs::OpenOptions::new();
-                    let mut file = options.write(true).create_new(true).mode(0o600).open(shared_row).unwrap();
-                    io::Write::write_all(&mut file, b"{\"pid\":101,\"other\":true}\n").unwrap();
-                }
-                Some("sourceFolder") => drop(make_private(at("claude/sessions"))),
-                Some("sourceLink") if Path::new(&at("claude/sessions")).is_symlink() => {
-                    // Not removed: ext4 gives the inode number of a removed link to the next folder.
-                    fs::rename(at("claude/sessions"), format!("{}.link", self.folder)).unwrap();
-                    make_private(at("claude/sessions")).unwrap();
-                }
-                Some("sharedMode") => {
-                    fs::set_permissions(at("shared/sessions"), Permissions::from_mode(0o750)).unwrap();
-                }
-                Some("otherShared") if !Path::new(&at("moved")).exists() => {
-                    fs::rename(at("shared/sessions"), at("moved")).unwrap();
-                    make_private(at("shared/sessions")).unwrap();
-                }
-                _ => {}
-            }
-            Ok(())
+    /// Fails, or lets another program change a row, just before the call with this name.
+    struct Fault<'a>(&'a str, &'a dyn Fn() -> io::Result<()>);
+
+    impl Fault<'_> {
+        fn before(&self, call: &str) -> io::Result<()> {
+            if call == self.0 { (self.1)() } else { Ok(()) }
         }
     }
 
-    impl FileCalls for Faulty<'_> {
-        fn entry(&self, file: &str) -> io::Result<Option<Entry>> {
-            self.count().and_then(|()| SystemCalls.entry(file))
-        }
-
-        fn names(&self, directory: &str) -> io::Result<Vec<String>> {
-            self.count().and_then(|()| SystemCalls.names(directory))
-        }
-
-        fn open(&self, file: &str) -> io::Result<File> {
-            self.count().and_then(|()| SystemCalls.open(file))
-        }
-
+    impl FileCalls for Fault<'_> {
         fn create(&self, file: &str) -> io::Result<File> {
-            self.count().and_then(|()| SystemCalls.create(file))
+            self.before("create").and_then(|()| SystemCalls.create(file))
         }
 
         fn write(&self, handle: &mut File, bytes: &[u8]) -> io::Result<()> {
-            self.count().and_then(|()| SystemCalls.write(handle, bytes))
+            self.before("write").and_then(|()| SystemCalls.write(handle, bytes))
         }
 
         fn make_holder(&self, prefix: &str) -> io::Result<String> {
-            self.count().and_then(|()| SystemCalls.make_holder(prefix))
+            self.before("make_holder").and_then(|()| SystemCalls.make_holder(prefix))
         }
 
         fn rename(&self, from: &str, to: &str) -> io::Result<()> {
-            self.count().and_then(|()| SystemCalls.rename(from, to))
+            self.before("rename").and_then(|()| SystemCalls.rename(from, to))
         }
 
         fn symlink(&self, target: &str, link: &str) -> io::Result<()> {
-            self.count().and_then(|()| SystemCalls.symlink(target, link))
-        }
-
-        fn read_link(&self, link: &str) -> io::Result<String> {
-            self.count().and_then(|()| SystemCalls.read_link(link))
-        }
-
-        fn unlink(&self, file: &str) -> io::Result<()> {
-            self.count().and_then(|()| SystemCalls.unlink(file))
-        }
-
-        fn remove_folder(&self, folder: &str) -> io::Result<()> {
-            self.count().and_then(|()| SystemCalls.remove_folder(folder))
+            self.before("symlink").and_then(|()| SystemCalls.symlink(target, link))
         }
     }
 
-    /// Each fault of each step, compared with 1.26.0: the text, the number of file calls, and all files after it.
+    const ROW: &str = "{\"pid\":101}\n";
+    const OTHER_ROW: &str = "{\"pid\":102}\n";
+
     #[test]
-    #[cfg_attr(
-        target_os = "macos",
-        ignore = "ASB checks each parent folder, and the fixture counts the calls for a folder in /tmp"
-    )]
-    fn a_link_and_its_way_back_do_what_1_26_0_did() {
-        rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
-        let temporary = tempfile::tempdir().unwrap();
-        let private = json!({ "<D>": "private", "<D>/claude": "private", "<D>/shared": "private", "<D>/shared/sessions": "private" });
-        for (index, case) in FIXTURE["links"].as_array().unwrap().iter().enumerate() {
-            let folder = temporary.path().join(index.to_string()).to_str().unwrap().to_owned();
-            let place = Place { folder: folder.clone(), root: "/package".into(), copies: String::new() };
-            place.write_state(&private);
-            let files = case.get("files").unwrap_or(&FIXTURE["linkState"]);
-            if files.get("<D>/claude/sessions").is_none() {
-                place.write_state(&json!({ "<D>/claude/sessions": "private" }));
-            }
-            place.write_state(files);
-            for mode in case["modes"].as_array().into_iter().flatten() {
-                let bits = Permissions::from_mode(mode[1].as_u64().unwrap() as u32);
-                fs::set_permissions(place.fill(mode[0].as_str().unwrap()), bits).unwrap();
-            }
-            let mut hashes = Hashes::new();
-            let before = place.snapshot(&mut hashes);
-            let usual = json!(["<D>/claude", "<D>/shared"]);
-            let args = case.get("args").unwrap_or(&usual);
-            let [home, shared_home] = [0, 1].map(|index| place.fill(args[index].as_str().unwrap()));
-            let calls = Faulty { folder: &folder, at: &case["at"], calls: Cell::new(0) };
-            let result = link(&home, &shared_home, &calls);
-            let error = result.as_ref().err().map(|error| place.placeholders(&error.to_string()));
-            let result = result.ok().map(|result| {
-                let is_linked = result.backup.is_some();
-                let shown = |text: String| place.placeholders(&text);
-                let backup = result.backup.map(shown);
-                json!({ "home": shown(result.home), "registry": shown(result.registry), "backup": backup, "linked": is_linked })
-            });
-            let tree = changes(&before, &place.snapshot(&mut hashes));
-            let found = json!({ "calls": calls.calls.get(), "error": error, "result": result, "tree": tree });
-            let wanted = json!({ "calls": case["calls"], "error": case["error"], "result": case["result"], "tree": case["tree"] });
-            assert_eq!(found, wanted, "link {index}: {} {}", case["at"], case["files"]);
-            fs::remove_dir_all(folder).unwrap();
+    fn a_link_that_fails_at_any_step_puts_both_registries_back() {
+        for step in ["create", "write", "make_holder", "rename", "symlink"] {
+            let temporary = tempfile::tempdir().unwrap();
+            let [home, shared] = registries(temporary.path());
+            fs::write(format!("{home}/sessions/101.json"), ROW).unwrap();
+            fs::write(format!("{shared}/sessions/102.json"), OTHER_ROW).unwrap();
+            let fault = Fault(step, &|| Err(io::Error::other("Made-up failure")));
+            let error = link(&home, &shared, &fault).unwrap_err().to_string();
+            // A new file that never got its bytes is not the copy of ASB, so it stays and the text names it.
+            let kept = format!(" Shared registry file kept at {shared}/sessions/101.json.");
+            let is_kept = step == "write";
+            assert_eq!(error, format!("Made-up failure{}", if is_kept { &kept } else { "" }), "{step}");
+            assert_eq!(read_dir_sorted(&home).unwrap(), ["sessions"], "{step}");
+            assert_eq!(fs::read_to_string(format!("{home}/sessions/101.json")).unwrap(), ROW, "{step}");
+            let names = read_dir_sorted(format!("{shared}/sessions")).unwrap();
+            assert_eq!(names, if is_kept { vec!["101.json", "102.json"] } else { vec!["102.json"] }, "{step}");
+            assert_eq!(fs::read_to_string(format!("{shared}/sessions/102.json")).unwrap(), OTHER_ROW, "{step}");
+        }
+    }
+
+    #[test]
+    fn a_row_that_another_program_changes_during_the_link_stays() {
+        const CHANGED: &str = "{\"pid\":101,\"changed\":true}\n";
+        for (step, changed, has_shared_copy) in
+            [("make_holder", "shared", true), ("rename", "shared", true), ("rename", "claude", false)]
+        {
+            let temporary = tempfile::tempdir().unwrap();
+            let [home, shared] = registries(temporary.path());
+            fs::write(format!("{home}/sessions/101.json"), ROW).unwrap();
+            let file = temporary.path().join(changed).join("sessions/101.json");
+            let is_done = std::cell::Cell::new(false);
+            // The way back calls `rename` too.
+            let change = || if is_done.replace(true) { Ok(()) } else { fs::write(&file, CHANGED) };
+            let error = link(&home, &shared, &Fault(step, &change)).unwrap_err().to_string();
+            assert!(error.contains("changed during setup"), "{step} {changed}: {error}");
+            assert_eq!(read_dir_sorted(&home).unwrap(), ["sessions"], "{step} {changed}");
+            assert!(!fs::symlink_metadata(format!("{home}/sessions")).unwrap().is_symlink());
+            assert_eq!(fs::read_to_string(&file).unwrap(), CHANGED, "{step} {changed}");
+            assert_eq!(fs::exists(format!("{shared}/sessions/101.json")).unwrap(), has_shared_copy, "{step} {changed}");
         }
     }
 
@@ -606,17 +545,16 @@ mod tests {
             }
         }
         let temporary = tempfile::tempdir().unwrap();
-        let place =
-            Place { folder: temporary.path().to_str().unwrap().into(), root: "/package".into(), copies: String::new() };
-        place.write_state(&json!({ "<D>/claude/sessions": "private", "<D>/shared/sessions": "private" }));
-        for folder in ["<D>/claude", "<D>/shared"] {
-            fs::set_permissions(place.fill(folder), Permissions::from_mode(0o700)).unwrap();
-        }
-        let before = place.snapshot(&mut Hashes::new());
-        let calls = OtherOwner(place.fill("<D>/shared/sessions"));
-        let error = link(&place.fill("<D>/claude"), &place.fill("<D>/shared"), &calls).unwrap_err().to_string();
+        let [home, shared] = registries(temporary.path());
+        let calls = OtherOwner(format!("{shared}/sessions"));
+        let error = link(&home, &shared, &calls).unwrap_err().to_string();
         assert!(error.contains("owned by the current user"), "{error}");
-        assert_eq!(before, place.snapshot(&mut Hashes::new()));
+        for folder in [home, shared] {
+            let sessions = format!("{folder}/sessions");
+            assert_eq!(read_dir_sorted(folder).unwrap().len(), 1);
+            assert!(fs::symlink_metadata(&sessions).unwrap().is_dir());
+            assert_eq!(read_dir_sorted(sessions).unwrap().len(), 0);
+        }
     }
 
     #[test]

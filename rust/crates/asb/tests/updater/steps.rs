@@ -14,10 +14,8 @@ use tokio::task::LocalSet;
 use super::world::{Names, Played, World};
 use super::*;
 
-static LINES: LazyLock<Value> = LazyLock::new(|| {
-    let fixture: Value = serde_json::from_str(include_str!("../fixtures/package-update.json")).unwrap();
-    fixture["lines"].clone()
-});
+static LINES: LazyLock<Value> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../fixtures/update-lines.json")).unwrap());
 const SHOW: &str = "systemctl --user show -p MainPID --value asb.service | 120000";
 const RESTART: &str = "systemctl --user restart asb.service | 120000";
 const STOP: &str = "<home>/bin/asb engine stop | 120000";

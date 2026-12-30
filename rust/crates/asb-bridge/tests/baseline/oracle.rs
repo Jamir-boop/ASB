@@ -14,11 +14,8 @@ use serde_json::{Value, json};
 
 use crate::support::{temporary, text};
 
-static VALUES: LazyLock<Value> = LazyLock::new(|| {
-    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/bridge-transport.json");
-    let file = std::env::var("ASB_BRIDGE_TRANSPORT").unwrap_or_else(|_| default.into());
-    js::parse(&std::fs::read_to_string(file).unwrap()).unwrap()
-});
+static VALUES: LazyLock<Value> =
+    LazyLock::new(|| js::parse(include_str!("../fixtures/bridge-transport.json")).unwrap());
 
 /// Fails with the rows whose result differs from the last `wanted` values.
 fn each(table: &str, wanted: usize, check: impl Fn(&[Value]) -> Vec<Value>) {
@@ -307,7 +304,7 @@ fn oracle_limits() {
     }
 }
 
-/// The results of two equal messages with 1 ms between them, as `twoMessages` of the generator.
+/// The results of two equal messages with 1 ms between them.
 fn two_messages(database: &Connection) -> Value {
     guard::create_peer_guard(database).unwrap();
     let results = [0, 1].map(|ms| match guard::admit(database, "p", "one", &[], None, 1_766_400_000_000 + ms) {

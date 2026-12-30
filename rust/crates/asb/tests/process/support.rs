@@ -239,10 +239,6 @@ impl Program {
         wait_for(text, || self.stdout().contains(text).then_some(()));
     }
 
-    pub fn wait_for_stderr(&self, text: &str) {
-        wait_for(text, || self.stderr().contains(text).then_some(()));
-    }
-
     pub fn end(mut self) -> End {
         wait_for("the end of a program", || self.waiter.as_ref()?.is_finished().then_some(()));
         let status = self.waiter.take().unwrap().join().unwrap();

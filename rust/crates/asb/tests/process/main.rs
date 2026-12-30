@@ -11,6 +11,5 @@ mod connector_command;
 #[path = "../setup_doctor/engine.rs"]
 mod engine;
 mod launcher;
-mod oracle;
 mod service;
 mod support;

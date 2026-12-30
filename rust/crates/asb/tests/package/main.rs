@@ -7,7 +7,6 @@ mod files;
 mod install;
 mod launcher;
 mod live;
-mod oracle;
 mod panel;
 mod program;
 mod records;

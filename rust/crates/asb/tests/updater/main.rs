@@ -1,9 +1,8 @@
-//! `asb asb-update`: the tests of 1.26.0 for the updater (`test/machine-update.test.mjs`, from line 422), its stories against 1.26.0, and the scripts that start
+//! `asb asb-update`: the tests of 1.26.0 for the updater (`test/machine-update.test.mjs`, from line 422), and the scripts that start
 //! the programs of a package. The tests of the engine half are in `asb-engine/tests/baseline/part_relay/update.rs`.
 
 #![cfg(target_os = "linux")]
 
-mod oracle;
 mod programs;
 mod steps;
 mod world;

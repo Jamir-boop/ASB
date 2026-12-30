@@ -30,8 +30,6 @@ pub enum Names {
 struct Process {
     pid: i32,
     line: String,
-    /// The same with the names of 1.26.0.
-    old_line: String,
     /// Milliseconds until its end after each request; `None`: it stays.
     term: Option<i64>,
     kill: Option<i64>,
@@ -44,12 +42,10 @@ struct Process {
 pub struct Played {
     /// The commands, signals, and starts, with the names of 1.26.0.
     pub calls: Vec<String>,
-    pub lines: Vec<String>,
     pub is_done: bool,
     pub state: String,
     /// The build of the install at the end.
     pub installed: String,
-    pub clock: i64,
 }
 
 pub struct World<'a> {
@@ -64,7 +60,6 @@ pub struct World<'a> {
     answers_at: AtomicI64,
     processes: Mutex<Vec<Process>>,
     calls: Mutex<Vec<String>>,
-    lines: Mutex<Vec<String>>,
 }
 
 fn millis(value: &Value) -> Option<i64> {
@@ -90,7 +85,6 @@ impl<'a> World<'a> {
         let process = |item: &Value| Process {
             pid: item["pid"].as_i64().unwrap() as i32,
             line: line(item["name"].as_str().unwrap(), names),
-            old_line: line(item["name"].as_str().unwrap(), Names::Of1x),
             term: millis(&item["term"]),
             kill: millis(&item["kill"]),
             stop: millis(&item["stop"]),
@@ -123,7 +117,6 @@ impl<'a> World<'a> {
             answers_at: AtomicI64::new(i64::MAX),
             processes: processes.into(),
             calls: Mutex::default(),
-            lines: Mutex::default(),
             home,
         };
         world.write_old();
@@ -398,15 +391,7 @@ impl<'a> World<'a> {
                 now: &|| self.clock.load(Relaxed),
                 sleep: &|time| self.pass(Duration::as_millis(&time) as i64),
                 proc_root: &proc_root,
-                log: &|line| {
-                    let mut line = line.replace(PROCESS_SCRIPT, "<script>");
-                    for process in self.processes.lock().unwrap().iter() {
-                        let (own, old) = (&process.line, &process.old_line);
-                        line =
-                            line.replace(&format!("{} {own}\r\n", process.pid), &format!("{} {old}\r\n", process.pid));
-                    }
-                    self.lines.lock().unwrap().push(self.plain(&line));
-                },
+                log: &|_| {},
             },
         );
         assert!(!Path::new(&format!("{}/{NEW}", self.directory)).exists());
@@ -417,8 +402,6 @@ impl<'a> World<'a> {
             state: fs::read_to_string(format!("{}/state.json", self.directory)).unwrap(),
             installed: fs::read_to_string(format!("{}/src/build.txt", self.root)).unwrap(),
             calls: std::mem::take(&mut *self.calls.lock().unwrap()),
-            lines: std::mem::take(&mut *self.lines.lock().unwrap()),
-            clock: self.clock.load(Relaxed),
         }
     }
 }

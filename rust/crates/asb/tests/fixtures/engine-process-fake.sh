@@ -1,6 +1,5 @@
 #!/bin/sh
-# The made-up systemctl, tray, and board of the oracle `engine-process`. 1.26.0 starts one Python (ASB_PYTHON) for the probe, the tray, and the
-# board; 2.0.0 starts `asb-tray` and `asb-board`. Each start writes its lines to $FAKE_LOG, which the test compares.
+# The made-up systemctl, kitty, tray, and board of `tests/process`. Each start writes its lines to $FAKE_LOG, which the tests read.
 case "${0##*/} ${1:-}" in
   "python -c" | "asb-tray --probe") role=probe ;;
   "python "*/asb-tray.py | "asb-tray ") role=tray ;;
