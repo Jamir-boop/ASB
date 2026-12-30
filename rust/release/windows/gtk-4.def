@@ -246,6 +246,7 @@ EXPORTS
   gtk_orientation_get_type
   gtk_overflow_get_type
   gtk_overlay_add_overlay
+  gtk_overlay_get_child
   gtk_overlay_get_type
   gtk_overlay_new
   gtk_overlay_remove_overlay
