@@ -10,6 +10,7 @@ use asb_core::mcode::live::mcode_bridge_id;
 use asb_core::opencode::rows::open_code_bridge_id;
 use asb_core::references::is_token;
 use asb_core::thread::Thread;
+use indexmap::IndexMap;
 use serde::{Serialize, Serializer};
 
 use crate::status::{CLAUDE, REMOTE_CACHE};
@@ -31,90 +32,24 @@ pub struct SessionMessage {
     pub at_ms: f64,
 }
 
-/// The row of each native session key, in the order of the first use of a key. A key of two rows has no row, and never gets one again.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct KeyLookup {
-    keys: Vec<(String, Option<String>)>,
-    places: HashMap<String, usize>,
-}
-
-impl KeyLookup {
-    /// `sessionKeyLookup`: the pairs of a key and its row, which is `None` for a key that is ambiguous already. An empty key does not count.
-    pub fn new<'a>(pairs: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) -> Self {
-        let BorrowedLookup { keys, places } = BorrowedLookup::new(pairs);
-        Self {
-            keys: keys.into_iter().map(|(key, row_id)| (key.to_owned(), row_id.map(str::to_owned))).collect(),
-            places: places.into_iter().map(|(key, place)| (key.to_owned(), place)).collect(),
-        }
-    }
-
-    /// `None`: no row has the key. `Some(None)`: more than one row has it.
-    pub fn get(&self, key: &str) -> Option<Option<&str>> {
-        self.places.get(key).map(|place| self.keys[*place].1.as_deref())
-    }
-
-    /// The row of a key that one row has.
-    pub fn row_of(&self, key: &str) -> Option<&str> {
-        self.get(key).flatten()
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
-        self.keys.iter().map(|(key, row_id)| (&**key, row_id.as_deref()))
-    }
-}
-
-/// `KeyLookup` during one build.
-struct BorrowedLookup<'a> {
-    keys: Vec<(&'a str, Option<&'a str>)>,
-    places: HashMap<&'a str, usize>,
-}
-
-impl<'a> BorrowedLookup<'a> {
-    fn new(pairs: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) -> Self {
-        let mut lookup = Self { keys: Vec::new(), places: HashMap::new() };
-        for (key, row_id) in pairs.into_iter().filter(|(key, _)| !key.is_empty()) {
-            let place = *lookup.places.entry(key).or_insert(lookup.keys.len());
-            if let Some((_, kept)) = lookup.keys.get_mut(place) {
-                *kept = kept.filter(|kept| Some(*kept) == row_id);
-            } else {
-                lookup.keys.push((key, row_id));
-            }
-        }
-        lookup
-    }
-
-    fn get(&self, key: &str) -> Option<Option<&'a str>> {
-        self.places.get(key).map(|place| self.keys[*place].1)
-    }
-}
-
+/// The row of each native session key that only one row has.
+pub type KeyLookup = HashMap<String, String>;
 /// The native keys of each row, in the order of their first key.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RowKeys {
-    rows: Vec<(String, Vec<String>)>,
-    places: HashMap<String, usize>,
+pub type RowKeys = IndexMap<String, Vec<String>>;
+
+/// The row of each key, in the order of the first use of a key. A key of two rows has none, and never gets one again. An empty key does not count.
+fn rows_of_keys<'a>(pairs: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) -> IndexMap<&'a str, Option<&'a str>> {
+    let mut rows: IndexMap<&str, Option<&str>> = IndexMap::new();
+    for (key, row_id) in pairs.into_iter().filter(|(key, _)| !key.is_empty()) {
+        rows.entry(key).and_modify(|kept| *kept = kept.filter(|kept| Some(*kept) == row_id)).or_insert(row_id);
+    }
+    rows
 }
 
-impl RowKeys {
-    pub fn add(&mut self, row_id: &str, key: &str) {
-        let place = match self.places.get(row_id) {
-            Some(place) => *place,
-            None => {
-                self.places.insert(row_id.to_owned(), self.rows.len());
-                self.rows.push((row_id.to_owned(), Vec::new()));
-                self.rows.len() - 1
-            }
-        };
-        self.rows[place].1.push(key.to_owned());
-    }
-
-    pub fn get(&self, row_id: &str) -> Option<&[String]> {
-        self.places.get(row_id).map(|place| &*self.rows[*place].1)
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &[String])> {
-        self.rows.iter().map(|(row_id, keys)| (&**row_id, &**keys))
-    }
+/// The row is `None` for a key that is ambiguous already.
+pub fn key_lookup<'a>(pairs: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) -> KeyLookup {
+    let rows = rows_of_keys(pairs).into_iter();
+    rows.filter_map(|(key, row_id)| Some((key.to_owned(), row_id?.to_owned()))).collect()
 }
 
 /// The keys of the local rows and the incoming messages whose sender is no local key, for the machine group (`sessionMessageKeys`).
@@ -131,8 +66,8 @@ impl MessageKeys {
     pub fn lookup(&self) -> KeyLookup {
         let ambiguous = self.ambiguous.iter().map(|key| (&**key, None));
         let of_rows =
-            self.keys_by_row.iter().flat_map(|(row_id, keys)| keys.iter().map(move |key| (&**key, Some(row_id))));
-        KeyLookup::new(ambiguous.chain(of_rows))
+            self.keys_by_row.iter().flat_map(|(row_id, keys)| keys.iter().map(move |key| (&**key, Some(&**row_id))));
+        key_lookup(ambiguous.chain(of_rows))
     }
 }
 
@@ -194,7 +129,7 @@ pub fn resolve_session_messages<'a>(
             add_keys(thread, row_id, &mut pairs);
         }
     }
-    let lookup = BorrowedLookup::new(pairs.iter().map(|(key, row_id)| (&**key, Some(*row_id))));
+    let lookup = rows_of_keys(pairs.iter().map(|(key, row_id)| (&**key, Some(*row_id))));
     let (mut messages, mut unresolved) = (MessageSet::default(), MessageSet::default());
     for thread in threads.iter().filter(|thread| !thread.incoming_messages.is_empty()) {
         let Some(to) = row_of(thread) else { continue };
@@ -202,18 +137,18 @@ pub fn resolve_session_messages<'a>(
             if !(message.at_ms >= now_ms - WINDOW_MS && message.at_ms <= now_ms + EARLY_MS) {
                 continue;
             }
-            match lookup.get(&message.from) {
+            match lookup.get(&*message.from) {
                 // A sender that is not a local key can be a session on another machine.
                 None if !message.from.is_empty() => unresolved.add(&message.from, to, message.at_ms),
-                Some(Some(from)) if from != to => messages.add(from, to, message.at_ms),
+                Some(Some(from)) if *from != to => messages.add(from, to, message.at_ms),
                 _ => {}
             }
         }
     }
     let mut keys = MessageKeys { unresolved: unresolved.messages, ..MessageKeys::default() };
-    for (key, row_id) in lookup.keys {
+    for (key, row_id) in lookup {
         match row_id {
-            Some(row_id) => keys.keys_by_row.add(row_id, key),
+            Some(row_id) => keys.keys_by_row.entry(row_id.to_owned()).or_default().push(key.to_owned()),
             None => keys.ambiguous.push(key.to_owned()),
         }
     }

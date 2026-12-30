@@ -8,7 +8,7 @@ use asb_core::row::{Row, RowHidden, key, sort_by_row_time};
 use serde_json::Value;
 
 use super::export::{MemberRow, MemberSessions};
-use crate::board::{Board, KeyLookup, RowKeys, SessionMessage, sort_session_messages, switchboard_refresh_interval};
+use crate::board::{Board, RowKeys, SessionMessage, key_lookup, sort_session_messages, switchboard_refresh_interval};
 
 /// The rows of a member that went offline stay for this time.
 pub const OFFLINE_KEEP_MS: f64 = 600_000.0;
@@ -129,7 +129,7 @@ pub fn merge_peer_rows(board: &mut Board, peers: &[PeerRows], own_id: &str, now_
     for peer in &peers {
         rows.extend(peer.sessions.rows.iter().map(|row| peer.board_row(row)));
         for (id, keys) in &peer.sessions.keys {
-            keys.iter().for_each(|key| member_keys.add(&peer.row_id(id), key));
+            member_keys.entry(peer.row_id(id)).or_default().extend(keys.iter().cloned());
         }
         let messages = peer.sessions.incoming.iter();
         member_messages
@@ -151,8 +151,8 @@ pub fn merge_peer_rows(board: &mut Board, peers: &[PeerRows], own_id: &str, now_
         let ambiguous = local.ambiguous.iter().map(|key| (&**key, None));
         let own_keys = own_keys.iter().map(|(key, row_id)| (*key, Some(&**row_id)));
         let of_members =
-            member_keys.iter().flat_map(|(row_id, keys)| keys.iter().map(move |key| (&**key, Some(row_id))));
-        KeyLookup::new(ambiguous.chain(own_keys).chain(of_members))
+            member_keys.iter().flat_map(|(row_id, keys)| keys.iter().map(move |key| (&**key, Some(&**row_id))));
+        key_lookup(ambiguous.chain(own_keys).chain(of_members))
     };
     let row_ids: HashSet<&str> = board.threads.iter().map(|row| row.text(key::ID)).collect();
     let since_ms = now_ms - SESSION_MESSAGE_WINDOW_MS as f64;
@@ -174,7 +174,7 @@ pub fn merge_peer_rows(board: &mut Board, peers: &[PeerRows], own_id: &str, now_
         keep(&place_of(&message.from), place_of(&message.to), message.at_ms);
     }
     for message in local.unresolved.iter().chain(&member_messages) {
-        keep(lookup.row_of(&message.from).unwrap_or_default(), place_of(&message.to), message.at_ms);
+        keep(lookup.get(&message.from).map_or("", String::as_str), place_of(&message.to), message.at_ms);
     }
     board.messages = sort_session_messages(messages);
     board.refresh_interval_ms = switchboard_refresh_interval(&board.threads);
@@ -186,7 +186,7 @@ pub fn merge_peer_rows(board: &mut Board, peers: &[PeerRows], own_id: &str, now_
 fn replaced_rows(rows: &[Row], local_keys: &RowKeys, member_keys: &RowKeys) -> HashMap<String, String> {
     let bridge_rows: HashMap<&str, &str> = member_keys
         .iter()
-        .flat_map(|(row_id, keys)| keys.iter().map(move |key| (&**key, row_id)))
+        .flat_map(|(row_id, keys)| keys.iter().map(move |key| (&**key, &**row_id)))
         .filter(|(key, _)| key.starts_with("bridge:"))
         .collect();
     let remote_cache = rows.iter().filter(|row| row.fields.get(key::REMOTE_CACHE) == Some(&Value::Bool(true)));

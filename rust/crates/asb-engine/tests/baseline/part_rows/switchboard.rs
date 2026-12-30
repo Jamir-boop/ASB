@@ -684,7 +684,7 @@ fn the_opencode_bridge_sender_resolves_to_its_row_and_exports_both_message_keys(
     let incoming = |from: &str| json!({ "incomingMessages": [{ "from": from, "atMs": NOW }] });
     let (messages, keys) = resolve(&threads(json!({}), incoming(BRIDGE_ID)));
     assert_eq!(messages, json!([{ "from": SESSION, "to": "claude", "atMs": NOW }]));
-    assert_eq!(keys.keys_by_row.get(SESSION).unwrap(), [SESSION, BRIDGE_ID]);
+    assert_eq!(keys.keys_by_row[SESSION], [SESSION, BRIDGE_ID]);
 
     // The other way: the receiver of OpenCode, and a Claude CLI session ID.
     let cli_id = "00000000-0000-4000-8000-000000000001";

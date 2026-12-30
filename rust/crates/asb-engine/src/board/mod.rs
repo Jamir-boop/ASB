@@ -21,7 +21,9 @@ use serde_json::Value;
 
 use messages::deadlines_of;
 pub(crate) use messages::json_number;
-pub use messages::{KeyLookup, MessageKeys, RowKeys, SessionMessage, resolve_session_messages, sort_session_messages};
+pub use messages::{
+    KeyLookup, MessageKeys, RowKeys, SessionMessage, key_lookup, resolve_session_messages, sort_session_messages,
+};
 use row::{NewRow, StatusTimes, build_row};
 
 use crate::load::SourceCheck;
@@ -110,11 +112,9 @@ impl Board {
             provider: row.text(key::PROVIDER).to_owned(),
             remote_machine_id: row.flag(key::REMOTE).then(|| row.text(key::MACHINE_ID).to_owned()),
         };
-        let lookup = self.row_key_lookup();
-        let row_keys = lookup.iter().filter_map(|(key, row_id)| Some((key.to_owned(), row_id?.to_owned())));
         MessageBoard {
             rows: self.threads.iter().map(|row| (row.text(key::ID).to_owned(), seat(row))).collect(),
-            row_keys: row_keys.collect(),
+            row_keys: self.row_key_lookup().into_owned(),
         }
     }
 
@@ -160,7 +160,7 @@ impl SessionTitles {
             "codex" | "opencode" | "pi" | "mcode" => app,
             _ => return String::new(),
         };
-        let row = self.lookup.row_of(session_id).and_then(|row_id| self.rows.get(row_id));
+        let row = self.lookup.get(session_id).and_then(|row_id| self.rows.get(row_id));
         row.filter(|(row_provider, _)| row_provider == provider).map(|(_, title)| title.clone()).unwrap_or_default()
     }
 }

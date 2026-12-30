@@ -174,7 +174,7 @@ fn a_scan_with_kept_rows_gives_the_rows_of_a_full_build_over_60_follow_up_scans(
         assert_eq!(fast.to_json(), slow.to_json(), "scan {scan}");
         assert_eq!(fast.threads, slow.threads, "scan {scan}");
         let hidden = |board: &Board| {
-            let keys = board.hidden.message_keys.keys_by_row.iter().map(|(id, keys)| (id.to_owned(), keys.to_vec()));
+            let keys = board.hidden.message_keys.keys_by_row.iter().map(|(id, keys)| (id.clone(), keys.clone()));
             (board.hidden.next_status_check_at_ms, keys.collect::<Vec<_>>())
         };
         assert_eq!(hidden(&fast), hidden(&slow), "scan {scan}");

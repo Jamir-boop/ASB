@@ -338,7 +338,7 @@ impl Switchboard {
             let row = row_of(&rows.threads, &identity.reference).filter(|row| row.flag(key::REMOTE))?;
             let hidden = &rows.board.borrow().hidden;
             let session_ids = hidden.member_message_keys.as_ref().and_then(|keys| keys.get(row.text(key::ID)));
-            let (session_ids, name) = (session_ids.unwrap_or_default().to_vec(), row.text(key::TITLE).into());
+            let (session_ids, name) = (session_ids.cloned().unwrap_or_default(), row.text(key::TITLE).into());
             Some(OnDemandSession { identity, session_ids, name })
         });
         let has_row = match (session, &self.options().relay) {
