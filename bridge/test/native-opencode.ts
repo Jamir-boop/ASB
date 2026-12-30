@@ -9,10 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { test } from 'bun:test';
-import { inbox, peers, peerAddress, peerKey, processStart, socketPath, uuid, writePeerKey } from '../src/claude';
-import { assertWindowsRow, liveServiceCommand, liveServiceLines, nativeEnv, nativePeerToken, peerInboxPath } from './native-env';
-// @ts-ignore -- plain JS installer, no declaration file
-
+import { assertWindowsRow, fakePeer, liveServiceCommand, liveServiceLines, nativeEnv, peerKey, rows } from './native-env';
 
 const binary = process.env.OPENCODE_BRIDGE_TEST_BINARY;
 const windows = process.platform === 'win32';
@@ -153,40 +150,26 @@ test('native OpenCode bridge', async () => {
     assert.fail(`Timed out waiting for ${label}`);
   };
 
-  const openCodeRow = () => peers(claudeHome).find(row => row.entrypoint === 'opencode-asb-bridge');
+  const rowsOf = () => rows(claudeHome).filter(row => row.entrypoint === 'opencode-asb-bridge');
+  const openCodeRow = () => rowsOf()[0];
   // The registry folder order differs by platform (tmpfs lists the newest first), so a check that needs one session asks for it.
-  const rowOf = (openCodeSessionId: string) => peers(claudeHome).find(row => row.entrypoint === 'opencode-asb-bridge' && row.opencodeSessionId === openCodeSessionId);
-  const rowsOf = () => peers(claudeHome).filter(row => row.entrypoint === 'opencode-asb-bridge');
+  const rowOf = (openCodeSessionId: string) => rowsOf().find(row => row.opencodeSessionId === openCodeSessionId);
 
-  // Fake Claude peer: use the same inbox, key, and sender helpers as Claude.
-  const peerId = uuid.parse(crypto.randomUUID());
-  const peerToken = nativePeerToken();
-  const receipts: any[] = [];
-  const peerFrames: any[] = [];
-  const peerServer = await inbox(work, frame => {
-    if (frame.type === 'control' && frame.action === 'peer_message_status') receipts.push(frame);
-    else peerFrames.push(frame);
-  }, undefined, { token: peerToken });
-  const peerPath = socketPath(peerServer.address);
-  if (!windows) assert.equal(peerPath, peerInboxPath(work));
-  const peerStart = await processStart(process.pid);
-  if (peerToken) writePeerKey(join(claudeHome, 'sessions'), process.pid, peerPath, peerToken, peerStart);
-  writeFileSync(join(claudeHome, 'sessions', `${process.pid}.json`), JSON.stringify({
-    pid: process.pid, procStart: peerStart, sessionId: peerId, messagingSocketPath: peerPath, cwd: work,
-    peerProtocol: 1, peerFeatures: ['notify_idle'], entrypoint: 'cli', name: 'native-peer',
-  }), { mode: 0o600 });
+  const peer = await fakePeer(claudeHome, work, 'native-peer');
+  const peerId = peer.sessionId;
+  const peerFrames = peer.frames;
 
   const sendToOpenCode = async (text: string, openCodeSessionId: string) => {
     const row = rowOf(openCodeSessionId);
     assert(row, 'OpenCode session must be registered before send');
     const id = crypto.randomUUID();
     const token = peerKey(claudeHome, row);
-    // Keep the original close timing: sendFrames' drain delay can miss the unread slot in (c).
+    // Close at once: a delay can miss the unread slot in (c).
     const connection = net.createConnection(row.messagingSocketPath);
     await once(connection, 'connect');
     if (token) connection.write(JSON.stringify({ type: 'auth', token }) + '\n');
     connection.end(JSON.stringify({
-      msgV: 1, msg_id: id, type: 'user', priority: 'next', from: peerAddress(peerPath),
+      msgV: 1, msg_id: id, type: 'user', priority: 'next', from: peer.address,
       session_id: row.sessionId,
       message: { role: 'user', content: text },
     }) + '\n');
@@ -274,8 +257,8 @@ test('native OpenCode bridge', async () => {
     const row = rowOf(sessionA)!;
     assert.equal(row.entrypoint, 'opencode-asb-bridge');
     assert(row.name.startsWith('opencode-'), `name rule: ${row.name}`);
-    assert((row as any).opencodeSessionId === sessionA, 'row must carry the OpenCode session id');
-    await until(() => rowsOf().some(r => (r as any).opencodeSessionId === sessionB), 'second session also registers');
+    assert(row.opencodeSessionId === sessionA, 'row must carry the OpenCode session id');
+    await until(() => rowsOf().some(r => r.opencodeSessionId === sessionB), 'second session also registers');
     await until(() => mockRequests.length >= 1, 'mock request for the boot turn');
     assert(mockRequests[0].messages.some((m: any) => String(m.content).includes('NATIVE_BOOT')), 'mock must see the boot prompt');
     await assertMockOnly(sessionA);
@@ -289,17 +272,17 @@ test('native OpenCode bridge', async () => {
 
     // Inbound: fake peer sends to the OpenCode socket. Idle session gets status started.
     const inboundText = `NATIVE_INBOUND ${crypto.randomUUID()}`;
-    const inboundId = await sendToOpenCode(`<cross-session-message from="${peerAddress(peerPath)}" from-session="${peerId}" from-name="native-peer">\n${inboundText}\n</cross-session-message>`, sessionA);
+    const inboundId = await sendToOpenCode(`<cross-session-message from="${peer.address}" from-session="${peerId}" from-name="native-peer">\n${inboundText}\n</cross-session-message>`, sessionA);
     await until(() => mockRequests.some(r => r.messages.some((m: any) => String(m.content).includes(inboundText))), 'mock request for inbound');
     await until(() => messageStatus(row.sessionId, inboundId) === 'started', 'idle inbound status started');
-    assert(!receipts.some(r => r.orig_msg_id === inboundId && r.status === 'delivered'), 'an at-once accept must not send a delivered receipt');
+    assert(!peerFrames.some(frame => frame.action === 'peer_message_status' && frame.orig_msg_id === inboundId && frame.status === 'delivered'), 'an at-once accept must not send a delivered receipt');
     await assertMockOnly(sessionA);
 
     // Busy/idle: SLOW holds the turn. A second inbound while busy must steer.
     const slow = api(password, 'POST', `/api/session/${sessionA}/prompt`, { text: 'SLOW NATIVE_BUSY' });
     await until(() => mockRequests.some(r => r.messages.some((m: any) => String(m.content).includes('NATIVE_BUSY'))), 'slow turn started');
     const busyText = `NATIVE_BUSY_IN ${crypto.randomUUID()}`;
-    const busyId = await sendToOpenCode(`<cross-session-message from="${peerAddress(peerPath)}" from-session="${peerId}" from-name="native-peer">\n${busyText}\n</cross-session-message>`, sessionA);
+    const busyId = await sendToOpenCode(`<cross-session-message from="${peer.address}" from-session="${peerId}" from-name="native-peer">\n${busyText}\n</cross-session-message>`, sessionA);
     await until(() => mockRequests.some(r => r.messages.some((m: any) => String(m.content).includes(busyText))), 'busy inbound reaches the model');
     await until(() => messageStatus(row.sessionId, busyId) === 'steered', 'busy inbound status steered');
     await slow;
@@ -357,7 +340,7 @@ test('native OpenCode bridge', async () => {
     assert(sessionC?.startsWith('ses_'), `late session id: ${JSON.stringify(bodyC).slice(0, 200)}`);
     const latePrompt = await api(password, 'POST', `/api/session/${sessionC}/prompt`, { text: 'NATIVE_LATE gamma' });
     assert.equal(latePrompt.status, 200);
-    await until(() => rowsOf().some(r => (r as any).opencodeSessionId === sessionC), 'late session registers on session.execution.started');
+    await until(() => rowsOf().some(r => r.opencodeSessionId === sessionC), 'late session registers on session.execution.started');
     console.log('PASS (a) late session registers on session.execution.started');
     const lateRow = rowsOf().find(r => r.opencodeSessionId === sessionC)!;
     for (const line of assertWindowsRow(lateRow, claudeHome)) console.log(line);
@@ -366,19 +349,19 @@ test('native OpenCode bridge', async () => {
     // R4(b): a rename through the API changes the row name (session.update -> PATCH).
     const renameRes = await api(password, 'PATCH', `/api/session/${sessionC}`, { title: 'Renamed Native' });
     assert(renameRes.status >= 200 && renameRes.status < 300, `rename: ${renameRes.status} ${JSON.stringify(renameRes.json()).slice(0, 200)}`);
-    await until(() => rowsOf().some(r => (r as any).opencodeSessionId === sessionC && /renamed-native/.test(r.name)), 'rename changes row name');
+    await until(() => rowsOf().some(r => r.opencodeSessionId === sessionC && /renamed-native/.test(r.name)), 'rename changes row name');
     console.log('PASS (b) rename changes row name');
 
     // R4(c): after an inbound bridge message, session.inbox.delivered frees the unread slot.
     const hopA = 'a1b2c3d4e5f60718293a4b5c';
     const hopB = 'b2c3d4e5f60718293a4b5c6d';
     const cInbound = `NATIVE_C_IN ${crypto.randomUUID()}`;
-    const rowC = rowsOf().find(r => (r as any).opencodeSessionId === sessionC)!;
+    const rowC = rowsOf().find(r => r.opencodeSessionId === sessionC)!;
     // Watch from before the send: on a fast system the slot is set and freed before the model sees the message.
     let unreadBefore = 0;
     const watch = setInterval(() => { try { unreadBefore = Math.max(unreadBefore, unreadCount(rowC.sessionId)); } catch { /* Not written yet. */ } }, 5);
     try {
-      await sendToOpenCode(`<cross-session-message from="${peerAddress(peerPath)}" from-session="${peerId}" hop-chain="${hopA},${hopB}" from-name="native-peer">\n${cInbound}\n</cross-session-message>`, sessionC);
+      await sendToOpenCode(`<cross-session-message from="${peer.address}" from-session="${peerId}" hop-chain="${hopA},${hopB}" from-name="native-peer">\n${cInbound}\n</cross-session-message>`, sessionC);
       await until(() => mockRequests.some(r => r.messages.some((m: any) => String(m.content).includes(cInbound))), 'inbound for inbox.delivered');
       await until(() => unreadBefore >= 1, 'unread slot is set after inbound');
       await until(() => unreadCount(rowC.sessionId) === 0, 'inbox.delivered frees the unread slot');
@@ -396,7 +379,7 @@ test('native OpenCode bridge', async () => {
     // d1 must run in the inbound turn itself: a CALL_CODE prompt is a user item and would reset the origin first.
     const d1 = `NATIVE_D1 ${crypto.randomUUID()}`;
     const dInbound = `NATIVE_D_IN ${crypto.randomUUID()}\nCALL_CODE: return await tools.asb_bridge.send_message({ sessionId: "${peerId}", text: ${JSON.stringify(d1)} })`;
-    await sendToOpenCode(`<cross-session-message from="${peerAddress(peerPath)}" from-session="${peerId}" hop-chain="${hopA},${hopB}" from-name="native-peer">\n${dInbound}\n</cross-session-message>`, sessionC);
+    await sendToOpenCode(`<cross-session-message from="${peer.address}" from-session="${peerId}" hop-chain="${hopA},${hopB}" from-name="native-peer">\n${dInbound}\n</cross-session-message>`, sessionC);
     await until(() => peerFrames.some(frame => String(frame.message?.content ?? '').includes(d1)), 'outbound with inbound hop chain');
     const d1Env = envelopeOf(d1);
     assert(d1Env.includes(hopA) || d1Env.includes(hopB), `hop chain should carry inbound hops: ${d1Env}`);
@@ -417,14 +400,14 @@ test('native OpenCode bridge', async () => {
     console.log('PASS (d) human prompt resets the hop chain');
     await assertMockOnly(sessionC);
 
-    // R4(e): Archive removes the row, and the placeholder PID is gone.
-    const cRow = rowsOf().find(r => (r as any).opencodeSessionId === sessionC)!;
-    const cPlaceholderPid = cRow.pid;
+    // R4(e): Archive removes the row, and the helper PID is gone.
+    const cRow = rowsOf().find(r => r.opencodeSessionId === sessionC)!;
+    const cHelperPid = cRow.pid;
     const archiveRes = await api(password, 'PATCH', `/api/session/${sessionC}`, { archived: true });
     assert(archiveRes.status >= 200 && archiveRes.status < 300, `archive: ${archiveRes.status} ${JSON.stringify(archiveRes.json()).slice(0, 200)}`);
-    await until(() => !rowsOf().some(r => (r as any).opencodeSessionId === sessionC), 'archive removes the row');
-    await until(() => { try { process.kill(cPlaceholderPid, 0); return false; } catch { return true; } }, 'placeholder PID is gone after archive', 15000);
-    console.log('PASS (e) archive removes the row and the placeholder PID');
+    await until(() => !rowsOf().some(r => r.opencodeSessionId === sessionC), 'archive removes the row');
+    await until(() => { try { process.kill(cHelperPid, 0); return false; } catch { return true; } }, 'helper PID is gone after archive', 15000);
+    console.log('PASS (e) archive removes the row and the helper PID');
 
     // R4(f): Delete removes the state file (session.remove -> DELETE).
     const stateFileC = join(state, 'opencode', 'plugin-state', 'asb-bridge', `${rowC.sessionId}.sqlite`);
@@ -437,16 +420,16 @@ test('native OpenCode bridge', async () => {
     await server!.exited;
     await until(() => rowsOf().length === 0, 'SIGTERM removes OpenCode registry rows', 15000);
 
-    // SIGKILL: placeholder dies on stdin EOF; next start sweeps stale files.
+    // SIGKILL: the helper ends when its stdin ends; next start sweeps stale files.
     password = await startServer();
     const again = await api(password, 'POST', `/api/session/${sessionA}/prompt`, { text: 'NATIVE_RESTART' });
     assert.equal(again.status, 200);
     await until(() => !!openCodeRow(), 'row after restart');
     const beforeKill = openCodeRow()!;
-    const placeholderPid = beforeKill.pid;
+    const helperPid = beforeKill.pid;
     server!.kill('SIGKILL');
     await server!.exited;
-    await until(() => { try { process.kill(placeholderPid, 0); return false; } catch { return true; } }, 'placeholder exits on SIGKILL', 15000);
+    await until(() => { try { process.kill(helperPid, 0); return false; } catch { return true; } }, 'helper exits on SIGKILL', 15000);
 
     password = await startServer();
     const swept = await api(password, 'POST', `/api/session/${sessionA}/prompt`, { text: 'NATIVE_SWEEP' });
@@ -457,10 +440,10 @@ test('native OpenCode bridge', async () => {
     const reloadPid = rowOf(sessionA)!.pid;
     const reload = await api(password, 'POST', '/api/location/reload');
     assert.equal(reload.status, 204, `location reload: ${reload.status} ${JSON.stringify(reload.json())}`);
-    await until(() => { try { process.kill(reloadPid, 0); return false; } catch { return true; } }, 'location reload stops the old placeholder', 15000);
+    await until(() => { try { process.kill(reloadPid, 0); return false; } catch { return true; } }, 'location reload stops the old helper', 15000);
     const resumed = await api(password, 'POST', `/api/session/${sessionA}/prompt`, { text: 'NATIVE_LOCATION_RELOAD' });
     assert.equal(resumed.status, 200);
-    await until(() => !!rowOf(sessionA) && rowOf(sessionA)!.pid !== reloadPid, 'location reload registers a new placeholder');
+    await until(() => !!rowOf(sessionA) && rowOf(sessionA)!.pid !== reloadPid, 'location reload registers a new helper');
     const reloadText = `NATIVE_RELOAD_DELIVERY ${crypto.randomUUID()}`;
     await sendToOpenCode(reloadText, sessionA);
     await until(() => mockRequests.some(r => r.messages.some((m: any) => String(m.content).includes(reloadText))), 'delivery after location reload reaches the mock');
@@ -477,17 +460,17 @@ test('native OpenCode bridge', async () => {
     assert(sessionD?.startsWith('ses_'), `second folder session id: ${JSON.stringify(bodyD).slice(0, 200)}`);
     const secondPrompt = await api(password, 'POST', `/api/session/${sessionD}/prompt`, { text: 'NATIVE_SECOND_FOLDER' });
     assert.equal(secondPrompt.status, 200);
-    await until(() => rowsOf().some(r => (r as any).opencodeSessionId === sessionD), 'second folder session registers');
-    const rowD = rowsOf().find(r => (r as any).opencodeSessionId === sessionD)!;
+    await until(() => rowsOf().some(r => r.opencodeSessionId === sessionD), 'second folder session registers');
+    const rowD = rowsOf().find(r => r.opencodeSessionId === sessionD)!;
     const normCwd = (value: string) => {
       let path = value;
       try { path = realpathSync.native(value); } catch { /* Keep the given form. */ }
       return windows ? path.toLowerCase() : path;
     };
     assert.equal(normCwd(String(rowD.cwd)), normCwd(work2), `row cwd must be the second folder: ${rowD.cwd} vs ${work2}`);
-    let secondPlaceholderAlive = true;
-    try { process.kill(rowD.pid, 0); } catch { secondPlaceholderAlive = false; }
-    assert(secondPlaceholderAlive, `placeholder PID ${rowD.pid} must be alive for the second folder`);
+    let secondHelperAlive = true;
+    try { process.kill(rowD.pid, 0); } catch { secondHelperAlive = false; }
+    assert(secondHelperAlive, `helper PID ${rowD.pid} must be alive for the second folder`);
     const secondText = `NATIVE_SECOND_IN ${crypto.randomUUID()}`;
     await sendToOpenCode(secondText, sessionD);
     await until(() => mockRequests.some(r => r.messages.some((m: any) => String(m.content).includes(secondText))), 'second folder receives');
@@ -507,7 +490,7 @@ test('native OpenCode bridge', async () => {
     try { server?.kill('SIGTERM'); } catch { /* Already gone. */ }
     try { await server?.exited; } catch { /* Already gone. */ }
     mock.stop(true);
-    await peerServer.close();
+    await peer.close();
     rmSync(root, { recursive: true, force: true });
     const after = liveService();
     if (after.join() !== before.join()) console.error(`WARNING: live service changed\nbefore=${JSON.stringify(before)}\nafter=${JSON.stringify(after)}`);

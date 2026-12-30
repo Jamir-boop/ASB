@@ -1,9 +1,8 @@
 import { test, expect } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { writePeerKey } from '../src/claude';
-import { assertWindowsRow, liveServiceCommand, liveServiceLines, nativeEnv, nativePeerToken, peerInboxPath } from './native-env';
+import { assertWindowsRow, keyName, liveServiceCommand, liveServiceLines, nativeEnv, peerInboxPath } from './native-env';
 
 const parent = {
   PATH: '/synthetic/bin', Path: 'C:\\synthetic\\bin',
@@ -71,33 +70,27 @@ test('native peer inbox uses the Claude socket or named pipe form', () => {
   expect(peerInboxPath(work, 'win32')).toMatch(/^\\\\\.\\pipe\\LOCAL\\cc-msg-[0-9a-f]{32}$/);
 });
 
-test('only the Windows fake peer needs a random auth token', () => {
-  expect(nativePeerToken('linux')).toBeUndefined();
-  expect(nativePeerToken('win32')).toMatch(/^[0-9a-f]{32}$/);
-  expect(nativePeerToken('win32')).not.toBe(nativePeerToken('win32'));
-});
-
 test('Windows row checks validate the image, identity, key, and pipe with an injected process list', () => {
   const root = mkdtempSync(join(tmpdir(), 'native-row-'));
   const row = { pid: 123, procStart: 'synthetic-start', messagingSocketPath: peerInboxPath(root, 'win32') };
   const output = (text: string, exitCode = 0) => ({ exitCode, stdout: Buffer.from(text), stderr: Buffer.from('synthetic process list') });
   const list = (command: string[]) => {
     expect(command).toEqual(['tasklist', '/FI', 'PID eq 123', '/FO', 'CSV', '/NH']);
-    return output('"findstr.exe","123","Console","1","100 K"\r\n');
+    return output('"asb.exe","123","Console","1","100 K"\r\n');
   };
   try {
     expect(assertWindowsRow(row, root, 'linux', () => { throw new Error('must not list processes'); })).toEqual([]);
     expect(() => assertWindowsRow(row, root, 'win32', () => output('', 1))).toThrow();
     expect(() => assertWindowsRow(row, root, 'win32', () => output('"other.exe","123",'))).toThrow();
-    expect(() => assertWindowsRow(row, root, 'win32', () => output('"findstr.exe","124",'))).toThrow();
+    expect(() => assertWindowsRow(row, root, 'win32', () => output('"asb.exe","124",'))).toThrow();
     expect(() => assertWindowsRow({ ...row, procStart: undefined }, root, 'win32', list)).toThrow('procStart');
     expect(() => assertWindowsRow(row, root, 'win32', list)).toThrow('key file');
     const sessions = join(root, 'sessions');
     mkdirSync(sessions);
-    writePeerKey(sessions, row.pid, row.messagingSocketPath, 'ab'.repeat(16), row.procStart);
+    writeFileSync(join(sessions, keyName(row.pid, row.messagingSocketPath)), '{}');
     expect(assertWindowsRow(row, root, 'win32', list).map(line => line.slice(0, 9))).toEqual(['PASS (w1)', 'PASS (w2)', 'PASS (w3)', 'PASS (w4)']);
     const bad = { ...row, messagingSocketPath: join(root, 'not-a-pipe.sock') };
-    writePeerKey(sessions, bad.pid, bad.messagingSocketPath, 'ab'.repeat(16), bad.procStart);
+    writeFileSync(join(sessions, keyName(bad.pid, bad.messagingSocketPath)), '{}');
     expect(() => assertWindowsRow(bad, root, 'win32', list)).toThrow();
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

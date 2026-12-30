@@ -1,7 +1,7 @@
 // The inputs and texts of the ASB Bridge tools. This module imports only zod, so the Node build of the Pi extension can use it.
 import { z } from 'zod';
 
-// The longest frame line of the peer protocol (claude.ts), so also the longest message text.
+// The longest frame line of the peer protocol, so also the longest message text.
 export const maxLineLength = 1048576;
 
 export const listSessionsInput = z.object({ nameContains: z.string().min(1).max(128).optional() });

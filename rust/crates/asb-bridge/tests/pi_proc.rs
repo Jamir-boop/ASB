@@ -610,6 +610,40 @@ fn test_pi_sidecar_signals_broken_stdout_and_deleted_cwd() {
     }
 }
 
+/// A real receiver in this process that keeps the text of each message.
+#[cfg(unix)]
+async fn start_peer(root: &str, id: &str, claude: &str, runtime: &str) -> (Bridge, Arc<Mutex<Vec<String>>>) {
+    let state = join(&[root, "peer-state"]);
+    let socks = join(&[root, "peer-socks"]);
+    make_dir(&state);
+    make_dir(&socks);
+    let received: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&received);
+    let holder: Rc<std::cell::RefCell<Option<asb_bridge::app_host::AppHostHandle>>> =
+        Rc::new(std::cell::RefCell::new(None));
+    let host_holder = Rc::clone(&holder);
+    let (host, handle) = create_app_host(
+        App::Pi,
+        id.to_owned(),
+        Some("RustPeer".into()),
+        std::process::id(),
+        Rc::new(move |msg| {
+            if let asb_bridge::app_host::protocol::ToExtension::Deliver { id, text, .. } = msg {
+                log.lock().unwrap().push(text.to_string_lossy());
+                if let Some(ref h) = *host_holder.borrow() {
+                    h.answer_delivered(Some(&id.to_string_lossy()), None);
+                }
+            }
+        }),
+        None,
+    );
+    holder.replace(Some(handle));
+    let env = test_env(&[("HOME", root), ("XDG_RUNTIME_DIR", runtime), ("CLAUDE_CONFIG_DIR", claude)]);
+    let bridge = Bridge::with_env(id, claude, &state, "", Rc::new(host), env).unwrap();
+    bridge.start(&socks, root, None).await.unwrap();
+    (bridge, received)
+}
+
 #[cfg(unix)]
 fn test_pi_real_extension_under_node_with_rust_helper() {
     // The extension reads the start time of Pi in /proc, so on macOS it writes no live record.
@@ -655,11 +689,6 @@ fn test_pi_real_extension_under_node_with_rust_helper() {
 
     // Start a real peer receiver in this Rust process so Node's `list_sessions` and `send_message` hit it!
     let peer_id = random_uuid();
-    let peer_state = join(&[&root_s, "peer-state"]);
-    let peer_socks = join(&[&root_s, "peer-socks"]);
-    make_dir(&peer_state);
-    make_dir(&peer_socks);
-    let peer_received: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
 
     // Write the Node.js driver script that loads the `bridge/dist/pi.js` with a fake Pi API.
     let driver = join(&[&root_s, "driver.mjs"]);
@@ -791,29 +820,7 @@ process.stdout.write(JSON.stringify({{ phase: 'done' }}) + '\n');
     fs::write(&driver, driver_code).unwrap();
 
     run_local(async {
-        let rx_log = Arc::clone(&peer_received);
-        let peer_holder: Rc<std::cell::RefCell<Option<asb_bridge::app_host::AppHostHandle>>> =
-            Rc::new(std::cell::RefCell::new(None));
-        let ph = Rc::clone(&peer_holder);
-        let (peer_host, peer_handle) = create_app_host(
-            App::Pi,
-            peer_id.clone(),
-            Some("RustPeer".into()),
-            std::process::id(),
-            Rc::new(move |msg| {
-                if let asb_bridge::app_host::protocol::ToExtension::Deliver { id, text, .. } = msg {
-                    rx_log.lock().unwrap().push(text.to_string_lossy());
-                    if let Some(ref h) = *ph.borrow() {
-                        h.answer_delivered(Some(&id.to_string_lossy()), None);
-                    }
-                }
-            }),
-            None,
-        );
-        peer_holder.replace(Some(peer_handle));
-        let env = test_env(&[("HOME", &root_s), ("XDG_RUNTIME_DIR", &runtime), ("CLAUDE_CONFIG_DIR", &claude)]);
-        let peer_bridge = Bridge::with_env(&peer_id, &claude, &peer_state, "", Rc::new(peer_host), env).unwrap();
-        peer_bridge.start(&peer_socks, &root_s, None).await.unwrap();
+        let (peer_bridge, peer_received) = start_peer(&root_s, &peer_id, &claude, &runtime).await;
 
         let mut node_child = Command::new(&node)
             .arg(&driver)
@@ -900,6 +907,95 @@ process.stdout.write(JSON.stringify({{ phase: 'done' }}) + '\n');
     });
 }
 
+/// The built OpenCode plugin under Bun, with a made-up OpenCode around it and the real helper.
+#[cfg(unix)]
+fn test_opencode_real_plugin_under_bun_with_rust_helper() {
+    const SESSION: &str = "ses_asbTestOpenCode01";
+    const BRIDGE_ID: &str = "18284f68-b2c6-5cca-8fb7-12d5973743f9";
+    const DRIVER: &str = r#"
+const [folder, cwd, peer, session] = process.argv.slice(2);
+const { default: plugin } = await import(folder + '/index.js');
+const tools = new Map();
+let gotMessage;
+const message = new Promise(done => { gotMessage = done; });
+const row = { id: session, title: 'Demo', location: { directory: cwd }, time: { updated: Date.now() } };
+const cleanup = await plugin.setup({
+  app: { version: '2.4.0' }, location: { directory: cwd },
+  session: { list: async () => [row], get: async () => row, context: async () => [{ id: 'msg_1', type: 'user' }],
+    synthetic: async input => { gotMessage(input); return { id: 'msg_2' }; } },
+  agent: { list: async () => [] },
+  event: { subscribe: async function* () { await new Promise(() => {}); } },
+  tool: { transform: change => change({ namespace() {}, add: tool => tools.set(tool.name, tool) }) },
+});
+const send = tools.get('send_message');
+console.log(JSON.stringify({ sent: await send.execute({ sessionId: peer, text: 'hello from OpenCode' }, { sessionID: session }) }));
+console.log(JSON.stringify({ got: await message }));
+await cleanup();
+process.exit(0);
+"#;
+    let env: Env = std::env::vars().collect();
+    let Some(bun) = find_executable("bun", Platform::CURRENT, &env).unwrap() else {
+        eprintln!("skipped: bun is not on PATH");
+        return;
+    };
+    let root = temp_dir("asb-opencode-bun-");
+    let root_s = path_str(root.path());
+    let claude = join(&[&root_s, "claude"]);
+    let runtime = join(&[&root_s, "run"]);
+    let plugin = join(&[&root_s, "plugin"]);
+    for dir in [&join(&[&claude, "sessions"]), &runtime, &plugin] {
+        make_dir(dir);
+    }
+    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bridge/dist/opencode.js");
+    fs::copy(built, join(&[&plugin, "index.js"])).unwrap();
+    let settings = json!({
+        "schema": 1,
+        "claudeConfigDir": claude,
+        "stateDir": join(&[&root_s, "state"]),
+        "program": own_program().unwrap(),
+    });
+    fs::write(join(&[&plugin, "asb-bridge.json"]), settings.to_string()).unwrap();
+    let driver = join(&[&root_s, "driver.mjs"]);
+    fs::write(&driver, DRIVER).unwrap();
+
+    run_local(async {
+        let peer_id = random_uuid();
+        let (peer, received) = start_peer(&root_s, &peer_id, &claude, &runtime).await;
+        let own_row = registry_jsons(&claude);
+        let mut child = Command::new(bun)
+            .args([&driver, &plugin, &root_s, &peer_id, SESSION])
+            .env("HOME", &root_s)
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = LinePipe::attach(child.stdout.take().unwrap());
+        let line = async |index: usize| loop {
+            if let Some(line) = out.lines.lock().unwrap().get(index) {
+                break serde_json::from_str::<Value>(line).unwrap();
+            }
+            assert!(!*out.eof.lock().unwrap(), "the driver ended");
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        };
+        let sent = &line(0).await["sent"];
+        assert!(sent["content"].is_string(), "{sent}");
+        while received.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        assert!(received.lock().unwrap()[0].ends_with("\nhello from OpenCode"));
+
+        peer.send_message(BRIDGE_ID, Some(&Units::from("hello OpenCode")), false).await.unwrap();
+        let got = &line(1).await["got"];
+        assert_eq!((&got["sessionID"], &got["delivery"]), (&json!(SESSION), &json!("steer")));
+        assert!(got["text"].as_str().unwrap().ends_with("\nhello OpenCode"), "{got}");
+        let status = tokio::task::spawn_blocking(move || wait_child_exit(&mut child, 15_000)).await.unwrap();
+        assert!(status.success());
+        assert_eq!(registry_jsons(&claude), own_row);
+        peer.close().await.unwrap();
+    });
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
 
@@ -925,7 +1021,7 @@ fn main() {
     }
 
     #[cfg(unix)]
-    let tests: [(&str, bool, fn()); 4] = [
+    let tests: [(&str, bool, fn()); 5] = [
         (
             "pi_sidecar_register_deliver_call_shutdown_and_orphan",
             false,
@@ -942,6 +1038,11 @@ fn main() {
             test_pi_sidecar_signals_broken_stdout_and_deleted_cwd,
         ),
         ("pi_real_extension_under_node_with_rust_helper", false, test_pi_real_extension_under_node_with_rust_helper),
+        (
+            "opencode_real_plugin_under_bun_with_rust_helper",
+            false,
+            test_opencode_real_plugin_under_bun_with_rust_helper,
+        ),
     ];
     #[cfg(not(unix))]
     let tests: [(&str, bool, fn()); 0] = [];
