@@ -29,7 +29,7 @@ pub struct Palette {
     pub share: PaletteShare,
     /// The background and the hover color of a card
     pub profile_surfaces: RefCell<[String; 2]>,
-    pub chat_code_background: RefCell<String>,
+    pub chat_code_backgrounds: RefCell<[String; 2]>,
     /// Each class name with its color, in the order of the first use
     pub badge_colors: RefCell<Vec<(String, String)>>,
     /// The caption size of the CSS that is loaded now
@@ -127,8 +127,8 @@ impl SwitchboardWindow {
         };
         let board_style = css.style();
         state.palette.profile_surfaces.replace(board_style.profile_surfaces);
-        let code_background = board_style.chat_code_background;
-        if state.palette.chat_code_background.replace(code_background.clone()) != code_background {
+        let code_backgrounds = board_style.chat_code_backgrounds;
+        if state.palette.chat_code_backgrounds.replace(code_backgrounds.clone()) != code_backgrounds {
             let chat = state.chat.borrow().clone();
             if let Some(chat) = chat {
                 chat.restyle();

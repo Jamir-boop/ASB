@@ -21,6 +21,9 @@ use crate::ui::callback::{guard, when_idle};
 use crate::ui::helpers::{c_text, label, open_uri, set_accessible_label, set_css_class};
 use crate::ui::markdown_view::md_markup;
 
+// shortcut: 29 monospace characters is about the Android 240 dp column cap at 13 px; measure when a font differs.
+const TABLE_CELL_CHARS: i32 = 29;
+
 /// A set that a button of a block changes. It stays when the block is built again.
 type OpenKeys<K> = Rc<RefCell<HashSet<K>>>;
 
@@ -57,7 +60,7 @@ pub(super) fn show_note(note: &gtk::Label, text: &str, is_error: bool) {
     set_css_class(note, "chat-error", is_error);
 }
 
-/// A label of 14 px Markdown text with its links
+/// A label of 13 px Markdown text with its links
 fn md_label(text: &str, class: &str, code_background: &str) -> gtk::Label {
     md_label_of(gtk::Label::builder().xalign(0.0), text, class, code_background)
 }
@@ -131,16 +134,17 @@ fn md_table(
                 Alignment::Center => (0.5, gtk::Justification::Center),
                 Alignment::End => (1.0, gtk::Justification::Right),
             };
-            // shortcut: 29 monospace characters is about the Android 240 dp column cap at 13 px; measure when a font differs.
             let builder = gtk::Label::builder()
                 .xalign(xalign)
                 .justify(justify)
-                .max_width_chars(29)
+                .max_width_chars(TABLE_CELL_CHARS)
                 .margin_start(6)
                 .margin_end(6)
                 .margin_top(4)
                 .margin_bottom(4);
             let cell = md_label_of(builder, cell, "chat-table-cell", code_background);
+            // The scroller takes the height of the table at its smallest width, so a cell that wraps there leaves an empty space below.
+            cell.set_width_chars((cell.text().chars().count() as i32).min(TABLE_CELL_CHARS));
             if index == 0 {
                 cell.add_css_class("chat-table-head");
             }
@@ -177,10 +181,15 @@ fn fold_tool_text(row: &gtk::Box, detail: &gtk::Label) {
     let weak_arrow = arrow.downgrade();
     detail.connect_map(move |detail| {
         let weak_arrow = weak_arrow.clone();
-        when_idle(detail, move |detail| {
-            if let Some(arrow) = weak_arrow.upgrade().filter(|arrow| !arrow.is_active()) {
-                arrow.set_visible(detail.layout().is_ellipsized());
-            }
+        // The text has its width only after the next layout.
+        detail.add_tick_callback(move |detail, _| {
+            let weak_arrow = weak_arrow.clone();
+            when_idle(detail, move |detail| {
+                if let Some(arrow) = weak_arrow.upgrade().filter(|arrow| !arrow.is_active()) {
+                    arrow.set_visible(detail.layout().is_ellipsized());
+                }
+            });
+            glib::ControlFlow::Break
         });
     });
     let detail = detail.clone();
@@ -224,21 +233,22 @@ fn tool_row(item: &Row, is_stale: bool) -> gtk::Widget {
 impl BlockBuilder {
     /// One turn: its sender, its text, and the line of a cut text
     pub fn turn(&self, turn: &TurnText, code_background: &str) -> gtk::Box {
-        // Android ChatTurnRow: yours has a 2 px accent rule at 6 px and its text at 12 px (the CSS border and padding).
+        // Yours is a band over the full width, with its insets in the CSS.
+        let inset = if turn.is_mine { 0 } else { 12 };
         let block = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .margin_start(if turn.is_mine { 6 } else { 12 })
-            .margin_end(12)
+            .margin_start(inset)
+            .margin_end(inset)
             .focusable(true)
             .build();
         set_accessible_label(&block, &turn.sender);
         let heading = label(&turn.sender, Some("chat-note"));
+        heading.add_css_class("chat-sender");
         heading.set_ellipsize(pango::EllipsizeMode::End);
+        heading.set_margin_bottom(2);
         if turn.is_mine {
             block.add_css_class("chat-yours");
             heading.add_css_class("chat-you");
-        } else if turn.is_peer {
-            heading.add_css_class("chat-peer");
         }
         block.append(&heading);
         block.append(&self.markdown(&turn.body, &turn.key, code_background));
@@ -252,7 +262,7 @@ impl BlockBuilder {
 
     /// The text of a turn as Markdown blocks
     fn markdown(&self, text: &str, turn_key: &str, code_background: &str) -> gtk::Box {
-        let parts = vertical(10);
+        let parts = vertical(8);
         for (index, block) in md_blocks(text, 0).iter().enumerate() {
             parts.append(&self.md_block(block, turn_key, &format!("/{index}"), code_background));
         }
@@ -275,7 +285,7 @@ impl BlockBuilder {
                 let bar = gtk::Box::default();
                 bar.add_css_class("chat-quote-bar");
                 quote.append(&bar);
-                let inner = vertical(10);
+                let inner = vertical(8);
                 inner.set_margin_start(8);
                 inner.set_hexpand(true);
                 for (index, child) in children.iter().enumerate() {
@@ -314,8 +324,8 @@ impl BlockBuilder {
             .label(code_fold_button_text(lines, is_open))
             .halign(gtk::Align::Start)
             .margin_start(8)
-            .margin_bottom(8)
-            .height_request(48)
+            .margin_bottom(6)
+            .height_request(32)
             .build();
         toggle.add_css_class("flat");
         toggle.add_css_class("chat-code-toggle");

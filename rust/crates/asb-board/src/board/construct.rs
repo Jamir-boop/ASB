@@ -328,8 +328,8 @@ impl SwitchboardWindow {
         content.append(&scroll);
         let toast_overlay = adw::ToastOverlay::new();
         toast_overlay.set_child(Some(&content));
-        let chat_overlay = gtk::Overlay::builder().child(&toast_overlay).vexpand(true).build();
-        body.append(&chat_overlay);
+        toast_overlay.set_vexpand(true);
+        body.append(&toast_overlay);
         self.add_board_pointer(&list_body, &scroll);
         let content_overlay = self.style().content_overlay.clone();
         content_overlay.set_child(Some(&body));
@@ -359,7 +359,6 @@ impl SwitchboardWindow {
             list_body,
             scroll,
             toast_overlay,
-            chat_overlay,
         };
         let _ = self.imp().widgets.set(widgets);
         self.show_zoom_badge(false);

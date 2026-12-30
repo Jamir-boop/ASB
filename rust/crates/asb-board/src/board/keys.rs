@@ -514,9 +514,12 @@ impl SwitchboardWindow {
 
     fn takes_key(&self, key: gdk::Key, modifiers: gdk::ModifierType) -> bool {
         let state = self.state();
-        if state.chat.borrow().is_some() && key == gdk::Key::Escape {
-            self.close_chat();
-            return true;
+        if state.chat.borrow().is_some() {
+            let is_escape = key == gdk::Key::Escape;
+            if is_escape {
+                self.close_chat();
+            }
+            return is_escape;
         }
         state.hold.key_at.set(Some(Instant::now()));
         self.release_order_hold();

@@ -219,7 +219,10 @@ impl SwitchboardWindow {
         let panel = state.actions.context_menu.borrow().clone();
         let panel_focus =
             focus_widget.clone().filter(|focus| panel.as_ref().is_some_and(|panel| focus.is_ancestor(panel)));
-        if options.reveal_focus && focused.is_none() && focus_widget.is_none() {
+        if state.chat.borrow().is_some() {
+            // The chat covers the cards, so no card takes the focus from it.
+            focused = None;
+        } else if options.reveal_focus && focused.is_none() && focus_widget.is_none() {
             focused = state.keys.focused_id.borrow().clone();
         }
         let adjustment = widgets.scroll.hadjustment();

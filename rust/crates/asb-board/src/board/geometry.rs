@@ -222,7 +222,6 @@ impl SwitchboardWindow {
         if state.is_closed.get() || geometry.zoom_frame.borrow().is_some() {
             return;
         }
-        self.size_chat();
         let (is_wide, is_tiny) = (self.width() >= 680, self.width() < 320);
         if (is_wide, is_tiny) != (geometry.is_wide.get(), geometry.is_tiny.get()) {
             geometry.is_wide.set(is_wide);

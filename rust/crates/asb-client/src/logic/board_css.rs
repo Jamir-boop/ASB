@@ -42,7 +42,8 @@ pub struct BoardStyle {
     pub css: String,
     /// The background and the hover color of a card
     pub profile_surfaces: [String; 2],
-    pub chat_code_background: String,
+    /// The background of inline code in a turn, and in a turn of yours
+    pub chat_code_backgrounds: [String; 2],
 }
 
 /// The first color from `percents` that the check takes, as a fraction.
@@ -102,7 +103,7 @@ impl BoardCss<'_> {
         BoardStyle {
             css: zoom_css(&css, self.zoom),
             profile_surfaces: [palette.background.clone(), shared.highlight],
-            chat_code_background: shared.chat.track,
+            chat_code_backgrounds: [shared.chat.track, palette.background.clone()],
         }
     }
 
@@ -438,54 +439,64 @@ tooltip.background {{ background-color: {tip_surface}; color: {text};
         let ThemeColors { background, text, accent, muted, .. } = self.palette;
         let ActivityPalette { track: chat_track, divider: chat_divider, popup: chat_popup, .. } = &self.chat;
         let scaled = |size| self.input.scaled(size);
-        let [px_11, px_12, px_13, px_14, px_16] = [11.0, 12.0, 13.0, 14.0, 16.0].map(scaled);
-        let [px_18, px_20, px_22] = [18.0, 20.0, 22.0].map(scaled);
+        let [px_11, px_12, px_13, px_14] = [11.0, 12.0, 13.0, 14.0].map(scaled);
+        let [px_16, px_18, px_20] = [16.0, 18.0, 20.0].map(scaled);
         let headings = MD_HEADING_PX.iter().zip(1..).map(|(px, level)| {
             format!("{base} .asb-chat .chat-h{level} {{ font-size: {}px; }}", scaled(f64::from(*px)))
         });
         let headings = headings.collect::<Vec<_>>().join("\n");
         let code_accent = contrast_floor(accent, text, chat_track, 4.5);
+        // Your turns are a quiet band, weaker than a code block.
+        let band = &mix_color(background, text, 0.07);
+        let [band_muted, band_accent] = [muted, accent].map(|color| contrast_floor(color, text, band, 4.5));
         let error = contrast_floor("#d34b41", text, background, 4.5);
         let [track_muted, popup_muted] =
             [chat_track, chat_popup].map(|surface| contrast_floor(muted, text, surface, 4.5));
         let [selected, selected_off] = [1.7, 1.3].map(|minimum| selected_option_color(background, accent, minimum));
         format!(
             r##"
-{base} .asb-chat {{ background: {background}; color: {text}; border-left: 1px solid {chat_divider}; }}
+{base} .asb-chat {{ background: {background}; color: {text}; }}
 {base} .asb-chat separator {{ background: {chat_divider}; min-height: 1px; }}
-{base} .asb-chat .chat-title {{ font-size: {px_18}px; line-height: {px_22}px; }}
+{base} .asb-chat .asb-toolbar .chat-back {{ min-width: 24px; min-height: 24px; padding: 2px; }}
+{base} .asb-chat .chat-title {{ font-size: {px_13}px; line-height: {px_16}px; font-weight: 600; }}
 {base} .asb-chat .chat-note {{ font-size: {px_12}px; line-height: {px_18}px; color: {muted}; }}
-{base} .asb-chat .chat-body {{ font-family: monospace; font-size: {px_14}px; line-height: {px_22}px; }}
+{base} .asb-chat .chat-body {{ font-family: monospace; font-size: {px_13}px; line-height: {px_20}px; }}
 {base} .asb-chat .chat-more {{ font-size: {px_11}px; }}
 {headings}
 {base} .asb-chat .chat-h1, {base} .asb-chat .chat-h2, {base} .asb-chat .chat-h3, {base} .asb-chat .chat-h4, {base} .asb-chat .chat-h5,
 {base} .asb-chat .chat-h6 {{ font-family: monospace; font-weight: bold; }}
 {base} .asb-chat .chat-marker {{ color: {muted}; }}
-{base} .asb-chat .chat-code {{ background: {chat_track}; border-radius: 4px; }}
+{base} .asb-chat .chat-code {{ background: {chat_track}; border: 1px solid {chat_divider}; border-radius: 4px; }}
 {base} .asb-chat .chat-code-text {{ font-family: monospace; font-size: {px_12}px; line-height: {px_18}px; }}
-{base} .asb-chat .chat-code-toggle {{ color: {code_accent}; font-size: {px_12}px; }}
+{base} .asb-chat .chat-code-toggle {{ min-height: 0; padding-top: 0; padding-bottom: 0; color: {code_accent}; font-size: {px_12}px; }}
 {base} .asb-chat .chat-quote-bar {{ background: {chat_popup}; min-width: 2px; }}
 {base} .asb-chat .chat-table-cell {{ font-family: monospace; font-size: {px_13}px; }}
 {base} .asb-chat .chat-table-head {{ font-weight: 600; }}
 {base} .asb-chat separator.chat-table-faint {{ background: alpha({chat_divider}, .45); }}
-{base} .asb-chat .chat-peer {{ font-weight: 600; }}
-{base} .asb-chat .chat-yours {{ border-left: 2px solid {accent}; padding-left: 4px; }}
-{base} .asb-chat .chat-note.chat-you, {base} .asb-chat .chat-older label {{ color: {accent}; }}
-{base} .asb-chat .chat-older label {{ font-size: {px_12}px; line-height: {px_18}px; }}
+{base} .asb-chat .chat-sender {{ font-weight: 600; }}
+{base} .asb-chat .chat-yours {{ background: {band}; border-top: 1px solid {chat_divider}; border-bottom: 1px solid {chat_divider}; padding: 8px 12px; }}
+{base} .asb-chat .chat-yours .chat-note, {base} .asb-chat .chat-yours .chat-marker {{ color: {band_muted}; }}
+{base} .asb-chat .chat-yours .chat-note.chat-you {{ color: {text}; }}
+{base} .asb-chat .chat-yours link {{ color: {band_accent}; }}
+{base} .asb-chat .chat-yours .chat-code {{ background: {background}; }}
+{base} .asb-chat .chat-older label {{ color: {accent}; font-size: {px_12}px; line-height: {px_18}px; }}
 {base} .asb-chat .chat-jump {{ background: {background}; color: {accent}; border: 1px solid {chat_popup};
     border-radius: 99px; min-width: 48px; min-height: 48px; padding: 0; }}
 {base} .asb-chat .chat-jump-dot {{ background: {accent}; border: 2px solid {background}; border-radius: 99px; }}
-{base} .asb-chat .chat-field {{ background: {chat_track}; border-radius: 24px; border: 1px solid {chat_popup}; }}
+{base} .asb-chat .chat-field {{ background: {chat_track}; border-radius: 18px; border: 1px solid {chat_popup}; }}
+/* The slider of the theme is higher than a field with one line. */
+{base} .asb-chat .chat-field scrollbar slider {{ min-height: 12px; }}
 {base} .asb-chat .chat-field:focus-within {{ border-color: {muted}; }}
-{base} .asb-chat textview, {base} .asb-chat textview text, {base} .asb-chat .chat-placeholder {{ background: transparent; color: {text}; font-size: {px_14}px; line-height: {px_20}px; }}
+{base} .asb-chat textview, {base} .asb-chat textview text, {base} .asb-chat .chat-placeholder {{ background: transparent; color: {text}; font-size: {px_13}px; line-height: {px_18}px; }}
 {base} .asb-chat .chat-placeholder {{ color: {muted}; }}
 {base} .asb-chat .chat-error, {base} .asb-chat .chat-error .chat-note, {base} .asb-chat .chat-older.chat-error label {{ color: {error}; }}
 {base} .asb-chat .chat-status.chat-error {{ font-size: {px_13}px; line-height: {px_20}px; }}
 {base} .asb-chat .suggested-action:not(:disabled) {{ background: {accent}; color: {background}; }}
+{base} .asb-chat .chat-send {{ min-width: 0; min-height: 0; padding: 0; }}
 {base} .asb-chat .chat-send:disabled {{ background: {chat_track}; color: {track_muted}; }}
 {base} .asb-chat .chat-request {{ background: {chat_track}; border-radius: 10px; padding: 10px 12px; }}
 {base} .asb-chat .chat-request-title {{ font-size: {px_13}px; line-height: {px_16}px; font-weight: bold; }}
-{base} .asb-chat .chat-request-caption {{ font-size: {px_11}px; line-height: {px_14}px; color: {muted}; }}
+{base} .asb-chat .chat-subtitle, {base} .asb-chat .chat-request-caption {{ font-size: {px_11}px; line-height: {px_14}px; color: {muted}; }}
 {base} .asb-chat .chat-request-item {{ font-size: {px_12}px; line-height: {px_16}px; }}
 {base} .asb-chat .chat-request-mono {{ font-family: monospace; }}
 {base} .asb-chat .chat-option {{ background: {background}; border-radius: 4px; min-height: 48px; padding: 4px 12px; }}

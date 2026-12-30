@@ -16,7 +16,7 @@ use gtk::{gdk, glib, graphene};
 use serde_json::{Value, json};
 
 use crate::cards::{board_of, session};
-use crate::harness::{accessible_text, dashboard, run_for, settle, wait_until, without_new_threads};
+use crate::harness::{accessible_text, dashboard, focus, run_for, settle, wait_until, without_new_threads};
 use crate::panels::say_list;
 use crate::window::{Board, NOW};
 
@@ -381,22 +381,47 @@ pub fn chat_opens_only_for_remote_cards() {
     assert!(routes().is_empty());
 }
 
-pub fn the_pane_has_its_place_beside_or_over_the_cards() {
-    let board = board_of(&[remote("a", json!({}))], 1, (700, 420));
+pub fn the_chat_covers_the_whole_window() {
+    let others = (0..60).map(|index| session(&format!("s{index}"), json!({})));
+    let rows: Vec<_> = std::iter::once(remote("a", json!({}))).chain(others).collect();
+    let board = board_of(&rows, 1, (1000, 420));
     say(&board, "a", "chat", 200, &page(&[]));
-    let (window, cards) = (&board.window, &board.window.widgets().toast_overlay);
-    for (width, is_wide) in [(700, true), (640, true), (639, false), (500, false)] {
+    let window = &board.window;
+    let (content, search) = (&window.widgets().content_overlay, &window.widgets().search);
+    let cards = content.child().unwrap();
+    let is_taken = |key| window.window_key(key, gdk::ModifierType::empty()).is_stop();
+    for width in [1000, 420] {
         window.set_default_size(width, 420);
         wait_until(|| window.width() == width);
         window.check_geometry();
+        board.rest();
+        let card = window.card_for("a").unwrap();
+        // The board can be at another place than the card.
+        let adjustment = window.widgets().scroll.hadjustment();
+        adjustment.set_value(adjustment.upper());
+        let position = adjustment.value();
+        assert!(position > 0.0);
         let chat = open(&board, "a");
-        window.check_geometry();
+        let size = chat.widget().compute_bounds(content).unwrap();
+        assert_eq!(
+            [size.x(), size.y(), size.width(), size.height()],
+            [0.0, 0.0, width as f32, content.height() as f32]
+        );
+        assert_eq!((content.width(), content.height()), (window.width(), window.height()));
+        assert!(!cards.is_sensitive());
+        assert!(!is_taken(gdk::Key::a));
+        assert!(!window.widgets().search_row.reveals_child() && search.text().is_empty());
+        assert!(is_taken(gdk::Key::Escape));
+        assert!(window.state().chat.borrow().is_none() && chat.widget().parent().is_none());
+        assert!(cards.is_sensitive());
+        assert_eq!(focus(window), Some(card));
         settle(window);
-        assert_eq!(whole_width(&chat.widget()), if is_wide { 360.0 } else { width as f32 }, "{width}");
-        assert_eq!((cards.margin_end(), cards.get_sensitive()), (if is_wide { 360 } else { 0 }, is_wide), "{width}");
-        window.close_chat();
-        assert!(chat.widget().parent().is_none());
-        assert_eq!((cards.margin_end(), cards.get_sensitive()), (0, true), "{width}");
+        assert_eq!(adjustment.value(), position);
+        open(&board, "a");
+        window.open_search();
+        assert!(window.state().chat.borrow().is_none() && cards.is_sensitive());
+        assert!(window.widgets().search_focus.contains_focus());
+        window.clear_search();
     }
 }
 
@@ -412,7 +437,7 @@ pub fn chat_draft_and_failure() {
     let single = editor.height();
     chat.buffer().set_text(&"line\n".repeat(12));
     settle(window);
-    let highest = (24.0 + 170.0 * window.state().geometry.text_scale.get()).round_ties_even();
+    let highest = (16.0 + 114.0 * window.state().geometry.text_scale.get()).round_ties_even();
     assert!(editor.height() > single);
     assert_eq!(f64::from(editor.height()), highest);
     chat.buffer().set_text("draft");
@@ -679,23 +704,26 @@ pub fn remote_chat() {
     let parts = &chat.parts;
     let routes = |board: &Board| requests(board).into_iter().map(|(route, _)| route).collect::<Vec<_>>();
     assert_eq!(routes(&board), ["GET /api/threads/a/chat?tools=1"]);
-    assert!(!window.widgets().toast_overlay.get_sensitive());
+    let cards = window.widgets().content_overlay.child().unwrap();
+    assert!(!cards.is_sensitive());
     let shown = blocks(&chat);
     let mine = last(&shown[1]);
     assert_eq!(first(&shown[0]), last(&shown[0]));
     assert_eq!(text_of(&first(&last(&shown[0]))), "You");
-    // The turn from the phone: "You" without the first line, in the full width with the accent rule.
+    // The turn from the phone: "You" without the first line, as a band over the full width, with no divider next to it.
     assert_eq!(text_of(&first(&mine)), "You");
     assert!(first(&mine).has_css_class("chat-you"));
     assert_eq!(text_of(&first(&last(&mine))), "hello");
-    assert_eq!((mine.halign(), mine.margin_start(), mine.margin_end()), (gtk::Align::Fill, 6, 12));
+    assert_eq!((mine.halign(), mine.margin_start(), mine.margin_end()), (gtk::Align::Fill, 0, 0));
     assert!(mine.has_css_class("chat-yours") && !mine.has_css_class("chat-bubble"));
     assert_eq!(label_of(&mine), "You");
-    let divider = first(&shown[1]);
+    assert_eq!((first(&shown[1]), first(&shown[2])), (mine.clone(), last(&shown[2])));
+    assert_eq!([0, 1, 2, 3].map(|index| shown[index].margin_top()), [0, 2, 2, 0]);
+    let divider = first(&shown[3]);
     assert!(divider.is::<gtk::Separator>());
     let margins = [divider.margin_start(), divider.margin_end(), divider.margin_top(), divider.margin_bottom()];
-    assert_eq!(margins, [12, 12, 6, 10]);
-    assert_eq!(parts.blocks.spacing(), 10);
+    assert_eq!(margins, [12, 12, 2, 2]);
+    assert_eq!(parts.blocks.spacing(), 8);
     assert!(!is_shown(&parts.status));
     assert!(parts.send_button.get_sensitive());
     assert_eq!(parts.send_button.tooltip_text().as_deref(), Some("Write a message first"));
@@ -703,14 +731,15 @@ pub fn remote_chat() {
     assert_eq!(run.as_deref(), Some("2 tool calls, 1 failed"));
     let peer = last(&shown[3]);
     assert_eq!(text_of(&first(&peer)), "Peer · test");
-    assert!(first(&peer).has_css_class("chat-peer") && !peer.has_css_class("chat-yours"));
+    assert!(first(&peer).has_css_class("chat-sender") && !first(&peer).has_css_class("chat-you"));
+    assert!(!peer.has_css_class("chat-yours"));
     assert_eq!((peer.margin_start(), peer.margin_end()), (12, 12));
     window.set_default_size(900, 550);
     wait_until(|| window.width() == 900);
     window.check_geometry();
     settle(window);
-    assert_eq!(whole_width(&chat.widget()), 360.0);
-    assert!(window.widgets().toast_overlay.get_sensitive());
+    assert_eq!(whole_width(&chat.widget()), 900.0);
+    assert!(!cards.is_sensitive());
     // A list with the same time of the session reads nothing.
     change_list(&board, &row(NOW));
     assert!(routes(&board).is_empty());

@@ -235,7 +235,6 @@ pub struct Widgets {
     pub list_body: SessionStrip,
     pub scroll: ColumnScroll,
     pub toast_overlay: adw::ToastOverlay,
-    pub chat_overlay: gtk::Overlay,
 }
 
 glib::wrapper! {

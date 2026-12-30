@@ -1,4 +1,4 @@
-//! The chat pane of the board: the turns of a session on another machine, its open requests, and the text field.
+//! The chat over the whole board window: the turns of a session on another machine, its open requests, and the text field.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -33,8 +33,6 @@ use crate::ui::callback::{Source, guard, print_error};
 use crate::ui::helpers::{c_text, label, set_accessible_label};
 
 const OLDER_LABEL: &str = "Show older turns";
-/// The width that counts before the pane has one
-const PANE_WIDTH: i32 = 360;
 
 /// The widgets that the methods change
 #[derive(Debug)]
@@ -130,9 +128,27 @@ fn vertical(spacing: i32) -> gtk::Box {
     gtk::Box::new(gtk::Orientation::Vertical, spacing)
 }
 
-/// The head: the color of the profile, the title, and the button that closes the pane
+/// The head, which also drags the window: Back, the color of the profile, the title, and the close button of the window
 fn build_head(root: &gtk::Box) -> (gtk::Box, gtk::Label, gtk::Label, gtk::Button) {
-    let head = gtk::Box::builder().spacing(8).height_request(64).margin_start(12).margin_end(4).build();
+    let head = gtk::Box::builder()
+        .spacing(4)
+        .height_request(32)
+        .margin_start(4)
+        .margin_end(4)
+        .margin_top(2)
+        .margin_bottom(2)
+        .build();
+    head.add_css_class("asb-toolbar");
+    let back = gtk::Button::builder()
+        .icon_name("go-previous-symbolic")
+        .tooltip_text("Back (Esc)")
+        .valign(gtk::Align::Center)
+        .build();
+    set_accessible_label(&back, "Back");
+    for class in ["flat", "circular", "chat-back"] {
+        back.add_css_class(class);
+    }
+    head.append(&back);
     let dot = chip_dot();
     head.append(&dot);
     let titles =
@@ -140,22 +156,21 @@ fn build_head(root: &gtk::Box) -> (gtk::Box, gtk::Label, gtk::Label, gtk::Button
     let title = label("", Some("chat-title"));
     title.set_wrap(true);
     title.set_lines(2);
-    let subtitle = label("", Some("chat-note"));
+    let subtitle = label("", Some("chat-subtitle"));
     for item in [&title, &subtitle] {
         item.set_ellipsize(pango::EllipsizeMode::End);
         titles.append(item);
     }
     head.append(&titles);
-    let close = gtk::Button::builder()
-        .icon_name("window-close-symbolic")
-        .tooltip_text("Close (Esc)")
+    let controls = gtk::WindowControls::builder()
+        .side(gtk::PackType::End)
+        .decoration_layout(":close")
         .valign(gtk::Align::Center)
         .build();
-    close.add_css_class("flat");
-    head.append(&close);
-    root.append(&head);
+    head.append(&controls);
+    root.append(&gtk::WindowHandle::builder().child(&head).build());
     root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    (dot, title, subtitle, close)
+    (dot, title, subtitle, back)
 }
 
 /// Android `JumpToLatestArrow`: a round arrow at the bottom end while the list is not at its end, with a dot for a new reply.
@@ -185,31 +200,32 @@ fn build_jump() -> (gtk::Overlay, gtk::Button, gtk::Box) {
 }
 
 fn build_composer(footer: &gtk::Box, text_scale: f64) -> (gtk::Box, gtk::TextView, gtk::Label, gtk::Button) {
-    let composer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let composer = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let entry = gtk::TextView::builder()
         .wrap_mode(gtk::WrapMode::WordChar)
-        .top_margin(12)
-        .bottom_margin(12)
-        .left_margin(16)
-        .right_margin(16)
+        .top_margin(8)
+        .bottom_margin(8)
+        .left_margin(12)
+        .right_margin(12)
         .build();
-    let height = |lines: f64| py::round_half_even(24.0 + lines * text_scale) as i32;
+    let height = |lines: f64| py::round_half_even(16.0 + lines * text_scale) as i32;
     let editor = gtk::ScrolledWindow::builder()
         .child(&entry)
         .hexpand(true)
-        .min_content_height(height(20.0))
-        .max_content_height(height(170.0))
+        .min_content_height(height(18.0))
+        .max_content_height(height(114.0))
         .propagate_natural_height(true)
         .hscrollbar_policy(gtk::PolicyType::Never)
         .build();
     editor.add_css_class("chat-field");
     let overlay = gtk::Overlay::builder().child(&editor).build();
+    // The margins of the text with the 1 px border of the field
     let placeholder = gtk::Label::builder()
         .xalign(0.0)
         .valign(gtk::Align::Start)
-        .margin_top(12)
-        .margin_start(16)
-        .margin_end(12)
+        .margin_top(9)
+        .margin_start(13)
+        .margin_end(13)
         .can_target(false)
         .wrap(true)
         .ellipsize(pango::EllipsizeMode::End)
@@ -221,8 +237,8 @@ fn build_composer(footer: &gtk::Box, text_scale: f64) -> (gtk::Box, gtk::TextVie
     let send_button = gtk::Button::builder()
         .icon_name("mail-send-symbolic")
         .valign(gtk::Align::End)
-        .width_request(48)
-        .height_request(48)
+        .width_request(36)
+        .height_request(36)
         .build();
     set_accessible_label(&send_button, "Send");
     for class in ["circular", "suggested-action", "chat-send"] {
@@ -233,9 +249,9 @@ fn build_composer(footer: &gtk::Box, text_scale: f64) -> (gtk::Box, gtk::TextVie
     (composer, entry, placeholder, send_button)
 }
 
-/// Builds the widgets in the root. The second value is the button that closes the pane.
+/// Builds the widgets in the root. The second value is the button that closes the chat.
 fn build(root: &gtk::Box, text_scale: f64) -> (Parts, gtk::Button) {
-    let (dot, title, subtitle, close) = build_head(root);
+    let (dot, title, subtitle, back) = build_head(root);
     let error = note(root);
     error.set_margin_start(16);
     error.set_margin_end(16);
@@ -243,11 +259,10 @@ fn build(root: &gtk::Box, text_scale: f64) -> (Parts, gtk::Button) {
     let older = gtk::Button::builder().label(OLDER_LABEL).visible(false).build();
     older.add_css_class("flat");
     older.add_css_class("chat-older");
-    // Android ChatScreen: one full-width row per turn, 10 px apart, a divider above each turn but the first.
-    let blocks = vertical(10);
+    let blocks = vertical(8);
     let feed = vertical(10);
-    feed.set_margin_top(16);
-    feed.set_margin_bottom(16);
+    feed.set_margin_top(10);
+    feed.set_margin_bottom(10);
     feed.append(&older);
     let history_note = note(&feed);
     history_note.set_xalign(0.5);
@@ -268,11 +283,11 @@ fn build(root: &gtk::Box, text_scale: f64) -> (Parts, gtk::Button) {
     root.append(&viewport);
     let footer = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(6)
-        .margin_start(16)
-        .margin_end(16)
-        .margin_top(8)
-        .margin_bottom(8)
+        .spacing(4)
+        .margin_start(10)
+        .margin_end(10)
+        .margin_top(6)
+        .margin_bottom(6)
         .build();
     root.append(&footer);
     let cut_note = note(&footer);
@@ -322,7 +337,7 @@ fn build(root: &gtk::Box, text_scale: f64) -> (Parts, gtk::Button) {
         placeholder,
         send_button,
     };
-    (parts, close)
+    (parts, back)
 }
 
 impl RemoteChat {
@@ -331,7 +346,7 @@ impl RemoteChat {
         let (state, identity) = (window.state(), row.text("id").to_owned());
         let root = vertical(0);
         root.add_css_class("asb-chat");
-        let (parts, close) = build(&root, state.geometry.text_scale.get());
+        let (parts, back) = build(&root, state.geometry.text_scale.get());
         let chat = Rc::new_cyclic(|weak| Self {
             row: row.clone().into(),
             window: window.downgrade(),
@@ -362,7 +377,7 @@ impl RemoteChat {
             jump_request: RefCell::default(),
             has_preedit: Cell::default(),
         });
-        chat.connect(&close);
+        chat.connect(&back);
         chat.update_row(row);
         let draft = state.chat_memory.drafts.borrow_mut().remove(&identity).unwrap_or_default();
         chat.buffer().set_text(c_text(&draft));
@@ -389,11 +404,11 @@ impl RemoteChat {
         move || call(())
     }
 
-    fn connect(&self, close: &gtk::Button) {
+    fn connect(&self, back: &gtk::Button) {
         let parts = &self.parts;
         type Work = fn(&RemoteChat);
         let clicks: [(&gtk::Button, Work); 7] = [
-            (close, |chat| {
+            (back, |chat| {
                 if let Some(window) = chat.window.upgrade() {
                     window.close_chat();
                 }
@@ -444,7 +459,7 @@ impl RemoteChat {
         self.buffer().connect_changed(move |_| edited());
     }
 
-    /// The pane that the board puts over the cards
+    /// The widget that covers the whole window
     pub fn widget(&self) -> gtk::Widget {
         self.root.clone().upcast()
     }
@@ -1016,7 +1031,11 @@ impl RemoteChat {
         self.entries.replace(entries.clone());
         self.is_stale.set(is_stale);
         self.built.set(if kept > 0 { (0, kept) } else { (entries.len(), entries.len()) });
-        let width = Some(parts.scroll.width()).filter(|width| *width != 0).unwrap_or(PANE_WIDTH);
+        // Before its first layout, the chat has the width of the window.
+        let width = match parts.scroll.width() {
+            0 => self.window.upgrade().map_or(0, |window| window.width()),
+            width => width,
+        };
         self.fill(&entries, kept == 0, parts.scroll.height(), width);
         let weak = self.weak.clone();
         self.fill_idle.set(glib::idle_add_local(move || {
@@ -1061,24 +1080,22 @@ impl RemoteChat {
         let entry = &entries[index];
         let is_after_assistant = entry.tools().is_some() && index > 0 && entries[index - 1].is_assistant();
         let block = vertical(0);
-        // Android entryShowsLeadingDivider, turnDividerTop, and turnDividerBottom.
-        if index > 0 && !is_after_assistant {
-            let divider = gtk::Separator::builder()
-                .margin_start(12)
-                .margin_end(12)
-                .margin_top(if entry.tools().is_some() { 0 } else { 6 })
-                .margin_bottom(10)
-                .build();
+        if index > 0 && (entry.is_mine() || entries[index - 1].is_mine()) {
+            // Your band has its own lines.
+            block.set_margin_top(2);
+        } else if index > 0 && !is_after_assistant {
+            let divider =
+                gtk::Separator::builder().margin_start(12).margin_end(12).margin_top(2).margin_bottom(2).build();
             block.append(&divider);
         }
         if let Some(run) = entry.tools() {
             let inset = if is_after_assistant { 20 } else { 12 };
             block.append(&self.builder.tool_run(run, inset, self.is_stale.get()));
         } else if let Some(turn) = entry.turn(self.row.borrow().text("provider")) {
-            let palette = self.window.upgrade();
-            let code_background =
-                palette.map(|window| window.state().palette.chat_code_background.borrow().clone()).unwrap_or_default();
-            block.append(&self.builder.turn(&turn, &code_background));
+            let window = self.window.upgrade();
+            let backgrounds = window.map(|window| window.state().palette.chat_code_backgrounds.borrow().clone());
+            let backgrounds = backgrounds.unwrap_or_default();
+            block.append(&self.builder.turn(&turn, &backgrounds[usize::from(turn.is_mine)]));
         }
         if is_first {
             self.parts.blocks.prepend(&block);

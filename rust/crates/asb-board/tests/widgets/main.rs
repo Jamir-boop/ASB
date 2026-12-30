@@ -195,7 +195,7 @@ fn main() -> ExitCode {
         chat::remote_chat_jump_and_tools,
         chat::remote_chat_requests,
         chat::chat_opens_only_for_remote_cards,
-        chat::the_pane_has_its_place_beside_or_over_the_cards,
+        chat::the_chat_covers_the_whole_window,
         chat::chat_draft_and_failure,
         chat::chat_older_and_pin,
         chat::chat_markdown,

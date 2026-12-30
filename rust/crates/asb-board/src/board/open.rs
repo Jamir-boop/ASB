@@ -1,4 +1,4 @@
-//! The open of a session, in its app or in the chat pane, and the toast that says why a card does not open.
+//! The open of a session, in its app or in the chat over the board, and the toast that says why a card does not open.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -34,9 +34,6 @@ pub struct Opening {
     /// The toast that says why a card does not open, with its session
     pub no_open_toast: RefCell<Option<(adw::Toast, String)>>,
 }
-
-/// The width of the chat pane beside the cards
-const CHAT_WIDTH: i32 = 360;
 
 fn set_title(title: Option<&gtk::Widget>, text: &str) {
     let Some(title) = title else { return };
@@ -81,25 +78,29 @@ impl SwitchboardWindow {
         when_idle(self, |window| window.state().opening.card_pointer.set(None));
     }
 
-    // The chat pane
+    // The chat
 
-    /// Gives the chat its place beside or over the cards.
-    pub(crate) fn size_chat(&self) {
-        let Some(chat) = self.state().chat.borrow().clone() else { return };
-        let (widgets, is_wide) = (self.widgets(), self.width() >= 640);
-        let start = if is_wide { widgets.chat_overlay.width() - CHAT_WIDTH } else { 0 };
-        chat.widget().set_margin_start(start.max(0));
-        widgets.toast_overlay.set_margin_end(if is_wide { CHAT_WIDTH } else { 0 });
-        widgets.toast_overlay.set_sensitive(is_wide);
+    /// The board below an open chat takes no input.
+    fn set_board_sensitive(&self, is_sensitive: bool) {
+        if let Some(board) = self.widgets().content_overlay.child() {
+            board.set_sensitive(is_sensitive);
+        }
     }
 
+    /// Closes the chat. The card of its session gets the focus, and the board keeps its scroll position.
     pub fn close_chat(&self) {
-        let Some(chat) = self.state().chat.borrow().clone() else { return };
+        let Some(chat) = self.state().chat.take() else { return };
         chat.stop();
-        self.widgets().chat_overlay.remove_overlay(&chat.widget());
-        self.state().chat.take();
-        self.widgets().toast_overlay.set_margin_end(0);
-        self.widgets().toast_overlay.set_sensitive(true);
+        self.set_board_sensitive(true);
+        if !self.state().is_closed.get() {
+            let adjustment = self.widgets().scroll.hadjustment();
+            let position = adjustment.value();
+            let card = self.card_for(chat.row.borrow().text("id"));
+            gtk::prelude::GtkWindowExt::set_focus(self, card.as_ref());
+            // GTK scrolls to the focus.
+            adjustment.set_value(position);
+        }
+        self.widgets().content_overlay.remove_overlay(&chat.widget());
     }
 
     fn show_chat(&self, row: &Row) {
@@ -109,8 +110,8 @@ impl SwitchboardWindow {
             self.close_chat();
             let chat = RemoteChat::new(self, row.clone());
             self.state().chat.replace(Some(chat.clone()));
-            self.widgets().chat_overlay.add_overlay(&chat.widget());
-            self.size_chat();
+            self.set_board_sensitive(false);
+            self.widgets().content_overlay.add_overlay(&chat.widget());
             self.refresh(false, true);
             chat
         });

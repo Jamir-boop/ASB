@@ -347,6 +347,7 @@ impl SwitchboardWindow {
     }
 
     pub fn open_search(&self) {
+        self.close_chat();
         self.widgets().search_row.set_reveal_child(true);
         self.widgets().search.grab_focus();
     }

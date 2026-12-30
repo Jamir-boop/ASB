@@ -249,7 +249,6 @@ impl PartialEq for PaneEntry {
 pub struct TurnText {
     pub sender: String,
     pub is_mine: bool,
-    pub is_peer: bool,
     pub body: String,
     /// The PC has the rest of the text.
     pub is_cut: bool,
@@ -269,6 +268,15 @@ impl PaneEntry {
         matches!(self, Self::Shown(ChatEntry::Turn(turn)) if turn.get("role").and_then(Value::as_str) == Some("assistant"))
     }
 
+    /// A turn of the user
+    pub fn is_mine(&self) -> bool {
+        match self {
+            Self::Shown(ChatEntry::Turn(turn)) => turn.as_object().is_some_and(chat_mine),
+            Self::Shown(ChatEntry::Tools(_)) => false,
+            Self::Sent(_) => true,
+        }
+    }
+
     /// `None` for tool calls
     pub fn turn(&self, provider: &str) -> Option<TurnText> {
         let key = |at: &Value, role: &str, text: &str| json!([at, role, text]).to_string();
@@ -277,7 +285,6 @@ impl PaneEntry {
                 return Some(TurnText {
                     sender: "You".into(),
                     is_mine: true,
-                    is_peer: false,
                     body: item.text.clone(),
                     is_cut: false,
                     key: key(&item.at_ms.into(), "user", &item.text),
@@ -297,7 +304,6 @@ impl PaneEntry {
         Some(TurnText {
             sender,
             is_mine,
-            is_peer: !is_mine && role == "peer",
             body: chat_body(turn).into(),
             is_cut: turn.truthy("cut"),
             key: key(turn.get("atMs").unwrap_or(&Value::Null), role, turn.text("text")),
