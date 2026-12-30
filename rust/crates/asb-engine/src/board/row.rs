@@ -322,6 +322,7 @@ pub(super) fn build_row(
     // Counts only, present only when 1 or more: the shell commands and subagents that the session runs in the background now.
     fields.count(key::BACKGROUND_COMMANDS, if is_codex { 0 } else { thread.background_commands });
     fields.count(key::BACKGROUND_AGENTS, thread.background_agents);
+    fields.flag(key::MULTI_AGENT_MODE_IS_ON, thread.multi_agent_mode_is_on);
     fields.set(key::STATE, status.state);
     fields.set(key::REASON, &*status.reason);
     fields.flag(key::PROCESS_ENDED, status.process_ended);

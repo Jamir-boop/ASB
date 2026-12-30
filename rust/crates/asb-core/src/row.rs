@@ -44,6 +44,7 @@ pub mod key {
         SUBAGENT_COUNT = "subagentCount";
         BACKGROUND_COMMANDS = "backgroundCommands";
         BACKGROUND_AGENTS = "backgroundAgents";
+        MULTI_AGENT_MODE_IS_ON = "multiAgentModeIsOn";
         STATE = "state";
         REASON = "reason";
         PROCESS_ENDED = "processEnded";

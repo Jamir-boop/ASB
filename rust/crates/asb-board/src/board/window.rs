@@ -418,6 +418,10 @@ impl BoardHost for WindowHost {
         self.read(None, SwitchboardWindow::hover_colors)
     }
 
+    fn is_board_shown(&self) -> bool {
+        self.read(false, SwitchboardWindow::is_board_shown)
+    }
+
     fn scroll(&self) -> ColumnScroll {
         let window = self.window.upgrade();
         window.map_or_else(ColumnScroll::new, |window| window.widgets().scroll.clone())

@@ -305,6 +305,16 @@ fn a_codex_background_agent_counts_only_while_its_activity_is_in_the_6_hour_wind
     assert_eq!(counts(deadline).0, late);
 }
 
+#[test]
+fn a_row_has_the_multi_agent_mode_only_while_it_is_on() {
+    let modes = [json!({}), json!({ "multiAgentModeIsOn": false }), json!({ "multiAgentModeIsOn": true })];
+    let modes = modes.map(|extra| {
+        let thread = json!({ "id": ID, "externalId": ID, "provider": "codex", "updatedAtMs": NOW });
+        fields(&row(&with(&thread, extra), NOW), &["multiAgentModeIsOn"])
+    });
+    assert_eq!(modes, [json!(["absent"]), json!(["absent"]), json!([true])]);
+}
+
 /// The tracker of read marks sets an absent `actionRequired` in its place in the row, so the row has `null` there until then.
 #[test]
 fn only_claude_says_that_a_waiting_row_needs_no_action() {

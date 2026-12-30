@@ -11,6 +11,7 @@ use asb_board::logic::cards::bridge::*;
 use asb_board::logic::cards::copy::*;
 use asb_board::logic::cards::ellipsis::{CARD_TITLE_CHARS, card_title, ellipsis_cut};
 use asb_board::logic::cards::motion::number_key_rows;
+use asb_board::logic::cards::row_text::RowTimes;
 use asb_board::logic::cards::source_form::{SourceForm, source_edit_values, source_form_body, user_home};
 use asb_board::logic::cards::start::*;
 use asb_board::logic::cards::times::*;
@@ -612,6 +613,41 @@ fn background_counts_and_sentence() {
     assert_eq!(model.background, both);
     let lines: Vec<String> = tooltip_description(&model).lines().map(str::to_owned).collect();
     assert_eq!(lines[2..4], ["Idle · No date", both]);
+}
+
+#[test]
+fn only_a_working_row_shows_the_multi_agent_mode() {
+    for state in STATES {
+        for (row, is_on) in [
+            (row! { "state": state }, false),
+            (row! { "state": state, "multiAgentModeIsOn": true, "backgroundAgents": 1 }, state == "working"),
+        ] {
+            assert_eq!(shows_multi_agent_mode(&row), is_on, "{state}");
+            // The option Background counts does not change it.
+            let model = tooltip_model(&row, NOW, "/home/test", "", false, false);
+            assert_eq!(!model.mode.is_empty(), is_on, "{state}");
+            assert_eq!(RowTimes::new(&row, NOW).accessible_name(&row, NOW).contains(MULTI_AGENT_MODE_TEXT), is_on);
+        }
+    }
+    let row = row! { "state": "working", "multiAgentModeIsOn": true, "backgroundAgents": 1 };
+    let lines: Vec<String> = tooltip_description(&tooltip(&row)).lines().map(str::to_owned).collect();
+    assert_eq!(lines[3..5], ["1 agent in the background.", MULTI_AGENT_MODE_TEXT]);
+}
+
+#[test]
+fn the_light_of_the_multi_agent_mode_goes_down_the_line_in_equal_steps() {
+    let height = 50.0;
+    let [top, bottom] = thread_light(0, height);
+    assert!(top < bottom && bottom <= 0.0, "{top} {bottom}");
+    let first_move = thread_light(1, height)[0] - top;
+    assert!(first_move > 0.0);
+    for step in 1..THREAD_STEPS {
+        let (before, now) = (thread_light(step - 1, height), thread_light(step, height));
+        for (before, now) in before.into_iter().zip(now) {
+            assert!((now - before - first_move).abs() < 1e-9, "{step}");
+        }
+    }
+    assert_eq!(thread_light(THREAD_STEPS, height), [top, bottom]);
 }
 
 #[test]

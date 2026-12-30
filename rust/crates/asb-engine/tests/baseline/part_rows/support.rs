@@ -97,6 +97,7 @@ fn set(thread: &mut Thread, key: &str, value: &Value) {
         "canFocus" => thread.can_focus = flag(value),
         "backgroundCommands" => thread.background_commands = count(value),
         "backgroundAgents" => thread.background_agents = count(value),
+        "multiAgentModeIsOn" => thread.multi_agent_mode_is_on = flag(value),
         "backgroundCheckAtMs" => thread.background_check_at_ms = ms(value),
         "isSubagent" => thread.is_subagent = flag(value),
         "parentThreadId" => thread.parent_thread_id = text(value),

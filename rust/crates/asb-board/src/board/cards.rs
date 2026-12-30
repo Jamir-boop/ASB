@@ -14,7 +14,8 @@ use crate::logic::cards::corner::card_mark;
 use crate::logic::cards::times::now_ms;
 use crate::logic::cards::{
     INK_MOVES, MORE_ID, RowMark, STATES, WHERE_GLYPH_INK, attention_indicator, attention_signature, background_counts,
-    background_gaps, can_open_row, provider_icon, quiet_card, row_where, source_marker_color, view_only_tone,
+    background_gaps, can_open_row, provider_icon, quiet_card, row_where, shows_multi_agent_mode, source_marker_color,
+    view_only_tone,
 };
 use crate::logic::layout_file::BoardView;
 use crate::logic::py;
@@ -26,6 +27,7 @@ use crate::ui::helpers::{c_text, label, rgba, set_css_class, theme_color};
 use crate::ui::host::{BackgroundItem, BackgroundParts, Card, CardParts, InkGlyph, InkPlace};
 use crate::ui::icons::set_icon;
 use crate::ui::marker::SourceMarker;
+use crate::ui::thread::CardThread;
 use crate::ui::titles::{CardTitle, CompactTitle, FolderCaption, WhereCaption};
 use crate::ui::{BaseSize, base_size, set_base_size};
 
@@ -41,6 +43,8 @@ pub enum CardPart {
     Background,
     /// The text after a copy or a mute
     Feedback,
+    /// The line of the multi-agent mode, only in Comfortable
+    Thread,
 }
 
 fn set_activatable(widget: &gtk::Widget, is_activatable: bool) {
@@ -159,6 +163,18 @@ fn glyph_center(card: &Card) -> Option<(gtk::Widget, bool)> {
         return Some((dot.clone().upcast(), true));
     }
     Some((parts.read_button.clone()?.upcast(), false))
+}
+
+/// The place of the line of the multi-agent mode: from below the app icon to the middle of the footer line
+fn thread_place(overlay: &gtk::Overlay, mark: &gtk::Image, footer: &gtk::Stack) -> Option<gdk::Rectangle> {
+    let (icon, line) = (mark.compute_bounds(overlay)?, footer.compute_bounds(overlay)?);
+    let middle = |bounds: &graphene::Rect| bounds.y() + bounds.height() / 2.0;
+    // The icon is in the middle of its widget, which can be as high as the folder line.
+    let size = mark.pixel_size() as f32;
+    let top = (middle(&icon) + size / 2.0).round() + (size * 0.3).round();
+    let left = (icon.x() + (icon.width() - 1.0) / 2.0).floor();
+    let height = middle(&line).round() - top;
+    Some(gdk::Rectangle::new(left as i32, top as i32, 1, height.max(0.0) as i32))
 }
 
 fn card_of(widget: &impl IsA<gtk::Widget>) -> Option<Rc<Card>> {
@@ -722,6 +738,21 @@ impl SwitchboardWindow {
                 footer.add_named(&feedback, Some("copied"));
                 card.parts.borrow_mut().feedback = Some(text);
             }
+            CardPart::Thread if parts.thread.is_none() => {
+                let (Some(actions), Some(mark), Some(footer)) = (&parts.actions, &parts.mark, &parts.footer_stack)
+                else {
+                    return;
+                };
+                let Some(overlay) = actions.parent().and_downcast::<gtk::Overlay>() else { return };
+                let (mark, footer) = (mark.downgrade(), footer.downgrade());
+                overlay.connect_get_child_position(move |overlay, child| {
+                    let place = || thread_place(overlay, &mark.upgrade()?, &footer.upgrade()?);
+                    if child.is::<CardThread>() { guard(None, place) } else { None }
+                });
+                let thread = CardThread::new();
+                overlay.add_overlay(&thread);
+                card.parts.borrow_mut().thread = Some(thread);
+            }
             _ => {}
         }
     }
@@ -1117,6 +1148,13 @@ impl SwitchboardWindow {
             caption.set_visible(place.is_some());
         }
         self.update_background_items(widget);
+        let is_threaded = is_comfortable && shows_multi_agent_mode(&row);
+        if is_threaded {
+            self.ensure_card_part(widget, CardPart::Thread);
+        }
+        if let Some(thread) = &card.parts.borrow().thread {
+            thread.set_visible(is_threaded);
+        }
         let tone = view_only_tone(&row);
         set_css_class(widget, "asb-view-only-quiet", tone.is_some());
         set_css_class(widget, "asb-view-only-rest", tone == Some("rest"));

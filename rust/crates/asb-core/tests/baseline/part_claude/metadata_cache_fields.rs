@@ -27,6 +27,7 @@ fn full_session() -> Value {
             "btw": true, "sideSession": true, "userFork": true, "sessionId": "local_parent", "taskId": "task_1",
             "title": "PRIVATE-parent (fork)", "name": "PRIVATE-fork",
         },
+        "sessionSettings": { "ultracode": true, "note": "PRIVATE-settings" },
     });
     with(session, Value::Object(extra.collect()))
 }
@@ -43,13 +44,14 @@ fn the_claude_session_cache_keeps_only_the_fields_that_the_readers_read() {
     let full = full_session();
     assert!(full.to_string().len() > 90_000);
     let cached = pick_claude_session(&full);
-    let mut fields = [&CLAUDE_SESSION_FIELDS[..], &["metadata", "spawnedFrom"]].concat();
+    let mut fields = [&CLAUDE_SESSION_FIELDS[..], &["metadata", "spawnedFrom", "sessionSettings"]].concat();
     fields.sort_unstable();
     assert_eq!(sorted_keys(&cached), fields);
     let mut fields = CLAUDE_SESSION_METADATA_FIELDS;
     fields.sort_unstable();
     assert_eq!(sorted_keys(&cached["metadata"]), fields);
     assert_eq!(cached["spawnedFrom"], json!({ "btw": true }));
+    assert_eq!(cached["sessionSettings"], json!({ "ultracode": true }));
     assert!(cached.to_string().len() < 1000);
     assert!(!cached.to_string().contains("PRIVATE"));
     // A field that the file lacks is not added.
@@ -71,12 +73,12 @@ fn the_claude_readers_read_the_same_values_from_the_picked_session() {
     assert_eq!(expected.title, "Full title");
     assert_eq!(expected.cwd, "/work/origin");
     assert_eq!((expected.model.as_str(), expected.reasoning_effort.as_str()), ("claude-synthetic", "max"));
-    assert!(expected.archived && expected.side_chat);
+    assert!(expected.archived && expected.side_chat && expected.multi_agent_mode_is_on);
     assert_eq!(expected.prior_cli_session_ids, ["prior-1"]);
     assert_eq!(expected.bridge_session_ids, ["session_abc"]);
     assert_eq!((expected.permission_mode.as_str(), expected.completed_turns), ("acceptEdits", 7.0));
     // Each step removes one more field, so the fallbacks and nested fields of the readers run.
-    for name in CLAUDE_SESSION_FIELDS.into_iter().chain(["metadata", "spawnedFrom"]) {
+    for name in CLAUDE_SESSION_FIELDS.into_iter().chain(["metadata", "spawnedFrom", "sessionSettings"]) {
         assert_eq!(normalize(&pick_claude_session(&variant)), normalize(&variant), "before the removal of {name}");
         variant.as_object_mut().unwrap().shift_remove(name);
     }
@@ -95,9 +97,18 @@ fn the_claude_readers_read_the_same_values_from_the_picked_session() {
         json!({ "spawnedFrom": [] }),
         json!({ "spawnedFrom": { "btw": "true" } }),
         json!({ "spawnedFrom": { "btw": true } }),
+        json!({ "sessionSettings": "text" }),
+        json!({ "sessionSettings": null }),
+        json!({ "sessionSettings": ["ultracode"] }),
+        json!({ "sessionSettings": {} }),
+        json!({ "sessionSettings": { "ultracode": "true" } }),
+        json!({ "sessionSettings": { "ultracode": false } }),
+        json!({ "sessionSettings": { "ultracode": true } }),
     ] {
         let session = with(json!({ "sessionId": "local_odd" }), odd.clone());
         assert_eq!(normalize(&session).side_chat, odd["spawnedFrom"]["btw"] == true, "{odd}");
+        let is_on = odd["sessionSettings"]["ultracode"] == true;
+        assert_eq!(normalize(&session).multi_agent_mode_is_on, is_on, "{odd}");
         assert_eq!(normalize(&pick_claude_session(&session)), normalize(&session), "{odd}");
     }
 }

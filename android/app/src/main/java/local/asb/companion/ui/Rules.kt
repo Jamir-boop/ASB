@@ -89,13 +89,24 @@ const val WORKING_CLOCK_S = 30L
 // so the screen asks for 5 frames a second, not one at each vsync.
 const val WORKING_PULSE_STEPS = 8
 const val WORKING_PULSE_STEP_MS = 200L
+// The light of the multi-agent line goes down the line one time in 42 of the same steps (8.4 s).
+const val THREAD_STEPS = 42
+// The pulse and the line share one step: it wraps after 21 full pulses, which are 4 full ways of the light.
+const val WORKING_STEPS = 168
 
-/** The Working sign alpha at [step] of one pulse (1.0, 0.85, 0.7, 0.55, 0.4, and back); still at full alpha with animations off. */
-fun workingSignAlpha(animationsOff: Boolean, step: Int): Float {
-    if (animationsOff) return 1f
+/** The Working sign alpha at [step] of one pulse (1.0, 0.85, 0.7, 0.55, 0.4, and back); null (animations off) is full alpha. */
+fun workingSignAlpha(step: Int?): Float {
+    if (step == null) return 1f
     val k = Math.floorMod(step, WORKING_PULSE_STEPS)
     val half = WORKING_PULSE_STEPS / 2
     return 1f - .6f * (if (k <= half) k else WORKING_PULSE_STEPS - k) / half
+}
+
+/** The top and bottom of the light at [step] on a multi-agent line of [height]: from just above the line to just below it. */
+fun threadLight(step: Int, height: Float): Pair<Float, Float> {
+    val light = .45f * height
+    val top = -light + Math.floorMod(step, THREAD_STEPS) * (height + light) / THREAD_STEPS
+    return top to top + light
 }
 
 /**

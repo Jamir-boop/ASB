@@ -451,6 +451,10 @@ while the list shows and the app is in view; with Android animations off, the
 dot is still. TalkBack reads no change. While Offline, there is no dot and
 `Working` has the caption color.
 
+A Working row in multi-agent mode (ultracode in Claude Code, the effort `ultra` in
+Codex) also has a thin line under its app icon, with a soft light that goes down in
+the steps of the dot. Compact shows no line. TalkBack reads `Multi-agent mode is on`.
+
 Settings > Appearance > **Pets** is Off by default. Select a pixel crab,
 pigeon, or cat to carry each message from card to card, as on the PC. Pets and
 message lights draw under the card text, so they never cover it. The stage

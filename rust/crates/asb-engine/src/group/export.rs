@@ -40,7 +40,7 @@ enum Kind {
 
 /// The row fields that go to group members (plan 9.2), with their types. `questionAtMs` is the time of the latest open question, sent only while
 /// `questionPending`. `actionAtMs` is the time of the current permission request, sent only while `actionRequired`. The merge keeps both as hidden times.
-const EXPORT_FIELDS: [(&str, Kind); 37] = [
+const EXPORT_FIELDS: [(&str, Kind); 38] = [
     (key::ID, Kind::Text),
     (key::EXTERNAL_ID, Kind::Text),
     (key::PROVIDER, Kind::Text),
@@ -69,6 +69,7 @@ const EXPORT_FIELDS: [(&str, Kind); 37] = [
     (key::LIMIT_RESETS_AT_MS, Kind::Number),
     (key::BACKGROUND_COMMANDS, Kind::PositiveCount),
     (key::BACKGROUND_AGENTS, Kind::PositiveCount),
+    (key::MULTI_AGENT_MODE_IS_ON, Kind::True),
     (key::SOURCE_ID, Kind::Text),
     (key::SOURCE_LABEL, Kind::Text),
     (key::SOURCE_COLOR, Kind::NullOrText),

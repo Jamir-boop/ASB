@@ -4,7 +4,10 @@ use super::times::{
     drawer_until_ms, limit_left, limit_text, mute_active, mute_flag_text, mute_left_text, mute_until_ms, row_meta,
     spoken_duration, spoken_limit, working_duration,
 };
-use super::{MORE_ID, can_open_row, is_view_only, remote_machine, row_where, shows_action, state_word};
+use super::{
+    MORE_ID, MULTI_AGENT_MODE_TEXT, can_open_row, is_view_only, remote_machine, row_where, shows_action,
+    shows_multi_agent_mode, state_word,
+};
 use crate::logic::py;
 use crate::logic::row::{Row, RowRead};
 use crate::logic::tooltip::failed_unread_note;
@@ -105,6 +108,7 @@ impl RowTimes {
                 name += text;
             }
         };
+        add(shows_multi_agent_mode(row), &format!(" {MULTI_AGENT_MODE_TEXT}"));
         add(is_unread && row.truthy("manualUnread"), " Marked as unread in ASB.");
         add(is_unread && row.truthy("nativeAttention"), " Unread in the original app.");
         add(row.truthy("pinned"), " Pinned in ASB.");

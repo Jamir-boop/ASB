@@ -37,6 +37,13 @@ class ModelsTest {
         }
     }
 
+    @Test fun multiAgentModeIsOptional() {
+        fun mode(fields: String) = AsbJson.decodeFromString<Dashboard>("""{"threads":[{"id":"a"$fields}]}""")
+            .threads.single().multiAgentModeIsOn
+        assertFalse(mode(""))
+        assertTrue(mode(""","multiAgentModeIsOn":true"""))
+    }
+
     @Test fun malformedRecordsDoNotRemoveValidMessagesOrThreads() {
         val board = AsbJson.decodeFromString<Dashboard>("""{
             "threads":[{"id":"kept"}],

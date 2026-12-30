@@ -2,8 +2,8 @@
 
 use super::cards::times::{age_text, is_same_day, limit_left, local_clock_text, mute_flag_text, working_duration};
 use super::cards::{
-    RESUME_CAPTION, RowMark, STATES, app_name, attention_indicator, background_sentence, is_view_only, no_open_title,
-    remote_machine, shows_action, source_marker_color, state_word,
+    MULTI_AGENT_MODE_TEXT, RESUME_CAPTION, RowMark, STATES, app_name, attention_indicator, background_sentence,
+    is_view_only, no_open_title, remote_machine, shows_action, shows_multi_agent_mode, source_marker_color, state_word,
 };
 use super::layout_file::posix_path_text;
 use super::py;
@@ -85,6 +85,8 @@ pub struct TooltipModel {
     pub source: String,
     pub limit: String,
     pub background: String,
+    /// `MULTI_AGENT_MODE_TEXT`, or `""`
+    pub mode: String,
 }
 
 pub fn tooltip_model(
@@ -127,6 +129,7 @@ pub fn tooltip_model(
         source: source_text(row, app_color.as_deref()),
         limit: limit_note(row, now_ms, if source_label.is_empty() { provider } else { source_label }),
         background: if background { background_sentence(row) } else { String::new() },
+        mode: if shows_multi_agent_mode(row) { MULTI_AGENT_MODE_TEXT } else { "" }.into(),
         app_color,
     }
 }
@@ -258,6 +261,7 @@ pub fn tooltip_description(model: &TooltipModel) -> String {
         &model.full_path,
         &model.state_text,
         &model.background,
+        &model.mode,
         &model.app,
         &model.reason,
         &model.source,

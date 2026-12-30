@@ -238,21 +238,21 @@ class MotionUiTest {
         useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
 
     @Test fun liveReductionStopsPulseAndLightsBothEnds() {
-        lateinit var alpha: () -> Float
+        lateinit var step: () -> Int?
         val delivery = DeliveryMotion()
         delivery.lights.value = listOf(MessageFlight(Message("a", "b"), 0, 900.0, false))
         show {
             val reduced = rememberReducedMotion()
-            alpha = rememberWorkingAlpha(reduced, true)
+            step = rememberWorkingStep(reduced, true)
             LaunchedEffect(reduced) {
                 if (reduced) delivery.stop(100, peers)
             }
         }
         frame(480)
-        assertTrue(alpha() < 1f)
+        assertTrue(workingSignAlpha(step()) < 1f)
         motion(0f)
         frame(64)
-        assertEquals(1f, alpha())
+        assertNull(step())
         assertTrue(delivery.lights.value.isEmpty())
         assertEquals("Sent a message to Print", delivery.roles("a")?.description)
         assertEquals("Got a message from Sketch", delivery.roles("b")?.description)
@@ -260,6 +260,79 @@ class MotionUiTest {
         motion(1f)
         frame(64)
         assertTrue(delivery.lights.value.isEmpty())
+    }
+
+    private val threaded = Thread(id = "a", title = "Sketch", projectName = "demo", state = "working", updatedAtMs = 1_000,
+        multiAgentModeIsOn = true)
+
+    @Composable
+    private fun Card(row: Thread, comfortable: Boolean = true, offline: Boolean = false, step: () -> Int? = { null }) =
+        SessionCard(row, comfortable, showBackground = true, drawerView = false, busy = false, opening = false, confirmed = false,
+            nowMs = 60_000, messageLit = false, onMarkPlaced = {}, sendText = null, onChat = {}, onActions = {}, onCorner = {},
+            onCardPlaced = {}, workingStep = step, modifier = Modifier.testTag("card"), offline = offline)
+
+    private fun thread() = compose.onNodeWithTag("multi-agent-thread", useUnmergedTree = true)
+
+    @Test fun multiAgentLineAndTextShowOnlyOnALiveWorkingRow() {
+        var row by mutableStateOf(threaded)
+        var comfortable by mutableStateOf(true)
+        var offline by mutableStateOf(false)
+        show { Card(row, comfortable, offline) }
+        fun check(line: Boolean, text: Boolean) {
+            frame()
+            if (line) thread().assertExists() else thread().assertDoesNotExist()
+            val said = compose.onAllNodesWithContentDescription("Multi-agent mode is on", substring = true)
+            said.assertCountEquals(if (text) 1 else 0)
+        }
+        check(line = true, text = true)
+        offline = true
+        check(line = false, text = false)
+        offline = false
+        comfortable = false
+        check(line = false, text = true)
+        comfortable = true
+        row = threaded.copy(state = "idle")
+        check(line = false, text = false)
+        row = threaded.copy(multiAgentModeIsOn = false)
+        check(line = false, text = false)
+    }
+
+    @Test fun multiAgentLineEndsAtTheFooterAndDoesNotChangeTheCard() {
+        var row by mutableStateOf(threaded)
+        show { Card(row) }
+        fun card() = compose.onNodeWithTag("card").fetchSemanticsNode().boundsInRoot
+        val heights = listOf("Sketch", "Write the release notes for the next version and check each link in them two times").map { title ->
+            row = threaded.copy(title = title, multiAgentModeIsOn = false)
+            frame()
+            val plain = card()
+            row = threaded.copy(title = title)
+            frame()
+            assertEquals(plain, card())
+            val line = thread().fetchSemanticsNode().boundsInRoot
+            assertEquals(1f, line.width)
+            assertEquals(8f + PROVIDER_MARK_SIZE / 2f, line.center.x, .5f)
+            // The column is centered in the card: above the line are the icon and 4 dp, below it is half a footer line.
+            assertEquals(PROVIDER_MARK_SIZE + 4f - CAPTION_LINE_HEIGHT / 2f, line.top - (card().bottom - line.bottom), .001f)
+            line.height
+        }
+        assertEquals(TITLE_LINE_HEIGHT.toFloat(), heights[1] - heights[0], .001f)
+    }
+
+    @Test fun multiAgentLightMovesDownAndIsStillWithAnimationsOff() {
+        var step by mutableStateOf<Int?>(null)
+        show { Card(threaded, step = { step }) }
+        fun column(): List<Color> {
+            val map = thread().captureToImage().toPixelMap()
+            return (0 until map.height).map { map[0, it] }
+        }
+        assertEquals(1, column().toSet().size)
+        fun brightest(at: Int): Int {
+            step = at
+            frame()
+            return column().map { it.green - (it.red + it.blue) / 2 }.let { greens -> greens.indexOf(greens.max()) }
+        }
+        val places = listOf(12, 20, 28).map(::brightest)
+        assertTrue("$places", places[0] < places[1] && places[1] < places[2])
     }
 
     @Test fun marksAndPreviewLights() {

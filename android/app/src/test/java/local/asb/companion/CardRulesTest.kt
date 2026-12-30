@@ -31,6 +31,9 @@ import local.asb.companion.ui.inspectorPlace
 import local.asb.companion.ui.inspectorReason
 import local.asb.companion.ui.isViewOnly
 import local.asb.companion.ui.COMFORTABLE_CARD_GAP
+import local.asb.companion.ui.THREAD_STEPS
+import local.asb.companion.ui.WORKING_PULSE_STEPS
+import local.asb.companion.ui.WORKING_STEPS
 import local.asb.companion.ui.COMFORTABLE_MIN_CARD_GAP
 import local.asb.companion.ui.comfortableCardHeight
 import local.asb.companion.ui.compactRowHeight
@@ -44,6 +47,7 @@ import local.asb.companion.ui.quietRow
 import local.asb.companion.ui.rowMenuActions
 import local.asb.companion.ui.rowPanelControls
 import local.asb.companion.ui.rowWhere
+import local.asb.companion.ui.threadLight
 import local.asb.companion.ui.titleLines
 import local.asb.companion.ui.viewOnlyTone
 import local.asb.companion.ui.workingClockMs
@@ -247,13 +251,28 @@ class CardRulesTest {
         assertTrue("discard-result" in rowMenuActions(cli.copy(state = "working")).map { it.action })
     }
 
+    @Test fun threadLightMovesEvenlyAndStartsAgainAboveTheLine() {
+        val height = 40f
+        val tops = (0 until THREAD_STEPS).map { threadLight(it, height).first }
+        assertEquals(0f, threadLight(0, height).second, .001f)
+        val move = tops[1] - tops[0]
+        assertTrue(move > 0)
+        tops.zipWithNext().forEach { (a, b) -> assertEquals(move, b - a, .001f) }
+        // One more move puts the light just below the line.
+        assertEquals(height, tops.last() + move, .001f)
+        assertEquals(threadLight(0, height), threadLight(THREAD_STEPS, height))
+        // The shared step wraps with no jump in the pulse or in the light.
+        assertEquals(0, WORKING_STEPS % WORKING_PULSE_STEPS)
+        assertEquals(0, WORKING_STEPS % THREAD_STEPS)
+    }
+
     @Test fun cardTitlesWorkingPulseAndOfflineFreeze() {
         assertEquals("Untitled session", cardTitle(idle.copy(title = " \n\t　")))
         assertEquals("two words", cardTitle(idle.copy(title = "  two \n words ")))
         assertEquals("draft the onboarding email" to "copy", titleLines("draft the onboarding email copy", 27))
         assertEquals(listOf(1f, .85f, .7f, .55f, .4f, .55f, .7f, .85f),
-            (0 until 8).map { Math.round(workingSignAlpha(false, it) * 100) / 100f })
-        assertEquals(1f, workingSignAlpha(true, 4), 0f)
+            (0 until 8).map { Math.round(workingSignAlpha(it) * 100) / 100f })
+        assertEquals(1f, workingSignAlpha(null), 0f)
         val working = idle.copy(state = "working", workingSinceMs = now - 5 * 60_000)
         assertEquals("5m", workingDuration(working.workingSinceMs, workingClockMs(now + 20 * 60_000, offline = true, now)))
         assertEquals("25m", workingDuration(working.workingSinceMs, workingClockMs(now + 20 * 60_000, offline = false, now)))

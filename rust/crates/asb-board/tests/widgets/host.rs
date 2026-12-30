@@ -86,6 +86,10 @@ impl BoardHost for Host {
         self.hover_colors.borrow().clone()
     }
 
+    fn is_board_shown(&self) -> bool {
+        true
+    }
+
     fn scroll(&self) -> ColumnScroll {
         self.scroll.borrow().clone().unwrap()
     }

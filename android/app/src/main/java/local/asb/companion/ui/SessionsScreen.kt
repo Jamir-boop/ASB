@@ -48,6 +48,7 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -399,7 +400,7 @@ fun SessionsScreen(
 
     val animationsOff = rememberReducedMotion()
     val reducedMotion by rememberUpdatedState(animationsOff)
-    val workingAlpha = rememberWorkingAlpha(animationsOff, !covered && !state.offline && anyWorking)
+    val workingStep = rememberWorkingStep(animationsOff, !covered && !state.offline && anyWorking)
     // While Offline, a Working time stays at the last good dashboard and does not count up.
     val workingNowMs = workingClockMs(nowMs, state.offline, state.lastUpdateMs)
     LaunchedEffect(viewModel, lifecycleOwner, state.revoked, covered) {
@@ -592,7 +593,7 @@ fun SessionsScreen(
             roles = delivery.roles(row.id),
             onMarkPlaced = { placedMarks[row.id] = it },
             onCardPlaced = { placedCards[row.id] = it },
-            workingAlpha = workingAlpha,
+            workingStep = workingStep,
             sendText = state.sendText,
             onChat = { keyboard?.hide(); onChat(row.id) },
             onActions = { point -> keyboard?.hide(); inspector = row.id to point },
@@ -1131,10 +1132,10 @@ private val TopLeftPosition = object : PopupPositionProvider {
 }
 
 @Composable
-internal fun rememberWorkingAlpha(animationsOff: Boolean, anyWorking: Boolean): () -> Float {
-    // One pulse step for every Working sign on screen: a timed step every 200 ms, not a frame at each vsync. It runs only while
-    // this list is shown, the app is in view, and the phone is Live (an Offline row has no sign), and stays still with Android
-    // animations off.
+internal fun rememberWorkingStep(animationsOff: Boolean, anyWorking: Boolean): () -> Int? {
+    // One step for every Working sign and multi-agent line on screen: a timed step every 200 ms, not a frame at each vsync. It
+    // runs only while this list is shown, the app is in view, and the phone is Live (an Offline row has no sign), and stays still
+    // with Android animations off.
     var workingStep by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner, anyWorking, animationsOff) {
@@ -1142,11 +1143,11 @@ internal fun rememberWorkingAlpha(animationsOff: Boolean, anyWorking: Boolean): 
             workingStep = 0
             if (!animationsOff) while (isActive) {
                 delay(WORKING_PULSE_STEP_MS)
-                workingStep = (workingStep + 1) % WORKING_PULSE_STEPS
+                workingStep = (workingStep + 1) % WORKING_STEPS
             }
         }
     }
-    return { workingSignAlpha(animationsOff, workingStep) }
+    return { if (animationsOff) null else workingStep }
 }
 
 internal fun cornerStartAlpha(kind: String, settled: Boolean) = if (settled && kind != "question") 0f else 1f
@@ -1402,7 +1403,7 @@ internal fun cardDp(value: Float): Dp = (value * LocalDensity.current.fontScale)
 internal fun SessionCard(
     row: Thread, comfortable: Boolean, showBackground: Boolean, drawerView: Boolean, busy: Boolean, opening: Boolean, confirmed: Boolean,
     nowMs: Long, messageLit: Boolean, onMarkPlaced: (LayoutCoordinates) -> Unit, sendText: Boolean?, onChat: () -> Unit,
-    onActions: (Offset) -> Unit, onCorner: (String) -> Unit, onCardPlaced: (LayoutCoordinates) -> Unit, workingAlpha: () -> Float,
+    onActions: (Offset) -> Unit, onCorner: (String) -> Unit, onCardPlaced: (LayoutCoordinates) -> Unit, workingStep: () -> Int?,
     modifier: Modifier = Modifier,
     /** The time a Working duration counts to (see [workingClockMs]); [nowMs] while Live. */
     workingNowMs: Long = nowMs,
@@ -1444,11 +1445,14 @@ internal fun SessionCard(
     val (whereGlyph, where) = rowWhere(row)
     val drawerTime = drawerFlagText(row, nowMs)
     val cardName = cardTitle(row)
+    val workingSign = row.state == "working" && !limited && !offline
+    val threaded = workingSign && row.multiAgentModeIsOn
     val description = listOf(
         cardName, folder.ifEmpty { row.projectName }, state,
         // As the board tooltip: an Unknown row says why, for example that its machine is not reachable.
         if (row.state == "unknown") row.reason else "",
         backgroundSentence(row, showBackground),
+        if (threaded) "Multi-agent mode is on" else "",
         if (limited) "Usage limit. Resets in ${spokenLimit(left)}" else working.ifEmpty { idleAge(row.updatedAtMs, nowMs) },
         indicatorMeaning(row, indicator),
         muteFlagText(row, nowMs),
@@ -1464,7 +1468,6 @@ internal fun SessionCard(
         if (opening) "Opening" else "",
     ).filter { it.isNotBlank() }.joinToString(". ") { it.removeSuffix(".") }
     val title = if (opening) "Opening…" else cardName
-    val workingSign = row.state == "working" && !limited && !offline
     val muted = muteActive(row, nowMs)
     val muteText = muteFlagText(row, nowMs)
     val density = LocalDensity.current
@@ -1510,7 +1513,7 @@ internal fun SessionCard(
             Icon(PinIcon, contentDescription = null, tint = hexColor(tones.caption), modifier = Modifier.size(cardDp(12f)))
         }
         if (limited) LimitClock(tones.state)
-        if (workingSign) WorkingDot(tones.state, workingAlpha)
+        if (workingSign) WorkingDot(tones.state, workingStep)
         val compactState = compactStateText(row, if (limited) nowMs else workingNowMs)
         Text(buildAnnotatedString {
             append(compactState)
@@ -1528,56 +1531,66 @@ internal fun SessionCard(
         // The title and folder lines end before the corner controls; the column has 8 dp of its own.
         val slotWidth = cornerSlotWidth(fontScale).dp
         val reserve = (cornerReserve(slots, fontScale) - 8).coerceAtLeast(0f).dp
-        Column(
-            modifier = Modifier.fillMaxWidth().align(Alignment.CenterStart)
-                .padding(start = 8.dp, end = 8.dp, top = COMFORTABLE_PADDING.dp, bottom = COMFORTABLE_PADDING.dp),
-            verticalArrangement = Arrangement.spacedBy(COMFORTABLE_SPACING.dp),
-        ) {
-            Row(Modifier.padding(end = reserve).clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(cardDp(7f)),
-                verticalAlignment = Alignment.CenterVertically) {
-                mark()
-                Text(folder.ifEmpty { row.projectName.ifEmpty { "No project" } }, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp,
-                    color = hexColor(tones.caption), maxLines = 1,
-                    overflow = if (folder.isEmpty()) TextOverflow.Ellipsis else TextOverflow.MiddleEllipsis,
-                    modifier = Modifier.weight(1f, fill = false))
+        Box(Modifier.fillMaxWidth().align(Alignment.CenterStart)) {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(start = 8.dp, end = 8.dp, top = COMFORTABLE_PADDING.dp, bottom = COMFORTABLE_PADDING.dp),
+                verticalArrangement = Arrangement.spacedBy(COMFORTABLE_SPACING.dp),
+            ) {
+                Row(Modifier.padding(end = reserve).clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(cardDp(7f)),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    mark()
+                    Text(folder.ifEmpty { row.projectName.ifEmpty { "No project" } }, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp,
+                        color = hexColor(tones.caption), maxLines = 1,
+                        overflow = if (folder.isEmpty()) TextOverflow.Ellipsis else TextOverflow.MiddleEllipsis,
+                        modifier = Modifier.weight(1f, fill = false))
+                }
+                CardTitle(title, hexColor(tones.title), reserve, Modifier.padding(start = cardDp(21f)).clearAndSetSemantics { })
+                Row(Modifier.padding(start = cardDp(21f)).clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(cardDp(6f)),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    // The left part takes only the width that the where part and the age leave, so the age ends at the same x on
+                    // every card; the mute text ellipsizes in what is left.
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(cardDp(6f)),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        if (limited) LimitClock(tones.state)
+                        if (workingSign) WorkingDot(tones.state, workingStep)
+                        Text(if (limited) "Resets in $countdown" else state, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp,
+                            color = hexColor(tones.state), fontWeight = stateWeight, maxLines = 1)
+                        // Always already has the drawer button in the corner.
+                        if (drawerTime.isNotEmpty()) {
+                            DrawerGlyph(hexColor(tones.caption), hexColor(palette.background))
+                            Text(drawerTime, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(tones.caption), maxLines = 1)
+                        }
+                        // As the board asb-mute-glyph, with the end of the mute beside the bell: Muted until 22:41, or Muted.
+                        if (muted) {
+                            MutedGlyph(tones.caption)
+                            Text(muteText, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(tones.caption),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        }
+                        BackgroundCounts(row, tones.caption, comfortable = true, shown = showBackground)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        if (whereGlyph != null) Icon(painterResource(whereGlyph), contentDescription = null, tint = hexColor(tones.caption),
+                            modifier = Modifier.size(cardDp(11f)))
+                        // About 12 characters of the 11 sp caption; the machine name ellipsizes before the age.
+                        if (where.isNotEmpty()) Text(if (limited) where else "$where ·", fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(tones.caption),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = with(density) { 80.sp.toDp() }))
+                        // While the countdown runs, the bottom line has one phrase at the left and no age at the right.
+                        if (!limited) Text(working.ifEmpty { idleAge(row.updatedAtMs, nowMs) }, fontSize = 11.sp,
+                            lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(tones.caption), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.End)
+                    }
+                }
             }
-            CardTitle(title, hexColor(tones.title), reserve, Modifier.padding(start = cardDp(21f)).clearAndSetSemantics { })
-            Row(Modifier.padding(start = cardDp(21f)).clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(cardDp(6f)),
-                verticalAlignment = Alignment.CenterVertically) {
-                // The left part takes only the width that the where part and the age leave, so the age ends at the same x on
-                // every card; the mute text ellipsizes in what is left.
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(cardDp(6f)),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    if (limited) LimitClock(tones.state)
-                    if (workingSign) WorkingDot(tones.state, workingAlpha)
-                    Text(if (limited) "Resets in $countdown" else state, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp,
-                        color = hexColor(tones.state), fontWeight = stateWeight, maxLines = 1)
-                    // Always already has the drawer button in the corner.
-                    if (drawerTime.isNotEmpty()) {
-                        DrawerGlyph(hexColor(tones.caption), hexColor(palette.background))
-                        Text(drawerTime, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(tones.caption), maxLines = 1)
-                    }
-                    // As the board asb-mute-glyph, with the end of the mute beside the bell: Muted until 22:41, or Muted.
-                    if (muted) {
-                        MutedGlyph(tones.caption)
-                        Text(muteText, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(tones.caption),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    }
-                    BackgroundCounts(row, tones.caption, comfortable = true, shown = showBackground)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    if (whereGlyph != null) Icon(painterResource(whereGlyph), contentDescription = null, tint = hexColor(tones.caption),
-                        modifier = Modifier.size(cardDp(11f)))
-                    // About 12 characters of the 11 sp caption; the machine name ellipsizes before the age.
-                    if (where.isNotEmpty()) Text(if (limited) where else "$where ·", fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(tones.caption),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = with(density) { 80.sp.toDp() }))
-                    // While the countdown runs, the bottom line has one phrase at the left and no age at the right.
-                    if (!limited) Text(working.ifEmpty { idleAge(row.updatedAtMs, nowMs) }, fontSize = 11.sp,
-                        lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(tones.caption), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.End)
-                }
+            if (threaded) {
+                val captionLine = with(density) { CAPTION_LINE_HEIGHT.sp.toDp() }
+                val icon = cardDp(PROVIDER_MARK_SIZE.toFloat())
+                MultiAgentThread(tones.caption, tones.state, workingStep, Modifier.matchParentSize()
+                    .padding(start = 8.dp + icon / 2 - .5.dp, top = COMFORTABLE_PADDING.dp + maxOf(icon, captionLine) + cardDp(4f),
+                        bottom = COMFORTABLE_PADDING.dp + captionLine / 2)
+                    .wrapContentWidth(Alignment.Start))
             }
         }
         // A mark that comes in on a card that is on screen fades in; the marks of a card that scrolls in show at once.
@@ -1698,9 +1711,24 @@ private fun LimitDisc(disc: Float, clock: Float, palette: Palette) = Box(
 
 // The Working sign: a 6 dp dot in the Working color. The alpha is read in the layer, so a pulse frame only redraws the dot.
 @Composable
-private fun WorkingDot(color: String, alpha: () -> Float) = Box(
-    Modifier.size(cardDp(6f)).testTag("working-dot").graphicsLayer { this.alpha = alpha() }.background(hexColor(color), CircleShape),
+private fun WorkingDot(color: String, step: () -> Int?) = Box(
+    Modifier.size(cardDp(6f)).testTag("working-dot").graphicsLayer { alpha = workingSignAlpha(step()) }.background(hexColor(color), CircleShape),
 )
+
+// The multi-agent line under the app icon. The step is read in the draw of its own layer, so a step redraws only the line.
+@Composable
+private fun MultiAgentThread(caption: String, working: String, step: () -> Int?, modifier: Modifier) {
+    val line = hexColor(caption).copy(alpha = .3f)
+    val light = hexColor(working)
+    Spacer(modifier.width(1.dp).testTag("multi-agent-thread").graphicsLayer().drawBehind {
+        val now = step()
+        if (now == null) return@drawBehind drawRect(light.copy(alpha = .5f))
+        drawRect(line)
+        val (top, bottom) = threadLight(now, size.height)
+        val clear = light.copy(alpha = 0f)
+        drawRect(Brush.verticalGradient(listOf(clear, light, clear), startY = top, endY = bottom))
+    })
+}
 
 @Composable
 private fun IndicatorMark(indicator: String, palette: Palette, style: CompactMarkStyle? = null, limit: Boolean = false) {

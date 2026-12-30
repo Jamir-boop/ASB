@@ -141,6 +141,8 @@ fn main() -> ExitCode {
         cards::card_copy_kind_switches_with_the_wheel_after_the_rest,
         cards::drawer_corner_wheel_changes_the_time,
         cards::the_dot_of_a_card_follows_the_unread_state,
+        cards::the_line_of_the_multi_agent_mode_goes_from_the_icon_to_the_footer,
+        cards::the_line_of_the_multi_agent_mode_has_a_timer_only_while_it_moves_in_the_view,
         cards::card_tooltips_have_one_width_across_zooms_and_long_paths,
         cards::the_tooltip_of_a_card_stays_until_its_content_changes,
         cards::bad_card_values_do_not_stop_the_render,

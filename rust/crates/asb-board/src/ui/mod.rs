@@ -18,6 +18,7 @@ pub mod requests;
 pub mod snapshot;
 pub mod strip;
 pub mod subclass;
+pub mod thread;
 pub mod titles;
 
 #[cfg(unix)]

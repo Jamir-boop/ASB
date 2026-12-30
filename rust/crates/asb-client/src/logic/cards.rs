@@ -447,6 +447,26 @@ pub fn background_sentence(row: &Row) -> String {
     if words.is_empty() { String::new() } else { format!("{} in the background.", words.join(", ")) }
 }
 
+pub const MULTI_AGENT_MODE_TEXT: &str = "Multi-agent mode is on.";
+/// The time of one step of the light on the line under the app icon
+pub const THREAD_STEP_MS: u64 = 200;
+/// The steps of one way of the light
+pub const THREAD_STEPS: u64 = 42;
+/// The length of the light in parts of the line
+const THREAD_LIGHT: f64 = 0.45;
+
+/// A Working session that can start many agents by itself
+pub fn shows_multi_agent_mode(row: &Row) -> bool {
+    row.text("state") == "working" && row.truthy("multiAgentModeIsOn")
+}
+
+/// The top and the bottom of the light on a line of this height. It starts just above the line.
+pub fn thread_light(step: u64, height: f64) -> [f64; 2] {
+    let light = THREAD_LIGHT * height;
+    let top = (step % THREAD_STEPS) as f64 / THREAD_STEPS as f64 * (height + light) - light;
+    [top, top + light]
+}
+
 /// The toast title that says why ASB does not open a card: the first rule that applies.
 pub fn no_open_title(row: &Row) -> String {
     let provider = row.text("provider");

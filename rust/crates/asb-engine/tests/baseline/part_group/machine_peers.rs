@@ -776,12 +776,14 @@ fn a_member_row_keeps_in_terminal_only_as_true() {
         let base = json!({ "id": "ses_peer", "externalId": "ses_peer", "provider": "opencode", "title": "Peer TUI", "updatedAtMs": NOW });
         exported(&board("b", &[with(&base, extra)]))
     };
-    let value = row(json!({ "inTerminal": true }));
-    assert_eq!(value["rows"][0]["inTerminal"], true);
-    assert_eq!(field(&good(&value).rows[0], "inTerminal"), true);
-    assert_eq!(row(json!({}))["rows"][0].get("inTerminal"), None);
-    for bad in [json!(false), json!(1), json!("true")] {
-        assert_eq!(good(&with_row(&value, 0, json!({ "inTerminal": bad }))).rows, [], "{bad}");
+    for name in ["inTerminal", "multiAgentModeIsOn"] {
+        let value = row(json!({ name: true }));
+        assert_eq!(value["rows"][0][name], true);
+        assert_eq!(field(&good(&value).rows[0], name), true);
+        assert_eq!(row(json!({}))["rows"][0].get(name), None);
+        for bad in [json!(false), json!(1), json!("true")] {
+            assert_eq!(good(&with_row(&value, 0, json!({ name: bad }))).rows, [], "{name} {bad}");
+        }
     }
 }
 

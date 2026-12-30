@@ -137,6 +137,8 @@ data class Thread(
     // Running background commands and agents; sent only when 1 or more, never by an older engine.
     @Serializable(with = CountSerializer::class) val backgroundCommands: Int = 0,
     @Serializable(with = CountSerializer::class) val backgroundAgents: Int = 0,
+    // Claude Code ultracode mode or Codex effort ultra; sent only when true, never by an older engine.
+    val multiAgentModeIsOn: Boolean = false,
     val state: String = "unknown",
     val reason: String = "",
     @Serializable(with = MillisSerializer::class)

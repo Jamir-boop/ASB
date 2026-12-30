@@ -218,6 +218,9 @@ impl SwitchboardWindow {
         if !model.background.is_empty() {
             status.append(&text(&model.background, Some("asb-tooltip-muted")));
         }
+        if !model.mode.is_empty() {
+            status.append(&text(&model.mode, Some("asb-tooltip-muted")));
+        }
         if !model.limit.is_empty() {
             status.append(&sentences(&tooltip_note_text(&model.limit)));
         }

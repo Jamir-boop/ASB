@@ -70,6 +70,10 @@ fn normalizes_sqlite_thread_rows_into_dashboard_thread_objects() {
     assert_eq!(thread, wanted);
     // The row model is the Codex `model` column only: `model_provider` (the provider) is not a model ID.
     assert_eq!(normalize(json!({ "id": ID, "model_provider": "openai", "reasoning_effort": "" })).model, "");
+    for (effort, is_on) in [("ultra", true), ("max", false), ("xhigh", false)] {
+        let thread = normalize(json!({ "id": ID, "reasoning_effort": effort }));
+        assert_eq!(thread.multi_agent_mode_is_on, is_on, "{effort}");
+    }
 }
 
 #[test]

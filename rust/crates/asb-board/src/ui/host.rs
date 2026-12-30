@@ -12,6 +12,7 @@ use super::callback::Source;
 use super::columns::{ColumnScroll, SessionColumn};
 use super::marker::SourceMarker;
 use super::pets::PetStage;
+use super::thread::CardThread;
 use super::titles::{FolderCaption, WhereCaption};
 use crate::logic::cards::corner::CornerButtons;
 use crate::logic::cards::row_text::RowTimes;
@@ -26,6 +27,8 @@ pub trait BoardHost {
     fn board_zoom(&self) -> i32;
     /// The colors of an ASB theme, or `None` with the GNOME colors.
     fn hover_colors(&self) -> Option<Rc<ThemeColors>>;
+    /// The board is on the screen: not minimized, and not covered as far as the system says it.
+    fn is_board_shown(&self) -> bool;
 
     /// The horizontal scroll with the card strip
     fn scroll(&self) -> ColumnScroll;
@@ -192,6 +195,8 @@ pub struct CardParts {
     /// The choice CLI or App of an OpenCode session
     pub open_chips: Option<gtk::Box>,
     pub more_glyph: Option<gtk::Image>,
+    /// The line of the multi-agent mode
+    pub thread: Option<CardThread>,
     /// The box of the corner buttons
     pub actions: Option<gtk::Box>,
     pub read_slot: Option<gtk::Box>,

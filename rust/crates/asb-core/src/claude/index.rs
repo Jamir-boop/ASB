@@ -23,8 +23,8 @@ use crate::runtime_text::read_text;
 const SESSIONS_FOLDER: &str = "claude-code-sessions";
 const MAX_INDEXED_ROOTS: usize = 32;
 
-/// The fields of a Desktop session file that ASB reads. The cache keeps only these (a file has about 90 KB of others), and nested `metadata`
-/// and `spawnedFrom` keep only their listed fields. A reader of a new field must add its name here.
+/// The fields of a Desktop session file that ASB reads. The cache keeps only these (a file has about 90 KB of others), and nested `metadata`,
+/// `spawnedFrom`, and `sessionSettings` keep only their listed fields. A reader of a new field must add its name here.
 pub const CLAUDE_SESSION_FIELDS: [&str; 18] = [
     "sessionId",
     "id",
@@ -47,6 +47,7 @@ pub const CLAUDE_SESSION_FIELDS: [&str; 18] = [
 ];
 pub const CLAUDE_SESSION_METADATA_FIELDS: [&str; 2] = ["title", "name"];
 pub const CLAUDE_SESSION_SPAWNED_FIELDS: [&str; 1] = ["btw"];
+pub const CLAUDE_SESSION_SETTINGS_FIELDS: [&str; 1] = ["ultracode"];
 
 fn pick_fields(source: &Value, names: &[&str]) -> Map<String, Value> {
     names.iter().filter_map(|name| Some(((*name).to_owned(), source.get(name)?.clone()))).collect()
@@ -59,9 +60,11 @@ pub fn pick_claude_session(session: &Value) -> Value {
         return session.clone();
     }
     let mut picked = pick_fields(session, &CLAUDE_SESSION_FIELDS);
-    for (name, fields) in
-        [("metadata", &CLAUDE_SESSION_METADATA_FIELDS[..]), ("spawnedFrom", &CLAUDE_SESSION_SPAWNED_FIELDS[..])]
-    {
+    for (name, fields) in [
+        ("metadata", &CLAUDE_SESSION_METADATA_FIELDS[..]),
+        ("spawnedFrom", &CLAUDE_SESSION_SPAWNED_FIELDS[..]),
+        ("sessionSettings", &CLAUDE_SESSION_SETTINGS_FIELDS[..]),
+    ] {
         if let Some(nested) = session.get(name).filter(is_object) {
             picked.insert(name.to_owned(), pick_fields(nested, fields).into());
         }

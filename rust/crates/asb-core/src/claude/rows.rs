@@ -140,6 +140,8 @@ pub fn normalize_claude_desktop_code_session(
             // The row shows only a text. A value of another type still stands before the model of the transcript.
             model: text("model").unwrap_or_else(|| signals.model.clone()),
             reasoning_effort: text("effort").unwrap_or_default(),
+            multi_agent_mode_is_on: session.get("sessionSettings").and_then(|settings| settings.get("ultracode"))
+                == Some(&Value::Bool(true)),
             archived: is_true(session.get("isArchived")),
             created_at_ms,
             updated_at_ms,

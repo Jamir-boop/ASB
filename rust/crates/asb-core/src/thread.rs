@@ -82,6 +82,8 @@ pub struct Thread {
     pub model: String,
     /// Codex, Claude Desktop Code.
     pub reasoning_effort: String,
+    /// The session can start many agents by itself. Claude Desktop Code (`sessionSettings.ultracode`), Codex (effort `ultra`).
+    pub multi_agent_mode_is_on: bool,
     /// Codex and Claude; false for agy, Pi, and mcode.
     pub can_open: bool,
     /// Codex, Claude, remote.

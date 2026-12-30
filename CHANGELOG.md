@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Added: a card shows when its session works in multi-agent mode (ultracode in Claude Code Desktop, the effort `ultra` in Codex): a thin line under the app icon with a soft light that goes down, on the board and the phone. With animations off, the line is still.
 - Added: **Always allow** support for Claude Code (`PermissionRequest` hook returning Claude's `permission_suggestions` via `updatedPermissions`), Codex (`AppServer` `acceptWithExecpolicyAmendment` / `acceptForSession` for command and file approvals), agy file dialogs when shown, and dual **Allow** (`1`) + **Always allow matching actions** (`2` + Enter) buttons for MiniMax Code.
 - Changed: removed `"Denied from the phone"` tagging on Claude, Codex, and OpenCode approval denials (now plain `"Denied."` or the user's note) and removed `"from your phone"` from the next-step caption.
 - Changed: local desktop board messaging, file uploads, question answers, and approvals work without requiring phone switches; hook requests open without requiring phone switches or the Codex 60 s recent-phone check.

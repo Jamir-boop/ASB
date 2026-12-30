@@ -88,6 +88,7 @@ pub fn normalize_thread(row: &Row, titles: Option<&SessionTitles>) -> Result<Thr
         cwd,
         source,
         model: only_text(row, "model"),
+        multi_agent_mode_is_on: row.get("reasoning_effort").and_then(Value::as_str) == Some("ultra"),
         reasoning_effort: only_text(row, "reasoning_effort"),
         tokens_used: number(row, "tokens_used"),
         thread_source: text(row, "thread_source"),

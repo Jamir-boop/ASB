@@ -3,22 +3,26 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::time::Duration;
 
 use adw::prelude::*;
 use asb_board::board::render::RenderOptions;
 use asb_board::board::window::SwitchboardWindow;
 use asb_board::logic::cards::motion::column_moves;
+use asb_board::logic::cards::{MULTI_AGENT_MODE_TEXT, THREAD_STEP_MS};
 use asb_board::logic::layout_file::read_layout;
 use asb_board::logic::tooltip::{tooltip_description, tooltip_model};
 use asb_board::ui::columns::SessionColumn;
 use asb_board::ui::host::{Card, CardParts};
 use asb_board::ui::labels::SentenceLabel;
+use asb_board::ui::thread::CardThread;
 use gtk::{glib, pango};
 use serde_json::{Value, json};
 
 use crate::controls::{change, children, name_of, order, wheel};
 use crate::harness::{
-    animate, card, clear_focus, context_menu, dashboard, run_for, settle, wait_until, within_seconds,
+    advance_clock, animate, card, clear_focus, context_menu, dashboard, picture, run_for, settle, wait_until,
+    within_seconds,
 };
 use crate::window::{Board, DASHBOARD, NOW, row, sessions};
 
@@ -544,6 +548,105 @@ pub fn the_dot_of_a_card_follows_the_unread_state() {
         // With no mark, the ring that offers a Discard is in the place of the dot.
         assert_eq!((dot().has_css_class("asb-discard"), dot().width() == 7), (!is_unread, is_unread));
     }
+}
+
+// The line of the multi-agent mode
+
+pub fn the_line_of_the_multi_agent_mode_goes_from_the_icon_to_the_footer() {
+    let long = "Write the release notes for the summer catalog and check each link in the example pages";
+    let rows = |state: &str| {
+        let row = |id: &str, title: &str, fields: Value| {
+            let mut row = session(id, json!({ "state": state, "title": title }));
+            row.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            row
+        };
+        let on = json!({ "multiAgentModeIsOn": true });
+        [
+            row("short", "Notes", on.clone()),
+            row("short-off", "Notes", json!({})),
+            row("long", long, on.clone()),
+            row("long-off", long, json!({})),
+            row("idle", "Notes", json!({ "multiAgentModeIsOn": true, "state": "idle" })),
+        ]
+    };
+    let board = board_of(&rows("working"), 1, (900, 600));
+    let window = &board.window;
+    let line_of = |id: &str| parts(window, id).thread;
+    for zoom in [100, 150] {
+        window.set_board_zoom(zoom);
+        board.rest();
+        let heights = ["short", "long"].map(|id| {
+            let (shown, parts, line) = (card(window, id), parts(window, id), line_of(id).unwrap());
+            assert!(line.is_mapped());
+            let place = |widget: &gtk::Widget| widget.compute_bounds(&shown).unwrap();
+            let (mark, footer) = (parts.mark.unwrap(), parts.footer_stack.unwrap());
+            let (icon, words, line) = (place(mark.upcast_ref()), place(footer.upcast_ref()), place(line.upcast_ref()));
+            assert_eq!(line.width(), 1.0);
+            assert!((line.center().x() - icon.center().x()).abs() <= 0.5, "{line:?} {icon:?}");
+            assert!(line.y() > icon.center().y() + mark.pixel_size() as f32 / 2.0, "{line:?} {icon:?}");
+            assert!((line.y() + line.height() - words.center().y()).abs() <= 0.5, "{line:?} {words:?}");
+            assert_eq!(shown.height(), card(window, &format!("{id}-off")).height());
+            line.height()
+        });
+        assert!(0.0 < heights[0] && heights[0] < heights[1], "{heights:?}");
+        assert!(["short-off", "long-off", "idle"].iter().all(|id| line_of(id).is_none()));
+    }
+    let shown = card(window, "short");
+    let row = Card::of(&shown).unwrap().row.borrow().clone();
+    let content = window.tooltip_content(&row, &tooltip_model(&row, NOW as f64, "/home/example", "", false, false));
+    assert!(with_text(&content, MULTI_AGENT_MODE_TEXT).has_css_class("asb-tooltip-muted"));
+    window.pages().view_filter.set_selected(0);
+    board.rest();
+    assert!(order(window).iter().all(|id| line_of(id).is_none()));
+    window.pages().view_filter.set_selected(1);
+    board.rest();
+    assert!(line_of("short").unwrap().is_mapped());
+    board.take_list(json!({ "threads": rows("idle") }));
+    board.rest();
+    assert_eq!(card(window, "short"), shown);
+    assert!(!line_of("short").unwrap().is_visible());
+}
+
+pub fn the_line_of_the_multi_agent_mode_has_a_timer_only_while_it_moves_in_the_view() {
+    let threads = |state: &str| {
+        let first = json!({ "state": state, "multiAgentModeIsOn": true, "pinned": true, "updatedAtMs": NOW });
+        let others = (0..40).map(|index| session(&format!("other-{index}"), json!({ "updatedAtMs": NOW - 1 - index })));
+        [session("line", first)].into_iter().chain(others).collect::<Vec<_>>()
+    };
+    let board = board_of(&threads("working"), 1, (680, 420));
+    let window = &board.window;
+    assert_eq!(order(window)[0], "line");
+    let line = parts(window, "line").thread.unwrap();
+    let some_steps = || {
+        advance_clock(Duration::from_millis(10 * THREAD_STEP_MS));
+        settle(window);
+        picture(&line)
+    };
+    let stays_still = |line: &CardThread| {
+        run_for(2 * THREAD_STEP_MS);
+        !line.is_moving()
+    };
+    let still = some_steps();
+    assert!(!line.is_moving());
+    animate(true);
+    wait_until(|| line.is_moving());
+    let moving = some_steps();
+    assert!(line.is_moving() && moving != still && some_steps() != moving);
+    animate(false);
+    assert!(stays_still(&line));
+    assert_eq!(some_steps(), still);
+    animate(true);
+    wait_until(|| line.is_moving());
+    board.take_list(json!({ "threads": threads("idle") }));
+    assert!(stays_still(&line));
+    board.take_list(json!({ "threads": threads("working") }));
+    wait_until(|| line.is_moving());
+    // The column goes out of the view, and comes back.
+    let adjustment = window.widgets().scroll.hadjustment();
+    adjustment.set_value(adjustment.upper() - adjustment.page_size());
+    assert!(stays_still(&line) && columns(window)[0].is_snapshot_skipped());
+    adjustment.set_value(0.0);
+    wait_until(|| line.is_moving());
 }
 
 // The tooltip

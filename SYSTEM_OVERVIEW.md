@@ -309,6 +309,20 @@ An ended Claude process writes no end for its background work. ASB cannot see if
 
 Board and phone each have a **Background counts** switch, off by default.
 
+### Multi-agent mode
+
+A session can have a mode in which it plans work for many agents by itself. While such a session works, its Comfortable card has a thin line under the app icon, with a soft light that goes down. The tooltip and the accessible text say `Multi-agent mode is on.`
+
+| App | Signal |
+|---|---|
+| Claude Desktop Code | `sessionSettings.ultracode` is `true` in the session file |
+| Codex | The effort of the thread is `ultra` |
+
+- The row field `multiAgentModeIsOn` is `true` or absent. It says that the mode is on, not that agents run now: the background counts say that.
+- The effort `max` or `xhigh` alone is not this mode. The keyword `ultracode` in one prompt does not turn the mode on.
+- A Claude Code CLI session shows no line. Only its transcript has the signal (`ultra_effort_enter` and `ultra_effort_exit`), and ASB does not read it.
+- OpenCode, Pi, agy, and MiniMax Code have no such mode that ASB can read.
+
 ### Sounds
 
 The engine plays a sound on the PC. One list update plays at most one: Needs input before Failed, and Failed before Done.
