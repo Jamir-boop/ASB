@@ -1,8 +1,7 @@
 //! Private stdio line protocol between the ASB Pi extension and its sidecar (`bridge/src/pi-protocol.ts`).
 //!
 //! One JSON object per line. Lines that are not valid JSON objects with a string `t` field are skipped.
-//! Line splitting matches `node:readline` with `crlfDelay: Infinity`: `\n`, `\r\n`, `\r`, U+2028, and U+2029
-//! end a line, and a trailing non-empty line at EOF counts (BRH-312, BRH-353).
+//! Only `\n` ends a line: JSON escapes it in a text, but not U+2028 and U+2029.
 
 use asb_core::js::{self, Lossless, Units};
 use indexmap::IndexMap;
@@ -46,29 +45,22 @@ impl PiState {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ToHost {
     Hello {
-        /// `String(hello.sessionId)` (missing becomes `"undefined"`).
         session_id: String,
-        /// `typeof hello.cwd === 'string' ? hello.cwd : undefined`.
         cwd: Option<Units>,
-        /// `typeof hello.title === 'string' ? hello.title : undefined`.
         title: Option<Units>,
     },
     State(PiState),
     Call {
-        /// `String(message.id)` (lossless when string, coerced otherwise).
         id: Units,
-        /// `String(message.tool)` (lossless when string, coerced otherwise).
         tool: Units,
-        /// Raw `message.args` (`None` when absent).
         args: Option<Lossless>,
     },
     Delivered {
-        /// `message.id` only matches string keys in `waiting`/`late`.
         id: Option<String>,
     },
     Refused {
         id: Option<String>,
-        /// `message.reason || 'Pi refused the message.'` evaluated with JS truthiness.
+        /// `None` also for an empty text.
         reason: Option<String>,
     },
     Shutdown,
@@ -123,45 +115,7 @@ pub fn encode_to_extension(message: &ToExtension) -> String {
     line
 }
 
-/// Parses one line as a JSON object with a string `t` field; returns `None` for any other line.
-pub fn parse_protocol_object(line: &str) -> Option<Lossless> {
-    let parsed = js::read_lossless(line).ok()?;
-    match &parsed {
-        Lossless::Object(map) if matches!(map.get(&Units::from("t")), Some(Lossless::String(_))) => Some(parsed),
-        _ => None,
-    }
-}
-
-/// `String(value)` in JS, preserving lone surrogates when `value` is already a string.
-fn js_coerce_units(value: Option<&Lossless>) -> Units {
-    match value {
-        None => Units::from("undefined"),
-        Some(Lossless::String(units)) => units.clone(),
-        Some(other) => Units::from(js::string_of(&other.to_value()).as_ref()),
-    }
-}
-
-/// JS truthiness check for `message.reason || 'Pi refused the message.'`.
-fn js_truthy_reason(value: Option<&Lossless>) -> Option<String> {
-    let value = value?;
-    let truthy = match value {
-        Lossless::Null => false,
-        Lossless::Bool(b) => *b,
-        Lossless::Number(n) => *n != 0.0 && !n.is_nan(),
-        Lossless::String(u) => !u.is_empty(),
-        Lossless::Array(_) | Lossless::Object(_) => true,
-    };
-    if !truthy {
-        return None;
-    }
-    Some(match value {
-        Lossless::String(u) => u.to_string_lossy(),
-        other => js::string_of(&other.to_value()).into_owned(),
-    })
-}
-
-/// Parses one extension-to-sidecar JSON line with the exact coercions of `pi-host.ts`.
-/// Returns `None` for invalid JSON, non-objects, missing/non-string `t`, unknown `t`, or invalid `state`.
+/// Parses one extension-to-sidecar JSON line; `None` for a line that is no known message.
 pub fn parse_to_host(line: &str) -> Option<ToHost> {
     let Lossless::Object(map) = js::read_lossless(line).ok()? else {
         return None;
@@ -174,101 +128,39 @@ pub fn parse_to_host(line: &str) -> Option<ToHost> {
     let tag = text("t")?;
     match tag.to_string_lossy().as_str() {
         "hello" => Some(ToHost::Hello {
-            session_id: js_coerce_units(field("sessionId")).to_string_lossy(),
+            // The host then answers that the session ID is wrong.
+            session_id: text("sessionId").map(|id| id.to_string_lossy()).unwrap_or_default(),
             cwd: text("cwd"),
             title: text("title"),
         }),
         "state" => PiState::from_str_exact(&text("state")?.to_string_lossy()).map(ToHost::State),
-        "call" => Some(ToHost::Call {
-            id: js_coerce_units(field("id")),
-            tool: js_coerce_units(field("tool")),
-            args: field("args").cloned(),
-        }),
+        "call" => Some(ToHost::Call { id: text("id")?, tool: text("tool")?, args: field("args").cloned() }),
         "delivered" => Some(ToHost::Delivered { id: text("id").map(|u| u.to_string_lossy()) }),
         "refused" => Some(ToHost::Refused {
             id: text("id").map(|u| u.to_string_lossy()),
-            reason: js_truthy_reason(field("reason")),
+            reason: text("reason").filter(|reason| !reason.is_empty()).map(|reason| reason.to_string_lossy()),
         }),
         "shutdown" => Some(ToHost::Shutdown),
         _ => None,
     }
 }
 
-/// Streaming UTF-8 + `node:readline` (`crlfDelay: Infinity`) line splitter.
-/// Splits on `\n`, `\r\n`, `\r`, U+2028, and U+2029, and emits a final non-empty line on EOF.
+/// Splits the bytes of the stream at `\n`.
 #[derive(Default)]
 pub struct LineReader {
-    pending_utf8: Vec<u8>,
-    buf: String,
-    saw_cr: bool,
+    /// The start of a line that has no end yet.
+    rest: Vec<u8>,
 }
 
 impl LineReader {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Feeds one chunk of bytes and returns all completed lines in order.
+    /// The lines that end in this chunk.
     pub fn push(&mut self, chunk: &[u8]) -> Vec<String> {
-        let mut decoded = String::new();
-        let bytes: Vec<u8> = if self.pending_utf8.is_empty() {
-            chunk.to_vec()
-        } else {
-            let mut combined = std::mem::take(&mut self.pending_utf8);
-            combined.extend_from_slice(chunk);
-            combined
+        let Some(end) = chunk.iter().rposition(|byte| *byte == b'\n') else {
+            self.rest.extend_from_slice(chunk);
+            return Vec::new();
         };
-        let mut rest = bytes.as_slice();
-        while !rest.is_empty() {
-            match std::str::from_utf8(rest) {
-                Ok(valid) => {
-                    decoded.push_str(valid);
-                    break;
-                }
-                Err(err) => {
-                    let valid_up_to = err.valid_up_to();
-                    if valid_up_to > 0 {
-                        decoded.push_str(std::str::from_utf8(&rest[..valid_up_to]).expect("valid utf8 prefix"));
-                    }
-                    if let Some(len) = err.error_len() {
-                        decoded.push('\u{FFFD}');
-                        rest = &rest[valid_up_to + len..];
-                    } else {
-                        self.pending_utf8.extend_from_slice(&rest[valid_up_to..]);
-                        break;
-                    }
-                }
-            }
-        }
-        let mut out = Vec::new();
-        for ch in decoded.chars() {
-            if self.saw_cr {
-                self.saw_cr = false;
-                if ch == '\n' {
-                    continue;
-                }
-            }
-            match ch {
-                '\r' => {
-                    out.push(std::mem::take(&mut self.buf));
-                    self.saw_cr = true;
-                }
-                '\n' | '\u{2028}' | '\u{2029}' => {
-                    out.push(std::mem::take(&mut self.buf));
-                }
-                _ => self.buf.push(ch),
-            }
-        }
-        out
-    }
-
-    /// Flushes any trailing incomplete UTF-8 bytes and returns the final non-empty line, if any.
-    pub fn finish(&mut self) -> Option<String> {
-        if !self.pending_utf8.is_empty() {
-            let trailing = std::mem::take(&mut self.pending_utf8);
-            self.buf.push_str(&String::from_utf8_lossy(&trailing));
-        }
-        self.saw_cr = false;
-        if self.buf.is_empty() { None } else { Some(std::mem::take(&mut self.buf)) }
+        self.rest.extend_from_slice(&chunk[..end]);
+        let lines = std::mem::replace(&mut self.rest, chunk[end + 1..].to_vec());
+        lines.split(|byte| *byte == b'\n').map(|line| String::from_utf8_lossy(line).into_owned()).collect()
     }
 }

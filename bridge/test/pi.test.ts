@@ -80,6 +80,13 @@ test('the protocol: one JSON object per line, other lines skipped; the unavailab
   stream.end();
   await until(() => got.length === 2, 'two messages');
   expect(got).toEqual([{ t: 'ready' }, { t: 'deliver', id: 'a', kind: 'phone', text: 'two\nlines' }]);
+  // U+2028 and U+2029 are no line ends, also when a chunk cuts them.
+  const cut = new PassThrough();
+  const message = { t: 'deliver', id: 'b', kind: 'phone', text: 'a\u2028b\u2029c' } as const;
+  readLines(cut, (value) => got.push(value));
+  for (const byte of Buffer.from(encode(message))) cut.write(Buffer.of(byte));
+  await until(() => got.length === 3, 'the cut message');
+  expect(got[2]).toEqual(message);
   expect(unavailable('Bun was not found')).toBe('ASB Bridge is not available: Bun was not found.');
   expect(unavailable('The sidecar stopped.')).toBe('ASB Bridge is not available: The sidecar stopped.');
 });

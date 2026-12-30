@@ -389,7 +389,7 @@ where
 
     let signal_handles = install_once_signals(config.handle_signals, Rc::clone(&trigger_shutdown));
 
-    let mut line_reader = LineReader::new();
+    let mut line_reader = LineReader::default();
     let mut buf = vec![0u8; READ_CHUNK_BYTES];
     let mut call_handles: Vec<JoinHandle<()>> = Vec::new();
 
@@ -558,8 +558,8 @@ where
             () = shared.stopped.notified() => break,
             count = reader.read(&mut buf), if has_input => count.unwrap_or(0),
         };
-        let lines =
-            if count == 0 { line_reader.finish().into_iter().collect() } else { line_reader.push(&buf[..count]) };
+        // The last line can have no line end.
+        let lines = line_reader.push(if count == 0 { b"\n" } else { &buf[..count] });
         let mut started = Vec::new();
         for message in lines.iter().filter_map(|line| parse_to_host(line)) {
             handle_message(message, &mut started);

@@ -1,6 +1,5 @@
 // The private stdio protocol between the ASB Pi extension (Node, inside Pi) and its Bun sidecar: one JSON object per line.
 // It imports only Node modules, so both builds can use it.
-import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 
 // phone: the owner's plain text. peer: the text keeps its sender frame. connector: the text keeps its AI-account attribution.
@@ -15,11 +14,16 @@ export type ToExtension = { t: 'ready' } | { t: 'deliver'; id: string; kind: PiK
 export const unavailable = (reason: string) => `ASB Bridge is not available: ${reason.replace(/\.$/, '')}.`;
 export const encode = (message: ToHost | ToExtension) => `${JSON.stringify(message)}\n`;
 
-// Each line that is a JSON object with a `t` text; other lines are skipped.
+// Each line that is a JSON object with a `t` text; other lines are skipped. Only `\n` ends a line: JSON does not escape U+2028 and U+2029.
 export function readLines<T extends { t: string }>(stream: Readable, onMessage: (message: T) => void) {
-  createInterface({ input: stream, crlfDelay: Infinity }).on('line', (line) => {
-    let message: unknown;
-    try { message = JSON.parse(line); } catch { return; }
-    if (message && typeof message === 'object' && typeof (message as { t?: unknown }).t === 'string') onMessage(message as T);
+  let rest = '';
+  stream.setEncoding('utf8').on('data', (chunk: string) => {
+    const lines = (rest + chunk).split('\n');
+    rest = lines.pop()!;
+    for (const line of lines) {
+      let message: unknown;
+      try { message = JSON.parse(line); } catch { continue; }
+      if (message && typeof message === 'object' && typeof (message as { t?: unknown }).t === 'string') onMessage(message as T);
+    }
   });
 }

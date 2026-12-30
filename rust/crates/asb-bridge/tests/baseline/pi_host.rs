@@ -6,11 +6,11 @@ use std::time::Duration;
 
 use asb_bridge::host::{Delivery, DeliveryError, Host as _, Input, LatestInput, Runtime};
 use asb_bridge::pi_host::protocol::{
-    LineReader, PiKind, PiState, ToExtension, ToHost, encode_to_extension, parse_protocol_object, parse_to_host,
-    unavailable,
+    LineReader, PiKind, PiState, ToExtension, ToHost, encode_to_extension, parse_to_host, unavailable,
 };
 use asb_bridge::pi_host::{PI_ANSWER_TIMEOUT, PI_RECEIVER_ERROR, create_pi_host, pi_kind};
-use asb_core::js::{Lossless, Units, now_ms};
+use asb_core::js::{self, Lossless, Units, now_ms};
+use serde_json::json;
 
 use crate::support::run;
 
@@ -21,55 +21,23 @@ const CONNECTOR_SUFFIX: &str = "[Sent from the connector account Duet 2 (Claude 
 
 #[test]
 fn the_protocol_one_json_object_per_line_other_lines_skipped_the_unavailable_text() {
-    let mut reader = LineReader::new();
-    let stream = format!(
-        "{}not json\n[1]\n{{\"x\":1}}\n{}",
-        encode_to_extension(&ToExtension::Ready),
-        encode_to_extension(&ToExtension::Deliver {
-            id: Units::from("a"),
-            kind: PiKind::Phone,
-            text: Units::from("two\nlines"),
-        })
-    );
-    let mut got: Vec<Lossless> = reader
-        .push(stream.as_bytes())
-        .into_iter()
-        .chain(reader.finish())
-        .filter_map(|line| parse_protocol_object(&line))
-        .collect();
-    assert_eq!(got.len(), 2);
-    assert_eq!(got[0].get("t"), Some(&Units::from("ready").into()));
-    assert_eq!(got[1].get("t"), Some(&Units::from("deliver").into()));
-    assert_eq!(got[1].get("id"), Some(&Units::from("a").into()));
-    assert_eq!(got[1].get("kind"), Some(&Units::from("phone").into()));
-    assert_eq!(got[1].get("text"), Some(&Units::from("two\nlines").into()));
+    // U+2028 and U+2029 are no line ends, also when a chunk cuts them.
+    let words = "two\nlines, a\u{2028}b\u{2029}c";
+    let deliver = ToExtension::Deliver { id: Units::from("a"), kind: PiKind::Phone, text: Units::from(words) };
+    let stream = encode_to_extension(&deliver);
+    let mut reader = LineReader::default();
+    let lines: Vec<String> = stream.as_bytes().chunks(1).flat_map(|chunk| reader.push(chunk)).collect();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(js::parse(&lines[0]).unwrap(), json!({ "t": "deliver", "id": "a", "kind": "phone", "text": words }));
 
-    // Line ends: \r\n (including split across chunks), bare \r, trailing line without newline, and U+2028/U+2029 (BRH-353).
-    let mut r2 = LineReader::new();
-    let mut lines = r2.push(b"{\"t\":\"shutdown\"}\r");
-    lines.extend(r2.push(b"\n{\"t\":\"state\",\"state\":\"working\"}\r{\"t\":\"state\",\"state\":\"idle\"}"));
-    if let Some(last) = r2.finish() {
-        lines.push(last);
-    }
-    let parsed: Vec<ToHost> = lines.iter().filter_map(|l| parse_to_host(l)).collect();
-    assert_eq!(parsed, vec![ToHost::Shutdown, ToHost::State(PiState::Working), ToHost::State(PiState::Idle)]);
-
-    // BRH-353: readline splits on U+2028 and U+2029, breaking a line that embeds them.
-    let mut r3 = LineReader::new();
-    let bad = encode_to_extension(&ToExtension::Deliver {
-        id: Units::from("u"),
-        kind: PiKind::Phone,
-        text: Units::from("a\u{2028}b"),
-    });
-    got = r3.push(bad.as_bytes()).into_iter().chain(r3.finish()).filter_map(|l| parse_protocol_object(&l)).collect();
-    assert!(got.is_empty(), "U+2028 must split the line as node:readline does: {got:?}");
-
-    // Lone surrogates stay lossless in parse.
-    let half = Units::from(vec![b'a' as u16, 0xD800, b'b' as u16]);
-    let enc = "{\"t\":\"call\",\"id\":\"a\\ud800b\",\"tool\":\"status\"}\n";
-    let mut r4 = LineReader::new();
-    let back = r4.push(enc.as_bytes()).into_iter().filter_map(|l| parse_to_host(&l)).next().unwrap();
-    assert_eq!(back, ToHost::Call { id: half, tool: Units::from("status"), args: None });
+    // Lone surrogates stay, `\r\n` ends a line too, and other lines are skipped.
+    let stream = "{\"t\":\"call\",\"id\":\"a\\ud800b\",\"tool\":\"status\"}\r\nnot json\n[1]\n{\"x\":1}\n{\"t\":\"state\",\"state\":\"idle\"}\n{\"t\":\"shutdown\"}";
+    let mut lines = reader.push(stream.as_bytes());
+    lines.extend(reader.push(b"\n"));
+    let id = Units::from(vec![b'a' as u16, 0xD800, b'b' as u16]);
+    let wanted =
+        [ToHost::Call { id, tool: Units::from("status"), args: None }, ToHost::State(PiState::Idle), ToHost::Shutdown];
+    assert_eq!(lines.iter().filter_map(|line| parse_to_host(line)).collect::<Vec<_>>(), wanted);
 
     assert_eq!(unavailable("Bun was not found"), "ASB Bridge is not available: Bun was not found.");
     assert_eq!(unavailable("The sidecar stopped."), "ASB Bridge is not available: The sidecar stopped.");
