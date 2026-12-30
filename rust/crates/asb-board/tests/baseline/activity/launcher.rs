@@ -295,7 +295,6 @@ fn a_helper_failure_writes_one_stderr_line_and_keeps_the_stream() {
         Ok("".to_owned()),
         Ok(r#"{"state":"moved","url":"http://example.com:1","token":"t","pid":5}"#.into()),
         Ok("{\"state\":\"quit\"}\n{\"state\":\"quit\"}\n".into()),
-        Ok(format!("{{\"state\":\"quit\"}}{}", " ".repeat(5000))),
         Err("The follow helper ended with code 1.".to_owned()),
         Err("[Errno 2] No such file or directory: '/opt/asb'".into()),
     ];

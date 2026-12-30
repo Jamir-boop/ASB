@@ -23,7 +23,7 @@ use asb_core::js;
 use gtk::gsk;
 use serde_json::Value;
 
-use crate::harness::{accessible_text, draw_frames, node, run_for, settle};
+use crate::harness::{accessible_text, node, run_for, settle};
 
 fn load_sample_replies() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../test/fixtures/activity/usage-sample.json");

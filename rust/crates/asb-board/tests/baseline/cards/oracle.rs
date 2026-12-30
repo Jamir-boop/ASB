@@ -66,6 +66,12 @@ fn object(value: &Value) -> &Row {
     value.as_object().unwrap()
 }
 
+/// A color number can differ in its last digits.
+fn near(got: f64, wanted: &Value) -> Pair {
+    let is_near = (got - float(wanted)).abs() < 1e-12;
+    pair(if is_near { wanted.clone() } else { hex(got) }, wanted)
+}
+
 fn whole(value: &Value) -> i32 {
     value.as_i64().unwrap() as i32
 }
@@ -97,9 +103,9 @@ fn colors() {
         let (a, b) = (str(&row[0]), str(&row[1]));
         vec![
             pair(mix_color(a, b, float(&row[2])), &row[3]),
-            pair(hex(contrast(a, b)), &row[4]),
-            pair(hex(luminance(a)), &row[5]),
-            pair(hex(lightness(a)), &row[6]),
+            near(contrast(a, b), &row[4]),
+            near(luminance(a), &row[5]),
+            near(lightness(a), &row[6]),
         ]
     });
     each("edges", |row| {

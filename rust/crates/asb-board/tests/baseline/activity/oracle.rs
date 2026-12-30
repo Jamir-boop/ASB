@@ -2,15 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use asb_board::logic::activity_text::{ActivityPalette, activity_palette};
-use asb_board::logic::colors::ThemeColors;
-use asb_board::logic::curve::Point;
 use asb_board::logic::messages::labels::{LabelText, PIN_RING, label_place, pin_circles};
 use asb_board::logic::messages::message_reply_key;
 use asb_board::logic::messages::table::TableGeometry;
 use asb_board::logic::py;
 use asb_board::logic::row::Row;
-use asb_board::logic::usage::number::Number;
 use asb_board::logic::usage::{self, Metric};
 use serde_json::{Value, json};
 

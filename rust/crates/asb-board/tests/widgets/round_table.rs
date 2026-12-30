@@ -5,8 +5,6 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use asb_board::activity::table::{RoundTable, TableHost};
-use asb_board::activity::window::{ActivityApp, ActivitySpec, ActivityWindowImpl};
-use asb_board::logic::activity_text::MESSAGE_PERIODS;
 use asb_board::logic::messages::round_table::{ProxyKey, TableStep};
 use asb_board::logic::messages::threads::Thread;
 use asb_board::logic::messages::{MESSAGE_SEATS, MessagesReply, messages_view};
