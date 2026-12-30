@@ -427,16 +427,23 @@ fn phone_files_text_and_editor_controls() {
     }
 }
 
-/// The values of real codes are in the table `qr` of the oracle.
 #[test]
-fn qr_helper_builds_the_expected_matrix_or_returns_none_without_qrcode() {
-    let matrix = qr_matrix("asb://pair?v=1");
-    assert_eq!(matrix.is_none(), cfg!(windows));
-    let Some(matrix) = matrix else { return };
-    // Version 1 has 21 modules, and the border 4 at each side.
-    assert_eq!((matrix.len(), matrix[0].len()), (29, 29));
-    assert!(matrix[..4].iter().flatten().all(|dark| !dark));
-    assert!(matrix[4][4..11].iter().all(|dark| *dark));
+fn the_qr_code_has_the_smallest_version_and_a_light_border() {
+    // A version has 17 + 4 * version modules, and level M holds 14 bytes in version 1 and 106 in version 6.
+    for (text, version) in [("asb://pair?v=1".to_owned(), 1), (format!("asb://pair?v=2&a={}", "x".repeat(89)), 6)] {
+        let matrix = qr_matrix(&text).unwrap();
+        let (size, border) = (17 + 4 * version + 8, 4);
+        assert!(matrix.len() == size && matrix.iter().all(|row| row.len() == size), "{version}");
+        let code = border..size - border;
+        for (y, row) in matrix.iter().enumerate() {
+            for (x, is_dark) in row.iter().enumerate() {
+                assert!(code.contains(&x) && code.contains(&y) || !is_dark, "{x} {y}");
+            }
+        }
+        // The top edges of the two upper finder patterns
+        assert!([4..11, size - 11..size - 4].into_iter().all(|edge| matrix[4][edge].iter().all(|is_dark| *is_dark)));
+    }
+    assert_eq!(qr_matrix(&"x".repeat(3000)), None);
 }
 
 #[test]

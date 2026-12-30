@@ -10,7 +10,7 @@ use asb_board::logic::backup::{backup_next_text, backup_when, usage_export_name}
 use asb_board::logic::cards::bridge::{BRIDGE_INSTALL_FAILED, BRIDGE_NONE_BODY};
 use asb_board::logic::cards::source_form::{PROFILE_CONFLICT, REMOTE_CLAUDE, SOURCE_COLOR_PRESETS};
 use asb_board::logic::machine_text::{MACHINE_GROUP_LOST, machine_confirm_body, machine_invite_text};
-use asb_board::logic::phone_text::{group_fingerprint, home_folder, qr_matrix};
+use asb_board::logic::phone_text::{group_fingerprint, home_folder};
 use asb_board::logic::row::Row;
 use asb_board::logic::tooltip::short_home_path;
 use asb_board::prefs::backup::UsageBackupEditor;
@@ -2552,10 +2552,7 @@ pub fn machines_flows_dialogs_timer_and_invite_join() {
     assert_eq!(name_of(&machines.own_fingerprint), "Certificate fingerprint");
     assert_eq!(name_of(&machines.qr), "Machine join QR code");
     assert_eq!(machines.invite_help.label(), machine_invite_text(expires as f64).unwrap());
-    assert_eq!(
-        (machines.qr.get_visible(), machines.qr_help.get_visible()),
-        (qr_matrix(&link).is_some(), qr_matrix(&link).is_none())
-    );
+    assert!(machines.qr.get_visible() && !machines.qr_help.get_visible());
     machines.poll();
     let one_member = grouped_machines(json!({ "members": [grouped_machines(json!({}))["members"][0].clone()] }));
     machines.reply_group(one_member);

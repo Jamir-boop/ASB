@@ -8,9 +8,7 @@ use std::path::MAIN_SEPARATOR;
 use std::sync::LazyLock;
 
 use asb_core::platform;
-use qrcode::bits::Bits;
-use qrcode::canvas::{Canvas, MaskPattern};
-use qrcode::{Color, EcLevel, QrResult, Version, ec};
+use qrcode::{Color, EcLevel, QrCode};
 use regex::Regex;
 use serde_json::Value;
 
@@ -304,114 +302,15 @@ pub fn phone_address_note(addresses: &[Value]) -> String {
 /// The light modules around a QR code.
 const QR_BORDER: usize = 4;
 
-/// The QR code of a pairing link, with its border; `true` is a dark module. It is the code of the Python module `qrcode`: error correction M, the
-/// smallest version, and the mask of its own rating. `None` where the board shows no QR code: on Windows, and for a text that is too long.
+/// The QR code of a pairing link, with its border; `true` is a dark module. `None` for a text that is too long.
 pub fn qr_matrix(uri: &str) -> Option<Vec<Vec<bool>>> {
-    if cfg!(windows) {
-        return None;
+    let code = QrCode::with_error_correction_level(uri, EcLevel::M).ok()?;
+    let size = code.width() + 2 * QR_BORDER;
+    let mut matrix = vec![vec![false; size]; size];
+    for (line, colors) in matrix[QR_BORDER..].iter_mut().zip(code.to_colors().chunks(code.width())) {
+        for (module, color) in line[QR_BORDER..].iter_mut().zip(colors) {
+            *module = *color == Color::Dark;
+        }
     }
-    let bits = (1..=40).find_map(|version| qr_bits(uri.as_bytes(), Version::Normal(version)).ok())?;
-    let version = bits.version();
-    let (data, correction) = ec::construct_codewords(&bits.into_bytes(), version, EcLevel::M).ok()?;
-    let mut canvas = Canvas::new(version, EcLevel::M);
-    canvas.draw_all_functional_patterns();
-    canvas.draw_data(&data, &correction);
-    let width = version.width() as usize;
-    let codes = QR_MASKS.map(|mask| {
-        let mut canvas = canvas.clone();
-        canvas.apply_mask(mask);
-        let modules: Vec<bool> = canvas.into_colors().into_iter().map(|color| color == Color::Dark).collect();
-        modules.chunks(width).map(<[bool]>::to_vec).collect::<Vec<_>>()
-    });
-    let code = codes.into_iter().min_by_key(|code| qr_lost_points(code))?;
-    let light = |count: usize| vec![false; count];
-    let mut matrix = vec![light(width + 2 * QR_BORDER); QR_BORDER];
-    matrix.extend(code.into_iter().map(|row| [light(QR_BORDER), row, light(QR_BORDER)].concat()));
-    matrix.extend(vec![light(width + 2 * QR_BORDER); QR_BORDER]);
     Some(matrix)
-}
-
-const QR_MASKS: [MaskPattern; 8] = [
-    MaskPattern::Checkerboard,
-    MaskPattern::HorizontalLines,
-    MaskPattern::VerticalLines,
-    MaskPattern::DiagonalLines,
-    MaskPattern::LargeCheckerboard,
-    MaskPattern::Fields,
-    MaskPattern::Diamonds,
-    MaskPattern::Meadow,
-];
-
-/// The data bits of a version, or an error when the text does not fit. The parts are those of `optimal_data_chunks`: a run of 20 or more digits,
-/// or of 20 or more characters of the QR alphabet, has its own mode, and also a shorter text that has only such characters.
-fn qr_bits(text: &[u8], version: Version) -> QrResult<Bits> {
-    static DIGITS: LazyLock<[regex::bytes::Regex; 2]> = LazyLock::new(|| run_patterns("0-9"));
-    static ALPHABET: LazyLock<[regex::bytes::Regex; 2]> = LazyLock::new(|| run_patterns("0-9A-Z $%*+./:-"));
-    // The end of a pattern in Python is also before a last line feed.
-    fn run_patterns(class: &str) -> [regex::bytes::Regex; 2] {
-        [format!(r"\A([{class}]+)\n?\z"), format!("([{class}]{{20,}})")]
-            .map(|pattern| regex::bytes::Regex::new(&pattern).expect("a valid pattern"))
-    }
-    let is_long = usize::from(text.len() > 20);
-    let mut bits = Bits::new(version);
-    for (is_digits, part) in split_runs(text, &DIGITS[is_long]) {
-        if is_digits {
-            bits.push_numeric_data(part)?;
-            continue;
-        }
-        for (is_alphabet, part) in split_runs(part, &ALPHABET[is_long]) {
-            if is_alphabet { bits.push_alphanumeric_data(part) } else { bits.push_byte_data(part) }?;
-        }
-    }
-    bits.push_terminator(EcLevel::M)?;
-    Ok(bits)
-}
-
-/// The text in order, as the runs of the pattern (`true`) and the parts between them.
-fn split_runs<'a>(text: &'a [u8], pattern: &regex::bytes::Regex) -> Vec<(bool, &'a [u8])> {
-    let mut parts = Vec::new();
-    let mut end = 0;
-    for run in pattern.captures_iter(text).filter_map(|captures| captures.get(1)) {
-        parts.push((false, &text[end..run.start()]));
-        parts.push((true, run.as_bytes()));
-        end = run.end();
-    }
-    parts.push((false, &text[end..]));
-    parts.retain(|(_, part)| !part.is_empty());
-    parts
-}
-
-/// The rating of a mask by the Python module: it rates the code before the format and version areas have their dark modules.
-fn qr_lost_points(code: &[Vec<bool>]) -> usize {
-    let width = code.len();
-    let is_info = |row: usize, column: usize| {
-        let format = |along: usize, across: usize| across == 8 && (along < 9 && along != 6 || along >= width - 8);
-        let version =
-            |along: usize, across: usize| width >= 45 && along < 6 && (width - 11..width - 8).contains(&across);
-        format(row, column) || format(column, row) || version(row, column) || version(column, row)
-    };
-    let cell = |row: usize, column: usize| code[row][column] && !is_info(row, column);
-    let rows: Vec<Vec<bool>> = (0..width).map(|row| (0..width).map(|column| cell(row, column)).collect()).collect();
-    let columns: Vec<Vec<bool>> = (0..width).map(|column| rows.iter().map(|row| row[column]).collect()).collect();
-
-    let runs: usize = rows
-        .iter()
-        .chain(&columns)
-        .flat_map(|line| line.chunk_by(|a, b| a == b))
-        .filter(|run| run.len() >= 5)
-        .map(|run| run.len() - 2)
-        .sum();
-    let blocks = rows
-        .windows(2)
-        .flat_map(|pair| pair[0].windows(2).zip(pair[1].windows(2)))
-        .filter(|(above, below)| above == below && above[0] == above[1])
-        .count();
-    // Dark, light, 3 dark, light, dark, with 4 light modules at one side
-    const FINDER: [bool; 11] = [true, false, true, true, true, false, true, false, false, false, false];
-    let is_finder = |part: &&[bool]| part.iter().eq(&FINDER) || part.iter().rev().eq(&FINDER);
-    let finders = rows.iter().chain(&columns).flat_map(|line| line.windows(11)).filter(is_finder).count();
-    let dark = rows.iter().flatten().filter(|dark| **dark).count();
-    let percent = dark as f64 / (width * width) as f64;
-    let balance = ((percent * 100.0 - 50.0).abs() / 5.0) as usize;
-    runs + 3 * blocks + 40 * finders + 10 * balance
 }
