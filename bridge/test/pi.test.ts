@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createPiExtension, piOutcome, sidecarEnv, type PiApi } from '../src/pi';
+import { createPiExtension, piOutcome, type PiApi } from '../src/pi';
+import { sidecarEnv } from '../src/sidecar';
 import { encode, readLines, unavailable, type ToExtension, type ToHost } from '../src/pi-protocol';
 import { until } from './until';
 
