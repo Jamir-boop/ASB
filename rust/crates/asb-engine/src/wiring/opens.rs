@@ -6,8 +6,7 @@ use std::time::Duration;
 use crate::tasks::{catch_panic, scan_work};
 use asb_core::activity::messages::Machine;
 use asb_core::claude::registry::is_phone_name;
-use asb_core::js::{self, Lossless, Units};
-use asb_core::machine_group::{object, text};
+use asb_core::js;
 use asb_core::mcode::rows::McodeOpenCheck;
 use asb_core::opener::OpenError;
 use asb_core::path;
@@ -16,6 +15,7 @@ use asb_core::references::parse_reference;
 use asb_core::resume::{ResumeReply, ResumeRow, resume_session};
 use asb_core::row::{Row, key};
 use asb_core::sources::AppSource;
+use serde_json::Value;
 
 use super::{Context, Switchboard, claude_home_of};
 use crate::binder::BoundIo;
@@ -76,24 +76,26 @@ pub(super) struct RequestBoard {
     pub board: SharedBoard,
 }
 
+type Field = (&'static str, Value);
+
 /// The fields of the reply of `open-session` after the first ones.
-fn reply_fields(reply: ResumeReply) -> Vec<(&'static str, Lossless)> {
+fn reply_fields(reply: ResumeReply) -> Vec<Field> {
     match reply {
-        ResumeReply::Opened => vec![("result", text("opened"))],
-        ResumeReply::Live => vec![("result", text("live"))],
+        ResumeReply::Opened => vec![("result", "opened".into())],
+        ResumeReply::Live => vec![("result", "live".into())],
         ResumeReply::Refused { message, code } => {
-            let code = code.map(|code| ("code", text(code)));
-            [("result", text("refused")), ("message", text(&message))].into_iter().chain(code).collect()
+            let code = code.map(|code| ("code", code.into()));
+            [("result", "refused".into()), ("message", message.into())].into_iter().chain(code).collect()
         }
     }
 }
 
-fn refusal(message: &str, code: Option<&'static str>) -> Vec<(&'static str, Lossless)> {
+fn refusal(message: &str, code: Option<&'static str>) -> Vec<Field> {
     reply_fields(ResumeReply::Refused { message: message.to_owned(), code })
 }
 
-fn notes(notes: impl IntoIterator<Item = String>) -> (&'static str, Lossless) {
-    ("notes", Lossless::Array(notes.into_iter().map(|note| text(&note)).collect()))
+fn notes(notes: impl IntoIterator<Item = String>) -> Field {
+    ("notes", notes.into_iter().collect())
 }
 
 impl Switchboard {
@@ -269,7 +271,7 @@ impl Switchboard {
         &self,
         request: &ResolveRequest,
         rows: &RequestBoard,
-    ) -> Result<(Resolved, Option<Units>), Refusal> {
+    ) -> Result<(Resolved, Option<String>), Refusal> {
         let context = rows.context.with(&rows.threads);
         let resolved = resolve_session_reference(&request.reference, request.source_id.as_deref(), &context)?;
         let name = match &request.config_dir {
@@ -279,7 +281,7 @@ impl Switchboard {
         Ok((resolved, name))
     }
 
-    async fn send_name(&self, config_dir: &str, resolved: &Resolved, rows: &RequestBoard) -> Option<Units> {
+    async fn send_name(&self, config_dir: &str, resolved: &Resolved, rows: &RequestBoard) -> Option<String> {
         let is_member = match (resolved.location, resolved.availability) {
             (Some("local"), "found") => false,
             (Some("member"), "found") => true,
@@ -296,22 +298,22 @@ impl Switchboard {
             (record.entrypoint.as_deref() == Some("asb-relay")) == is_member && keys.contains(&record.session_id)
         });
         let (record, None) = (records.next()?, records.next()) else { return None };
-        let name = &record.name;
-        let is_only = registry.records.iter().filter(|record| record.name == *name).count() == 1;
-        let is_good = !name.is_empty() && !is_phone_name(&name.trim().to_string_lossy()) && is_only;
-        is_good.then(|| name.clone())
+        let is_only = registry.records.iter().filter(|other| other.name == record.name).count() == 1;
+        let name = record.name.to_string_lossy();
+        let is_good = !name.is_empty() && !is_phone_name(js::trim(&name)) && is_only;
+        is_good.then_some(name)
     }
 
     /// `asb agent open-session`
-    pub(super) async fn open_session_reply(&self, request: &ResolveRequest, rows: &RequestBoard) -> Lossless {
+    pub(super) async fn open_session_reply(&self, request: &ResolveRequest, rows: &RequestBoard) -> Value {
         let resolved = self.resolve(request, rows).await;
         let identity = resolved.as_ref().ok().and_then(|(resolved, _)| resolved.identity.as_ref());
         let compact = identity.and_then(|identity| parse_reference(&identity.reference).ok());
         let start = [
-            ("apiVersion", Lossless::Number(1.0)),
-            ("ok", Lossless::Bool(true)),
-            ("command", text("open-session")),
-            ("compactReference", compact.map_or(Lossless::Null, |reference| text(&reference.compact()))),
+            ("apiVersion", 1.into()),
+            ("ok", true.into()),
+            ("command", "open-session".into()),
+            ("compactReference", compact.map(|reference| reference.compact()).into()),
         ];
         let fields = match resolved {
             Err(refused) => refusal(refused.message, Some(refused.code)),
@@ -320,17 +322,12 @@ impl Switchboard {
             }
             Ok((resolved, name)) => self.open_local(&resolved, name, rows).await,
         };
-        object(start.into_iter().chain(fields))
+        start.into_iter().chain(fields).collect()
     }
 
     /// A session of a member that its member can send to now (a live one, or a closed one that it can wake) gets one proxy row here. Nothing starts there
     /// before a message.
-    async fn open_member(
-        &self,
-        resolved: &Resolved,
-        name: Option<Units>,
-        rows: &RequestBoard,
-    ) -> Vec<(&'static str, Lossless)> {
+    async fn open_member(&self, resolved: &Resolved, name: Option<String>, rows: &RequestBoard) -> Vec<Field> {
         let machine_name = resolved.display.as_ref().and_then(|display| display.machine_name.clone());
         let machine_name = machine_name.unwrap_or_default();
         let session = resolved.identity.clone().filter(|_| resolved.availability == "found").and_then(|identity| {
@@ -351,20 +348,15 @@ impl Switchboard {
         let note = format!(
             "If the session is closed on {machine_name}, ASB there starts it with no window for one turn when it gets a message."
         );
-        let mut fields = vec![("location", text("member")), notes([note])];
+        let mut fields = vec![("location", "member".into()), notes([note])];
         match name {
-            Some(name) => fields.extend([("result", text("live")), ("sendName", Lossless::String(name))]),
-            None => fields.push(("result", text("opened"))),
+            Some(name) => fields.extend([("result", "live".into()), ("sendName", name.into())]),
+            None => fields.push(("result", "opened".into())),
         }
         fields
     }
 
-    async fn open_local(
-        &self,
-        resolved: &Resolved,
-        name: Option<Units>,
-        rows: &RequestBoard,
-    ) -> Vec<(&'static str, Lossless)> {
+    async fn open_local(&self, resolved: &Resolved, name: Option<String>, rows: &RequestBoard) -> Vec<Field> {
         let refused_for = |code| refusal(not_sent_message(code).unwrap_or(CANNOT_OPEN), Some(code));
         if resolved.availability != "found" {
             return refused_for(resolved.availability);
@@ -377,7 +369,7 @@ impl Switchboard {
         let with_name = |reply: ResumeReply| {
             let name = name.clone().filter(|_| reply == ResumeReply::Live);
             let mut fields = reply_fields(reply);
-            fields.extend(name.map(|name| ("sendName", Lossless::String(name))));
+            fields.extend(name.map(|name| ("sendName", name.into())));
             fields
         };
         if is_resumable(row) {

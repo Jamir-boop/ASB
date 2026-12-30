@@ -218,8 +218,8 @@ impl Services {
         })
     }
 
-    fn json<E: From<Fault> + 'static>(&self, name: &str, arguments: Value, reply: Value) -> Answers<Lossless, E> {
-        self.run(name, arguments, reply, Lossless::from)
+    fn json<E: From<Fault> + 'static>(&self, name: &str, arguments: Value, reply: Value) -> Answers<Value, E> {
+        self.run(name, arguments, reply, |value| value)
     }
 
     fn value(&self, name: &str, arguments: Value, reply: Value) -> Outcome<Value> {
@@ -317,7 +317,7 @@ impl Services {
             }),
             watch_agy: Some(Rc::new(move |id, session, approval| {
                 watch.0.ids.borrow_mut().push(id.to_owned());
-                watch.0.log("watchAgy", json!([id, session, approval.to_value()]));
+                watch.0.log("watchAgy", json!([id, session, approval]));
                 if watch.0.is_on("isTalk") {
                     watch.0.requests.get().unwrap().set_on_screen(id, true);
                 }
@@ -341,7 +341,7 @@ impl Services {
         let reply =
             self.json::<BindRefusal>("bind", json!([reference, message_id, remaining_ms]), json!({ "ok": true }));
         Box::pin(async move {
-            let reply = reply.await?.to_value();
+            let reply = reply.await?;
             if reply["ok"] == true {
                 return Ok(Binding { msg_id: Some(message_id), ..binding() });
             }
@@ -410,7 +410,7 @@ impl Services {
         })
     }
 
-    fn agent(&self, name: &str, body: Value, board: &SharedBoard) -> Outcome<Lossless> {
+    fn agent(&self, name: &str, body: Value, board: &SharedBoard) -> Outcome<Value> {
         let threads = board.borrow().threads.len();
         self.json(name, json!([body, threads]), json!({ "apiVersion": 1, "ok": true, "name": name }))
     }
@@ -494,12 +494,12 @@ fn text_of(value: Value) -> String {
 }
 
 impl SourceActions for Services {
-    fn list(&self, board: SharedBoard) -> Outcome<Lossless> {
+    fn list(&self, board: SharedBoard) -> Outcome<Value> {
         self.json("list", json!([board.borrow().threads.len()]), json!({ "revision": hex(), "sources": [] }))
     }
 
-    fn update(&self, source: Lossless, revision: Option<String>) -> LocalFuture<Result<String, SourceError>> {
-        self.run("update", json!([source.to_value(), revision]), "c".repeat(64).into(), text_of)
+    fn update(&self, source: Value, revision: Option<String>) -> LocalFuture<Result<String, SourceError>> {
+        self.run("update", json!([source, revision]), "c".repeat(64).into(), text_of)
     }
 
     fn remove(&self, id: String, revision: Option<String>) -> LocalFuture<Result<String, SourceError>> {
@@ -518,23 +518,23 @@ fn phone_status() -> Value {
 }
 
 impl PhoneActions for Phone {
-    fn status(&self) -> Outcome<Lossless> {
+    fn status(&self) -> Outcome<Value> {
         self.own.json("phoneStatus", json!([]), phone_status())
     }
 
-    fn update_settings(&self, value: Lossless) -> Outcome<Lossless> {
-        self.own.json("phoneSettings", json!([value.to_value()]), phone_status())
+    fn update_settings(&self, value: Value) -> Outcome<Value> {
+        self.own.json("phoneSettings", json!([value]), phone_status())
     }
 
-    fn update_device_permissions(&self, id: String, rights: Lossless) -> Outcome<Lossless> {
-        self.own.json("phoneRights", json!([id, rights.to_value()]), phone_status())
+    fn update_device_permissions(&self, id: String, rights: Value) -> Outcome<Value> {
+        self.own.json("phoneRights", json!([id, rights]), phone_status())
     }
 
-    fn revoke_device(&self, id: String) -> Outcome<Lossless> {
+    fn revoke_device(&self, id: String) -> Outcome<Value> {
         self.own.json("phoneRevoke", json!([id]), phone_status())
     }
 
-    fn create_pairing(&self) -> Outcome<Lossless> {
+    fn create_pairing(&self) -> Outcome<Value> {
         self.own.json("phonePairing", json!([]), json!({ "uri": "asb://pair", "expiresAtMs": 5 }))
     }
 
@@ -555,7 +555,7 @@ impl PhoneActions for Phone {
     }
 }
 
-type Grouped = LocalFuture<Result<Lossless, GroupError>>;
+type Grouped = LocalFuture<Result<Value, GroupError>>;
 
 impl GroupActions for Services {
     fn status(&self) -> LocalFuture<Result<GroupStatus, GroupError>> {
@@ -602,18 +602,17 @@ impl GroupActions for Services {
         self.0.is_on("memberReady")
     }
 
-    fn answer_member(&self, row: Row, answer: Lossless, device: Option<PeerDevice>) -> LocalFuture<PeerReply> {
+    fn answer_member(&self, row: Row, answer: Value, device: Option<PeerDevice>) -> LocalFuture<PeerReply> {
         let device = device.map(|device| js::stringify(&device.to_json()));
-        self.peer("answerMember", json!([row.text(key::ID), js::stringify_lossless(&answer), device]), "answered")
+        self.peer("answerMember", json!([row.text(key::ID), js::stringify(&answer), device]), "answered")
     }
 
     fn send_phone_message(&self, row: Row, message: PhoneMessage) -> LocalFuture<PeerReply> {
-        let body = [("messageId", (&*message.message_id).into()), ("text", message.text)];
-        let body = body.map(|(name, text): (&str, Units)| (name.into(), Lossless::String(text)));
+        let body = json!({ "messageId": message.message_id, "text": message.text });
         let file = |file: &ClaimedFile| json!([file.name, file.size]);
         let call = json!([
             row.text(key::ID),
-            js::stringify_lossless(&Lossless::Object(body.into_iter().collect())),
+            js::stringify(&body),
             js::stringify(&message.device.to_json()),
             message.files.iter().map(file).collect::<Vec<_>>(),
             message.is_from_board,
@@ -631,23 +630,23 @@ impl GroupActions for Services {
 }
 
 impl RelayActions for Services {
-    fn homes(&self, sources: Vec<AppSource>) -> Outcome<Lossless> {
+    fn homes(&self, sources: Vec<AppSource>) -> Outcome<Value> {
         let ids: Vec<String> = sources.iter().map(|source| source.units("id").to_string_lossy()).collect();
         self.json("homes", json!([ids]), json!({ "homes": [] }))
     }
 
-    fn remote_peers(&self) -> Lossless {
-        json!({ "peers": [] }).into()
+    fn remote_peers(&self) -> Value {
+        json!({ "peers": [] })
     }
 
-    fn send(&self, body: Lossless) -> LocalFuture<PeerReply> {
-        self.0.log("send", json!([body.to_value()]));
+    fn send(&self, body: Value) -> LocalFuture<PeerReply> {
+        self.0.log("send", json!([body]));
         Box::pin(async { PeerReply::new(409, json!({ "error": "Made up." })) })
     }
 
-    fn status(&self) -> Lossless {
+    fn status(&self) -> Value {
         let reply = self.0.replies.borrow().get("relayStatus").cloned();
-        reply.unwrap_or_else(|| json!({ "state": "running" })).into()
+        reply.unwrap_or_else(|| json!({ "state": "running" }))
     }
 
     fn is_running(&self) -> bool {
@@ -657,23 +656,23 @@ impl RelayActions for Services {
     fn deliver_bound_phone(
         &self,
         binding: Binding,
-        sender: Lossless,
-        message: Lossless,
-        phone_input: Units,
+        sender: Value,
+        message: Value,
+        phone_input: String,
     ) -> LocalFuture<Result<SendOutcome, RelayError>> {
-        let texts = [&sender, &message, &phone_input.into()].map(js::stringify_lossless);
+        let texts = [&sender, &message, &phone_input.into()].map(js::stringify);
         let call = json!([binding.msg_id, texts[0], texts[1], texts[2]]);
         self.run("deliver", call, json!({ "outcome": "submitted" }), |reply| bound_reply(&reply).unwrap())
     }
 }
 
 impl BridgeActions for Services {
-    fn status(&self, is_forced: bool) -> Outcome<Lossless> {
+    fn status(&self, is_forced: bool) -> Outcome<Value> {
         self.json("bridgeStatus", json!([is_forced]), json!({ "api": 1 }))
     }
 
-    fn install(&self, body: Lossless) -> LocalFuture<io::Result<PeerReply>> {
-        self.run("bridgeInstall", json!([body.to_value()]), json!({ "ok": true }), |body| PeerReply::new(202, body))
+    fn install(&self, body: Value) -> LocalFuture<io::Result<PeerReply>> {
+        self.run("bridgeInstall", json!([body]), json!({ "ok": true }), |body| PeerReply::new(202, body))
     }
 }
 
@@ -760,15 +759,15 @@ fn resolve(request: &ResolveRequest) -> Value {
 }
 
 impl AgentActions for Services {
-    fn resolve_session(&self, request: ResolveRequest, board: SharedBoard) -> Outcome<Lossless> {
+    fn resolve_session(&self, request: ResolveRequest, board: SharedBoard) -> Outcome<Value> {
         self.agent("resolveSession", resolve(&request), &board)
     }
 
-    fn open_session(&self, request: ResolveRequest, board: SharedBoard) -> Outcome<Lossless> {
+    fn open_session(&self, request: ResolveRequest, board: SharedBoard) -> Outcome<Value> {
         self.agent("openSession", resolve(&request), &board)
     }
 
-    fn resolve_bound(&self, request: BoundRequest, board: SharedBoard) -> Outcome<Lossless> {
+    fn resolve_bound(&self, request: BoundRequest, board: SharedBoard) -> Outcome<Value> {
         let mut body = json!({
             "reference": request.reference,
             "caller": caller(&request.caller),
@@ -779,7 +778,7 @@ impl AgentActions for Services {
         self.agent("resolveBound", body, &board)
     }
 
-    fn list_references(&self, request: ListRequest, board: SharedBoard) -> Outcome<Lossless> {
+    fn list_references(&self, request: ListRequest, board: SharedBoard) -> Outcome<Value> {
         let mut body = json!({ "caller": caller(&request.caller) });
         add_skills(&mut body, request.skills);
         if request.is_compact {
@@ -788,12 +787,12 @@ impl AgentActions for Services {
         self.agent("listReferences", body, &board)
     }
 
-    fn send_member(&self, request: MemberSend, board: SharedBoard) -> Outcome<Lossless> {
+    fn send_member(&self, request: MemberSend, board: SharedBoard) -> Outcome<Value> {
         let body = json!({
             "reference": request.reference,
             "caller": caller(&request.caller),
             "mode": request.mode,
-            "message": request.message.to_value(),
+            "message": request.message,
             "remainingMs": js::number(request.remaining_ms),
         });
         self.agent("sendMember", body, &board)

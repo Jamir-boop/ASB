@@ -28,13 +28,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use asb_core::claude::desktop::ClaudeReader;
-use asb_core::js::{Lossless, Units};
 use asb_core::opener::OpenError;
 use asb_core::platform::{Env, Platform};
 use asb_core::reader::LoadError;
 use asb_core::row::Row;
 use asb_core::sources::AppSource;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::task::{JoinSet, spawn_blocking};
 
 use crate::HttpError;
@@ -283,7 +282,7 @@ impl AsbServer {
     }
 
     /// The relay says that an agent dropped a phone message.
-    pub fn message_dropped(&self, message_id: &str, reason: &Units) {
+    pub fn message_dropped(&self, message_id: &str, reason: &str) {
         self.0.message_dropped(message_id, reason);
     }
 
@@ -298,7 +297,7 @@ impl AsbServer {
     }
 
     /// The open requests of a row in the form of the phone: the approval first, then the question. A member row has its own ones.
-    pub fn open_requests(&self, row: &Row) -> Vec<Lossless> {
+    pub fn open_requests(&self, row: &Row) -> Vec<Value> {
         self.0.open_requests(row)
     }
 
@@ -308,7 +307,7 @@ impl AsbServer {
     }
 
     /// The answer of a phone of another machine for a row of this one, which applies its own switches. `None`: the engine takes no answers.
-    pub fn answer_local_thread(&self, thread_id: &str, answer: Lossless, device: Option<PeerDevice>) -> Option<Reply> {
+    pub fn answer_local_thread(&self, thread_id: &str, answer: Value, device: Option<PeerDevice>) -> Option<Reply> {
         self.0.options.requests.as_ref()?;
         let (server, id) = (self.0.clone(), thread_id.to_owned());
         Some(run_to_end(async move { server.answer_for_member(&id, &answer, device).await }))

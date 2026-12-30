@@ -1,9 +1,7 @@
 //! The actions on one row: its marks, its pin, and its open.
 
-use asb_core::js::{Lossless, utf16_len};
 use asb_core::limits::{DRAWER_DURATIONS_MS, MUTE_DURATIONS_MS};
-use asb_core::local_http::BodyError;
-use asb_core::machine_group::{has_fields, text_of};
+use asb_core::local_http::{BodyError, exact_keys};
 use asb_core::reader::LoadError;
 use asb_core::row::{Row, key};
 use asb_core::uri::decode_component;
@@ -16,7 +14,6 @@ use crate::pending::Mark;
 use crate::snapshot::Invalidation;
 
 use super::routes::{Answer, Exchange, RowAction, status_of};
-use super::settings::{has_keys, is_true};
 use super::{BoardRow, Inner, PinChange};
 
 const INVALID: &str = "Invalid ASB session action.";
@@ -30,21 +27,18 @@ enum Change {
 }
 
 /// `{ "durationMs": N }` with an allowed N.
-fn duration_of(body: &Lossless, allowed: &[i64]) -> Option<f64> {
-    let duration = match body.get("durationMs") {
-        Some(Lossless::Number(duration)) if has_fields(body, &["durationMs"]) => *duration,
-        _ => return None,
-    };
-    allowed.iter().any(|item| *item as f64 == duration).then_some(duration)
+fn duration_of(body: &Value, allowed: &[i64]) -> Option<i64> {
+    let duration = body["durationMs"].as_i64().filter(|_| exact_keys(body, &["durationMs"], &[]))?;
+    allowed.contains(&duration).then_some(duration)
 }
 
 /// `None` for a body that is not good for the action. The end of a mute or of a time in the drawer counts from `now_ms`.
-fn change_of(action: RowAction, body: &Lossless, now_ms: i64) -> Option<Change> {
-    let is_empty = has_keys(body, &[], &[]);
+fn change_of(action: RowAction, body: &Value, now_ms: i64) -> Option<Change> {
+    let is_empty = exact_keys(body, &[], &[]);
     let plain = |mark, reason, change| is_empty.then_some(Change::Mark(mark, reason, change));
     // The end, or 0 for no end.
     let until = |allowed: &[i64]| {
-        let duration = duration_of(body, allowed).map(|duration| now_ms as f64 + duration);
+        let duration = duration_of(body, allowed).map(|duration| (now_ms + duration) as f64);
         duration.or(is_empty.then_some(0.0))
     };
     let (hard, in_place) = (Invalidation::HARD, Invalidation::IN_PLACE);
@@ -56,7 +50,7 @@ fn change_of(action: RowAction, body: &Lossless, now_ms: i64) -> Option<Change> 
         RowAction::MovePin => move_of(body).map(Change::Pin),
         RowAction::DiscardResult => {
             // Discard also takes exactly {"next":true}: it arms the next task of an Idle row.
-            let is_next = has_fields(body, &["next"]) && is_true(body.get("next"));
+            let is_next = exact_keys(body, &["next"], &[]) && body["next"] == true;
             let mark = Mark::Discard { is_on: true, is_next };
             (is_empty || is_next).then_some(Change::Mark(mark, "asb-discard", in_place))
         }
@@ -76,17 +70,16 @@ fn change_of(action: RowAction, body: &Lossless, now_ms: i64) -> Option<Change> 
 }
 
 /// `{ direction }`, or `{ placement, targetId }`.
-fn move_of(body: &Lossless) -> Option<PinChange> {
-    let field = |name: &str| text_of(body.get(name));
-    if has_fields(body, &["direction"]) {
-        return match field("direction")?.as_str() {
+fn move_of(body: &Value) -> Option<PinChange> {
+    if exact_keys(body, &["direction"], &[]) {
+        return match body["direction"].as_str()? {
             "up" => Some(PinChange::Up),
             "down" => Some(PinChange::Down),
             _ => None,
         };
     }
-    let target = field("targetId").filter(|_| has_fields(body, &["placement", "targetId"]))?;
-    match field("placement")?.as_str() {
+    let target = body["targetId"].as_str().filter(|_| exact_keys(body, &["placement", "targetId"], &[]))?.to_owned();
+    match body["placement"].as_str()? {
         "before" => Some(PinChange::Before(target)),
         "after" => Some(PinChange::After(target)),
         _ => None,
@@ -204,19 +197,18 @@ impl Inner {
 }
 
 /// The optional target and the optional xdg-activation token: 1 to 256 characters of printable ASCII with no space.
-fn open_request(body: &Lossless) -> Option<OpenRequest> {
-    let is_token =
-        |token: &String| (1..=256).contains(&utf16_len(token)) && token.bytes().all(|byte| byte.is_ascii_graphic());
-    let is_target = |via: &String| matches!(via.as_str(), "cli" | "rune" | "resume");
-    if !has_keys(body, &[], &["activationToken", "via"]) {
+fn open_request(body: &Value) -> Option<OpenRequest> {
+    let is_token = |token: &&str| (1..=256).contains(&token.len()) && token.bytes().all(|byte| byte.is_ascii_graphic());
+    let is_target = |via: &&str| matches!(*via, "cli" | "rune" | "resume");
+    if !exact_keys(body, &[], &["activationToken", "via"]) {
         return None;
     }
     let mut request = OpenRequest::default();
     if let Some(via) = body.get("via") {
-        request.via = Some(text_of(Some(via)).filter(is_target)?);
+        request.via = Some(via.as_str().filter(is_target)?.to_owned());
     }
     if let Some(token) = body.get("activationToken") {
-        request.activation_token = text_of(Some(token)).filter(is_token)?;
+        request.activation_token = token.as_str().filter(is_token)?.to_owned();
     }
     Some(request)
 }

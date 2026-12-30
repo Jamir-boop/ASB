@@ -6,10 +6,9 @@ use std::sync::Arc;
 
 use asb_core::agy::mailbox::{AGY_MAILBOX_TTL_MS, safe_agy_text};
 use asb_core::agy::screen::{AGY_NO_FORM, AGY_QUESTION_OPEN};
-use asb_core::js::{Lossless, Units, is_white_space};
+use asb_core::js::{self, is_white_space};
 use asb_core::limits::{CONNECTOR_LINE, is_connector_device};
-use asb_core::local_http::BodyError;
-use asb_core::machine_group::{object, text, text_of};
+use asb_core::local_http::{BodyError, exact_keys};
 use asb_core::phone_files::{
     ClaimedFile, FILE_IN_FLIGHT, FILE_MISSING, FILE_TOO_LARGE, FOLDER_FULL, FileClaim, INVALID_FILE,
     MAX_FILES_PER_MESSAGE, TOO_MANY_FILES, UPLOAD_SLOW, format_attachment_size, valid_file_id,
@@ -19,7 +18,7 @@ use asb_core::process::random_uuid;
 use asb_core::row::{Row, key};
 use asb_core::uri::decode_component;
 use indexmap::IndexMap;
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::HttpError;
@@ -31,7 +30,6 @@ use crate::targets::{Binding, NATIVE_UNAVAILABLE, NATIVE_UNAVAILABLE_LINUX};
 
 use super::list::{device_id, is_on};
 use super::routes::{Answer, Exchange};
-use super::settings::has_keys;
 use super::{BindRefusal, Inner, PhoneMessage, RowBind, blocking, refusal};
 
 /// The 404 of a route whose switch is off.
@@ -97,7 +95,7 @@ fn is_member_text(status: u16, error: &str) -> bool {
 }
 
 /// `undelivered`: the notes of each row by its ID, the newest first.
-pub(super) type DropNotes = HashMap<String, Vec<Lossless>>;
+pub(super) type DropNotes = HashMap<String, Vec<Value>>;
 
 /// A message of a row: the row ID and the message ID.
 type MessageKey = (String, String);
@@ -138,7 +136,7 @@ type Attempt = Rc<i64>;
 /// A message to agy, for the note when agy drops it. It never has the framed message or the path of a file.
 struct AgySend {
     thread_id: String,
-    preview: Units,
+    preview: String,
     expires_at_ms: i64,
 }
 
@@ -220,68 +218,60 @@ pub(super) fn device_of(exchange: &Exchange) -> PeerDevice {
 }
 
 /// `[\x00-\x08\x0b-\x1f\x7f]`: a control character that is no newline and no tab.
-pub(super) fn has_bad_control(text: &Units) -> bool {
-    text.as_slice().iter().any(|unit| matches!(unit, 0..=8 | 0x0b..=0x1f | 0x7f))
-}
-
-/// The number of code points. A lone surrogate is one.
-pub(super) fn point_count(text: &Units) -> usize {
-    char::decode_utf16(text.as_slice().iter().copied()).count()
+pub(super) fn has_bad_control(text: &str) -> bool {
+    text.bytes().any(|byte| matches!(byte, 0..=8 | 0x0b..=0x1f | 0x7f))
 }
 
 /// A checked body.
 struct Message {
     id: String,
-    text: Units,
+    text: String,
     points: usize,
     files: Vec<String>,
 }
 
 impl Message {
     /// `{ messageId, text, files? }`: 32 lower-case hex digits, a text, and 1 to 4 file IDs.
-    fn read(body: &Lossless) -> Result<Self, PeerReply> {
+    fn read(body: &Value) -> Result<Self, PeerReply> {
         let invalid = || refusal(400, INVALID);
-        let id = text_of(body.get("messageId")).filter(|id| valid_file_id(id));
-        let (Some(id), Some(Lossless::String(text)), true) =
-            (id, body.get("text"), has_keys(body, &["messageId", "text"], &["files"]))
+        let id = body["messageId"].as_str().filter(|id| valid_file_id(id));
+        let (Some(id), Some(text), true) =
+            (id, body["text"].as_str(), exact_keys(body, &["messageId", "text"], &["files"]))
         else {
             return Err(invalid());
         };
-        let text = text.replace_all("\r\n", "\n").replace_all("\r", "\n");
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
         if has_bad_control(&text) {
             return Err(invalid());
         }
         let files = body.get("files").map_or(Some(Vec::new()), file_ids).ok_or_else(invalid)?;
-        let text = text.trim();
-        let points = point_count(&text);
+        let text = js::trim(&text).to_owned();
+        let points = text.chars().count();
         if points > MAX_POINTS {
             return Err(refusal(413, TOO_LONG));
         }
         if points == 0 && files.is_empty() {
             return Err(invalid());
         }
-        Ok(Self { id, text, points, files })
+        Ok(Self { id: id.to_owned(), text, points, files })
     }
 
     /// The start of the text for a note.
-    fn preview(&self) -> Units {
-        let is_space = |unit: &u16| char::from_u32(u32::from(*unit)).is_some_and(is_white_space);
-        let units = self.text.as_slice();
+    fn preview(&self) -> String {
         let is_cut = self.points > PREVIEW_POINTS;
-        let length = |char: Result<char, _>| char.map_or(1, char::len_utf16);
         let shown = if is_cut { PREVIEW_POINTS - 3 } else { self.points };
-        let end = char::decode_utf16(units.iter().copied()).take(shown).map(length).sum();
-        let (head, rest) = units.split_at(end);
-        let mut words: Vec<&[u16]> = head.split(is_space).filter(|word| !word.is_empty()).collect();
+        let end = self.text.char_indices().nth(shown).map_or(self.text.len(), |(at, _)| at);
+        let (head, rest) = self.text.split_at(end);
+        let mut words: Vec<&str> = head.split(is_white_space).filter(|word| !word.is_empty()).collect();
         // The cut is in a word: that word goes away, but not the only one.
-        if is_cut && words.len() > 1 && !head.last().is_some_and(is_space) && !rest.first().is_some_and(is_space) {
+        if is_cut && words.len() > 1 && !head.ends_with(is_white_space) && !rest.starts_with(is_white_space) {
             words.pop();
         }
-        Units::from(words.join(&u16::from(b' '))).between("", if is_cut { "..." } else { "" })
+        words.join(" ") + if is_cut { "..." } else { "" }
     }
 
     /// The text with a line for each file before it (`phoneMessagePrompt`).
-    fn prompt(&self, files: &[ClaimedFile]) -> Units {
+    fn prompt(&self, files: &[ClaimedFile]) -> String {
         let line = |file: &ClaimedFile| {
             format!("Attached file: {} ({}, {})", file.path, file.name, format_attachment_size(file.size))
         };
@@ -289,45 +279,37 @@ impl Message {
         if files.is_empty() {
             self.text.clone()
         } else if self.text.is_empty() {
-            (&*lines).into()
+            lines
         } else {
-            self.text.between(&format!("{lines}\n"), "")
+            format!("{lines}\n{}", self.text)
         }
     }
 }
 
-fn file_ids(files: &Lossless) -> Option<Vec<String>> {
-    let Lossless::Array(files) = files else { return None };
-    let ids: Vec<String> = files.iter().filter_map(|id| text_of(Some(id)).filter(|id| valid_file_id(id))).collect();
+fn file_ids(files: &Value) -> Option<Vec<String>> {
+    let files = files.as_array()?;
+    let ids = files.iter().filter_map(|id| id.as_str().filter(|id| valid_file_id(id)).map(str::to_owned));
+    let ids: Vec<String> = ids.collect();
     let is_unique = ids.iter().collect::<HashSet<_>>().len() == files.len();
     (is_unique && (1..=MAX_FILES_PER_MESSAGE).contains(&files.len())).then_some(ids)
 }
 
 /// The message of a connector device is from a cloud AI account and not from the owner: its last line names the account and says where the reply goes. A
 /// line of the older format at the start moves to the end.
-fn with_connector_line(prompt: &Units, device_name: &str) -> Units {
-    let units = prompt.as_slice();
-    let first_line = units.split(|unit| *unit == u16::from(b'\n')).next().unwrap_or_default();
-    let (start, end) = (Units::from(CONNECTOR_LINE), Units::from(&*format!("{CONNECTOR_END}]")));
+fn with_connector_line(prompt: &str, device_name: &str) -> String {
+    let first_line = prompt.split('\n').next().unwrap_or_default();
+    let last = format!("{CONNECTOR_END}]");
     // The account has at least one character.
-    let account = start.len() + 1;
-    let old_end = first_line.starts_with(start.as_slice()).then(|| {
-        let after = first_line.get(account..)?;
-        after.windows(end.len()).rposition(|part| part == end.as_slice()).map(|at| account + at + end.len())
-    });
-    let (text, line) = match old_end.flatten() {
-        Some(end) => {
-            let rest = &units[end..];
-            let rest = rest.strip_prefix(&[u16::from(b'\n')]).unwrap_or(rest);
-            (rest, units[..end - 1].to_vec())
+    let account_end = first_line.strip_prefix(CONNECTOR_LINE).and_then(|rest| rest.rfind(&last)).filter(|at| *at > 0);
+    let (text, line) = match account_end {
+        Some(at) => {
+            let (line, rest) = prompt.split_at(CONNECTOR_LINE.len() + at + CONNECTOR_END.len());
+            let rest = &rest[1..];
+            (rest.strip_prefix('\n').unwrap_or(rest), line.to_owned())
         }
-        None => {
-            let line = format!("{CONNECTOR_LINE}{device_name}{CONNECTOR_END}");
-            (units, line.encode_utf16().collect())
-        }
+        None => (prompt, format!("{CONNECTOR_LINE}{device_name}{CONNECTOR_END}")),
     };
-    let input = [text, line.as_slice()].join(&u16::from(b'\n'));
-    Units::from(input).between("", CONNECTOR_REPLY)
+    format!("{text}\n{line}{CONNECTOR_REPLY}")
 }
 
 /// The session ID of a phone, which is a version 4 UUID made of the device ID.
@@ -384,22 +366,18 @@ impl Inner {
         binding: Binding,
         device: &PeerDevice,
         message_id: &str,
-        input: Units,
+        input: String,
     ) -> Result<(), &'static str> {
         const NO_RELAY: &str = "relay-unavailable";
         let name = &device.name;
-        let sender = object([
-            ("machineId", text(&(self.options.machine_id)())),
-            ("sessionId", text(&phone_session_id(&device.id))),
-            ("name", text(if is_connector_device(name) { name } else { "user" })),
-            ("mode", text("unknown")),
-            ("agent", text("phone")),
-        ]);
-        let message = object([
-            ("msgId", text(message_id)),
-            ("text", input.clone().into()),
-            ("hopChain", Lossless::Array(Vec::new())),
-        ]);
+        let sender = json!({
+            "machineId": (self.options.machine_id)(),
+            "sessionId": phone_session_id(&device.id),
+            "name": if is_connector_device(name) { name.as_str() } else { "user" },
+            "mode": "unknown",
+            "agent": "phone",
+        });
+        let message = json!({ "msgId": message_id, "text": input, "hopChain": [] });
         match self.options.relay.deliver_bound_phone(binding, sender, message, input).await {
             Ok(Outcome::NotSent(reason)) => Err(reason),
             // The relay refused the request before any write.
@@ -439,14 +417,14 @@ impl Inner {
     pub(super) async fn message_member(&self, message: MemberMessage) -> Result<PeerReply, HttpError> {
         let MemberMessage { thread_id, message_id, text, files, device, file_device_id, is_from_board } = message;
         let fields = [("messageId", message_id), ("text", text), ("files", files)];
-        let body = object(fields.into_iter().filter_map(|(name, value)| Some((name, value?.into()))));
+        let body: Value = fields.into_iter().filter_map(|(name, value)| Some((name, value?))).collect();
         let file_owner = file_device_id.unwrap_or_else(|| device.id.clone());
         let from = Sender { caller: Caller::Member, device, file_owner, is_peer_board: is_from_board };
         self.message_thread(Some(&thread_id), &body, &from).await
     }
 
     /// The checks of a message in the order of 1.26.0. An error is a 500.
-    async fn message_thread(&self, id: Option<&str>, body: &Lossless, from: &Sender) -> Result<PeerReply, HttpError> {
+    async fn message_thread(&self, id: Option<&str>, body: &Value, from: &Sender) -> Result<PeerReply, HttpError> {
         let find = async || if let Some(id) = id { self.copy_of(id, false).await } else { Ok(None) };
         let is_board = from.caller == Caller::Board;
         let row = if is_board { find().await? } else { None };
@@ -641,7 +619,7 @@ impl Inner {
         let message_id = random_uuid();
         let (prompt, name) = (message.prompt(files), device.name.as_str());
         let input = if is_connector_device(name) { with_connector_line(&prompt, name) } else { prompt };
-        if is_typed_row(row) && !safe_agy_text(&input.to_string_lossy()) {
+        if is_typed_row(row) && !safe_agy_text(&input) {
             return Err(refusal(413, TOO_LONG));
         }
         let binding = self.bind(row, &message_id).await.map_err(|error| match (error.code, &error.message) {
@@ -676,7 +654,7 @@ impl Inner {
 
     // The notes.
 
-    fn keep_for_note(&self, message_id: &str, thread_id: &str, preview: Units) {
+    fn keep_for_note(&self, message_id: &str, thread_id: &str, preview: String) {
         self.prune_notes();
         // The receipt can come 3 minutes after the mailbox drops the message.
         let expires_at_ms = self.now() + AGY_MAILBOX_TTL_MS as i64 + 180_000;
@@ -692,10 +670,7 @@ impl Inner {
         let now_ms = self.now();
         let messages = &mut *self.messages.borrow_mut();
         messages.agy_sends.retain(|_, send| send.expires_at_ms > now_ms);
-        let is_old = |note: &Lossless| match note.get("atMs") {
-            Some(Lossless::Number(at_ms)) => at_ms + NOTE_TTL_MS as f64 <= now_ms as f64,
-            _ => true,
-        };
+        let is_old = |note: &Value| note["atMs"].as_i64().is_none_or(|at_ms| at_ms + NOTE_TTL_MS <= now_ms);
         if messages.notes.values().flatten().any(is_old) {
             let notes = Rc::make_mut(&mut messages.notes);
             notes.retain(|_, notes| {
@@ -707,16 +682,12 @@ impl Inner {
     }
 
     /// `agyDrop`: the relay says that an agent dropped a phone message.
-    pub(super) fn message_dropped(&self, message_id: &str, reason: &Units) {
+    pub(super) fn message_dropped(&self, message_id: &str, reason: &str) {
         self.prune_notes();
         let now_ms = self.now();
         let messages = &mut *self.messages.borrow_mut();
         let Some(send) = messages.agy_sends.shift_remove(message_id) else { return };
-        let note = object([
-            ("atMs", Lossless::Number(now_ms as f64)),
-            ("reason", reason.clone().into()),
-            ("preview", send.preview.into()),
-        ]);
+        let note = json!({ "atMs": now_ms, "reason": reason, "preview": send.preview });
         let notes = Rc::make_mut(&mut messages.notes).entry(send.thread_id).or_default();
         notes.insert(0, note);
         notes.truncate(MAX_NOTES);

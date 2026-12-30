@@ -139,7 +139,7 @@ fn local_agy_drops_use_exact_message_ids_change_the_text_dashboard_etag_and_expi
     run(async {
         let engine = start(json!([row_of("antigravity")])).await;
         let dashboard = async |tag: &str| engine.get_with("/api/dashboard?text=1", &[("if-none-match", tag)]).await;
-        let receipt = |id: &str| engine.server.message_dropped(id, &"expired-in-mailbox".into());
+        let receipt = |id: &str| engine.server.message_dropped(id, "expired-in-mailbox");
         let notes = |answer: &Answer| answer.json()["threads"][0]["undelivered"].clone();
         let first = dashboard("").await;
         let first_tag = first.header("etag").unwrap();

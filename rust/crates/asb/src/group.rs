@@ -160,7 +160,7 @@ fn time_of(value: &Value) -> Option<LocalFields> {
 /// One request to the engine, with the reply of status 200 or the error text.
 pub async fn api(runtime: &ServiceRuntime, route: &str, options: RequestOptions) -> Result<Value, Failure> {
     let reply = request_instance(runtime, route, options).await.map_err(|error| failure(error.message))?;
-    let body = reply.body.to_value();
+    let body = reply.body;
     if reply.status_code == 200 {
         return Ok(body);
     }
@@ -176,7 +176,7 @@ async fn get(runtime: &ServiceRuntime, route: &str) -> Result<Value, Failure> {
 }
 
 async fn post(runtime: &ServiceRuntime, route: &str, body: Value, timeout: Duration) -> Result<Value, Failure> {
-    let options = RequestOptions { method: "POST", body: Some(body.into()), timeout, ..RequestOptions::default() };
+    let options = RequestOptions { method: "POST", body: Some(body), timeout, ..RequestOptions::default() };
     api(runtime, route, options).await
 }
 

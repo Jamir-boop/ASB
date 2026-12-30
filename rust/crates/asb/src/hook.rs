@@ -7,7 +7,7 @@ use std::sync::{Mutex, PoisonError, TryLockError, mpsc};
 use std::time::Duration;
 
 use asb_core::focus::read_proc;
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::platform::{Env, Platform};
 use asb_core::process::{Runner, parent_pid, pid_alive, random_uuid, run_command};
 pub(crate) use asb_core::requests::MAX_DISPLAY_TEXT as MAX_SHOWN;
@@ -111,7 +111,7 @@ pub(crate) fn open_request(env: &Env, platform: Platform, home: &str, body: Valu
     let Ok(program) = asb_engine::runtime() else { return };
     let options = RequestOptions {
         method: "POST",
-        body: Some(Lossless::from(body)),
+        body: Some(body),
         timeout: Duration::from_millis(1500),
         max_bytes: 4096,
         headers: Vec::new(),

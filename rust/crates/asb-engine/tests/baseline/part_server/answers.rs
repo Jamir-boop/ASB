@@ -1,6 +1,5 @@
 //! The answers to questions and approvals. The scans that close a request have their tests with the readers.
 
-use asb_core::js::Lossless;
 use asb_core::local_http::DEFAULT_BODY_LIMIT;
 use asb_engine::gateway::PeerReply;
 
@@ -77,7 +76,7 @@ impl Engine {
     }
 
     async fn answer_member(&self, row: &str, body: &Value) -> (u16, Value) {
-        let answer = self.server.answer_local_thread(row, Lossless::from(body.clone()), None);
+        let answer = self.server.answer_local_thread(row, body.clone(), None);
         reply(&answer.expect("the service `questions`").await.unwrap())
     }
 }
@@ -180,6 +179,22 @@ fn the_answer_route_checks_the_answer_against_the_stored_questions_and_builds_th
         assert_eq!(engine.wait(&id).await["answers"]["Question 3?"], "é".repeat(2000));
         assert_eq!(engine.get("/api/threads/one/answer").await.status, 405);
         assert_eq!(engine.count_of("deliver"), 0);
+    });
+}
+
+/// Claude Code cuts a text inside an emoji and sends the half as an escape.
+#[test]
+fn a_question_with_half_an_emoji_gets_to_the_board_and_takes_its_answer() {
+    run(async {
+        let engine = start(json!([claude()])).await;
+        let question = r#"{"question":"Cut \ud83d","options":[{"label":"Go \ud83d"}]}"#;
+        let body = format!(r#"{{"provider":"claude","sessionKey":"key","question":{{"questions":[{question}]}}}}"#);
+        let id = engine.post_with("/api/agent/wait", &body, &[]).await.json()["requestId"].clone();
+        let board = engine.get("/api/dashboard?text=1").await.json();
+        let label = board["threads"][0]["question"]["questions"][0]["options"][0]["label"].clone();
+        assert_eq!(label, "Go \u{fffd}");
+        assert_eq!(engine.answer("one", &choose(str(&id), str(&label))).await, done());
+        assert_eq!(engine.wait(str(&id)).await["answers"], json!({ "Cut \u{fffd}": label }));
     });
 }
 
@@ -689,12 +704,8 @@ fn a_member_next_step_identifies_the_device_or_loopback() {
         {
             let engine = start(json!([next_row()])).await;
             let device = id.map(|id| asb_engine::group::PeerDevice { id: id.to_owned(), name: "Pixel".into() });
-            let answer = engine
-                .server
-                .answer_local_thread("one", Lossless::from(choose(NEXT, "Go on")), device)
-                .unwrap()
-                .await
-                .unwrap();
+            let answer =
+                engine.server.answer_local_thread("one", choose(NEXT, "Go on"), device).unwrap().await.unwrap();
             assert_eq!(reply(&answer), done());
             assert_eq!(engine.frames()[0].sender["sessionId"], expected);
         }

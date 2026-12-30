@@ -837,24 +837,23 @@ fn a_member_send_is_checked_in_order_with_no_read_before_the_caller_check_and_wi
         messaging_socket_path: Some("/synthetic/s/10.sock".to_owned()),
         config_dir: CALLER_HOME.to_owned(),
     };
-    assert_eq!((sent.name, sent.return_to), (Units::from(TITLE), wanted));
+    assert_eq!((&*sent.name, sent.return_to), (TITLE, wanted));
     assert_eq!(io.take_calls(), ["registry /synthetic/claude"]);
     // The member decides if the session exists, not the cached rows of this engine, which can also have no reference.
     assert!(send_to_member(&full(NO_TAG, "codex", SCOPE_M, Codex, UUID[1]), &world, &io).is_ok());
     assert!(send_to_member(&full(MEMBER, "claude-desktop-code", SCOPE_M, ClaudeCli, UUID[0]), &world, &io).is_ok());
     assert!(send_to_member(member, &world.change(|world| world.members[1].is_online = false), &io).is_ok());
-    let name_of = |entrypoint: &str, name: Units| {
-        let io = FakeIo::records(&[LiveRecord { name, ..record(10, CALLER_ID, entrypoint) }]);
+    let name_of = |entrypoint: &str, name: &str| {
+        let io = FakeIo::records(&[LiveRecord { name: name.into(), ..record(10, CALLER_ID, entrypoint) }]);
         send_to_member(member, &world, &io).unwrap().name
     };
-    let codex_name = |name: &str| name_of("codex-asb-bridge", Units::from(name));
-    assert_eq!(codex_name("a\nb\u{7f}c"), Units::from("a b c"));
+    let codex_name = |name: &str| name_of("codex-asb-bridge", name);
+    assert_eq!(codex_name("a\nb\u{7f}c"), "a b c");
     // Every control character, the quote and the backslash of a JSON text, and an escape that is only text.
-    assert_eq!(codex_name("\u{0}\u{1b}\u{9f}\t\"\\\\n\\u0001\u{a0}"), Units::from("    \"\\\\n\\u0001\u{a0}"));
-    assert_eq!(codex_name(&"x".repeat(200)), Units::from("x".repeat(128).as_str()));
-    // The cut can split an emoji.
-    let half = codex_name(&format!("{}😀", "x".repeat(127)));
-    assert_eq!(half, Units::from(format!("{}😀", "x".repeat(127)).as_str()).slice(0, Some(128)));
+    assert_eq!(codex_name("\u{0}\u{1b}\u{9f}\t\"\\\\n\\u0001\u{a0}"), "    \"\\\\n\\u0001\u{a0}");
+    assert_eq!(codex_name(&"x".repeat(200)), "x".repeat(128));
+    // The cut is inside an emoji, which goes whole.
+    assert_eq!(codex_name(&format!("{}😀", "x".repeat(127))), "x".repeat(127));
     for (entrypoint, app) in [
         ("codex-asb-bridge", "Codex"),
         ("opencode-asb-bridge", "OpenCode"),
@@ -862,8 +861,8 @@ fn a_member_send_is_checked_in_order_with_no_read_before_the_caller_check_and_wi
         ("pi-asb-bridge", "Pi"),
         ("mcode-asb-bridge", "MiniMax Code"),
     ] {
-        assert_eq!(name_of(entrypoint, Units::from("")), Units::from(app));
-        assert_eq!(name_of(entrypoint, Units::from("kept")), Units::from("kept"));
+        assert_eq!(name_of(entrypoint, ""), app);
+        assert_eq!(name_of(entrypoint, "kept"), "kept");
     }
 }
 

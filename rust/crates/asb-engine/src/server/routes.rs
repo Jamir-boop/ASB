@@ -2,10 +2,9 @@
 
 use std::rc::Rc;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::local_http::{BodyError, DEFAULT_BODY_LIMIT};
-use asb_core::machine_group::{object, text};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::gateway::PeerReply;
 use crate::http::{JsonError, Reply, Request, RequestUrl, Response, Sent};
@@ -34,17 +33,13 @@ impl Answer {
         Self::json_text(status, js::stringify(body))
     }
 
-    pub fn lossless(status: u16, body: &Lossless) -> Self {
-        Self::json_text(status, js::stringify_lossless(body))
-    }
-
     pub fn error(status: u16, message: &str) -> Self {
-        Self::lossless(status, &object([("error", text(message))]))
+        Self::json(status, &json!({ "error": message }))
     }
 
     /// The 500 of a failed scan or open, with the text of its error.
     pub fn failed(message: &str, detail: &str) -> Self {
-        Self::lossless(500, &object([("error", text(message)), ("detail", text(detail))]))
+        Self::json(500, &json!({ "error": message, "detail": detail }))
     }
 
     pub fn thread_not_found() -> Self {
@@ -81,12 +76,12 @@ pub(super) struct Exchange {
 
 impl Exchange {
     /// The body as JSON, with the usual limit.
-    pub async fn body(&mut self) -> Result<Lossless, JsonError> {
+    pub async fn body(&mut self) -> Result<Value, JsonError> {
         self.body_of(DEFAULT_BODY_LIMIT).await
     }
 
-    pub async fn body_of(&mut self, limit: usize) -> Result<Lossless, JsonError> {
-        self.request.body.json_lossless(limit).await
+    pub async fn body_of(&mut self, limit: usize) -> Result<Value, JsonError> {
+        self.request.body.json(limit).await
     }
 
     /// The client left.

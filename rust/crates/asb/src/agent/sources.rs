@@ -237,7 +237,7 @@ async fn save(
         };
         let options = RequestOptions {
             method: "POST",
-            body: Some(body.into()),
+            body: Some(body),
             headers: vec![("If-Match", format!("\"{revision}\""))],
             timeout: Duration::from_secs(15),
             ..RequestOptions::default()

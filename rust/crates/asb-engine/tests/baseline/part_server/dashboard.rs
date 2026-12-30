@@ -2,7 +2,6 @@
 
 use std::io::Read as _;
 
-use asb_core::js::Lossless;
 use flate2::read::GzDecoder;
 
 use super::*;
@@ -433,8 +432,8 @@ fn the_rights_of_a_device_decide_which_cards_its_rows_have() {
             engine.fakes.turn(switch, true);
         }
         let store = engine.requests();
-        let question = store.open("claude", "synthetic", Some(&Lossless::from(questions())), None).unwrap();
-        let held = store.open("claude", "synthetic", None, Some(&Lossless::from(approval()))).unwrap();
+        let question = store.open("claude", "synthetic", Some(&questions()), None).unwrap();
+        let held = store.open("claude", "synthetic", None, Some(&approval())).unwrap();
         let other = engine.list("?text=1", PHONE).await;
         let rows = other.json()["threads"].clone();
         assert_eq!(
@@ -497,10 +496,8 @@ fn only_the_list_with_text_has_the_open_requests_and_the_question_text() {
         let store = engine.requests();
         for (name, card) in [("question", json!({ "questions": questions() })), ("approval", approval())] {
             let id = match name {
-                "question" => {
-                    store.open("claude", "one", card.get("questions").cloned().map(Lossless::from).as_ref(), None)
-                }
-                _ => store.open("claude", "one", None, Some(&Lossless::from(card.clone()))),
+                "question" => store.open("claude", "one", card.get("questions"), None),
+                _ => store.open("claude", "one", None, Some(&card)),
             };
             let id = id.unwrap();
             let open = engine.list("?text=1", &[]).await;

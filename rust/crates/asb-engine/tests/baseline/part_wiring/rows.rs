@@ -311,7 +311,7 @@ fn the_row_shows_the_next_step_card_with_its_live_state_only_with_the_switch_and
         is_on.set(true);
         // An open request of the hook: its own card, never a second one.
         let asked = json!([{ "question": "Hook question?", "options": [{ "label": "Yes" }], "multiSelect": false }]);
-        let id = world.requests.open("claude", UUID, Some(&asked.clone().into()), None).unwrap();
+        let id = world.requests.open("claude", UUID, Some(&asked), None).unwrap();
         assert_eq!(question().await, Some(json!({ "requestId": id, "questions": asked })));
         world.stop().await;
     });

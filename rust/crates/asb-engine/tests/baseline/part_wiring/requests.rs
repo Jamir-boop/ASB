@@ -94,7 +94,7 @@ impl World {
     }
 
     async fn reply_of(&self, request: &str) -> Value {
-        self.requests.wait(request, 0, std::future::pending()).unwrap().await.to_json().to_value()
+        self.requests.wait(request, 0, std::future::pending()).unwrap().await.to_json()
     }
 
     /// The row of the session in the list for a phone.
@@ -141,7 +141,7 @@ fn antigravity_approval_records_stay_hidden_until_on_screen_show_waiting_on_the_
         .await;
         let content = json!({ "kind": "tool", "title": "Allow a shell command?",
             "display": [{ "label": "Command", "text": "touch a.txt", "mono": true }], "note": false });
-        let id = world.requests.open("antigravity", AGY, None, Some(&content.into())).unwrap();
+        let id = world.requests.open("antigravity", AGY, None, Some(&content)).unwrap();
         let row_id = format!("agy:{AGY}");
         let shown = async || {
             let row = find(&world.scan_with("&text=1").await, &row_id);

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
 use asb_core::claude::registry::ClaudeRegistry;
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::machine_group::AsbVersion;
 use asb_core::mcode::rows::live_sessions;
 use asb_core::opencode_app::find_open_code_rune_handler;
@@ -259,20 +259,20 @@ fn no_call<T: 'static>() -> LocalFuture<T> {
 }
 
 impl RelayActions for TestRelay {
-    fn homes(&self, _: Vec<AppSource>) -> Outcome<Lossless> {
+    fn homes(&self, _: Vec<AppSource>) -> Outcome<Value> {
         no_call()
     }
 
-    fn remote_peers(&self) -> Lossless {
-        json!({ "peers": [] }).into()
+    fn remote_peers(&self) -> Value {
+        json!({ "peers": [] })
     }
 
-    fn send(&self, _: Lossless) -> LocalFuture<PeerReply> {
+    fn send(&self, _: Value) -> LocalFuture<PeerReply> {
         no_call()
     }
 
-    fn status(&self) -> Lossless {
-        json!({ "running": self.is_running.get() }).into()
+    fn status(&self) -> Value {
+        json!({ "running": self.is_running.get() })
     }
 
     fn is_running(&self) -> bool {
@@ -282,11 +282,11 @@ impl RelayActions for TestRelay {
     fn deliver_bound_phone(
         &self,
         binding: Binding,
-        sender: Lossless,
-        message: Lossless,
-        phone_input: Units,
+        sender: Value,
+        message: Value,
+        phone_input: String,
     ) -> LocalFuture<Result<SendOutcome, RelayError>> {
-        let call = json!(["deliver", binding, sender.to_value(), message.to_value(), phone_input.to_string_lossy()]);
+        let call = json!(["deliver", binding, sender, message, phone_input]);
         self.calls.borrow_mut().push(call);
         ready(Ok(self.delivered.get()))
     }

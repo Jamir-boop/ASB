@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
 
-use asb_core::js::Lossless;
 use asb_core::opencode::rows::{default_open_code_state_dir, open_code_bridge_id};
 use asb_core::process::process_start;
 use asb_core::references::is_uuid;
@@ -82,7 +81,7 @@ impl Stores {
     }
 
     /// A new profile with a launcher.
-    fn profile(&self, provider: &str, folder: &str, extra: Value) -> Lossless {
+    fn profile(&self, provider: &str, folder: &str, extra: Value) -> Value {
         let launcher = self.at("bin/chatgpt");
         if !Path::new(&launcher).exists() {
             write(&launcher, "#!/bin/sh\n");
@@ -90,7 +89,7 @@ impl Stores {
         }
         fs::create_dir_all(self.at(folder)).unwrap();
         let fields = json!({ "provider": provider, "label": format!("App {folder}"), "dataDir": self.at(folder), "launcher": launcher, "enabled": true });
-        with(&fields, extra).into()
+        with(&fields, extra)
     }
 
     /// The registry record of the process of this test, as Claude Code writes it.
@@ -129,7 +128,7 @@ fn separate_stores_scope_their_lineage_and_keep_the_ids_and_links_of_the_app() {
     let home = Stores::new(&[]);
     fs::create_dir(home.at(".codex")).unwrap();
     let registry = home.registry();
-    registry.update(&home.profile("codex", "second", json!({})), None).unwrap();
+    registry.update(&home.profile("codex", "second", json!({})).into(), None).unwrap();
     let sources = registry.read();
     let extra = sources.iter().find(|source| !source.is_builtin()).unwrap();
     let second = home.at("second");
@@ -171,14 +170,14 @@ fn separate_stores_scope_their_lineage_and_keep_the_ids_and_links_of_the_app() {
 fn enabled_sources_load_independently_and_claude_uses_its_registered_profile_and_transcript_root() {
     let home = Stores::new(&[]);
     let registry = home.registry();
-    registry.update(&home.profile("codex", "failed", json!({})), None).unwrap();
+    registry.update(&home.profile("codex", "failed", json!({})).into(), None).unwrap();
     let mcode = registry.read().into_iter().find(|source| source.id() == "mcode").unwrap();
     let mut mcode = mcode.to_json().to_value();
     mcode.as_object_mut().unwrap().shift_remove("builtin");
     registry.update(&with(&mcode, json!({ "enabled": false })).into(), None).unwrap();
     let projects = home.at("claude-projects");
     let claude = home.profile("claude-desktop-code", "claude-extra", json!({ "projectsDir": projects }));
-    registry.update(&claude, None).unwrap();
+    registry.update(&claude.into(), None).unwrap();
     let sources = registry.read();
     let claude_dir = home.at("claude-extra");
     let claude = FakeReader::new(move |source, _| {
@@ -246,7 +245,7 @@ fn registered_codex_stores_select_their_own_database_names_and_lifecycle_without
     let read = || files.iter().map(|file| fs::read(file).unwrap()).collect::<Vec<_>>();
     let before = read();
     let registry = home.registry();
-    registry.update(&home.profile("codex", "second", json!({})), None).unwrap();
+    registry.update(&home.profile("codex", "second", json!({})).into(), None).unwrap();
     let board = run(load(&home.loader, &registry.read(), NOW));
     assert_eq!(board.threads.len(), 2);
     let names = ["title", "state", "sourceName"];
@@ -262,7 +261,7 @@ fn registered_codex_stores_select_their_own_database_names_and_lifecycle_without
 fn an_extra_profile_without_a_launcher_keeps_its_rows_but_cannot_open_them() {
     let home = Stores::new(&[]);
     let registry = home.registry();
-    registry.update(&home.profile("codex", "second", json!({})), None).unwrap();
+    registry.update(&home.profile("codex", "second", json!({})).into(), None).unwrap();
     let mut stored = js::parse(&fs::read_to_string(registry.config_path()).unwrap()).unwrap();
     stored["sources"].as_array_mut().unwrap().last_mut().unwrap()["launcher"] = "".into();
     write(registry.config_path(), stored.to_string());
@@ -285,7 +284,7 @@ fn the_saves_of_the_engine_run_in_the_order_of_their_calls() {
     let profiles: Vec<_> = (0..5).map(|index| home.profile("codex", &format!("p{index}"), json!({}))).collect();
     run(async {
         let mut saves: Vec<_> = profiles.into_iter().map(|profile| registry.update(profile, None)).collect();
-        let bad = registry.update(Lossless::from(json!({ "provider": "codex" })), None);
+        let bad = registry.update(json!({ "provider": "codex" }), None);
         let last = home.profile("codex", "last", json!({}));
         let last = registry.update(last, None);
         // A caller that goes away does not stop its save.

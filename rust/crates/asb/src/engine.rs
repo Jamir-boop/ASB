@@ -526,10 +526,10 @@ pub async fn stop_running(runtime: Option<ServiceRuntime>, log: &dyn Fn(&str), f
     if follow {
         end_process(runtime.pid)?;
     } else {
-        let options = RequestOptions { method: "POST", body: Some(json!({}).into()), ..Default::default() };
+        let options = RequestOptions { method: "POST", body: Some(json!({})), ..Default::default() };
         let reply = request_instance(&runtime, "/api/engine/stop", options).await.map_err(io::Error::other)?;
         if reply.status_code != 200 {
-            let error = &reply.body.to_value()["error"];
+            let error = &reply.body["error"];
             return Err(io::Error::other(if js::truthy(error) {
                 js::string_of(error).into_owned()
             } else {

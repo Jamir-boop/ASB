@@ -14,7 +14,7 @@ use asb::instance::{
 };
 #[cfg(unix)]
 use asb::instance::{read_quit_marker_with, read_service_runtime_with};
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::platform::{Env, Platform};
 use asb_core::process::{PidState, RunError, RunOptions, RunOutput};
 use sha2::{Digest, Sha256};
@@ -70,7 +70,7 @@ fn chmod(path: impl AsRef<Path>, mode: u32) {
 #[test]
 fn valid_runtime_and_quit_marker_enforce_exact_schema_keys_and_ranges() {
     let ok_json = format!("{{\"schema\":1,\"pid\":42,\"port\":4629,\"sourceToken\":\"{TOKEN_A}\"}}");
-    let parsed = valid_runtime(&js::parse_lossless(&ok_json).unwrap()).unwrap();
+    let parsed = valid_runtime(&js::parse(&ok_json).unwrap()).unwrap();
     assert_eq!(parsed, ServiceRuntime { pid: 42, port: 4629, source_token: TOKEN_A.to_owned() });
 
     let bad_runtimes = [
@@ -89,14 +89,14 @@ fn valid_runtime_and_quit_marker_enforce_exact_schema_keys_and_ranges() {
         "[]".to_owned(),
     ];
     for text in bad_runtimes {
-        assert_eq!(valid_runtime(&js::parse_lossless(&text).unwrap()), None, "{text}");
+        assert_eq!(valid_runtime(&js::parse(&text).unwrap()), None, "{text}");
     }
 
     // Quit marker accepts both current `{schema, token}` and 1.11.0 `{pid, schema, token}` forms.
     let current = format!("{{\"schema\":1,\"token\":\"{TOKEN_A}\"}}");
     let legacy = format!("{{\"schema\":1,\"pid\":99,\"token\":\"{TOKEN_A}\"}}");
-    assert_eq!(valid_quit_marker(&js::parse_lossless(&current).unwrap()).unwrap().token, TOKEN_A);
-    assert_eq!(valid_quit_marker(&js::parse_lossless(&legacy).unwrap()).unwrap().token, TOKEN_A);
+    assert_eq!(valid_quit_marker(&js::parse(&current).unwrap()).unwrap().token, TOKEN_A);
+    assert_eq!(valid_quit_marker(&js::parse(&legacy).unwrap()).unwrap().token, TOKEN_A);
     for bad in [
         format!("{{\"schema\":2,\"token\":\"{TOKEN_A}\"}}"),
         format!("{{\"schema\":1,\"token\":\"{}\"}}", "A".repeat(64)),
@@ -106,7 +106,7 @@ fn valid_runtime_and_quit_marker_enforce_exact_schema_keys_and_ranges() {
         "{\"schema\":1,\"pid\":1}".to_owned(),
         format!("{{\"schema\":1,\"pid\":99,\"token\":\"{TOKEN_A}\",\"extra\":1}}"),
     ] {
-        assert_eq!(valid_quit_marker(&js::parse_lossless(&bad).unwrap()), None, "{bad}");
+        assert_eq!(valid_quit_marker(&js::parse(&bad).unwrap()), None, "{bad}");
     }
 }
 
@@ -507,7 +507,7 @@ fn request_instance_headers_five_error_texts_find_running_service_and_api() {
             "/api/health",
             RequestOptions {
                 method: "POST",
-                body: Some(js::parse_lossless(r#"{"a":1}"#).unwrap()),
+                body: Some(js::parse(r#"{"a":1}"#).unwrap()),
                 headers: vec![("origin", "http://evil.invalid".into()), ("x-custom", "yes".into())],
                 ..RequestOptions::default()
             },
@@ -515,7 +515,7 @@ fn request_instance_headers_five_error_texts_find_running_service_and_api() {
         .await
         .unwrap();
         assert_eq!(reply.status_code, 200);
-        assert_eq!(reply.body.get("ok"), Some(&Lossless::Bool(true)));
+        assert_eq!(reply.body["ok"], true);
         let raw_req = server.await.unwrap();
         assert!(raw_req.contains(&format!("origin: http://127.0.0.1:{port}\r\n")), "{raw_req}");
         assert!(raw_req.contains(&format!("x-asb-source-token: {TOKEN_A}\r\n")), "{raw_req}");

@@ -4,11 +4,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::sync::LazyLock;
 
 use asb_core::activity::messages::Machine;
 use asb_core::claude::registry::{LiveRecord, LiveRecords};
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::mcode::live::mcode_bridge_id;
 use asb_core::opencode::rows::open_code_bridge_id;
 use asb_core::platform::Platform;
@@ -18,7 +17,6 @@ use asb_core::references::{
 use asb_core::row::{Row, key};
 use asb_core::sources::{AppSource, source_name};
 use asb_core::sqlite;
-use regex::{Captures, Regex};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
@@ -673,8 +671,8 @@ pub struct ReturnTarget {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemberTarget {
     pub identity: Identity,
-    /// The name of the sending task. The cut can split an emoji.
-    pub name: Units,
+    /// The name of the sending task.
+    pub name: String,
     pub return_to: ReturnTarget,
 }
 
@@ -695,16 +693,9 @@ fn member_identity(reference: &str, context: &ReferenceContext, io: &impl Target
 }
 
 /// The name of a record, with a space for each control character, and at most 128 UTF-16 units.
-fn caller_name(name: &Units) -> Units {
-    // The control characters of a JSON text, and in the group every other escape, which stays. The JSON text keeps half an emoji.
-    static CONTROLS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\\(?:[bfnrt]|u00[01][0-9a-f])|[\x7f-\u{9f}]|(\\.)").expect("a constant pattern"));
-    let json = js::stringify_lossless(&Lossless::String(name.clone()));
-    let keep = |found: &Captures| found.get(1).map_or(" ", |escape| escape.as_str()).to_owned();
-    match js::parse_lossless(&CONTROLS.replace_all(&json, keep)) {
-        Ok(Lossless::String(name)) => name.slice(0, Some(MAX_NAME)),
-        _ => Units::from(""),
-    }
+fn caller_name(name: &str) -> String {
+    let name: String = name.chars().map(|char| if char.is_control() { ' ' } else { char }).collect();
+    js::utf16_slice(&name, 0, Some(MAX_NAME)).to_owned()
 }
 
 /// The checks of the sending engine for an exact send to a member (`SYSTEM_OVERVIEW.md`, "Exact member sends"). The member decides if the session
@@ -717,7 +708,7 @@ pub async fn member_target(
 ) -> Result<MemberTarget, Refusal> {
     let identity = member_identity(reference, context, io)?;
     let record = caller_record(caller, io).await?.record;
-    let name = caller_name(&record.name);
+    let name = caller_name(&record.name.to_string_lossy());
     let app_name = match entrypoint(&record) {
         "opencode-asb-bridge" => "OpenCode",
         "agy-asb-bridge" => "Antigravity CLI",
@@ -727,7 +718,7 @@ pub async fn member_target(
     };
     Ok(MemberTarget {
         identity,
-        name: if name.is_empty() { Units::from(app_name) } else { name },
+        name: if name.is_empty() { app_name.to_owned() } else { name },
         return_to: ReturnTarget {
             runtime_session_id: record.session_id,
             pid: record.pid,

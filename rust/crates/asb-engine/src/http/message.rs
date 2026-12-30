@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll};
 
-use asb_core::{js, local_http};
+use asb_core::local_http;
 use http_body_util::BodyExt;
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{HeaderMap, HeaderName, HeaderValue};
@@ -136,22 +136,13 @@ impl RequestBody {
         Ok(bytes)
     }
 
-    /// `readJsonBody(request, limit)`: the limit counts UTF-16 units. A lone surrogate becomes U+FFFD, so a body with text that ASB sends on
-    /// or compares needs `json_lossless`.
+    /// `readJsonBody(request, limit)`: the limit counts UTF-16 units. Half an emoji becomes U+FFFD.
     pub async fn json(&mut self, limit: usize) -> Result<Value, JsonError> {
-        self.json_body(limit).await?.finish().map_err(JsonError::Body)
-    }
-
-    pub async fn json_lossless(&mut self, limit: usize) -> Result<js::Lossless, JsonError> {
-        self.json_body(limit).await?.finish_lossless().map_err(JsonError::Body)
-    }
-
-    async fn json_body(&mut self, limit: usize) -> Result<local_http::JsonBody, JsonError> {
         let mut body = local_http::JsonBody::new(limit);
         while let Some(chunk) = self.chunk().await {
             body.push(&chunk.map_err(|Aborted| JsonError::Aborted)?).map_err(JsonError::Body)?;
         }
-        Ok(body)
+        body.finish().map_err(JsonError::Body)
     }
 }
 

@@ -53,7 +53,7 @@ pub fn iso(before_ms: i64) -> String {
 }
 
 pub fn body(reply: &InstanceReply) -> Value {
-    serde_json::from_str(&js::stringify_lossless(&reply.body)).unwrap()
+    reply.body.clone()
 }
 
 fn good(end: End) -> String {
@@ -365,7 +365,7 @@ fn the_engine_exits_0_at_once_after_the_stop_request_while_a_peer_request_to_an_
     wait_for("the request to the member", || seen.load(Ordering::Relaxed).then_some(()));
     // A group with another member has a relay.
     wait_for("the relay", || {
-        let group = world.request("/api/group", None)?.body.to_value();
+        let group = world.request("/api/group", None)?.body;
         (group["relay"]["state"] == "running").then_some(())
     });
     assert_eq!(world.request("/api/engine/stop", Some("{}")).unwrap().status_code, 200);

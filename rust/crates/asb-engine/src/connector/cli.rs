@@ -965,7 +965,7 @@ fn engine(env: &Env, platform: Platform, home: &str) -> Result<ServiceRuntime, F
 /// A GET, or a POST with a body.
 async fn api(runtime: &ServiceRuntime, route: &str, body: Option<Value>) -> Result<Value, Failure> {
     let method = if body.is_some() { "POST" } else { "GET" };
-    Ok(instance::api(runtime, route, method, body.map(Into::into)).await.map_err(fail)?.to_value())
+    instance::api(runtime, route, method, body).await.map_err(fail)
 }
 
 fn system_exec(env: &Env) -> impl Fn(&str, &[&str], u64) -> Result<ExecOutput, ExecError> {

@@ -5,13 +5,11 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js::{self, Lossless};
 use asb_core::local_http::{GzipHead, accepts_gzip, gzip_head, gzip_with_tail, parse_boolean_search_param};
-use asb_core::machine_group::{object, text, text_of};
-use asb_core::requests::RequestKind;
+use asb_core::requests::{PhoneQuestion, RequestKind};
 use asb_core::row::{Row, key};
-use indexmap::IndexMap;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::OnceCell;
 use tokio::task::spawn_blocking;
 
@@ -128,32 +126,28 @@ pub(super) fn is_on(row: &Row, name: &str) -> bool {
     row.fields.get(name).is_some_and(js::truthy)
 }
 
-fn is_approval(request: &Lossless) -> bool {
-    text_of(request.get("kind")).as_deref() == Some("approval")
+fn is_approval(request: &Value) -> bool {
+    request["kind"] == "approval"
 }
 
 /// `{ kind, requestId, ... }` of an open request of this machine.
-fn request_json(request: &OpenRequest) -> Lossless {
-    let (kind, content) = match &request.content {
-        RequestContent::Approval(approval) => ("approval", ("approval", approval.to_json())),
+fn request_json(request: &OpenRequest) -> Value {
+    let (kind, name, content) = match &request.content {
+        RequestContent::Approval(approval) => ("approval", "approval", approval.to_json()),
         RequestContent::Questions(questions) => {
-            let questions = questions.iter().map(asb_core::requests::PhoneQuestion::to_json).collect();
-            ("question", ("questions", Lossless::Array(questions)))
+            ("question", "questions", Lossless::Array(questions.iter().map(PhoneQuestion::to_json).collect()))
         }
     };
-    object([
-        ("kind", text(kind)),
-        ("requestId", text(&request.request_id)),
-        content,
-        ("createdAtMs", Lossless::Number(request.created_at_ms as f64)),
-    ])
+    json!({ "kind": kind, "requestId": request.request_id, name: content.to_value(),
+        "createdAtMs": request.created_at_ms })
 }
 
 /// A hash of the kept question texts and the open phone requests with their row IDs (a hash, so nothing holds a second copy); empty when no row has one.
 /// A request ID stands for its questions, which never change.
-fn question_hash(board: &Board, requests: &impl Fn(&Row) -> Vec<Lossless>) -> String {
+fn question_hash(board: &Board, requests: &impl Fn(&Row) -> Vec<Value>) -> String {
     let entry = |row: &Row| {
-        let ids: Vec<String> = requests(row).iter().filter_map(|request| text_of(request.get("requestId"))).collect();
+        let requests = requests(row);
+        let ids: Vec<&str> = requests.iter().filter_map(|request| request["requestId"].as_str()).collect();
         let question = row.hidden.question_text.as_deref().unwrap_or_default();
         (!question.is_empty() || !ids.is_empty()).then(|| json!([row.text(key::ID), question, ids.join(",")]))
     };
@@ -163,7 +157,7 @@ fn question_hash(board: &Board, requests: &impl Fn(&Row) -> Vec<Lossless>) -> St
 
 /// What a reader gets of a row.
 struct ListForm<'a> {
-    requests: &'a dyn Fn(&Row) -> Vec<Lossless>,
+    requests: &'a dyn Fn(&Row) -> Vec<Value>,
     /// The reader may not send messages.
     hides_message: bool,
     notes: Option<&'a DropNotes>,
@@ -173,38 +167,37 @@ struct ListForm<'a> {
 
 impl ListForm<'_> {
     /// The card of the question: a next-step card has the state of its session.
-    fn question(&self, row: &Row, question: &Lossless) -> Lossless {
+    fn question(&self, row: &Row, question: &Value) -> Value {
         let field = |name: &'static str| question.get(name).map(|value| (name, value.clone()));
-        if text_of(question.get("kind")).as_deref() == Some("next-step") {
-            let is_live = matches!(question.get("live"), Some(Lossless::Bool(true)));
-            let start = [field("requestId"), Some(("kind", text("next-step")))];
-            let rest = [field("live"), field("questions"), field("appActions")];
-            let reason = (!is_live).then(|| field("unavailable")).flatten();
-            return object(start.into_iter().chain(rest).chain([reason]).flatten());
+        if question["kind"] == "next-step" {
+            let last = if question["live"] == true { None } else { Some("unavailable") };
+            let names = ["requestId", "kind", "live", "questions", "appActions"].into_iter().chain(last);
+            return names.filter_map(field).collect();
         }
         // A local agy question with no answer form on screen: the card shows the reason and no controls.
         let is_agy = row.text(key::PROVIDER) == "antigravity" && !is_on(row, key::REMOTE);
         let reason = row.fields.get(key::QUESTION_UNAVAILABLE).filter(|reason| is_agy && js::truthy(reason));
-        let reason = reason.map(|reason| [("live", Lossless::Bool(false)), ("unavailable", reason.clone().into())]);
-        object([field("requestId"), field("questions")].into_iter().flatten().chain(reason.into_iter().flatten()))
+        let mut card: Value = ["requestId", "questions"].into_iter().filter_map(field).collect();
+        if let Some(reason) = reason {
+            card["live"] = false.into();
+            card["unavailable"] = reason.clone();
+        }
+        card
     }
 
-    fn row(&self, row: &Row) -> Lossless {
-        let mut fields = match Lossless::from(Value::Object(row.fields.clone())) {
-            Lossless::Object(fields) => fields,
-            _ => IndexMap::new(),
-        };
-        let mut set = |name: &str, value: Lossless| fields.insert(Units::from(name), value);
+    fn row(&self, row: &Row) -> Map<String, Value> {
+        let mut fields = row.fields.clone();
+        let mut set = |name: &str, value: Value| fields.insert(name.to_owned(), value);
         let question_text =
             row.hidden.question_text.as_deref().filter(|text| self.has_question_text && !text.is_empty());
         if let Some(question_text) = question_text {
-            set(key::QUESTION_TEXT, text(question_text));
+            set(key::QUESTION_TEXT, question_text.into());
         }
         let is_own_agy =
             row.text(key::PROVIDER) == "antigravity" && !is_on(row, key::REMOTE) && !is_on(row, key::REMOTE_CACHE);
         let notes = self.notes.filter(|_| is_own_agy).and_then(|notes| notes.get(row.text(key::ID)));
         if let Some(notes) = notes.filter(|notes| !notes.is_empty()) {
-            set(key::UNDELIVERED, Lossless::Array(notes.clone()));
+            set(key::UNDELIVERED, json!(notes));
         }
         // A row can have an approval and a question.
         let requests = (self.requests)(row);
@@ -212,38 +205,36 @@ impl ListForm<'_> {
             set(key::QUESTION, self.question(row, question));
         }
         if let Some(approval) = requests.iter().find(|request| is_approval(request)) {
-            let mut card = IndexMap::new();
-            card.extend(approval.get("requestId").map(|id| (Units::from("requestId"), id.clone())));
-            if let Some(Lossless::Object(approval)) = approval.get("approval") {
-                card.extend(approval.clone());
-            }
-            set(key::APPROVAL, Lossless::Object(card));
+            let mut card = Map::new();
+            card.extend(approval.get("requestId").map(|id| ("requestId".to_owned(), id.clone())));
+            card.extend(approval["approval"].as_object().cloned().unwrap_or_default());
+            set(key::APPROVAL, card.into());
         }
         if !self.reader.is_phone() && fields.len() == row.fields.len() {
-            return Lossless::Object(fields);
+            return fields;
         }
-        if self.hides_message && fields.get(&Units::from(key::CAN_MESSAGE)) == Some(&Lossless::Bool(true)) {
-            fields.insert(key::CAN_MESSAGE.into(), Lossless::Bool(false));
+        if self.hides_message && row.flag(key::CAN_MESSAGE) {
+            fields.insert(key::CAN_MESSAGE.into(), false.into());
         }
         if self.reader.is_phone() {
             self.adapt_to_phone(row, &mut fields);
         }
-        Lossless::Object(fields)
+        fields
     }
 
-    fn adapt_to_phone(&self, row: &Row, fields: &mut IndexMap<Units, Lossless>) {
+    fn adapt_to_phone(&self, row: &Row, fields: &mut Map<String, Value>) {
         if is_on(row, key::REMOTE) {
             if !row.hidden.member_phone_chat {
-                fields.shift_remove(&Units::from(key::CHAT));
+                fields.shift_remove(key::CHAT);
             }
             if !row.hidden.member_phone_message {
-                fields.shift_remove(&Units::from(key::CAN_ATTACH));
-                fields.insert(key::CAN_MESSAGE.into(), Lossless::Bool(false));
-                fields.insert(key::MESSAGE_REASON.into(), text("unsupported"));
+                fields.shift_remove(key::CAN_ATTACH);
+                fields.insert(key::CAN_MESSAGE.into(), false.into());
+                fields.insert(key::MESSAGE_REASON.into(), "unsupported".into());
             }
         }
         for name in PHONE_OMITTED_FIELDS {
-            fields.shift_remove(&Units::from(name));
+            fields.shift_remove(name);
         }
     }
 
@@ -251,7 +242,7 @@ impl ListForm<'_> {
     fn list_text(&self, board: &Board) -> String {
         let is_shown = |row: &&Row| self.reader != Reader::Phone || !is_on(row, key::ARCHIVED);
         let rows: Vec<String> =
-            board.threads.iter().filter(is_shown).map(|row| js::stringify_lossless(&self.row(row))).collect();
+            board.threads.iter().filter(is_shown).map(|row| js::stringify(&self.row(row))).collect();
         let rest = Board {
             generated_at_ms: board.generated_at_ms,
             providers: board.providers.clone(),
@@ -276,9 +267,9 @@ pub(super) fn device_id(exchange: &Exchange) -> String {
 }
 
 impl Inner {
-    pub(super) fn open_requests(&self, row: &Row) -> Vec<Lossless> {
+    pub(super) fn open_requests(&self, row: &Row) -> Vec<Value> {
         if is_on(row, key::REMOTE) {
-            return row.hidden.member_requests.clone();
+            return row.hidden.member_requests.iter().map(Lossless::to_value).collect();
         }
         let requests = [RequestKind::Approval, RequestKind::Question].map(|kind| self.local_request(row, kind));
         requests.into_iter().flatten().map(|request| request_json(&request)).collect()
@@ -297,20 +288,19 @@ impl Inner {
 
     /// The open requests of a row: its hook requests, else its next-step card when the session asks no real question.
     /// The desktop board always gets all local and remote requests; phone callers respect the phone switches.
-    pub(super) fn phone_requests(&self, row: &Row, is_board: bool) -> Vec<Lossless> {
+    pub(super) fn phone_requests(&self, row: &Row, is_board: bool) -> Vec<Value> {
         let mut requests = self.open_requests(row);
         if !requests.is_empty() {
             let kind =
-                |request: &Lossless| if is_approval(request) { RequestKind::Approval } else { RequestKind::Question };
+                |request: &Value| if is_approval(request) { RequestKind::Approval } else { RequestKind::Question };
             requests.retain(|request| is_board || self.is_ready_for(kind(request)));
             return requests;
         }
         // A next-step card of a local row, from the build; the card of a member row is one of its requests above.
-        let card = row.hidden.next_step.as_ref().filter(|card| {
-            let is_next_step = text_of(card.get("kind")).as_deref() == Some("next-step");
-            is_next_step && !row.hidden.real_question && (is_board || (self.options.answer_ready)())
+        let card = row.hidden.next_step.as_ref().map(Lossless::to_value).filter(|card| {
+            card["kind"] == "next-step" && !row.hidden.real_question && (is_board || (self.options.answer_ready)())
         });
-        card.cloned().into_iter().collect()
+        card.into_iter().collect()
     }
 
     /// Why this device may not do it.

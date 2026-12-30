@@ -5,10 +5,10 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use asb_core::hook_install::HookResult;
-use asb_core::js::{Lossless, Units};
-use asb_core::machine_group::{has_fields, object, text, text_of};
+use asb_core::js;
+use asb_core::local_http::exact_keys;
 use asb_core::sources::SourceError;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
 
 use crate::HttpError;
@@ -21,25 +21,6 @@ use super::{HookStatus, Inner, Outcome, PhoneActions};
 
 const INVALID_PHONE_ACTION: &str = "Invalid phone action.";
 const INVALID_GROUP_ACTION: &str = "Invalid machine group action.";
-
-/// `exactKeys`: exactly the required keys, and only these optional ones.
-pub(super) fn has_keys(value: &Lossless, required: &[&str], optional: &[&str]) -> bool {
-    let Lossless::Object(entries) = value else { return false };
-    let is_known = |key: &Units| required.iter().chain(optional).any(|name| Units::from(*name) == *key);
-    required.iter().all(|name| value.get(name).is_some()) && entries.keys().all(is_known)
-}
-
-pub(super) fn bool_of(value: Option<&Lossless>) -> Option<bool> {
-    if let Some(Lossless::Bool(value)) = value { Some(*value) } else { None }
-}
-
-pub(super) fn is_true(value: Option<&Lossless>) -> bool {
-    bool_of(value) == Some(true)
-}
-
-fn is_bool(value: &Lossless) -> bool {
-    matches!(value, Lossless::Bool(_))
-}
 
 fn error_of(error: &HttpError, general: &str) -> Answer {
     Answer::error(error.status_code, if error.status_code == 400 { &error.message } else { general })
@@ -59,24 +40,20 @@ fn group_error(error: &GroupError) -> Answer {
 }
 
 /// The state of a hook in each profile. A failed read shows none.
-async fn hook_list(status: &HookStatus) -> Lossless {
+async fn hook_list(status: &HookStatus) -> Value {
     let results: Vec<HookResult> = status().await.unwrap_or_default();
-    let entry = |result: &HookResult| object([("dir", text(&result.dir)), ("state", text(result.state))]);
-    Lossless::Array(results.iter().map(entry).collect())
+    results.iter().map(|result| json!({ "dir": result.dir, "state": result.state })).collect()
 }
 
 /// Different addresses, at most eight, and a port of the user that is not the one of ASB.
-fn are_good_phone_settings(body: &Lossless, own_port: u16) -> bool {
-    let Some(Lossless::Array(addresses)) = body.get("bindAddresses") else { return false };
-    let texts: HashSet<&[u16]> = addresses
-        .iter()
-        .filter_map(|address| if let Lossless::String(text) = address { Some(text.as_slice()) } else { None })
-        .collect();
-    let is_port = |port: f64| port.fract() == 0.0 && (1024.0..=65535.0).contains(&port) && port != f64::from(own_port);
-    bool_of(body.get("enabled")).is_some()
+fn are_good_phone_settings(body: &Value, own_port: u16) -> bool {
+    let Some(addresses) = body["bindAddresses"].as_array() else { return false };
+    let texts: HashSet<&str> = addresses.iter().filter_map(Value::as_str).collect();
+    let is_port = |port: u64| (1024..=65535).contains(&port) && port != u64::from(own_port);
+    body["enabled"].is_boolean()
         && addresses.len() <= 8
         && texts.len() == addresses.len()
-        && matches!(body.get("port"), Some(Lossless::Number(port)) if is_port(*port))
+        && body["port"].as_u64().is_some_and(is_port)
 }
 
 impl Inner {
@@ -86,7 +63,7 @@ impl Inner {
             return Answer::error(403, "Use phone access settings from the ASB window.");
         }
         let result = match route {
-            Route::Service => Ok(json!({ "service": true, "pid": std::process::id() }).into()),
+            Route::Service => Ok(json!({ "service": true, "pid": std::process::id() })),
             Route::Phone => self.phone_status().await,
             Route::PhoneFiles => file_status(&*self.options.phone, false).await,
             _ => {
@@ -104,19 +81,17 @@ impl Inner {
             }
         };
         match result {
-            Ok(result) => Answer::lossless(200, &result),
+            Ok(result) => Answer::json(200, &result),
             Err(error) => error_of(&error, GENERAL),
         }
     }
 
     /// The status of the gateway and of the two hooks. The gateway never forwards this Preferences route.
-    async fn phone_status(&self) -> Result<Lossless, HttpError> {
+    async fn phone_status(&self) -> Result<Value, HttpError> {
         let mut status = self.options.phone.status().await?;
         let hooks = [("claudeHook", &self.options.claude_hook_status), ("codexHook", &self.options.codex_hook_status)];
         for (name, hook) in hooks {
-            if let Lossless::Object(status) = &mut status {
-                status.insert(name.into(), hook_list(hook).await);
-            }
+            status[name] = hook_list(hook).await;
         }
         Ok(status)
     }
@@ -126,20 +101,20 @@ impl Inner {
         &self,
         phone: &dyn PhoneActions,
         route: &Route,
-        body: Lossless,
-    ) -> Result<Result<Lossless, HttpError>, Answer> {
+        body: Value,
+    ) -> Result<Result<Value, HttpError>, Answer> {
         // The switches are optional: without them the saved values stay.
         const SWITCHES: [&str; 4] = ["answer", "approve", "message", "sendText"];
         let is_valid = match route {
             Route::PhoneSettings => {
-                has_keys(&body, &["bindAddresses", "enabled", "port"], &SWITCHES)
-                    && SWITCHES.iter().all(|name| body.get(name).is_none_or(is_bool))
+                exact_keys(&body, &["bindAddresses", "enabled", "port"], &SWITCHES)
+                    && SWITCHES.iter().all(|name| body.get(name).is_none_or(Value::is_boolean))
             }
             Route::PhonePermissions(_) => {
                 const RIGHTS: [&str; 3] = ["answer", "approve", "message"];
-                has_keys(&body, &RIGHTS, &[]) && RIGHTS.iter().all(|name| body.get(name).is_some_and(is_bool))
+                exact_keys(&body, &RIGHTS, &[]) && RIGHTS.iter().all(|name| body[name].is_boolean())
             }
-            _ => has_fields(&body, &[]),
+            _ => exact_keys(&body, &[], &[]),
         };
         if !is_valid {
             return Err(Answer::error(400, INVALID_PHONE_ACTION));
@@ -176,7 +151,7 @@ impl Inner {
             // Only a group with another machine runs the relay.
             let has_other = status.members.iter().any(|member| !member.is_self);
             if has_other {
-                json["relay"] = self.options.relay.status().to_value();
+                json["relay"] = self.options.relay.status();
             }
             return Answer::json(200, &json);
         };
@@ -189,16 +164,16 @@ impl Inner {
                 };
             }
         };
-        // The baseline compares the joined names of the keys, so a key can have a comma in it.
-        let field = |name: &str| text_of(body.get(name));
+        let has_keys = |keys: &[&str]| exact_keys(&body, keys, &[]);
+        let field = |name: &str| body[name].as_str().map(str::to_owned);
         let work = match action {
-            GroupAction::Invite if has_fields(&body, &[]) => Some(group.invite()),
-            GroupAction::Leave if has_fields(&body, &[]) => Some(group.leave()),
-            GroupAction::Join if has_fields(&body, &["link", "name"]) => {
+            GroupAction::Invite if has_keys(&[]) => Some(group.invite()),
+            GroupAction::Leave if has_keys(&[]) => Some(group.leave()),
+            GroupAction::Join if has_keys(&["link", "name"]) => {
                 field("link").zip(field("name")).map(|(link, name)| group.join(link, name))
             }
-            GroupAction::Remove if has_fields(&body, &["machineId"]) => field("machineId").map(|id| group.remove(id)),
-            GroupAction::Update if has_fields(&body, &["machineId"]) => field("machineId").map(|id| group.update(id)),
+            GroupAction::Remove if has_keys(&["machineId"]) => field("machineId").map(|id| group.remove(id)),
+            GroupAction::Update if has_keys(&["machineId"]) => field("machineId").map(|id| group.update(id)),
             GroupAction::Settings => settings_of(&body).map(|change| group.set_settings(change)),
             _ => None,
         };
@@ -206,7 +181,7 @@ impl Inner {
         match work.await {
             Ok(result) => {
                 self.snapshot.invalidate("asb-group", Invalidation::SOFT);
-                Answer::lossless(200, &result)
+                Answer::json(200, &result)
             }
             Err(error) => group_error(&error),
         }
@@ -224,12 +199,12 @@ impl Inner {
             Route::RelayHomes => {
                 let Ok(sources) = (self.options.read_sources)().await else { return Answer::error(500, GENERAL) };
                 return match relay.homes(sources).await {
-                    Ok(homes) => Answer::lossless(200, &homes),
+                    Ok(homes) => Answer::json(200, &homes),
                     Err(error) if error.status_code == 400 => Answer::error(400, INVALID),
                     Err(_) => Answer::error(500, GENERAL),
                 };
             }
-            Route::RelayPeers => return Answer::lossless(200, &relay.remote_peers()),
+            Route::RelayPeers => return Answer::json(200, &relay.remote_peers()),
             _ => {}
         }
         let body = match exchange.body_of(2 * 1024 * 1024).await {
@@ -244,7 +219,7 @@ impl Inner {
 
     pub(super) async fn bridge(&self, exchange: &mut Exchange) -> Answer {
         match self.options.bridge.status(exchange.url.get("refresh") == Some("1")).await {
-            Ok(status) => Answer::lossless(200, &status),
+            Ok(status) => Answer::json(200, &status),
             Err(_) => Answer::error(500, "ASB cannot check ASB Bridge."),
         }
     }
@@ -277,12 +252,12 @@ impl Inner {
                 return Answer::error(error.status_code, if is_known { &error.message } else { GENERAL });
             }
         };
-        let Some(revision) = saved else { return Answer::lossless(200, &list) };
-        let mut reply = object([("changed", Lossless::Bool(true)), ("savedRevision", text(&revision))]);
-        if let (Lossless::Object(reply), Lossless::Object(list)) = (&mut reply, list) {
+        let Some(revision) = saved else { return Answer::json(200, &list) };
+        let mut reply = json!({ "changed": true, "savedRevision": revision });
+        if let (Value::Object(reply), Value::Object(list)) = (&mut reply, list) {
             reply.extend(list);
         }
-        Answer::lossless(200, &reply)
+        Answer::json(200, &reply)
     }
 
     /// Local programs can forge Host and Origin; only the ASB window holds the launcher's token. `removed` is the ID of a source to remove.
@@ -300,7 +275,7 @@ impl Inner {
             }
         };
         let names: &[&str] = if removed.is_some() { &[] } else { &["source"] };
-        if !has_fields(&body, names) {
+        if !exact_keys(&body, names, &[]) {
             return Answer::error(400, INVALID);
         }
         let revision = match exchange.request.header("if-match") {
@@ -315,10 +290,7 @@ impl Inner {
         };
         let saved = match removed {
             Some(id) => self.options.sources.remove(id, revision).await,
-            None => {
-                let source = body.get("source").cloned().unwrap_or(Lossless::Null);
-                self.options.sources.update(source, revision).await
-            }
+            None => self.options.sources.update(body["source"].clone(), revision).await,
         };
         match saved {
             Ok(saved) => {
@@ -338,7 +310,7 @@ impl Inner {
             Ok(body) => body,
             Err(error) => return Answer::error(status_of(&error), GENERAL),
         };
-        let is_on = bool_of(body.get("persistentUnread")).filter(|_| has_fields(&body, &["persistentUnread"]));
+        let is_on = body["persistentUnread"].as_bool().filter(|_| exact_keys(&body, &["persistentUnread"], &[]));
         let Some(is_on) = is_on else { return Answer::error(400, "Invalid ASB unread setting.") };
         let board: SharedBoard = match self.snapshot.cached() {
             Some(board) => board,
@@ -362,7 +334,7 @@ impl Inner {
         }
         match exchange.body().await {
             Err(error) => Answer::error(status_of(&error), INVALID),
-            Ok(body) if !has_keys(&body, &[], &[]) => Answer::error(400, INVALID),
+            Ok(body) if !exact_keys(&body, &[], &[]) => Answer::error(400, INVALID),
             // `serve` stops the engine after this reply.
             Ok(_) => Answer::json(200, &json!({ "stopping": true })),
         }
@@ -380,17 +352,14 @@ pub(super) fn is_revision(text: &str) -> bool {
 }
 
 /// `boardSync`, `autoUpdate`, or both.
-fn settings_of(body: &Lossless) -> Option<Vec<(String, bool)>> {
-    let is_known = has_fields(body, &["boardSync"])
-        || has_fields(body, &["autoUpdate"])
-        || has_fields(body, &["autoUpdate", "boardSync"]);
-    let Lossless::Object(entries) = body else { return None };
-    let entries = entries.iter().map(|(key, value)| Some((key.to_string_lossy(), bool_of(Some(value))?)));
-    entries.collect::<Option<Vec<_>>>().filter(|_| is_known)
+fn settings_of(body: &Value) -> Option<Vec<(String, bool)>> {
+    let fields = body.as_object().filter(|fields| !fields.is_empty())?;
+    let fields = fields.iter().map(|(key, value)| Some((key.clone(), value.as_bool()?)));
+    fields.collect::<Option<Vec<_>>>().filter(|_| exact_keys(body, &[], &["autoUpdate", "boardSync"]))
 }
 
 /// The count and the size of the phone files, after their delete with `is_delete`.
-fn file_status(phone: &dyn PhoneActions, is_delete: bool) -> Outcome<Lossless> {
+fn file_status(phone: &dyn PhoneActions, is_delete: bool) -> Outcome<Value> {
     let files = phone.files();
     Box::pin(async move {
         let failed = |error: String| HttpError::new(500, error);
@@ -398,6 +367,6 @@ fn file_status(phone: &dyn PhoneActions, is_delete: bool) -> Outcome<Lossless> {
         let work = spawn_blocking(move || if is_delete { files.delete_all() } else { files.status() });
         let status = work.await.map_err(|error| failed(error.to_string()))?;
         let status = status.map_err(|error| failed(error.to_string()))?;
-        Ok(object([("count", Lossless::Number(status.count as f64)), ("bytes", Lossless::Number(status.bytes))]))
+        Ok(json!({ "count": status.count, "bytes": js::number(status.bytes) }))
     })
 }

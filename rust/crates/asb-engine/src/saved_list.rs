@@ -6,7 +6,7 @@ use std::fs::{self, Metadata};
 use std::io::{self, Read as _, Write as _};
 use std::rc::Rc;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::path::dirname;
 use asb_core::platform::Platform;
 use asb_core::process::random_hex;
@@ -106,34 +106,31 @@ fn saved_text(board: &Board) -> String {
     content_with(&list, &js::stringify(&json!({ "needs": needs, "working": working, "total": total })))
 }
 
-/// `saved_text` for a valid list of a file, which has no member rows. It keeps a lone surrogate, as the rest of the file.
-fn without_duet_rows(mut list: Lossless) -> Lossless {
-    let field = |item: &Lossless, key: &str| item.get(key).map_or(Value::Null, Lossless::to_value);
+/// `saved_text` for a valid list of a file, which has no member rows.
+fn without_duet_rows(mut list: Value) -> Value {
     let mut ids = Vec::new();
     let (mut needs, mut working, mut total) = (0, 0, 0);
-    let Lossless::Object(fields) = &mut list else { return list };
-    if let Some(Lossless::Array(rows)) = fields.get_mut(&Units::from("threads")) {
-        rows.retain(|row| field(row, key::PROVIDER) != DUET);
+    if let Some(Value::Array(rows)) = list.get_mut("threads") {
+        rows.retain(|row| row[key::PROVIDER] != DUET);
         for row in rows {
-            if !js::truthy(&field(row, key::ARCHIVED)) {
+            if !js::truthy(&row[key::ARCHIVED]) {
                 total += 1;
-                needs += i32::from(field(row, key::PENDING) == true);
-                working += i32::from(field(row, key::STATE) == "working");
+                needs += i32::from(row[key::PENDING] == true);
+                working += i32::from(row[key::STATE] == "working");
             }
             ids.extend(row.get(key::ID).cloned());
-            if let Lossless::Object(row) = row {
-                row.retain(|key, _| !LIVE_KEYS.iter().any(|live_key| *key == Units::from(*live_key)));
+            if let Value::Object(row) = row {
+                row.retain(|key, _| !LIVE_KEYS.contains(&key.as_str()));
             }
         }
     }
-    if let Some(Lossless::Array(messages)) = fields.get_mut(&Units::from("messages")) {
-        let is_local = |id: Option<&Lossless>| id.is_some_and(|id| ids.contains(id));
-        messages.retain(|message| is_local(message.get("from")) && is_local(message.get("to")));
+    if let Some(Value::Array(messages)) = list.get_mut("messages") {
+        messages.retain(|message| ids.contains(&message["from"]) && ids.contains(&message["to"]));
     }
-    if let Some(Lossless::Array(pins)) = fields.get_mut(&Units::from("pinnedOrder")) {
-        pins.retain(|id| !id.to_value().as_str().is_some_and(|id| id.starts_with("m:")));
+    if let Some(Value::Array(pins)) = list.get_mut("pinnedOrder") {
+        pins.retain(|id| !id.as_str().is_some_and(|id| id.starts_with("m:")));
     }
-    fields.insert("summary".into(), json!({ "needs": needs, "working": working, "total": total }).into());
+    list["summary"] = json!({ "needs": needs, "working": working, "total": total });
     list
 }
 
@@ -226,8 +223,7 @@ fn read_record(file: &str) -> Option<SavedRecord> {
     if bytes.len() as u64 != info.len() {
         return None;
     }
-    let mut record = js::parse_lossless(&String::from_utf8_lossy(&bytes)).ok()?;
-    let value = record.to_value();
+    let mut value = js::parse(&String::from_utf8_lossy(&bytes)).ok()?;
     let machine_id = value.get("machineId")?.as_str().filter(|id| !id.is_empty())?.to_owned();
     let is_valid = js::is_object(&value)
         && value.get("version").and_then(Value::as_f64) == Some(VERSION as f64)
@@ -237,12 +233,10 @@ fn read_record(file: &str) -> Option<SavedRecord> {
     if !is_valid {
         return None;
     }
-    // The text keeps a lone surrogate of a title, as in the file.
-    let Lossless::Object(fields) = &mut record else { return None };
-    let list = fields.swap_remove(&Units::from("list"))?;
-    let text = js::stringify_lossless(&list);
-    let has_duet = value["list"]["threads"].as_array()?.iter().any(|row| row["provider"] == DUET);
-    let text_without_duet = has_duet.then(|| js::stringify_lossless(&without_duet_rows(list)));
+    let list = value["list"].take();
+    let text = js::stringify(&list);
+    let has_duet = list["threads"].as_array()?.iter().any(|row| row["provider"] == DUET);
+    let text_without_duet = has_duet.then(|| js::stringify(&without_duet_rows(list)));
     Some(SavedRecord {
         machine_id,
         sources_revision: value["sourcesRevision"].as_str().map(str::to_owned),

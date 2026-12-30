@@ -193,7 +193,7 @@ fn relay_engine(late: Rc<Late>) -> EngineCall {
                 "/api/relay/send" => relay.send(body).await,
                 _ => {
                     let server = board.server().clone();
-                    relay.send_receipt(body, move |id, reason| server.message_dropped(id, &reason.into())).await
+                    relay.send_receipt(body, move |id, reason| server.message_dropped(id, reason)).await
                 }
             };
             if (200..300).contains(&reply.status) {

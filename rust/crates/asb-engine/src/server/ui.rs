@@ -6,8 +6,8 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use asb_core::connector::{connector_inbox_dir, connector_inbox_summary};
-use asb_core::js::{self, Lossless};
-use asb_core::machine_group::text_of;
+use asb_core::js;
+use asb_core::local_http::exact_keys;
 use asb_core::path::{basename, dirname};
 use asb_core::references::is_uuid;
 use serde_json::{Map, Value, json};
@@ -17,7 +17,7 @@ use crate::snapshot::Raise;
 use crate::watchers::{Watch, WatchEvent};
 
 use super::routes::{Answer, Exchange, status_of};
-use super::settings::{bool_of, has_keys, is_revision, is_true};
+use super::settings::is_revision;
 use super::{Inner, every};
 
 /// The desktop file of the board.
@@ -100,22 +100,19 @@ impl State {
 }
 
 /// The ID of the window and its report; `None` for the report of a closed window.
-fn window_report(body: &Lossless) -> Option<(String, Option<Map<String, Value>>)> {
-    let id = text_of(body.get("clientId")).filter(|id| is_uuid(id))?;
-    if has_keys(body, &["clientId", "closed"], &[]) && is_true(body.get("closed")) {
+fn window_report(body: &Value) -> Option<(String, Option<Map<String, Value>>)> {
+    let id = body["clientId"].as_str().filter(|id| is_uuid(id))?.to_owned();
+    if exact_keys(body, &["clientId", "closed"], &[]) && body["closed"] == true {
         return Some((id, None));
     }
-    let is_revision = |name: &str| match body.get(name) {
-        Some(Lossless::Null) => true,
-        value => text_of(value).is_some_and(|revision| is_revision(&revision)),
-    };
+    let is_revision = |name: &str| body[name].is_null() || body[name].as_str().is_some_and(is_revision);
     let is_report =
-        has_keys(body, &["clientId", "dirty", "profilesRevision", "profilesVisible", "sourcesRevision"], &[])
+        exact_keys(body, &["clientId", "dirty", "profilesRevision", "profilesVisible", "sourcesRevision"], &[])
             && is_revision("sourcesRevision")
             && is_revision("profilesRevision")
-            && ["profilesVisible", "dirty"].iter().all(|name| bool_of(body.get(name)).is_some());
-    let Value::Object(report) = body.to_value() else { return None };
-    is_report.then_some((id, Some(report)))
+            && body["profilesVisible"].is_boolean()
+            && body["dirty"].is_boolean();
+    is_report.then(|| (id, body.as_object().cloned()))
 }
 
 impl Inner {
@@ -137,13 +134,13 @@ impl Inner {
         if !self.has_token(&exchange.request) {
             return Answer::error(403, "Use the current ASB source token to open an ASB window.");
         }
-        let body = exchange.body_of(1024).await.ok().filter(|body| has_keys(body, &["window"], &[]));
-        let window = body.and_then(|body| text_of(body.get("window")));
-        let window = window.filter(|name| matches!(name.as_str(), "board" | "messages" | "usage" | "search"));
+        let body = exchange.body_of(1024).await.ok().filter(|body| exact_keys(body, &["window"], &[]));
+        let window = body.as_ref().and_then(|body| body["window"].as_str());
+        let window = window.filter(|name| matches!(*name, "board" | "messages" | "usage" | "search"));
         let Some(window) = window else { return Answer::error(400, "Invalid window request.") };
         let Some(id) = self.last_window() else { return Answer::json(200, &json!({ "shown": false })) };
         self.snapshot.broadcast("show-window", &json!({ "window": window, "clientId": id }));
-        if matches!(window.as_str(), "board" | "search") {
+        if matches!(window, "board" | "search") {
             self.snapshot.raise(Raise::App(BOARD_APP.to_owned()));
         }
         Answer::json(200, &json!({ "shown": true }))
@@ -251,16 +248,16 @@ impl Inner {
     }
 
     /// The waiting messages of each AI account: labels, counts, ages, and sender names, with no message text.
-    fn inbox_summary(&self) -> impl Future<Output = Option<Lossless>> + use<> {
+    fn inbox_summary(&self) -> impl Future<Output = Option<Value>> + use<> {
         let (env, platform) = (self.options.env.clone(), self.options.platform);
         let (home, now_ms) = (self.options.home.clone(), self.now() as f64);
-        let read = spawn_blocking(move || connector_inbox_summary(&env, platform, &home, now_ms));
+        let read = spawn_blocking(move || connector_inbox_summary(&env, platform, &home, now_ms).to_value());
         async { read.await.ok() }
     }
 
     pub(super) async fn connector_inbox(&self) -> Answer {
         match self.inbox_summary().await {
-            Some(summary) => Answer::lossless(200, &summary),
+            Some(summary) => Answer::json(200, &summary),
             None => Answer::error(500, "Cannot read ASB agent state."),
         }
     }
@@ -317,7 +314,7 @@ impl InboxWatch {
             let Some(own) = own.upgrade() else { return };
             if let (Some(summary), Some(server)) = (summary, own.server.upgrade()) {
                 // Never log connector data.
-                let summary = Some(js::stringify_lossless(&summary));
+                let summary = Some(js::stringify(&summary));
                 if *own.previous.borrow() != summary {
                     server.snapshot.broadcast("dashboard", &json!({ "reason": "connector-inbox" }));
                 }

@@ -147,7 +147,7 @@ impl World {
     pub fn request(&self, route: &str, body: Option<&str>) -> Option<InstanceReply> {
         let options = RequestOptions {
             method: if body.is_some() { "POST" } else { "GET" },
-            body: body.map(|body| js::parse_lossless(body).unwrap()),
+            body: body.map(|body| js::parse(body).unwrap()),
             timeout: Duration::from_secs(30),
             max_bytes: 16 << 20,
             ..RequestOptions::default()

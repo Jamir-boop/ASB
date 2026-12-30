@@ -4,8 +4,8 @@ use std::future::Future;
 use std::io;
 use std::sync::Arc;
 
-use asb_core::js::Lossless;
 use asb_core::sources::{AppSource, AppSourceRegistry, SourceError};
+use serde_json::Value;
 use tokio::sync::Mutex;
 use tokio::task::JoinError;
 
@@ -35,10 +35,10 @@ impl SourceRegistry {
     /// Adds or changes a source, and gives the new revision.
     pub fn update(
         &self,
-        source: Lossless,
+        source: Value,
         expected_revision: Option<String>,
     ) -> impl Future<Output = Result<String, SourceError>> + use<> {
-        self.save(move |registry| registry.update(&source, expected_revision.as_deref()))
+        self.save(move |registry| registry.update(&source.into(), expected_revision.as_deref()))
     }
 
     /// Removes an added source, and gives the new revision.

@@ -11,7 +11,7 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use asb_bridge::delivery::named_peer;
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::path;
 use asb_core::platform::{Platform, current_env, env_text, home_dir};
 use asb_core::process::error_code;
@@ -154,7 +154,7 @@ fn session_body(reference: &str, source_id: Option<&str>, config_dir: &str) -> V
 async fn session_reply(engine: &Engine<'_>, command: &str, body: &Value) -> Result<Value, Failure> {
     let options = RequestOptions {
         method: "POST",
-        body: Some(Lossless::from(body.clone())),
+        body: Some(body.clone()),
         timeout: Duration::from_secs(15),
         max_bytes: 16 * 1024,
         headers: Vec::new(),

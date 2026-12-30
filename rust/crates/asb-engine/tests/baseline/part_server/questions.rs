@@ -355,7 +355,7 @@ fn a_session_can_have_a_question_and_an_approval_and_each_one_its_own_replacemen
         assert_eq!(engine.wait(&asked).await, json!({ "state": "closed" }));
         let row = row(&json!({ "id": "cli:one", "hidden": { "cliSessionIds": ["one"] } }));
         let open: Vec<Value> =
-            engine.server.open_requests(&row).iter().map(|request| request.to_value()["requestId"].clone()).collect();
+            engine.server.open_requests(&row).iter().map(|request| request["requestId"].clone()).collect();
         assert_eq!(open, [json!(held), json!(newer)]);
         // The approval off: the board still shows it.
         engine.fakes.turn("approve", false);

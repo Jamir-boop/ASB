@@ -573,7 +573,7 @@ pub fn main(args: &[&str], (env, home, platform): (&Env, &str, Platform), system
             let service = find_running_service(env, platform, home).await?;
             let options = RequestOptions { timeout: Duration::from_secs(5), ..RequestOptions::default() };
             let reply = request_instance(&service, "/api/group", options).await.ok()?;
-            reply.body.to_value()["self"]["asbBuild"].as_str().map(str::to_owned)
+            reply.body["self"]["asbBuild"].as_str().map(str::to_owned)
         };
         LocalSet::new().block_on(&runtime, build)
     };

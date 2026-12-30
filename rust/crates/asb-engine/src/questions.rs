@@ -7,12 +7,12 @@ use std::future::Future;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use asb_core::js::Lossless;
 use asb_core::process::random_hex;
 use asb_core::requests::{
     CODEX_FIRST_MS, MAX_WAIT_MS, PROVIDERS, PhoneAnswers, PhoneApproval, PhoneDecision, PhoneQuestion, RequestKind,
     checked_approval, checked_questions,
 };
+use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
@@ -87,15 +87,17 @@ pub enum WaitReply {
 
 impl WaitReply {
     /// `{ state, ...answer }`
-    pub fn to_json(&self) -> Lossless {
+    pub fn to_json(&self) -> Value {
         let (state, answer) = match self {
             Self::Open => ("open", None),
             Self::Closed => ("closed", None),
             Self::Answered(RequestAnswer::Answers(answers)) => ("answered", Some(answers.to_json())),
             Self::Answered(RequestAnswer::Decision(decision)) => ("answered", Some(decision.to_json())),
         };
-        let mut reply = Lossless::from(serde_json::json!({ "state": state }));
-        if let (Lossless::Object(reply), Some(Lossless::Object(answer))) = (&mut reply, answer) {
+        let mut reply = json!({ "state": state });
+        if let (Value::Object(reply), Some(Value::Object(answer))) =
+            (&mut reply, answer.map(|answer| answer.to_value()))
+        {
             reply.extend(answer);
         }
         reply
@@ -297,8 +299,8 @@ impl RequestStore {
         &self,
         provider: &str,
         session_key: &str,
-        questions: Option<&Lossless>,
-        approval: Option<&Lossless>,
+        questions: Option<&Value>,
+        approval: Option<&Value>,
     ) -> Result<String, HttpError> {
         self.prune();
         let fail = |status_code, message: &str| HttpError::new(status_code, message).exposed();
@@ -306,9 +308,11 @@ impl RequestStore {
             return Err(fail(400, "Invalid request."));
         }
         let content = match approval {
-            None => questions.and_then(checked_questions).map(RequestContent::Questions),
+            None => questions
+                .and_then(|questions| checked_questions(&questions.clone().into()))
+                .map(RequestContent::Questions),
             Some(approval) => {
-                let approval = questions.is_none().then_some(approval).and_then(checked_approval);
+                let approval = questions.is_none().then(|| checked_approval(&approval.clone().into())).flatten();
                 approval.map(RequestContent::Approval)
             }
         };

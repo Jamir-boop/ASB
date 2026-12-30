@@ -57,11 +57,11 @@ impl Phone {
     }
 
     fn try_ask(&self, provider: &str, session: &str, questions: Value) -> Result<String, HttpError> {
-        self.open(provider, session, Some(&Lossless::from(questions)), None)
+        self.open(provider, session, Some(&questions), None)
     }
 
     fn try_hold(&self, provider: &str, session: &str, approval: Value) -> Result<String, HttpError> {
-        self.open(provider, session, None, Some(&Lossless::from(approval)))
+        self.open(provider, session, None, Some(&approval))
     }
 
     /// Opens a question.
@@ -213,7 +213,7 @@ fn wait_settles_at_once_on_an_answer_and_a_close_and_after_its_time_with_open() 
         assert!(store.answer(&id, answer_a()));
         let reply = held.await;
         assert_eq!(
-            reply.to_json().to_value(),
+            reply.to_json(),
             json!({ "state": "answered", "answers": { "Synthetic question?": "A" }, "answerItems": [{ "selected": ["A"] }] })
         );
         assert_eq!(store.poll(&id, 20_000).await, Some(reply));
@@ -415,8 +415,8 @@ fn the_store_checks_an_approval() {
         for label in labels {
             assert_eq!(refused(named("mcode", label.clone())), (400, "Invalid approval.".to_owned()), "{label}");
         }
-        let valid = Lossless::from(approval(json!({})));
-        assert_eq!(refused(store.open(CLAUDE, "x", Some(&Lossless::from(json!([]))), Some(&valid))).0, 400);
+        let valid = approval(json!({}));
+        assert_eq!(refused(store.open(CLAUDE, "x", Some(&json!([])), Some(&valid))).0, 400);
         assert_eq!(refused(store.open("other", "x", None, Some(&valid))).0, 400);
         assert_eq!(refused(store.open(CLAUDE, "", None, Some(&valid))).0, 400);
     });
@@ -472,13 +472,13 @@ fn an_approval_answer_gives_the_decision_to_its_wait_and_reconcile_closes_it_by_
         let allow = store.hold(CLAUDE, "s1");
         let held = store.wait(&allow, 20_000, pending()).unwrap();
         assert!(store.answer(&allow, decide(Decision::Allow)));
-        assert_eq!(held.await.to_json().to_value(), json!({ "state": "answered", "decision": "allow" }));
+        assert_eq!(held.await.to_json(), json!({ "state": "answered", "decision": "allow" }));
         let deny = store.hold(CLAUDE, "s1");
         let content = checked_approval(&Lossless::from(approval(json!({})))).unwrap();
         let body = json!({ "decision": "deny", "note": "Synthetic note" });
         store.answer(&deny, RequestAnswer::Decision(checked_decision(&content, &Lossless::from(body)).unwrap()));
         assert_eq!(
-            store.poll(&deny, 0).await.unwrap().to_json().to_value(),
+            store.poll(&deny, 0).await.unwrap().to_json(),
             json!({ "state": "answered", "decision": "deny", "note": "Synthetic note" })
         );
         // The question set does not close an approval, nor the other way round.

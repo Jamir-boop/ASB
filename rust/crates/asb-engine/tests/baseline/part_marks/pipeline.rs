@@ -98,7 +98,7 @@ fn one_load_marks_the_rows_closes_the_answered_requests_plays_the_sound_and_then
     run(async {
         let mut engine = Engine::new();
         assert_eq!(engine.load(json!({ "state": "working" })).await.1, []);
-        let questions = Lossless::from(json!([{ "question": "Go?", "options": [{ "label": "Yes" }] }]));
+        let questions = json!([{ "question": "Go?", "options": [{ "label": "Yes" }] }]);
         let request = engine.requests.open("antigravity", "one", Some(&questions), None).unwrap();
         let asked = json!({ "state": "waiting", "questionPending": true, "@question": NOW });
         let (board, played) = engine.load(asked.clone()).await;

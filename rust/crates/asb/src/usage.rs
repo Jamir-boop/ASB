@@ -105,7 +105,7 @@ async fn request_json(options: &UsageOptions<'_>, route: &str, request: RequestO
     let runtime = read_service_runtime(options.env, options.platform, options.home?);
     let runtime = runtime.ok_or("ASB is not running. Start it: asb engine start.")?;
     let reply = request_instance(&runtime, route, request).await.map_err(|error| error.message)?;
-    let body = reply.body.to_value();
+    let body = reply.body;
     if reply.status_code == 200 {
         return Ok(body);
     }
@@ -151,8 +151,7 @@ async fn import_usage(file: &str, options: &UsageOptions<'_>) -> Result<(), Stri
     // The user names the file, so a pipe is right too: `asb usage import <(zcat usage.json.gz)`.
     let document = runtime_text::read_text(file).ok().and_then(|text| js::parse(&text).ok());
     let document = document.ok_or("This file is not an ASB usage export.")?;
-    let request =
-        RequestOptions { method: "POST", body: Some(document.into()), timeout: MINUTE, ..RequestOptions::default() };
+    let request = RequestOptions { method: "POST", body: Some(document), timeout: MINUTE, ..RequestOptions::default() };
     let reply = request_json(options, "/api/usage/import", request).await?;
     let Some(machines) = reply["machines"].as_array() else {
         return Err(INVALID_REPLY.into());
@@ -265,7 +264,7 @@ async fn backup_command(
             "/api/usage/backup/now",
             RequestOptions {
                 method: "POST",
-                body: Some(json!({}).into()),
+                body: Some(json!({})),
                 timeout: Duration::from_secs(120),
                 ..RequestOptions::default()
             },
@@ -301,7 +300,7 @@ async fn backup_command(
         status = request_json(
             options,
             "/api/usage/backup/settings",
-            RequestOptions { method: "POST", body: Some(body.into()), timeout: MINUTE, ..RequestOptions::default() },
+            RequestOptions { method: "POST", body: Some(body), timeout: MINUTE, ..RequestOptions::default() },
         )
         .await?;
     }

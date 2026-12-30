@@ -6,7 +6,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::platform::{Platform, current_env, home_dir};
 use asb_core::program;
 use asb_core::requests::is_hidden;
@@ -223,12 +223,11 @@ async fn wait(request: &Request<'_>, body: Value, deadline: Option<Instant>) -> 
     };
     let runtime = read_service_runtime(&current_env(), Platform::CURRENT, &home_dir().ok()?)?;
     let post = |route: String, body: Option<Value>, timeout: Duration, max_bytes: usize| {
-        let body = body.map(Lossless::from);
         let options = RequestOptions { method: "POST", body, headers: Vec::new(), timeout, max_bytes };
         let runtime = &runtime;
         async move {
             let reply = request_instance(runtime, &route, options).await.ok()?;
-            (reply.status_code == 200).then(|| reply.body.to_value())
+            (reply.status_code == 200).then_some(reply.body)
         }
     };
     let opened = post("/api/agent/wait".into(), Some(body), within(OPEN_LIMIT)?, 4096).await?;

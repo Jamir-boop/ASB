@@ -122,7 +122,7 @@ pub async fn enable_phone(
     if let Some(port) = current.get("port") {
         body["port"] = port.clone();
     }
-    let options = RequestOptions { method: "POST", body: Some(body.into()), ..RequestOptions::default() };
+    let options = RequestOptions { method: "POST", body: Some(body), ..RequestOptions::default() };
     let saved = request("/api/phone/settings", options).await?;
     print(&network_text(&saved));
     if platform.is_windows() {

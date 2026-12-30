@@ -7,7 +7,7 @@ use std::future::Future;
 use std::io::{self, Read, Write};
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::path::{posix, win32};
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::platform_paths::runtime_dir;
@@ -15,6 +15,9 @@ use asb_core::process::{PidState, RunOptions, Runner, pid_state, random_hex};
 use asb_core::runtime_text::{self, SystemCall as _, uninterrupted};
 use asb_core::safe_file::{TemporaryFile, close_file, create_dir, create_private_dir, mode, open_no_follow, set_mode};
 use hyper::body::Bytes;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::http::{Call, ClientError, Limits, Target, send};
@@ -63,7 +66,7 @@ pub struct RuntimeHooks<'a> {
 #[derive(Clone, Debug)]
 pub struct RequestOptions {
     pub method: &'static str,
-    pub body: Option<Lossless>,
+    pub body: Option<Value>,
     pub headers: Vec<(&'static str, String)>,
     pub timeout: Duration,
     pub max_bytes: usize,
@@ -79,7 +82,7 @@ impl Default for RequestOptions {
 #[derive(Clone, Debug, PartialEq)]
 pub struct InstanceReply {
     pub status_code: u16,
-    pub body: Lossless,
+    pub body: Value,
 }
 
 /// One of the five fixed errors of `requestInstance`.
@@ -142,69 +145,41 @@ pub fn protect_windows_folder(folder: &str, env: &Env, run: Runner<'_>, log: imp
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct RuntimeFile {
+    schema: u32,
+    pid: u32,
+    port: u16,
+    source_token: String,
+}
+
 /// `validRuntime(value)`
-pub fn valid_runtime(value: &Lossless) -> Option<ServiceRuntime> {
-    let Lossless::Object(map) = value else { return None };
-    if map.len() != 4 {
-        return None;
-    }
-    let mut keys: Vec<&Units> = map.keys().collect();
-    keys.sort_by(|left, right| left.as_slice().cmp(right.as_slice()));
-    let expected = [Units::from("pid"), Units::from("port"), Units::from("schema"), Units::from("sourceToken")];
-    if keys.len() != expected.len() || !keys.iter().zip(&expected).all(|(left, right)| *left == right) {
-        return None;
-    }
-    if !matches!(map.get(&Units::from("schema")), Some(Lossless::Number(value)) if *value == f64::from(RUNTIME_SCHEMA))
-    {
-        return None;
-    }
-    let pid = match map.get(&Units::from("pid")) {
-        Some(Lossless::Number(value)) if is_safe_integer(*value) && *value > 0.0 && *value <= 2_147_483_647.0 => {
-            *value as u32
-        }
-        _ => return None,
-    };
-    let port = match map.get(&Units::from("port")) {
-        Some(Lossless::Number(value)) if is_safe_integer(*value) && (1.0..=65535.0).contains(value) => *value as u16,
-        _ => return None,
-    };
-    let source_token = match map.get(&Units::from("sourceToken")) {
-        Some(Lossless::String(units)) if is_hex_64(units) => units.to_string_lossy(),
-        _ => return None,
-    };
-    Some(ServiceRuntime { pid, port, source_token })
+pub fn valid_runtime(value: &Value) -> Option<ServiceRuntime> {
+    let RuntimeFile { schema, pid, port, source_token } = RuntimeFile::deserialize(value).ok()?;
+    let is_valid =
+        schema == RUNTIME_SCHEMA && (1..=2_147_483_647).contains(&pid) && port > 0 && is_hex_64(&source_token);
+    is_valid.then_some(ServiceRuntime { pid, port, source_token })
 }
 
-/// `validQuitMarker(value)`: accepts both `{ schema, token }` and the 1.11.0 `{ pid, schema, token }` form.
-pub fn valid_quit_marker(value: &Lossless) -> Option<QuitMarker> {
-    let Lossless::Object(map) = value else { return None };
-    let mut keys: Vec<&Units> = map.keys().collect();
-    keys.sort_by(|left, right| left.as_slice().cmp(right.as_slice()));
-    let short = [Units::from("schema"), Units::from("token")];
-    let legacy = [Units::from("pid"), Units::from("schema"), Units::from("token")];
-    let matches_keys = |expected: &[Units]| {
-        keys.len() == expected.len() && keys.iter().zip(expected).all(|(left, right)| *left == right)
-    };
-    if !matches_keys(&short) && !matches_keys(&legacy) {
-        return None;
-    }
-    if !matches!(map.get(&Units::from("schema")), Some(Lossless::Number(value)) if *value == f64::from(RUNTIME_SCHEMA))
-    {
-        return None;
-    }
-    let token = match map.get(&Units::from("token")) {
-        Some(Lossless::String(units)) if is_hex_64(units) => units.to_string_lossy(),
-        _ => return None,
-    };
-    Some(QuitMarker { schema: RUNTIME_SCHEMA, token })
+/// The 1.11.0 form also has a `pid`, which nothing reads.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QuitFile {
+    schema: u32,
+    token: String,
+    #[serde(default, rename = "pid")]
+    _pid: IgnoredAny,
 }
 
-fn is_safe_integer(value: f64) -> bool {
-    value.is_finite() && value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0
+/// `validQuitMarker(value)`
+pub fn valid_quit_marker(value: &Value) -> Option<QuitMarker> {
+    let QuitFile { schema, token, .. } = QuitFile::deserialize(value).ok()?;
+    (schema == RUNTIME_SCHEMA && is_hex_64(&token)).then_some(QuitMarker { schema, token })
 }
 
-fn is_hex_64(units: &Units) -> bool {
-    units.len() == 64 && units.as_slice().iter().all(|unit| matches!(*unit, 0x30..=0x39 | 0x61..=0x66))
+fn is_hex_64(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 #[cfg(unix)]
@@ -339,7 +314,7 @@ where
     };
     if let Some(bytes) = &previous {
         let text = String::from_utf8_lossy(bytes);
-        let saved = js::parse_lossless(&text)
+        let saved = js::parse(&text)
             .ok()
             .and_then(|value| valid_runtime(&value))
             .ok_or_else(|| io::Error::other("ASB kept an invalid service.json. Remove it before starting ASB."))?;
@@ -365,9 +340,7 @@ where
 pub async fn service_answers(runtime: &ServiceRuntime) -> bool {
     let options = RequestOptions { max_bytes: MAX_RUNTIME_BYTES, ..RequestOptions::default() };
     request_instance(runtime, "/api/service", options).await.is_ok_and(|reply| {
-        reply.status_code == 200
-            && reply.body.get("service") == Some(&Lossless::Bool(true))
-            && matches!(reply.body.get("pid"), Some(Lossless::Number(pid)) if *pid == f64::from(runtime.pid))
+        reply.status_code == 200 && reply.body["service"] == true && reply.body["pid"] == runtime.pid
     })
 }
 
@@ -413,7 +386,7 @@ pub fn remove_instance_runtime(
 ) -> io::Result<()> {
     let existing = runtime_contents(file, platform, own_uid)
         .ok()
-        .and_then(|bytes| js::parse_lossless(&String::from_utf8_lossy(&bytes)).ok())
+        .and_then(|bytes| js::parse(&String::from_utf8_lossy(&bytes)).ok())
         .and_then(|value| valid_runtime(&value));
     let Some(existing) = existing else { return Ok(()) };
     if existing.pid != pid || existing.source_token != source_token {
@@ -442,7 +415,7 @@ pub fn read_quit_marker(env: &Env, platform: Platform, home: &str) -> Option<Qui
 pub fn read_quit_marker_with(env: &Env, platform: Platform, home: &str, own_uid: Option<u32>) -> Option<QuitMarker> {
     let file = quit_marker_path(env, platform, home);
     let bytes = runtime_contents(&file, platform, own_uid).ok()?;
-    valid_quit_marker(&js::parse_lossless(&String::from_utf8_lossy(&bytes)).ok()?)
+    valid_quit_marker(&js::parse(&String::from_utf8_lossy(&bytes)).ok()?)
 }
 
 /// `readServiceRuntime`: reads and validates `service.json`. Does not check that the process is alive.
@@ -459,7 +432,7 @@ pub fn read_service_runtime_with(
 ) -> Option<ServiceRuntime> {
     let file = service_runtime_path(env, platform, home);
     let bytes = runtime_contents(&file, platform, own_uid).ok()?;
-    valid_runtime(&js::parse_lossless(&String::from_utf8_lossy(&bytes)).ok()?)
+    valid_runtime(&js::parse(&String::from_utf8_lossy(&bytes)).ok()?)
 }
 
 /// `requestInstance`: sends one HTTP/1.1 request (`Connection: close`, no keep-alive) to the local engine and parses the JSON body.
@@ -468,7 +441,7 @@ pub async fn request_instance(
     route: &str,
     options: RequestOptions,
 ) -> Result<InstanceReply, InstanceError> {
-    let payload: Option<Bytes> = options.body.map(|body| js::stringify_lossless(&body).into_bytes().into());
+    let payload: Option<Bytes> = options.body.map(|body| js::stringify(&body).into_bytes().into());
     let has_body = payload.is_some();
     let mut headers: Vec<(&'static str, String)> = options
         .headers
@@ -498,7 +471,7 @@ pub async fn request_instance(
     };
     let mut reply = send(&Target::loopback(runtime.port), call).await.map_err(connect_error)?;
     let bytes = reply.bytes(options.max_bytes).await.map_err(read_error)?;
-    let body = js::parse_lossless(&String::from_utf8_lossy(&bytes)).map_err(|_| InstanceError::INVALID_JSON)?;
+    let body = js::parse(&String::from_utf8_lossy(&bytes)).map_err(|_| InstanceError::INVALID_JSON)?;
     Ok(InstanceReply { status_code: reply.status, body })
 }
 
@@ -523,19 +496,13 @@ pub async fn api(
     runtime: &ServiceRuntime,
     route: &str,
     method: &'static str,
-    body: Option<Lossless>,
-) -> Result<Lossless, String> {
+    body: Option<Value>,
+) -> Result<Value, String> {
     let options = RequestOptions { method, body, timeout: Duration::from_secs(15), ..RequestOptions::default() };
     let reply = request_instance(runtime, route, options).await.map_err(|error| error.message.to_owned())?;
     if reply.status_code != 200 {
-        let message = reply
-            .body
-            .get("error")
-            .and_then(|item| match item {
-                Lossless::String(units) => Some(units.to_string_lossy()),
-                _ => None,
-            })
-            .unwrap_or_else(|| format!("ASB returned HTTP {}.", reply.status_code));
+        let message = reply.body["error"].as_str().map(str::to_owned);
+        let message = message.unwrap_or_else(|| format!("ASB returned HTTP {}.", reply.status_code));
         return Err(message);
     }
     Ok(reply.body)

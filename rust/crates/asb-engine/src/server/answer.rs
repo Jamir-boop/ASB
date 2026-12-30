@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use asb_core::agy::request::KeyOutcome;
 use asb_core::agy::screen::AGY_NO_FORM;
-use asb_core::js::{Lossless, Units};
-use asb_core::machine_group::text_of;
+use asb_core::js::{self, Lossless};
+use asb_core::local_http::exact_keys;
 use asb_core::process::random_uuid;
 use asb_core::requests::{
     REPLACED_ERROR, RequestKind, answers_for, checked_approval, checked_decision, checked_questions,
@@ -13,7 +13,7 @@ use asb_core::requests::{
 use asb_core::row::{Row, key};
 use asb_core::uri::decode_component;
 use indexmap::IndexMap;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::HttpError;
 use crate::gateway::{PeerReply, Right};
@@ -21,9 +21,9 @@ use crate::group::PeerDevice;
 use crate::questions::{OpenRequest, RequestAnswer, RequestContent};
 
 use super::list::is_on;
-use super::message::{Caller, NO_RELAY, device_of, has_bad_control, point_count};
+use super::message::{Caller, NO_RELAY, device_of, has_bad_control};
 use super::routes::{Answer, Exchange, is_hex};
-use super::settings::{has_keys, limit_status};
+use super::settings::limit_status;
 use super::{Inner, TypedAnswer, refusal};
 
 const INVALID: &str = "Invalid answer.";
@@ -47,58 +47,42 @@ fn is_member_row_id(id: &str) -> bool {
     id.strip_prefix("m:").and_then(|id| id.split_once(':')).is_some_and(|(machine_id, _)| is_hex(machine_id, 16))
 }
 
-fn has_id(request: &Lossless, id: &str) -> bool {
-    text_of(request.get("requestId")).as_deref() == Some(id)
-}
-
-fn is_kind(request: &Lossless, kind: &str) -> bool {
-    text_of(request.get("kind")).as_deref() == Some(kind)
-}
-
 /// The text of a next-step answer: exactly one label of the card, or `other` with 1 to 4,000 code points and no control character but a newline and a tab.
-fn next_step_reply(card: &Lossless, answers: Option<&Lossless>) -> Option<Units> {
-    let Some(Lossless::Array(answers)) = answers else { return None };
-    let [item] = answers.as_slice() else { return None };
-    let Some(Lossless::Array(selected)) = item.get("selected").filter(|_| has_keys(item, &["selected"], &["other"]))
-    else {
-        return None;
-    };
-    let options = match card.get("questions") {
-        Some(Lossless::Array(questions)) => questions.first().and_then(|question| question.get("options")),
-        _ => None,
-    };
-    let is_option = |label: &Lossless| matches!(options, Some(Lossless::Array(options)) if options.iter().any(|option| option.get("label") == Some(label)));
-    match (selected.as_slice(), item.get("other")) {
-        ([label @ Lossless::String(reply)], None | Some(Lossless::Null)) => is_option(label).then(|| reply.clone()),
-        ([], Some(Lossless::String(other))) => {
-            let text = other.trim();
-            ((1..=4_000).contains(&point_count(&text)) && !has_bad_control(&text)).then_some(text)
+fn next_step_reply<'a>(card: &Value, answers: &'a Value) -> Option<&'a str> {
+    let [item] = answers.as_array()?.as_slice() else { return None };
+    let selected = item["selected"].as_array().filter(|_| exact_keys(item, &["selected"], &["other"]))?;
+    match (selected.as_slice(), &item["other"]) {
+        ([Value::String(label)], Value::Null) => {
+            let mut options = card["questions"][0]["options"].as_array()?.iter();
+            options.any(|option| option["label"] == *label).then_some(label)
+        }
+        ([], Value::String(other)) => {
+            let text = js::trim(other);
+            ((1..=4_000).contains(&text.chars().count()) && !has_bad_control(text)).then_some(text)
         }
         _ => None,
     }
 }
 
 /// The checked answer for a request; `None` for a body that does not fit it.
-fn answer_of(content: &RequestContent, body: &Lossless) -> Option<RequestAnswer> {
+fn answer_of(content: &RequestContent, body: &Value) -> Option<RequestAnswer> {
     match content {
         RequestContent::Questions(questions) => {
-            answers_for(questions, body.get("answers")?).map(RequestAnswer::Answers)
+            answers_for(questions, &body["answers"].clone().into()).map(RequestAnswer::Answers)
         }
         RequestContent::Approval(approval) => {
             let mut decision = body.clone();
-            if let Lossless::Object(fields) = &mut decision {
-                fields.shift_remove(&Units::from("requestId"));
-            }
-            checked_decision(approval, &decision).map(RequestAnswer::Decision)
+            decision.as_object_mut()?.shift_remove("requestId");
+            checked_decision(approval, &decision.into()).map(RequestAnswer::Decision)
         }
     }
 }
 
 /// The content of an open request of another machine.
-fn member_content(request: &Lossless) -> Option<RequestContent> {
+fn member_content(request: &Value) -> Option<RequestContent> {
     match request.get("approval") {
-        Some(approval) => checked_approval(approval).map(RequestContent::Approval),
-        None => checked_questions(request.get("questions")?).map(RequestContent::Questions),
+        Some(approval) => checked_approval(&approval.clone().into()).map(RequestContent::Approval),
+        None => checked_questions(&request["questions"].clone().into()).map(RequestContent::Questions),
     }
 }
 
@@ -120,7 +104,7 @@ impl Inner {
     pub(super) async fn answer_for_member(
         &self,
         id: &str,
-        body: &Lossless,
+        body: &Value,
         device: Option<PeerDevice>,
     ) -> Result<PeerReply, HttpError> {
         let device = device.unwrap_or_else(|| PeerDevice { id: "loopback".to_owned(), name: "phone".into() });
@@ -134,7 +118,7 @@ impl Inner {
     }
 
     /// The machine of the row answers with its own switches and checks. Only a next-step answer has the device.
-    async fn answer_elsewhere(&self, row: Row, body: &Lossless, device: Option<PeerDevice>) -> PeerReply {
+    async fn answer_elsewhere(&self, row: Row, body: &Value, device: Option<PeerDevice>) -> PeerReply {
         self.options.group.answer_member(row, body.clone(), device).await
     }
 
@@ -142,19 +126,19 @@ impl Inner {
     async fn answer_row(
         &self,
         id: Option<&str>,
-        body: &Lossless,
+        body: &Value,
         caller: Caller,
         device: PeerDevice,
     ) -> Result<PeerReply, HttpError> {
-        let kind = if has_keys(body, &["requestId", "answers"], &[]) {
+        let kind = if exact_keys(body, &["requestId", "answers"], &[]) {
             RequestKind::Question
-        } else if has_keys(body, &["requestId", "decision"], &["note"]) {
+        } else if exact_keys(body, &["requestId", "decision"], &["note"]) {
             RequestKind::Approval
         } else {
             return Ok(refusal(400, INVALID));
         };
         let is_question = kind == RequestKind::Question;
-        let (Some(id), Some(request_id)) = (id, text_of(body.get("requestId"))) else {
+        let (Some(id), Some(request_id)) = (id, body["requestId"].as_str()) else {
             return Ok(refusal(400, INVALID));
         };
         let right = if is_question { Right::Answer } else { Right::Approve };
@@ -176,30 +160,30 @@ impl Inner {
         let is_switch_on = caller == Caller::Board || self.is_ready_for(kind);
         if is_question
             && row.hidden.real_question
-            && row.hidden.next_step.as_ref().is_some_and(|card| has_id(card, &request_id))
+            && row.hidden.next_step.as_ref().is_some_and(|card| card.to_value()["requestId"] == request_id)
         {
             return Ok(refusal(409, "The session asks another question. Answer that one first."));
         }
         if is_question
             && is_switch_on
-            && let Some(card) = self.next_step_card(&row).filter(|card| has_id(card, &request_id))
+            && let Some(card) = self.next_step_card(&row).filter(|card| card["requestId"] == request_id)
         {
-            let Some(reply) = next_step_reply(&card, body.get("answers")) else {
+            let Some(reply) = next_step_reply(&card, &body["answers"]) else {
                 return Ok(refusal(400, INVALID));
             };
             if is_remote {
                 return Ok(self.answer_elsewhere(row, body, Some(device)).await);
             }
-            return Ok(self.answer_next_step(&row, reply, &request_id, &device).await);
+            return Ok(self.answer_next_step(&row, reply, request_id, &device).await);
         }
         if is_remote {
-            let kept = if is_switch_on { row.hidden.member_requests.as_slice() } else { &[] };
-            let same_kind = || kept.iter().filter(|request| is_kind(request, kind.name()));
-            match same_kind().find(|request| has_id(request, &request_id)) {
+            let mut kept = if is_switch_on { self.open_requests(&row) } else { Vec::new() };
+            kept.retain(|request| request["kind"] == kind.name());
+            match kept.iter().find(|request| request["requestId"] == request_id) {
                 Some(request) if member_content(request).and_then(|content| answer_of(&content, body)).is_none() => {
                     return Ok(refusal(400, INVALID));
                 }
-                None if same_kind().next().is_none() => return Ok(self.closed(&request_id)),
+                None if kept.is_empty() => return Ok(self.closed(request_id)),
                 // With another open request of this kind there, the machine says if a newer one replaced this one.
                 _ => {}
             }
@@ -208,7 +192,7 @@ impl Inner {
         let open = if is_switch_on { self.local_request(&row, kind) } else { None };
         let open = open.filter(|open| open.request_id == request_id);
         let (Some(open), Some(requests)) = (open, &self.options.requests) else {
-            return Ok(self.closed(&request_id));
+            return Ok(self.closed(request_id));
         };
         let Some(answer) = answer_of(&open.content, body) else { return Ok(refusal(400, INVALID)) };
         if matches!(row.text(key::PROVIDER), "antigravity" | "mcode")
@@ -216,17 +200,17 @@ impl Inner {
         {
             return Ok(refusal);
         }
-        Ok(if requests.answer(&request_id, answer) { answered() } else { self.closed(&request_id) })
+        Ok(if requests.answer(request_id, answer) { answered() } else { self.closed(request_id) })
     }
 
     /// The next-step card of a row. A hook request takes the row, so the card counts only without one.
-    fn next_step_card(&self, row: &Row) -> Option<Lossless> {
+    fn next_step_card(&self, row: &Row) -> Option<Value> {
         let requests = self.open_requests(row);
-        if requests.iter().any(|request| !is_kind(request, "next-step")) {
+        if requests.iter().any(|request| request["kind"] != "next-step") {
             return None;
         }
-        let card = row.hidden.next_step.clone().or_else(|| requests.into_iter().next());
-        card.filter(|card| is_kind(card, "next-step"))
+        let card = row.hidden.next_step.as_ref().map(Lossless::to_value).or_else(|| requests.into_iter().next());
+        card.filter(|card| card["kind"] == "next-step")
     }
 
     /// agy and mcode take the answer as keys in their terminal, one answer at a time. The inner error is the reply for keys that the app did not take.
@@ -291,7 +275,7 @@ impl Inner {
     }
 
     /// Sends the text of a next-step answer into the session, one time. The mark stays for 10 minutes, and goes away only when nothing went out.
-    async fn answer_next_step(&self, row: &Row, reply: Units, request_id: &str, device: &PeerDevice) -> PeerReply {
+    async fn answer_next_step(&self, row: &Row, reply: &str, request_id: &str, device: &PeerDevice) -> PeerReply {
         const KEPT_MS: i64 = 10 * 60_000;
         const MAX_KEPT: usize = 256;
         const NOT_LIVE: &str = "Open the session on the PC to answer.";
@@ -311,12 +295,14 @@ impl Inner {
         let result = match self.bind(row, &message_id).await {
             Err(_) => Err(refusal(409, NOT_LIVE)),
             Ok(_) if !self.is_relay_running() => Err(refusal(409, NO_RELAY)),
-            Ok(binding) => self.deliver(binding, device, &message_id, reply).await.map_err(|reason| match reason {
-                "native-unavailable" => self.native_unavailable(),
-                "target-unavailable" | "target-changed" => refusal(409, NOT_LIVE),
-                "rate-limited" => refusal(429, "Too many answers. Try again in a minute."),
-                _ => refusal(409, "Cannot send now. Answer on the PC."),
-            }),
+            Ok(binding) => {
+                self.deliver(binding, device, &message_id, reply.to_owned()).await.map_err(|reason| match reason {
+                    "native-unavailable" => self.native_unavailable(),
+                    "target-unavailable" | "target-changed" => refusal(409, NOT_LIVE),
+                    "rate-limited" => refusal(429, "Too many answers. Try again in a minute."),
+                    _ => refusal(409, "Cannot send now. Answer on the PC."),
+                })
+            }
         };
         match result {
             Ok(()) => answered(),

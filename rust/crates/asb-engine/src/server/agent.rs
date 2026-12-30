@@ -2,19 +2,19 @@
 
 use std::rc::Rc;
 
-use asb_core::js::{Lossless, utf16_len};
-use asb_core::machine_group::text_of;
+use asb_core::js::utf16_len;
+use asb_core::local_http::exact_keys;
 use asb_core::path;
 use asb_core::references::is_uuid;
 use asb_core::requests::{PROVIDERS, RequestKind};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::task::JoinSet;
 
 use crate::HttpError;
 use crate::targets::CallerSkills;
 
 use super::routes::{Answer, Exchange, is_source_id};
-use super::settings::{has_keys, is_true, limit_status};
+use super::settings::limit_status;
 use super::{BoundRequest, Inner, ListRequest, MemberSend, ResolveRequest, TaskCaller, every};
 
 const NO_TOKEN: &str = "Use the current ASB source token for agent access.";
@@ -37,8 +37,8 @@ pub(super) struct QuestionTimer {
 struct Wanted {
     provider: String,
     session_key: String,
-    questions: Option<Lossless>,
-    approval: Option<Lossless>,
+    questions: Option<Value>,
+    approval: Option<Value>,
     /// OpenCode checks first, so it does not read the session context for a request that stays on the PC.
     is_check: bool,
     /// Only the Codex hook asks for it: the approvals of the Codex app-server have a PC dialog that stays open.
@@ -50,10 +50,10 @@ fn is_session_key(key: &str) -> bool {
     (1..=128).contains(&key.len()) && key.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
 }
 
-fn wanted_of(body: &Lossless, is_claude: bool) -> Option<Wanted> {
-    let key_of = |name: &str| text_of(body.get(name)).filter(|key| is_session_key(key));
+fn wanted_of(body: &Value, is_claude: bool) -> Option<Wanted> {
+    let key_of = |name: &str| body[name].as_str().filter(|key| is_session_key(key)).map(str::to_owned);
     if is_claude {
-        return has_keys(body, &["questions", "sessionId"], &[]).then_some(Wanted {
+        return exact_keys(body, &["questions", "sessionId"], &[]).then_some(Wanted {
             provider: "claude".into(),
             session_key: key_of("sessionId")?,
             questions: body.get("questions").cloned(),
@@ -62,34 +62,34 @@ fn wanted_of(body: &Lossless, is_claude: bool) -> Option<Wanted> {
             closes_before_codex_hook_ends: false,
         });
     }
-    let provider = text_of(body.get("provider")).filter(|provider| PROVIDERS.contains(&provider.as_str()))?;
-    let question = body.get("question").filter(|question| has_keys(question, &["questions"], &[]));
-    let is_question = question.is_some() && has_keys(body, &["provider", "question", "sessionKey"], &[]);
-    let is_check = has_keys(body, &["checkApproval", "provider", "sessionKey"], &[])
+    let provider = body["provider"].as_str().filter(|provider| PROVIDERS.contains(provider))?;
+    let question = body.get("question").filter(|question| exact_keys(question, &["questions"], &[]));
+    let is_question = question.is_some() && exact_keys(body, &["provider", "question", "sessionKey"], &[]);
+    let is_check = exact_keys(body, &["checkApproval", "provider", "sessionKey"], &[])
         && provider == "opencode"
-        && is_true(body.get("checkApproval"));
-    let is_approval = has_keys(body, &["approval", "provider", "sessionKey"], &["closeBeforeCodexHookEnds"])
+        && body["checkApproval"] == true;
+    let is_approval = exact_keys(body, &["approval", "provider", "sessionKey"], &["closeBeforeCodexHookEnds"])
         && has_good_flags(body, &["closeBeforeCodexHookEnds"]);
     if !is_question && !is_check && !is_approval {
         return None;
     }
     let questions = question.and_then(|question| question.get("questions").cloned());
     Some(Wanted {
-        provider,
+        provider: provider.to_owned(),
         session_key: key_of("sessionKey")?,
         questions,
         approval: body.get("approval").cloned(),
         is_check,
-        closes_before_codex_hook_ends: is_true(body.get("closeBeforeCodexHookEnds")),
+        closes_before_codex_hook_ends: body["closeBeforeCodexHookEnds"] == true,
     })
 }
 
 /// The sending task of an exact send: exactly its runtime session ID and its absolute config folder.
-fn caller_of(value: Option<&Lossless>) -> Option<TaskCaller> {
-    let value = value.filter(|value| has_keys(value, &["configDir", "runtimeSessionId"], &[]))?;
+fn caller_of(value: &Value) -> Option<TaskCaller> {
+    let text = |name: &str| value[name].as_str().filter(|_| exact_keys(value, &["configDir", "runtimeSessionId"], &[]));
     Some(TaskCaller {
-        runtime_session_id: text_of(value.get("runtimeSessionId")).filter(|id| is_uuid(id))?,
-        config_dir: text_of(value.get("configDir")).filter(|folder| is_config_dir(folder))?,
+        runtime_session_id: text("runtimeSessionId").filter(|id| is_uuid(id))?.to_owned(),
+        config_dir: text("configDir").filter(|folder| is_config_dir(folder))?.to_owned(),
     })
 }
 
@@ -98,66 +98,63 @@ fn is_config_dir(folder: &str) -> bool {
 }
 
 /// A whole number of milliseconds from 0 to 20,000.
-fn remaining_of(body: &Lossless) -> Option<f64> {
-    match body.get("remainingMs") {
-        Some(Lossless::Number(ms)) if ms.fract() == 0.0 && (0.0..=MAX_SEND_MS).contains(ms) => Some(*ms),
-        _ => None,
-    }
+fn remaining_of(body: &Value) -> Option<f64> {
+    body["remainingMs"].as_u64().map(|ms| ms as f64).filter(|ms| *ms <= MAX_SEND_MS)
 }
 
 /// Each optional flag is absent or `true`.
-fn has_good_flags(body: &Lossless, names: &[&str]) -> bool {
-    names.iter().all(|name| body.get(name).is_none_or(|value| *value == Lossless::Bool(true)))
+fn has_good_flags(body: &Value, names: &[&str]) -> bool {
+    names.iter().all(|name| body.get(name).is_none_or(|value| *value == true))
 }
 
-fn skills_of(body: &Lossless) -> CallerSkills {
-    CallerSkills { pipe_proof: is_true(body.get("pipeProof")), host_check: is_true(body.get("hostCheck")) }
+fn skills_of(body: &Value) -> CallerSkills {
+    CallerSkills { pipe_proof: body["pipeProof"] == true, host_check: body["hostCheck"] == true }
 }
 
-fn bound_request(body: &Lossless) -> Option<BoundRequest> {
-    let has_shape = has_keys(body, &["caller", "msgId", "reference", "remainingMs"], &["hostCheck", "pipeProof"])
+fn bound_request(body: &Value) -> Option<BoundRequest> {
+    let has_shape = exact_keys(body, &["caller", "msgId", "reference", "remainingMs"], &["hostCheck", "pipeProof"])
         && has_good_flags(body, &["pipeProof", "hostCheck"]);
     let request = BoundRequest {
-        reference: text_of(body.get("reference"))?,
-        caller: caller_of(body.get("caller"))?,
-        message_id: text_of(body.get("msgId")).filter(|id| is_uuid(id))?,
+        reference: body["reference"].as_str()?.to_owned(),
+        caller: caller_of(&body["caller"])?,
+        message_id: body["msgId"].as_str().filter(|id| is_uuid(id))?.to_owned(),
         remaining_ms: remaining_of(body)?,
         skills: skills_of(body),
     };
     has_shape.then_some(request)
 }
 
-fn list_request(body: &Lossless) -> Option<ListRequest> {
+fn list_request(body: &Value) -> Option<ListRequest> {
     const FLAGS: [&str; 3] = ["compact", "hostCheck", "pipeProof"];
-    let has_shape = has_keys(body, &["caller"], &FLAGS) && has_good_flags(body, &FLAGS);
-    let caller = caller_of(body.get("caller")).filter(|_| has_shape)?;
-    Some(ListRequest { caller, skills: skills_of(body), is_compact: is_true(body.get("compact")) })
+    let has_shape = exact_keys(body, &["caller"], &FLAGS) && has_good_flags(body, &FLAGS);
+    let caller = caller_of(&body["caller"]).filter(|_| has_shape)?;
+    Some(ListRequest { caller, skills: skills_of(body), is_compact: body["compact"] == true })
 }
 
-fn resolve_request(body: &Lossless, is_open: bool) -> Option<ResolveRequest> {
+fn resolve_request(body: &Value, is_open: bool) -> Option<ResolveRequest> {
     let optional: &[&str] = if is_open { &["configDir"] } else { &["configDir", "sourceId"] };
     // `None` for a bad value of an optional field.
     let field = |name: &str, is_good: fn(&str) -> bool| match body.get(name) {
         None => Some(None),
-        value => text_of(value).filter(|text| is_good(text)).map(Some),
+        Some(value) => value.as_str().filter(|text| is_good(text)).map(|text| Some(text.to_owned())),
     };
     let request = ResolveRequest {
-        reference: text_of(body.get("reference"))?,
+        reference: body["reference"].as_str()?.to_owned(),
         source_id: field("sourceId", is_source_id)?,
         config_dir: field("configDir", is_config_dir)?,
     };
-    has_keys(body, &["reference"], optional).then_some(request)
+    exact_keys(body, &["reference"], optional).then_some(request)
 }
 
-fn send_request(body: &Lossless) -> Option<MemberSend> {
+fn send_request(body: &Value) -> Option<MemberSend> {
     let request = MemberSend {
-        reference: text_of(body.get("reference"))?,
-        caller: caller_of(body.get("caller"))?,
-        mode: text_of(body.get("mode")).filter(|mode| matches!(mode.as_str(), "prompting" | "bypass" | "unknown"))?,
+        reference: body["reference"].as_str()?.to_owned(),
+        caller: caller_of(&body["caller"])?,
+        mode: body["mode"].as_str().filter(|mode| matches!(*mode, "prompting" | "bypass" | "unknown"))?.to_owned(),
         message: body.get("message")?.clone(),
         remaining_ms: remaining_of(body)?,
     };
-    has_keys(body, &["caller", "message", "mode", "reference", "remainingMs"], &[]).then_some(request)
+    exact_keys(body, &["caller", "message", "mode", "reference", "remainingMs"], &[]).then_some(request)
 }
 
 impl Inner {
@@ -225,12 +222,12 @@ impl Inner {
             return Answer::error(403, NO_TOKEN);
         }
         match exchange.body_of(1024).await {
-            Ok(body) if has_keys(&body, &[], &[]) => {}
+            Ok(body) if exact_keys(&body, &[], &[]) => {}
             Ok(_) => return Answer::error(400, INVALID),
             Err(error) => return Answer::error(limit_status(&error), INVALID),
         }
         match requests.wait(request_id, self.options.question_wait_ms, exchange.closed()) {
-            Some(reply) => Answer::lossless(200, &reply.await.to_json()),
+            Some(reply) => Answer::json(200, &reply.await.to_json()),
             None => Answer::error(404, "Unknown question."),
         }
     }
@@ -288,7 +285,7 @@ impl Inner {
         let Ok(board) = self.snapshot.load(false).await else { return Answer::error(500, FAILED) };
         request.remaining_ms = (request.remaining_ms - (self.now() - started_at_ms) as f64).max(0.0);
         match agent.send_member(request, board).await {
-            Ok(reply) => Answer::lossless(200, &reply),
+            Ok(reply) => Answer::json(200, &reply),
             Err(_) => Answer::error(500, FAILED),
         }
     }
@@ -297,7 +294,7 @@ impl Inner {
     async fn resolve_body<T>(
         &self,
         exchange: &mut Exchange,
-        read: impl FnOnce(&Lossless) -> Option<T>,
+        read: impl FnOnce(&Value) -> Option<T>,
     ) -> Result<T, Answer> {
         if !self.has_token(&exchange.request) {
             return Err(Answer::error(403, NO_TOKEN));
@@ -340,9 +337,9 @@ impl Inner {
     }
 }
 
-fn reference_answer(reply: Result<Lossless, HttpError>) -> Answer {
+fn reference_answer(reply: Result<Value, HttpError>) -> Answer {
     match reply {
-        Ok(reply) => Answer::lossless(200, &reply),
+        Ok(reply) => Answer::json(200, &reply),
         Err(_) => Answer::error(500, NO_REFERENCE),
     }
 }

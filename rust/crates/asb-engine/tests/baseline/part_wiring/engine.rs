@@ -603,7 +603,7 @@ fn the_approve_switch_off_closes_the_open_approvals_only() {
         ] {
             whole.switch(json!({ "sendText": true, "answer": true, "approve": true })).await;
             let question = json!([{ "question": "Q?", "options": [{ "label": "A" }], "multiSelect": false }]);
-            let asked = whole.requests.open("claude", "other-session", Some(&question.into()), None).unwrap();
+            let asked = whole.requests.open("claude", "other-session", Some(&question), None).unwrap();
             let (_, held) = whole.post("/api/agent/wait", approval()).await;
             assert_eq!(held["wait"], true, "{change}: {held}");
             whole.switch(change.clone()).await;
@@ -614,7 +614,7 @@ fn the_approve_switch_off_closes_the_open_approvals_only() {
             assert_eq!(open(SESSION, RequestKind::Approval), None, "{change}");
             let id = held["requestId"].as_str().unwrap();
             let reply = whole.requests.wait(id, 0, std::future::pending()).unwrap().await;
-            assert_eq!(reply.to_json().to_value(), json!({ "state": "closed" }), "{change}");
+            assert_eq!(reply.to_json(), json!({ "state": "closed" }), "{change}");
             // The approve switch alone keeps the questions open.
             let is_kept = change == json!({ "approve": false });
             assert_eq!(open("other-session", RequestKind::Question), is_kept.then_some(asked), "{change}");

@@ -18,7 +18,7 @@ use asb_core::claude::registry::{LiveRecords, RegistryFolder, RegistryIo, Regist
 use asb_core::claude::remote::ClaudeSources;
 use asb_core::codex::rows::CodexReader;
 use asb_core::data_cache::{StatSignature, path_signature};
-use asb_core::js::{self, Units};
+use asb_core::js;
 use asb_core::kitty_window::default_kitty;
 use asb_core::mcode::rows::{McodeReader, McodeTools};
 use asb_core::opencode::kitty::{TerminalSessions, open_code_terminal_sessions, open_code_window_title};
@@ -532,19 +532,18 @@ fn one_row_for_each_cli_session(threads: Threads) -> Threads {
 /// Marks each local OpenCode session with the terminal or the OpenCode app that shows it now (`markOpenCodeTerminals`).
 fn mark_open_code_terminals(threads: &Threads, scan: &TerminalSessions, in_app: &HashSet<String>) -> Threads {
     let is_local = |thread: &Thread| thread.provider == "opencode" && !thread.remote && !thread.archived;
-    let mut by_title: HashMap<Units, Option<usize>> = HashMap::new();
-    let mut by_folder: HashMap<(&str, Units), Option<usize>> = HashMap::new();
+    let mut by_title: HashMap<String, Option<usize>> = HashMap::new();
+    let mut by_folder: HashMap<(&str, String), Option<usize>> = HashMap::new();
     // An ambiguous key never selects a session.
     for (index, thread) in threads.iter().enumerate().filter(|(_, thread)| is_local(thread)) {
-        let title = open_code_window_title(&thread.title);
+        let title = open_code_window_title(&thread.title).to_string_lossy();
         by_folder.entry((&thread.cwd, title.clone())).and_modify(|found| *found = None).or_insert(Some(index));
         by_title.entry(title).and_modify(|found| *found = None).or_insert(Some(index));
     }
     let mut pids = HashMap::new();
     for shown in &scan.shown {
-        let title = Units::from(&*shown.title);
-        let of_title = by_title.get(&title).copied().flatten();
-        if let Some(index) = by_folder.get(&(&*shown.cwd, title)).copied().flatten().or(of_title) {
+        let of_title = by_title.get(&shown.title).copied().flatten();
+        if let Some(index) = by_folder.get(&(&*shown.cwd, shown.title.clone())).copied().flatten().or(of_title) {
             pids.insert(index, shown.pid);
         }
     }

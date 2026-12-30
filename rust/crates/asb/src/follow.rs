@@ -123,7 +123,7 @@ pub async fn main(env: &Env, home: &str, platform: Platform, root: &str) -> i32 
     let status = |runtime: ServiceRuntime| -> BoxFuture<'_, _> {
         Box::pin(async move {
             let reply = request_instance(&runtime, "/api/agent/status", RequestOptions::default()).await.ok()?;
-            (reply.status_code == 200).then(|| reply.body.to_value())
+            (reply.status_code == 200).then_some(reply.body)
         })
     };
     let marker = || read_quit_marker(env, platform, home);

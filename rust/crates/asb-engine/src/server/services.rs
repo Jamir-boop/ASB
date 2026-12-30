@@ -9,9 +9,7 @@ use std::time::Duration;
 use asb_core::activity::messages::ThreadFilter;
 use asb_core::agy::request::{AnswerItem, Approval, Decision, KeyOutcome, Question};
 use asb_core::hook_install::HookResult;
-use asb_core::js::{Lossless, Units};
 use asb_core::limits::MAX_CHAT_REPLY_BYTES;
-use asb_core::machine_group::{object, text};
 use asb_core::opener::OpenError;
 use asb_core::phone_files::{ClaimedFile, PhoneFiles};
 use asb_core::reader::LoadError;
@@ -19,7 +17,7 @@ use asb_core::row::{Row, key};
 use asb_core::sources::{AppSource, SourceError};
 use asb_core::usage::buckets::Period;
 use asb_core::usage::ledger::ExportDocument;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::HttpError;
 use crate::activity::ActivityMessages;
@@ -88,19 +86,19 @@ pub type OpenRow = Rc<dyn Fn(BoardRow, OpenRequest) -> LocalFuture<Result<Opened
 /// The app sources of Preferences > Profiles.
 pub trait SourceActions {
     /// The report, with the counts of this board.
-    fn list(&self, board: SharedBoard) -> Outcome<Lossless>;
+    fn list(&self, board: SharedBoard) -> Outcome<Value>;
     /// The new revision.
-    fn update(&self, source: Lossless, expected_revision: Option<String>) -> LocalFuture<Result<String, SourceError>>;
+    fn update(&self, source: Value, expected_revision: Option<String>) -> LocalFuture<Result<String, SourceError>>;
     fn remove(&self, id: String, expected_revision: Option<String>) -> LocalFuture<Result<String, SourceError>>;
 }
 
 /// Preferences > Phone.
 pub trait PhoneActions {
-    fn status(&self) -> Outcome<Lossless>;
-    fn update_settings(&self, value: Lossless) -> Outcome<Lossless>;
-    fn update_device_permissions(&self, id: String, rights: Lossless) -> Outcome<Lossless>;
-    fn revoke_device(&self, id: String) -> Outcome<Lossless>;
-    fn create_pairing(&self) -> Outcome<Lossless>;
+    fn status(&self) -> Outcome<Value>;
+    fn update_settings(&self, value: Value) -> Outcome<Value>;
+    fn update_device_permissions(&self, id: String, rights: Value) -> Outcome<Value>;
+    fn revoke_device(&self, id: String) -> Outcome<Value>;
+    fn create_pairing(&self) -> Outcome<Value>;
     /// `None`: the file routes do not exist.
     fn files(&self) -> Option<PhoneFiles>;
     /// Why this phone may not do it.
@@ -108,31 +106,31 @@ pub trait PhoneActions {
 }
 
 impl PhoneActions for Gateway {
-    fn status(&self) -> Outcome<Lossless> {
+    fn status(&self) -> Outcome<Value> {
         let gateway = self.clone();
-        Box::pin(async move { Ok(gateway.status().await?.to_json().into()) })
+        Box::pin(async move { Ok(gateway.status().await?.to_json()) })
     }
 
-    fn update_settings(&self, value: Lossless) -> Outcome<Lossless> {
+    fn update_settings(&self, value: Value) -> Outcome<Value> {
         let gateway = self.clone();
-        Box::pin(async move { Ok(gateway.update_settings(value.to_value()).await?.to_json().into()) })
+        Box::pin(async move { Ok(gateway.update_settings(value).await?.to_json()) })
     }
 
-    fn update_device_permissions(&self, id: String, rights: Lossless) -> Outcome<Lossless> {
+    fn update_device_permissions(&self, id: String, rights: Value) -> Outcome<Value> {
         let gateway = self.clone();
-        Box::pin(async move { Ok(gateway.update_device_permissions(&id, rights.to_value()).await?.to_json().into()) })
+        Box::pin(async move { Ok(gateway.update_device_permissions(&id, rights).await?.to_json()) })
     }
 
-    fn revoke_device(&self, id: String) -> Outcome<Lossless> {
+    fn revoke_device(&self, id: String) -> Outcome<Value> {
         let gateway = self.clone();
-        Box::pin(async move { Ok(gateway.revoke_device(&id).await?.to_json().into()) })
+        Box::pin(async move { Ok(gateway.revoke_device(&id).await?.to_json()) })
     }
 
-    fn create_pairing(&self) -> Outcome<Lossless> {
+    fn create_pairing(&self) -> Outcome<Value> {
         let gateway = self.clone();
         Box::pin(async move {
             let link = gateway.create_pairing().await?;
-            Ok(object([("uri", text(&link.uri)), ("expiresAtMs", Lossless::Number(link.expires_at_ms as f64))]))
+            Ok(json!({ "uri": link.uri, "expiresAtMs": link.expires_at_ms }))
         })
     }
 
@@ -152,7 +150,7 @@ pub type HookStatus = Rc<dyn Fn() -> LocalFuture<io::Result<Vec<HookResult>>>>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PhoneMessage {
     pub message_id: String,
-    pub text: Units,
+    pub text: String,
     pub device: PeerDevice,
     pub files: Vec<ClaimedFile>,
     /// The board sends, and the member takes messages of boards.
@@ -162,17 +160,16 @@ pub struct PhoneMessage {
 /// Preferences > Machines, and the calls to the sessions of other machines.
 pub trait GroupActions {
     fn status(&self) -> LocalFuture<Result<GroupStatus, GroupError>>;
-    fn invite(&self) -> LocalFuture<Result<Lossless, GroupError>>;
-    fn join(&self, link: String, name: String) -> LocalFuture<Result<Lossless, GroupError>>;
-    fn remove(&self, machine_id: String) -> LocalFuture<Result<Lossless, GroupError>>;
-    fn leave(&self) -> LocalFuture<Result<Lossless, GroupError>>;
-    /// The keys of the request, which can be another key: see `routes-control.md` RTC-285.
-    fn set_settings(&self, change: Vec<(String, bool)>) -> LocalFuture<Result<Lossless, GroupError>>;
-    fn update(&self, machine_id: String) -> LocalFuture<Result<Lossless, GroupError>>;
+    fn invite(&self) -> LocalFuture<Result<Value, GroupError>>;
+    fn join(&self, link: String, name: String) -> LocalFuture<Result<Value, GroupError>>;
+    fn remove(&self, machine_id: String) -> LocalFuture<Result<Value, GroupError>>;
+    fn leave(&self) -> LocalFuture<Result<Value, GroupError>>;
+    fn set_settings(&self, change: Vec<(String, bool)>) -> LocalFuture<Result<Value, GroupError>>;
+    fn update(&self, machine_id: String) -> LocalFuture<Result<Value, GroupError>>;
     /// A phone of another machine can take a request now.
     fn member_phone_ready(&self, is_question: bool, was_seen: bool) -> bool;
     /// Sends an answer to the machine of the row; the device only for a next-step card.
-    fn answer_member(&self, row: Row, answer: Lossless, device: Option<PeerDevice>) -> LocalFuture<PeerReply>;
+    fn answer_member(&self, row: Row, answer: Value, device: Option<PeerDevice>) -> LocalFuture<PeerReply>;
     fn send_phone_message(&self, row: Row, message: PhoneMessage) -> LocalFuture<PeerReply>;
     /// A chat route of an online member, within 10 s; `None` for no reply.
     fn fetch_chat(&self, machine_id: String, path: String) -> LocalFuture<Option<PeerReply>>;
@@ -184,55 +181,54 @@ impl GroupActions for MachineGroup {
         Box::pin(async move { Ok(group.status().await?) })
     }
 
-    fn invite(&self) -> LocalFuture<Result<Lossless, GroupError>> {
+    fn invite(&self) -> LocalFuture<Result<Value, GroupError>> {
         let group = self.clone();
-        Box::pin(async move { Ok(group.invite().await?.to_json().into()) })
+        Box::pin(async move { Ok(group.invite().await?.to_json()) })
     }
 
-    fn join(&self, link: String, name: String) -> LocalFuture<Result<Lossless, GroupError>> {
+    fn join(&self, link: String, name: String) -> LocalFuture<Result<Value, GroupError>> {
         let group = self.clone();
         Box::pin(async move {
             let id = group.join_group(&link, &name).await?;
-            Ok(object([("joined", Lossless::Bool(true)), ("groupId", text(&id))]))
+            Ok(json!({ "joined": true, "groupId": id }))
         })
     }
 
-    fn remove(&self, machine_id: String) -> LocalFuture<Result<Lossless, GroupError>> {
+    fn remove(&self, machine_id: String) -> LocalFuture<Result<Value, GroupError>> {
         let group = self.clone();
-        Box::pin(async move { Ok(group.remove(&machine_id).await?.json.into()) })
+        Box::pin(async move { Ok(group.remove(&machine_id).await?.json) })
     }
 
-    fn leave(&self) -> LocalFuture<Result<Lossless, GroupError>> {
+    fn leave(&self) -> LocalFuture<Result<Value, GroupError>> {
         let group = self.clone();
         Box::pin(async move {
             group.leave_group().await?;
-            Ok(object([("left", Lossless::Bool(true))]))
+            Ok(json!({ "left": true }))
         })
     }
 
-    fn set_settings(&self, change: Vec<(String, bool)>) -> LocalFuture<Result<Lossless, GroupError>> {
+    fn set_settings(&self, change: Vec<(String, bool)>) -> LocalFuture<Result<Value, GroupError>> {
         let group = self.clone();
-        Box::pin(async move { Ok(group.set_settings(change).await?.json.into()) })
+        Box::pin(async move { Ok(group.set_settings(change).await?.json) })
     }
 
-    fn update(&self, machine_id: String) -> LocalFuture<Result<Lossless, GroupError>> {
+    fn update(&self, machine_id: String) -> LocalFuture<Result<Value, GroupError>> {
         let group = self.clone();
-        Box::pin(async move { Ok(group.update(&machine_id).await?.json.into()) })
+        Box::pin(async move { Ok(group.update(&machine_id).await?.json) })
     }
 
     fn member_phone_ready(&self, is_question: bool, was_seen: bool) -> bool {
         self.member_phone_ready(is_question, was_seen)
     }
 
-    fn answer_member(&self, row: Row, answer: Lossless, device: Option<PeerDevice>) -> LocalFuture<PeerReply> {
+    fn answer_member(&self, row: Row, answer: Value, device: Option<PeerDevice>) -> LocalFuture<PeerReply> {
         let group = self.clone();
-        Box::pin(async move { group.answer_member(&row, answer.to_value(), device).await })
+        Box::pin(async move { group.answer_member(&row, answer, device).await })
     }
 
     fn send_phone_message(&self, row: Row, message: PhoneMessage) -> LocalFuture<PeerReply> {
         let group = self.clone();
         let PhoneMessage { message_id, text, device, files, is_from_board } = message;
-        let text = text.to_string_lossy();
         Box::pin(async move { group.send_phone_message(&row, &message_id, text, device, files, is_from_board).await })
     }
 
@@ -248,38 +244,38 @@ impl GroupActions for MachineGroup {
 
 /// The routes of the message relay.
 pub trait RelayActions {
-    fn homes(&self, sources: Vec<AppSource>) -> Outcome<Lossless>;
-    fn remote_peers(&self) -> Lossless;
-    fn send(&self, body: Lossless) -> LocalFuture<PeerReply>;
+    fn homes(&self, sources: Vec<AppSource>) -> Outcome<Value>;
+    fn remote_peers(&self) -> Value;
+    fn send(&self, body: Value) -> LocalFuture<PeerReply>;
     /// For `GET /api/group`.
-    fn status(&self) -> Lossless;
+    fn status(&self) -> Value;
     fn is_running(&self) -> bool;
     /// One bound write: the target, the sender, the message, and its text as native input.
     fn deliver_bound_phone(
         &self,
         binding: Binding,
-        sender: Lossless,
-        message: Lossless,
-        phone_input: Units,
+        sender: Value,
+        message: Value,
+        phone_input: String,
     ) -> LocalFuture<Result<SendOutcome, RelayError>>;
 }
 
 impl RelayActions for RelaySupervisor {
-    fn homes(&self, sources: Vec<AppSource>) -> Outcome<Lossless> {
+    fn homes(&self, sources: Vec<AppSource>) -> Outcome<Value> {
         let relay = self.clone();
-        Box::pin(async move { relay.homes(sources).await.map(Into::into) })
+        Box::pin(async move { relay.homes(sources).await })
     }
 
-    fn remote_peers(&self) -> Lossless {
-        self.remote_peers().into()
+    fn remote_peers(&self) -> Value {
+        self.remote_peers()
     }
 
-    fn send(&self, body: Lossless) -> LocalFuture<PeerReply> {
-        self.send(body.to_value())
+    fn send(&self, body: Value) -> LocalFuture<PeerReply> {
+        self.send(body)
     }
 
-    fn status(&self) -> Lossless {
-        self.status().to_json().into()
+    fn status(&self) -> Value {
+        self.status().to_json()
     }
 
     fn is_running(&self) -> bool {
@@ -289,33 +285,28 @@ impl RelayActions for RelaySupervisor {
     fn deliver_bound_phone(
         &self,
         binding: Binding,
-        sender: Lossless,
-        message: Lossless,
-        phone_input: Units,
+        sender: Value,
+        message: Value,
+        phone_input: String,
     ) -> LocalFuture<Result<SendOutcome, RelayError>> {
-        self.deliver_bound_phone(
-            binding,
-            sender.to_value(),
-            message.to_value(),
-            Some(phone_input.to_string_lossy().into()),
-        )
+        self.deliver_bound_phone(binding, sender, message, Some(phone_input.into()))
     }
 }
 
 /// The check and the install of ASB Bridge.
 pub trait BridgeActions {
-    fn status(&self, is_forced: bool) -> Outcome<Lossless>;
-    fn install(&self, body: Lossless) -> LocalFuture<io::Result<PeerReply>>;
+    fn status(&self, is_forced: bool) -> Outcome<Value>;
+    fn install(&self, body: Value) -> LocalFuture<io::Result<PeerReply>>;
 }
 
 impl BridgeActions for Coverage {
-    fn status(&self, is_forced: bool) -> Outcome<Lossless> {
+    fn status(&self, is_forced: bool) -> Outcome<Value> {
         let coverage = self.clone();
-        Box::pin(async move { Ok(coverage.status(is_forced).await.into()) })
+        Box::pin(async move { Ok(coverage.status(is_forced).await) })
     }
 
-    fn install(&self, body: Lossless) -> LocalFuture<io::Result<PeerReply>> {
-        self.install(&body.to_value())
+    fn install(&self, body: Value) -> LocalFuture<io::Result<PeerReply>> {
+        self.install(&body)
     }
 }
 
@@ -420,25 +411,25 @@ pub struct MemberSend {
     /// `prompting`, `bypass`, or `unknown`.
     pub mode: String,
     /// Not checked here.
-    pub message: Lossless,
+    pub message: Value,
     /// What is left after the read of the body and the wait for the board.
     pub remaining_ms: f64,
 }
 
 /// The routes of ASB Bridge and `asb agent`. Each function gets the cached board.
 pub trait AgentActions {
-    fn resolve_session(&self, request: ResolveRequest, board: SharedBoard) -> Outcome<Lossless>;
-    fn open_session(&self, request: ResolveRequest, board: SharedBoard) -> Outcome<Lossless>;
-    fn resolve_bound(&self, request: BoundRequest, board: SharedBoard) -> Outcome<Lossless>;
-    fn list_references(&self, request: ListRequest, board: SharedBoard) -> Outcome<Lossless>;
-    fn send_member(&self, request: MemberSend, board: SharedBoard) -> Outcome<Lossless>;
+    fn resolve_session(&self, request: ResolveRequest, board: SharedBoard) -> Outcome<Value>;
+    fn open_session(&self, request: ResolveRequest, board: SharedBoard) -> Outcome<Value>;
+    fn resolve_bound(&self, request: BoundRequest, board: SharedBoard) -> Outcome<Value>;
+    fn list_references(&self, request: ListRequest, board: SharedBoard) -> Outcome<Value>;
+    fn send_member(&self, request: MemberSend, board: SharedBoard) -> Outcome<Value>;
 }
 
 /// The machines of the top bar: this one first.
 pub type PanelMachines = Rc<dyn Fn() -> Outcome<Vec<GroupMember>>>;
 
 /// Watches the screen of agy for the dialog of an approval: the request ID, the session key, and the approval. The watch ends when the value goes away.
-pub type WatchAgy = Rc<dyn Fn(&str, &str, &Lossless) -> Option<Watch>>;
+pub type WatchAgy = Rc<dyn Fn(&str, &str, &Value) -> Option<Watch>>;
 
 /// One bind of a local row for a phone message or a next-step answer (`bindMemberTarget`).
 #[derive(Clone, Debug, PartialEq, Eq)]

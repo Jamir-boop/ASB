@@ -494,7 +494,7 @@ pub async fn main<'a>(args: &[&str], options: &ServiceOptions<'a>) -> io::Result
         let mut follow = false;
         if let Some(ref runtime) = running {
             let reply = request_status(options, runtime).await?;
-            let body = reply.body.to_value();
+            let body = reply.body;
             let clients = body["ui"]["clients"].as_array().filter(|_| reply.status_code == 200);
             follow = !clients.ok_or_else(|| io::Error::other("Cannot read ASB board status."))?.is_empty();
         }

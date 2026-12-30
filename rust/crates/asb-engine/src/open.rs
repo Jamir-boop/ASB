@@ -12,7 +12,7 @@ use asb_core::app_raise::{AppQuery, find_desktop_app_id};
 use asb_core::claude::remote::claude_remote_deep_link;
 use asb_core::claude::rows::open_claude_thread;
 use asb_core::focus::{KittyFocus, focus_agy_in_kitty};
-use asb_core::js::{self, Units};
+use asb_core::js;
 use asb_core::kitty_window::{default_kitty, default_kitty_with};
 use asb_core::mcode::rows::{McodeTools, focus_mcode_in_kitty, focus_mcode_in_windows_terminal};
 use asb_core::opencode::kitty::{WantedSession, find_open_code_kitty_window, focus_open_code_kitty_window};
@@ -252,7 +252,7 @@ impl OpenTools {
         }
         let token = &request.activation_token;
         if !request.launcher.is_empty() {
-            let launcher = validate_source_launcher(&Units::from(&*request.launcher), Platform::CURRENT)
+            let launcher = validate_source_launcher(&request.launcher.as_str().into(), Platform::CURRENT)
                 .map_err(|failed| error(failed.to_string()))?
                 .to_string_lossy();
             let env = opener_env(token, &self.env, self.platform);

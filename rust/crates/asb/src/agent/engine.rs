@@ -21,7 +21,7 @@ impl Engine<'_> {
     pub async fn api(&self, route: &str, options: RequestOptions) -> Result<Value, Failure> {
         let reply = request_instance(self.runtime, route, options).await;
         let reply = reply.map_err(|error| Failure::new("connection_failed", error.message))?;
-        let body = reply.body.to_value();
+        let body = reply.body;
         let code = match reply.status_code {
             200 => return Ok(body),
             409 => {

@@ -4,8 +4,7 @@ use std::io;
 use std::rc::Rc;
 
 use asb_core::hook_install::{PermissionRequestHook, phone_hook_launcher};
-use asb_core::js::{self, Lossless};
-use asb_core::machine_group::{object, text, text_of};
+use asb_core::js;
 use asb_core::sources::{AppSource, SourceError};
 use asb_core::usage::buckets::Period;
 use asb_core::usage::ledger::ExportDocument;
@@ -36,11 +35,11 @@ fn internal(error: impl std::fmt::Display) -> HttpError {
 }
 
 /// The JSON of a reply of `targets`, or of its refusal.
-fn json_of<T: serde::Serialize>(reply: &T) -> Result<Lossless, HttpError> {
-    serde_json::to_value(reply).map(Lossless::from).map_err(internal)
+fn json_of<T: serde::Serialize>(reply: &T) -> Result<Value, HttpError> {
+    serde_json::to_value(reply).map_err(internal)
 }
 
-fn reply_of<T: serde::Serialize>(reply: Result<T, Refusal>) -> Result<Lossless, HttpError> {
+fn reply_of<T: serde::Serialize>(reply: Result<T, Refusal>) -> Result<Value, HttpError> {
     match reply {
         Ok(reply) => json_of(&reply),
         Err(refusal) => json_of(&refusal),
@@ -52,12 +51,10 @@ fn caller_of(caller: &TaskCaller) -> Caller<'_> {
 }
 
 /// `{ peers: [{ machineId, sessionId }] }`
-fn listed_peers(remote: &Lossless) -> Vec<ListedPeer> {
-    let Some(Lossless::Array(peers)) = remote.get("peers") else { return Vec::new() };
-    let peer = |peer: &Lossless| {
-        Some(ListedPeer { machine_id: text_of(peer.get("machineId"))?, session_id: text_of(peer.get("sessionId"))? })
-    };
-    peers.iter().filter_map(peer).collect()
+fn listed_peers(remote: &Value) -> Vec<ListedPeer> {
+    let text = |peer: &Value, name: &str| peer[name].as_str().map(str::to_owned);
+    let peer = |peer| Some(ListedPeer { machine_id: text(peer, "machineId")?, session_id: text(peer, "sessionId")? });
+    remote["peers"].as_array().into_iter().flatten().filter_map(peer).collect()
 }
 
 /// The mark as it goes to the other machines. A discard stays on this machine.
@@ -191,18 +188,18 @@ impl RowActions for Switchboard {
 }
 
 impl SourceActions for Switchboard {
-    fn list(&self, board: SharedBoard) -> Outcome<Lossless> {
+    fn list(&self, board: SharedBoard) -> Outcome<Value> {
         let registry = self.options().registry.registry.clone();
         Box::pin(async move {
             let (providers, rows) = {
                 let board = board.borrow();
                 (board.providers.clone(), board.threads.clone())
             };
-            spawn_blocking(move || registry.report(&providers, &rows)).await.map_err(internal)
+            spawn_blocking(move || registry.report(&providers, &rows).to_value()).await.map_err(internal)
         })
     }
 
-    fn update(&self, source: Lossless, expected_revision: Option<String>) -> LocalFuture<Result<String, SourceError>> {
+    fn update(&self, source: Value, expected_revision: Option<String>) -> LocalFuture<Result<String, SourceError>> {
         let (board, saved) = (self.clone(), self.options().registry.update(source, expected_revision));
         Box::pin(async move {
             let revision = saved.await?;
@@ -245,7 +242,7 @@ impl UsageActions for Switchboard {
 }
 
 impl AgentActions for Switchboard {
-    fn resolve_session(&self, request: ResolveRequest, board: SharedBoard) -> Outcome<Lossless> {
+    fn resolve_session(&self, request: ResolveRequest, board: SharedBoard) -> Outcome<Value> {
         let switchboard = self.clone();
         Box::pin(async move {
             let rows = switchboard.request_board(&board).await.map_err(internal)?;
@@ -253,8 +250,8 @@ impl AgentActions for Switchboard {
                 Err(refusal) => json_of(&refusal),
                 Ok((resolved, name)) => {
                     let mut reply = json_of(&resolved)?;
-                    if let (Lossless::Object(reply), Some(name)) = (&mut reply, name) {
-                        reply.insert("sendName".into(), Lossless::String(name));
+                    if let Some(name) = name {
+                        reply["sendName"] = name.into();
                     }
                     Ok(reply)
                 }
@@ -262,7 +259,7 @@ impl AgentActions for Switchboard {
         })
     }
 
-    fn open_session(&self, request: ResolveRequest, board: SharedBoard) -> Outcome<Lossless> {
+    fn open_session(&self, request: ResolveRequest, board: SharedBoard) -> Outcome<Value> {
         let switchboard = self.clone();
         Box::pin(async move {
             let rows = switchboard.request_board(&board).await.map_err(internal)?;
@@ -271,7 +268,7 @@ impl AgentActions for Switchboard {
         })
     }
 
-    fn resolve_bound(&self, request: BoundRequest, board: SharedBoard) -> Outcome<Lossless> {
+    fn resolve_bound(&self, request: BoundRequest, board: SharedBoard) -> Outcome<Value> {
         let switchboard = self.clone();
         Box::pin(async move {
             let rows = switchboard.request_board(&board).await.map_err(internal)?;
@@ -286,17 +283,14 @@ impl AgentActions for Switchboard {
             match switchboard.bind_or_wake(&wish, &context, bind).await {
                 Ok(Reach::Bound(bound)) => json_of(&bound),
                 Ok(Reach::WakeReady) => Err(internal("A send got no target.")),
-                Err(NotBound { code, message }) => Ok(object([
-                    ("apiVersion", Lossless::Number(1.0)),
-                    ("ok", Lossless::Bool(false)),
-                    ("code", text(code)),
-                    ("message", text(&message)),
-                ])),
+                Err(NotBound { code, message }) => {
+                    Ok(json!({ "apiVersion": 1, "ok": false, "code": code, "message": message }))
+                }
             }
         })
     }
 
-    fn list_references(&self, request: ListRequest, board: SharedBoard) -> Outcome<Lossless> {
+    fn list_references(&self, request: ListRequest, board: SharedBoard) -> Outcome<Value> {
         let switchboard = self.clone();
         Box::pin(async move {
             let rows = switchboard.request_board(&board).await.map_err(internal)?;
@@ -307,24 +301,22 @@ impl AgentActions for Switchboard {
         })
     }
 
-    fn send_member(&self, request: MemberSend, board: SharedBoard) -> Outcome<Lossless> {
+    fn send_member(&self, request: MemberSend, board: SharedBoard) -> Outcome<Value> {
         let started_at_ms = js::now_ms();
         let switchboard = self.clone();
         Box::pin(async move {
             let MemberSend { reference, caller, mode, message, remaining_ms } = request;
-            let message_id = message.get("msgId").cloned().unwrap_or(Lossless::Null);
+            let message_id = message["msgId"].clone();
             let reply = |outcome: &str, code: Option<&str>| {
-                let start = [
-                    ("apiVersion", Lossless::Number(1.0)),
-                    ("pid", Lossless::Number(f64::from(std::process::id()))),
-                    ("msgId", message_id),
-                    ("outcome", text(outcome)),
-                ];
-                let reason = code.into_iter().flat_map(|code| {
-                    let message = not_sent_message(code).map(|message| ("message", text(message)));
-                    [("code", text(code))].into_iter().chain(message)
-                });
-                object(start.into_iter().chain(reason))
+                let mut reply =
+                    json!({ "apiVersion": 1, "pid": std::process::id(), "msgId": message_id, "outcome": outcome });
+                if let Some(code) = code {
+                    reply["code"] = code.into();
+                    if let Some(message) = not_sent_message(code) {
+                        reply["message"] = message.into();
+                    }
+                }
+                reply
             };
             let not_sent = |code| ("not-sent", Some(code));
             let rows = switchboard.request_board(&board).await.map_err(internal)?;
@@ -337,13 +329,13 @@ impl AgentActions for Switchboard {
                     return Ok(reply(outcome, code));
                 }
             };
-            let sender = json!({ "sessionId": caller.runtime_session_id, "name": target.name.to_string_lossy(),
+            let sender = json!({ "sessionId": caller.runtime_session_id, "name": target.name,
                 "mode": mode, "agent": "codex" });
             let used_ms = (js::now_ms() - started_at_ms) as f64;
             let send = ExactSend {
                 identity: target.identity,
                 sender,
-                message: message.to_value(),
+                message,
                 remaining_ms: (remaining_ms - used_ms).max(0.0) as i64,
                 return_to: target.return_to,
                 receipt_reference: Some(reference),
@@ -375,11 +367,11 @@ impl GroupServer for Switchboard {
     }
 
     fn open_requests(&self, row: &asb_core::row::Row) -> Vec<Value> {
-        self.server().open_requests(row).iter().map(Lossless::to_value).collect()
+        self.server().open_requests(row)
     }
 
     fn answer_local_thread(&self, thread_id: &str, answer: Value, device: Option<PeerDevice>) -> Option<Reply> {
-        self.server().answer_local_thread(thread_id, answer.into(), device)
+        self.server().answer_local_thread(thread_id, answer, device)
     }
 
     fn chat_member(&self, chat: MemberChat) -> Option<Reply> {

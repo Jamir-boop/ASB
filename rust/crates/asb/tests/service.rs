@@ -493,7 +493,7 @@ fn a_change_of_the_mode_hands_an_open_board_to_the_next_engine() {
                     assert_eq!((runtime, route), (&old, "/api/agent/status"), "{name}");
                     events.lock().unwrap().push("board status");
                     let clients = if is_open { r#"[{"clientId":"board"}]"# } else { "[]" };
-                    let body = js::parse_lossless(&format!(r#"{{"ui":{{"clients":{clients}}}}}"#)).unwrap();
+                    let body = js::parse(&format!(r#"{{"ui":{{"clients":{clients}}}}}"#)).unwrap();
                     Box::pin(async { Ok(InstanceReply { status_code: 200, body }) })
                         as BoxFuture<'_, io::Result<InstanceReply>>
                 };

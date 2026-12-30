@@ -4,9 +4,8 @@ use std::cell::RefCell;
 use std::io;
 use std::rc::Rc;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::local_http::exact_keys;
-use asb_core::machine_group::has_fields;
 use asb_core::runtime_text::read_text;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -30,34 +29,26 @@ pub(super) struct Palette {
     pub text: Rc<str>,
 }
 
-/// `colors` has one key with the names of more colors in it: 1.26.0 throws there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct BrokenColors;
-
 impl Palette {
     /// `None` for a value that is not exactly a palette.
-    fn read(value: &Lossless) -> Result<Option<Self>, BrokenColors> {
+    fn read(value: &Value) -> Option<Self> {
         let is_color = |value: &Value| {
             let digits = value.as_str().and_then(|text| text.strip_prefix('#'));
             digits.is_some_and(|digits| digits.len() == 6 && digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
         };
-        let Some(colors) = value.get("colors") else { return Ok(None) };
-        if !has_fields(value, &["mode", "colors"]) || !has_fields(colors, &KEYS) {
-            return Ok(None);
-        }
-        let (mode, colors) = (value.get("mode").map(Lossless::to_value).unwrap_or_default(), colors.to_value());
-        let has_colors = colors.as_object().is_some_and(|colors| colors.values().all(is_color));
-        if !matches!(mode.as_str(), Some("gnome" | "custom")) || !has_colors {
-            return Ok(None);
-        }
-        if !exact_keys(&colors, &KEYS, &[]) {
-            return Err(BrokenColors);
+        let (mode, colors) = (&value["mode"], &value["colors"]);
+        let is_palette = exact_keys(value, &["mode", "colors"], &[])
+            && matches!(mode.as_str(), Some("gnome" | "custom"))
+            && exact_keys(colors, &KEYS, &[])
+            && KEYS.iter().all(|key| is_color(&colors[*key]));
+        if !is_palette {
+            return None;
         }
         let color = |key: &str| colors[key].as_str().unwrap_or_default().to_ascii_lowercase();
         let ordered: serde_json::Map<String, Value> =
             KEYS.iter().map(|key| ((*key).to_owned(), color(key).into())).collect();
         let text = js::stringify(&json!({ "mode": mode, "colors": ordered }));
-        Ok(Some(Self { accent: color("accent"), text: text.into() }))
+        Some(Self { accent: color("accent"), text: text.into() })
     }
 }
 
@@ -75,8 +66,8 @@ impl PaletteStore {
             _ => match read_text(file) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => None,
                 text => {
-                    let value = text.ok().and_then(|text| js::parse_lossless(&text).ok());
-                    let palette = value.and_then(|value| Palette::read(&value).ok().flatten());
+                    let value = text.ok().and_then(|text| js::parse(&text).ok());
+                    let palette = value.and_then(|value| Palette::read(&value));
                     if palette.is_none() {
                         log(WARNING);
                     }
@@ -128,11 +119,7 @@ impl Inner {
                 return Answer::error(status, if status == 400 { INVALID } else { FAILED });
             }
         };
-        let palette = match Palette::read(&body) {
-            Ok(Some(palette)) => palette,
-            Ok(None) => return Answer::error(400, INVALID),
-            Err(BrokenColors) => return Answer::error(500, FAILED),
-        };
+        let Some(palette) = Palette::read(&body) else { return Answer::error(400, INVALID) };
         let Ok(is_changed) = self.palette.save(palette).await else { return Answer::error(500, FAILED) };
         if is_changed {
             self.snapshot.invalidate("asb-palette", Invalidation::IN_PLACE);

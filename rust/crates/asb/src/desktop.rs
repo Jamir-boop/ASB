@@ -337,12 +337,12 @@ pub async fn main(env: &Env, home: &str, platform: Platform, root: &str, program
         Box::pin(async move {
             let options = RequestOptions {
                 method: "POST",
-                body: Some(json!({ "window": kind }).into()),
+                body: Some(json!({ "window": kind })),
                 timeout: Duration::from_secs(5),
                 ..RequestOptions::default()
             };
             let reply = request_instance(&runtime, "/api/engine/show-window", options).await;
-            reply.is_ok_and(|reply| reply.status_code == 200 && reply.body.to_value()["shown"] == true)
+            reply.is_ok_and(|reply| reply.status_code == 200 && reply.body["shown"] == true)
         })
     };
     let tools = EngineTools::new(env, home, program, &find);
