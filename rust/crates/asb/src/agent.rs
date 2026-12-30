@@ -11,15 +11,15 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use asb_bridge::delivery::named_peer;
-use asb_core::js::{Lossless, Units, stringify_lossless};
+use asb_core::js::{self, Lossless};
 use asb_core::path;
 use asb_core::platform::{Platform, current_env, env_text, home_dir};
 use asb_core::process::error_code;
 use asb_core::program::{self, Origin};
 use asb_core::references::parse_reference;
 use asb_engine::instance::{RequestOptions, ServiceRuntime, read_service_runtime};
+use serde_json::{Value, json};
 
-use crate::hook::{is_text, is_truthy, object, text_in, text_of};
 use crate::{hook_agy, hook_mcode, hook_wait};
 use engine::Engine;
 use hooks::{HookReply, HookSetup};
@@ -27,12 +27,12 @@ use sources::SourceCommand;
 
 const USAGE: &str = "Usage: asb agent status [--json] | peers [--json] | sources list [--json] | sources get <id|name> [--json] | sources add --file <json-file|-> [--json] | sources update <id|name> --file <json-file|-> [--json] | sources remove <id|name> [--json] | resolve-session <reference> [--source <source-id>] [--json] | open-session <reference> [--wait <seconds>] [--json] | claude-wait | codex-wait | agy-hook <event> | agy-hook install|remove|status [--file <path>] [--json] | mcode-hook install|remove|status [--file <path>] [--data-dir <dir>] [--json] | claude-hook install|remove|status [--config-dir <dir>] [--json] | codex-hook install|remove|status [--codex-home <dir>] [--json]";
 
-/// `error.code` and `error.message`. A text of the engine keeps a lone surrogate.
+/// `error.code` and `error.message`.
 #[derive(Debug)]
 struct Failure {
     /// Empty for none.
-    code: Units,
-    message: Units,
+    code: String,
+    message: String,
 }
 
 impl Failure {
@@ -44,9 +44,9 @@ impl Failure {
         Self::new("usage", USAGE)
     }
 
-    fn into_json(self, default_code: &str) -> Lossless {
-        let code = if self.code.is_empty() { default_code.into() } else { self.code };
-        object([("code", code.into()), ("message", self.message.into())])
+    fn into_json(self, default_code: &str) -> Value {
+        let code = if self.code.is_empty() { default_code } else { &self.code };
+        json!({ "code": code, "message": self.message })
     }
 }
 
@@ -104,20 +104,8 @@ fn is_source_id(text: &str) -> bool {
         && text.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
 }
 
-/// `{ ok: true, command, ...fields }`
-fn success<'a>(command: &str, fields: impl IntoIterator<Item = (&'a str, Lossless)>) -> Lossless {
-    object([("ok", Lossless::Bool(true)), ("command", text_of(command))].into_iter().chain(fields))
-}
-
-/// `{ ...value, [key]: field }`: an old key keeps its place.
-fn set(value: &mut Lossless, key: &str, field: Lossless) {
-    if let Lossless::Object(fields) = value {
-        fields.insert(key.into(), field);
-    }
-}
-
 /// `remember_runtime` gets the engine as soon as its token can be in an output.
-async fn run(args: &[String], home: &str, remember_runtime: &mut Option<ServiceRuntime>) -> Result<Lossless, Failure> {
+async fn run(args: &[String], home: &str, remember_runtime: &mut Option<ServiceRuntime>) -> Result<Value, Failure> {
     let command = parse_args(args)?;
     let input = if let Command::Sources(command) = &command { command.read_input()? } else { None };
     let env = current_env();
@@ -134,7 +122,7 @@ async fn run(args: &[String], home: &str, remember_runtime: &mut Option<ServiceR
         _ => canonical(&path::join(&[home, ".claude"])),
     };
     match command {
-        Command::Status => Ok(success("status", [("instance", instance)])),
+        Command::Status => Ok(json!({ "ok": true, "command": "status", "instance": instance })),
         Command::Peers => peers::list(&engine.sources().await?.1, home),
         Command::Resolve { reference, source_id } => {
             resolve_session(&engine, &session_body(reference, source_id, &config_dir()?)).await
@@ -154,67 +142,69 @@ fn canonical(folder: &str) -> io::Result<String> {
     }
 }
 
-fn session_body(reference: &str, source_id: Option<&str>, config_dir: &str) -> Lossless {
-    let source_id = source_id.map(|id| ("sourceId", text_of(id)));
-    let fields = [Some(("reference", text_of(reference))), source_id, Some(("configDir", text_of(config_dir)))];
-    object(fields.into_iter().flatten())
+fn session_body(reference: &str, source_id: Option<&str>, config_dir: &str) -> Value {
+    let mut body = json!({ "reference": reference, "configDir": config_dir });
+    if let Some(id) = source_id {
+        body["sourceId"] = id.into();
+    }
+    body
 }
 
 /// The reply to `resolve-session` or `open-session`, with no name that another agent cannot use.
-async fn session_reply(engine: &Engine<'_>, command: &str, body: &Lossless) -> Result<Lossless, Failure> {
+async fn session_reply(engine: &Engine<'_>, command: &str, body: &Value) -> Result<Value, Failure> {
     let options = RequestOptions {
         method: "POST",
-        body: Some(body.clone()),
+        body: Some(Lossless::from(body.clone())),
         timeout: Duration::from_secs(15),
         max_bytes: 16 * 1024,
         headers: Vec::new(),
     };
     let mut value = engine.api(&format!("/api/agent/{command}"), options).await?;
-    let is_ok = match (value.get("apiVersion"), value.get("ok")) {
-        (Some(Lossless::Number(1.0)), Some(Lossless::Bool(is_ok))) => *is_ok,
+    let is_ok = match (value["apiVersion"].as_f64(), value["ok"].as_bool()) {
+        (Some(1.0), Some(is_ok)) => is_ok,
         _ => return Err(Failure::new("invalid_response", "ASB sent an invalid resolve result.")),
     };
     if !is_ok {
-        let text = |key: &str, default: &str| text_in(&value, key).cloned().unwrap_or_else(|| default.into());
+        let text = |key: &str, default: &str| value[key].as_str().unwrap_or(default).to_owned();
         return Err(Failure {
             code: text("code", "invalid_response"),
             message: text("message", "ASB could not resolve the reference."),
         });
     }
-    let is_name = |name: &Units| !name.is_empty() && name.len() <= 256 && !has_hidden_letter(name);
-    if !text_in(&value, "sendName").is_some_and(is_name)
-        && let Lossless::Object(fields) = &mut value
+    let is_name = |name: &str| !name.is_empty() && js::utf16_len(name) <= 256 && !has_hidden_letter(name);
+    if !value["sendName"].as_str().is_some_and(is_name)
+        && let Some(fields) = value.as_object_mut()
     {
-        fields.shift_remove(&Units::from("sendName"));
+        fields.shift_remove("sendName");
     }
     Ok(value)
 }
 
-/// `/[\p{C}\p{Zl}\p{Zp}]/u`. The header of a peer message has the same rule, and refuses `,`, `[`, and `]` too.
-fn has_hidden_letter(name: &Units) -> bool {
+/// `/[\p{C}\p{Zl}\p{Zp}]/u`. The header of a peer message has the same rule, and refuses `,`, `[`, and `]` too. A name with half an emoji has U+FFFD, which
+/// it refuses.
+fn has_hidden_letter(name: &str) -> bool {
     let is_hidden =
         |letter: char| !matches!(letter, ',' | '[' | ']') && named_peer(Some(&format!("x{letter}"))).is_none();
-    !name.is_well_formed() || name.to_string_lossy().chars().any(is_hidden)
+    name.chars().any(is_hidden)
 }
 
-async fn resolve_session(engine: &Engine<'_>, body: &Lossless) -> Result<Lossless, Failure> {
+async fn resolve_session(engine: &Engine<'_>, body: &Value) -> Result<Value, Failure> {
     let mut value = session_reply(engine, "resolve-session", body).await?;
-    let reference = value.get("identity").and_then(|identity| text_in(identity, "reference"));
-    if let Some(reference) = reference.and_then(|text| parse_reference(&text.to_string_lossy()).ok()) {
-        set(&mut value, "compactReference", text_of(&reference.compact()));
+    if let Some(reference) = value["identity"]["reference"].as_str().and_then(|text| parse_reference(text).ok()) {
+        value["compactReference"] = reference.compact().into();
     }
-    set(&mut value, "ok", Lossless::Bool(true));
-    set(&mut value, "command", text_of("resolve-session"));
+    value["ok"] = true.into();
+    value["command"] = "resolve-session".into();
     Ok(value)
 }
 
-async fn open_session(engine: &Engine<'_>, body: &Lossless, wait_seconds: u64) -> Result<Lossless, Failure> {
+async fn open_session(engine: &Engine<'_>, body: &Value, wait_seconds: u64) -> Result<Value, Failure> {
     let mut value = session_reply(engine, "open-session", body).await?;
-    if !["live", "opened", "refused"].iter().any(|result| is_text(value.get("result"), result)) {
+    if !matches!(value["result"].as_str(), Some("live" | "opened" | "refused")) {
         return Err(Failure::new("invalid_response", "ASB sent an invalid open result."));
     }
     let start = Instant::now();
-    let seconds = if is_text(value.get("result"), "opened") { wait_seconds } else { 0 };
+    let seconds = if value["result"] == "opened" { wait_seconds } else { 0 };
     for second in 1..=seconds {
         let until_poll = Duration::from_secs(second).saturating_sub(start.elapsed());
         if until_poll.is_zero() {
@@ -223,8 +213,8 @@ async fn open_session(engine: &Engine<'_>, body: &Lossless, wait_seconds: u64) -
         tokio::time::sleep(until_poll).await;
         let resolved = session_reply(engine, "resolve-session", body).await?;
         if let Some(name) = resolved.get("sendName") {
-            set(&mut value, "result", text_of("live"));
-            set(&mut value, "sendName", name.clone());
+            value["result"] = "live".into();
+            value["sendName"] = name.clone();
             break;
         }
     }
@@ -265,30 +255,25 @@ fn engine_command(args: &[String], home: &str) -> i32 {
     let result = result.unwrap_or_else(|failure| {
         let word = |index: usize| args.get(index).map_or("", String::as_str);
         let command = if word(0) == "sources" { format!("sources.{}", word(1)) } else { word(0).to_owned() };
-        object([
-            ("ok", Lossless::Bool(false)),
-            ("command", text_of(&command)),
-            ("error", failure.into_json("agent_error")),
-        ])
+        json!({ "ok": false, "command": command, "error": failure.into_json("agent_error") })
     });
-    let mut output =
-        if args.iter().any(|arg| arg == "--json") { stringify_lossless(&result) } else { text::human(&result) };
+    let mut output = if args.iter().any(|arg| arg == "--json") { js::stringify(&result) } else { text::human(&result) };
     if let Some(runtime) = runtime {
         output = output.replace(&runtime.source_token, "[redacted]");
     }
-    let is_ok = result.get("ok").is_some_and(is_truthy);
+    let is_ok = js::truthy(&result["ok"]);
     if is_ok {
         program::log(&output);
     } else {
         program::log_error(&output);
     }
-    let is_open = is_text(result.get("command"), "open-session");
-    match (is_ok, text_in(&result, "result").map(Units::to_string_lossy).as_deref()) {
+    let is_open = result["command"] == "open-session";
+    match (is_ok, result["result"].as_str()) {
         (true, Some("live")) if is_open => 0,
         (true, Some("opened")) if is_open => 3,
         (true, _) if is_open => 4,
         (true, _) => 0,
-        (false, _) if is_text(result.get("error").and_then(|error| error.get("code")), "usage") => 2,
+        (false, _) if result["error"]["code"] == "usage" => 2,
         (false, _) => 1,
     }
 }

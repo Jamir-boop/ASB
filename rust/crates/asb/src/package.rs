@@ -6,9 +6,8 @@ use std::fs;
 use std::io;
 
 use asb_core::folder::read_dir_entries;
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::linux_system::engine_check;
-use asb_core::machine_group::{object, text, text_of};
 use asb_core::machine_update::{
     PROGRAM_HASHES, PROGRAM_SYSTEMS, archive_hash, program_archive, program_system, rename, sha256_hex, systems_dir,
     unpack_program,
@@ -27,6 +26,7 @@ use asb_core::safe_file::{
     contents, copy_new, create_dir, mode, remove_all, replace, safe_parents, set_mode, write_file,
 };
 use indexmap::IndexMap;
+use serde_json::{Map, Value, json};
 
 use crate::icon::{ASB_APP_ID, IconOptions, IconResult, IconStatus, register_app_icon};
 use crate::package_build::{self, BuildOptions};
@@ -177,9 +177,9 @@ fn is_version(text: &str) -> bool {
 /// The version of the package in this folder.
 pub(crate) fn version(root: &str) -> io::Result<String> {
     let file = join(&[root, "package.json"]);
-    let package = js::parse_lossless(&read_text(&file)?).map_err(|error| failure(format!("{file}: {error}")))?;
-    let version = text_of(package.get("version")).filter(|version| is_version(version));
-    version.ok_or_else(|| failure("ASB package version must use MAJOR.MINOR.PATCH."))
+    let package = js::parse(&read_text(&file)?).map_err(|error| failure(format!("{file}: {error}")))?;
+    let version = package["version"].as_str().filter(|version| is_version(version));
+    version.map(str::to_owned).ok_or_else(|| failure("ASB package version must use MAJOR.MINOR.PATCH."))
 }
 
 /// A Git archive fills `src/build.txt` (`export-subst`); a build from a checkout (CI, a clone) fills it from Git here.
@@ -377,8 +377,8 @@ pub struct RuntimeCheck {
 }
 
 impl RuntimeCheck {
-    fn to_json(&self) -> Lossless {
-        object([("boardOk", Lossless::Bool(self.board_ok)), ("gnomeShell", Lossless::Number(self.gnome_shell))])
+    fn to_json(&self) -> Value {
+        json!({ "boardOk": self.board_ok, "gnomeShell": js::number(self.gnome_shell) })
     }
 }
 
@@ -456,6 +456,10 @@ impl Locations {
     }
 }
 
+fn to_json(hashes: &Hashes) -> Value {
+    hashes.iter().map(|(name, hash)| (name.clone(), json!(hash))).collect()
+}
+
 /// The install record: the files that ASB made, with their SHA-256.
 #[derive(Default)]
 struct Record {
@@ -470,42 +474,35 @@ impl Record {
     }
 
     fn parse(bytes: &[u8], file: &str) -> io::Result<Self> {
-        let value = js::parse_lossless(&String::from_utf8_lossy(bytes)).map_err(io::Error::other)?;
+        let value = js::parse(&String::from_utf8_lossy(bytes)).map_err(io::Error::other)?;
         let foreign = || failure(format!("ASB does not own this install record: {file}"));
         let invalid = || failure(format!("Invalid ASB install record: {file}"));
-        if text_of(value.get("appId")).as_deref() != Some(ASB_APP_ID)
-            || value.get("schema") != Some(&Lossless::Number(1.0))
+        if value["appId"] != ASB_APP_ID
+            || value["schema"].as_f64() != Some(1.0)
+            || !value["version"].as_str().is_some_and(is_version)
         {
             return Err(foreign());
         }
-        if !text_of(value.get("version")).is_some_and(|version| is_version(&version)) {
-            return Err(foreign());
-        }
-        let (Some(Lossless::Object(releases)), Some(Lossless::Object(files))) =
-            (value.get("releases"), value.get("files"))
-        else {
+        let (Some(releases), Some(files)) = (value["releases"].as_object(), value["files"].as_object()) else {
             return Err(foreign());
         };
-        let is_hash = |hash: &String| is_hex(hash, 64);
+        let is_hash = |hash: &&str| is_hex(hash, 64);
         let mut record = Self::default();
         for (key, hash) in files {
-            let (key, hash) = (key.to_string_lossy(), text_of(Some(hash)));
+            let hash = hash.as_str();
             if let Some(name) = key.strip_prefix("panel/")
                 && !(safe_relative_file(name) && hash.as_ref().is_some_and(is_hash))
             {
                 return Err(invalid());
             }
-            record.files.extend(hash.map(|hash| (key, hash)));
+            record.files.extend(hash.map(|hash| (key.clone(), hash.to_owned())));
         }
         for (release, hashes) in releases {
-            let release = release.to_string_lossy();
-            let Lossless::Object(hashes) = hashes else { return Err(invalid()) };
-            let hash = |(name, hash): (&Units, &Lossless)| {
-                let name = Some(name.to_string_lossy()).filter(|name| safe_relative_file(name))?;
-                Some((name, text_of(Some(hash)).filter(is_hash)?))
+            let hash = |(name, hash): (&String, &Value)| {
+                Some((name.clone(), hash.as_str().filter(is_hash).filter(|_| safe_relative_file(name))?.to_owned()))
             };
-            let hashes = hashes.iter().map(hash).collect::<Option<Hashes>>();
-            record.releases.insert(release.clone(), hashes.filter(|_| is_version(&release)).ok_or_else(invalid)?);
+            let hashes = hashes.as_object().and_then(|hashes| hashes.iter().map(hash).collect::<Option<Hashes>>());
+            record.releases.insert(release.clone(), hashes.filter(|_| is_version(release)).ok_or_else(invalid)?);
         }
         Ok(record)
     }
@@ -516,15 +513,15 @@ impl Record {
     }
 
     fn to_text(&self, version: &str) -> String {
-        let map = |hashes: &Hashes| object(hashes.iter().map(|(name, hash)| (name.as_str(), text(hash))));
-        let record = object([
-            ("schema", Lossless::Number(1.0)),
-            ("appId", text(ASB_APP_ID)),
-            ("version", text(version)),
-            ("releases", object(self.releases.iter().map(|(release, hashes)| (release.as_str(), map(hashes))))),
-            ("files", map(&self.files)),
-        ]);
-        js::stringify_pretty_lossless(&record) + "\n"
+        let releases: Map<_, _> = self.releases.iter().map(|(name, hashes)| (name.clone(), to_json(hashes))).collect();
+        let record = json!({
+            "schema": 1,
+            "appId": ASB_APP_ID,
+            "version": version,
+            "releases": releases,
+            "files": to_json(&self.files)
+        });
+        js::stringify_pretty(&record) + "\n"
     }
 }
 
@@ -581,14 +578,17 @@ pub struct Installed {
 }
 
 impl Installed {
-    fn to_json(&self) -> Lossless {
-        let backup = self.retained_backup.as_deref().map(|backup| ("retainedBackup", text(backup)));
-        let start = [
-            ("version", text(&self.version)),
-            ("directory", text(&self.directory)),
-            ("launcher", text(&self.launcher)),
-        ];
-        object(start.into_iter().chain(backup).chain([("panel", text(self.panel.as_str()))]))
+    fn to_json(&self) -> Value {
+        let mut value = json!({
+            "version": self.version,
+            "directory": self.directory,
+            "launcher": self.launcher,
+            "panel": self.panel.as_str()
+        });
+        if let Some(backup) = &self.retained_backup {
+            value["retainedBackup"] = json!(backup);
+        }
+        value
     }
 }
 
@@ -915,9 +915,8 @@ pub struct Uninstalled {
 }
 
 impl Uninstalled {
-    fn to_json(&self) -> Lossless {
-        let list = |paths: &[String]| Lossless::Array(paths.iter().map(|path| text(path)).collect());
-        object([("removed", list(&self.removed)), ("kept", list(&self.kept)), ("message", text(self.message))])
+    fn to_json(&self) -> Value {
+        json!({ "removed": self.removed, "kept": self.kept, "message": self.message })
     }
 }
 
@@ -1011,14 +1010,14 @@ fn remove_systems(systems: String, removed: &mut Vec<String>, kept: &mut Vec<Str
 }
 
 /// Copies the files of this package to a folder. The Nix flake uses this command, so that the file list stays in one place.
-fn stage(options: &PackageOptions, folder: &str) -> io::Result<Lossless> {
+fn stage(options: &PackageOptions, folder: &str) -> io::Result<Value> {
     let directory = asb_core::path::resolve_here(folder)?;
     let source = PackageSource { root: options.source_root, system: options.system };
     let files = copy_runtime(source, &directory, options.run, &|| Ok(()))?.len();
-    Ok(object([("directory", text(&directory)), ("files", Lossless::Number(files as f64))]))
+    Ok(json!({ "directory": directory, "files": files }))
 }
 
-fn build(options: &PackageOptions) -> io::Result<Lossless> {
+fn build(options: &PackageOptions) -> io::Result<Value> {
     let artifacts = package_build::build(&BuildOptions {
         source_root: options.source_root,
         output_dir: &join(&[options.source_root, "dist"]),
@@ -1026,7 +1025,7 @@ fn build(options: &PackageOptions) -> io::Result<Lossless> {
         run: options.run,
         warn: options.warn,
     })?;
-    Ok(Lossless::Array(artifacts.iter().map(|file| text(file)).collect()))
+    Ok(json!(artifacts))
 }
 
 /// The commands of `asb --package`. The result is the exit code.
@@ -1045,7 +1044,7 @@ pub fn main(args: &[&str], options: &PackageOptions) -> i32 {
     };
     let error = match result {
         Ok(result) => {
-            (options.log)(&js::stringify_pretty_lossless(&result));
+            (options.log)(&js::stringify_pretty(&result));
             match panel {
                 PanelResult::Added => (options.log)(
                     "ASB added its top-bar extension. It is off. To turn it on, run: asb features add panel",

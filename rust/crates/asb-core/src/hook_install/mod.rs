@@ -202,7 +202,7 @@ fn read_json_file(link: &Path) -> Option<JsonFile> {
     if !info.is_file() || info.len() > MAX_SETTINGS_BYTES {
         return None;
     }
-    let value = js::parse_lossless(&read_text(&file).ok()?).ok()?;
+    let value = Lossless::from(js::parse_strict(&read_text(&file).ok()?).ok()?);
     is_object(&value).then(|| JsonFile { file, before: Some((info, value)) })
 }
 

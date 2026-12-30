@@ -22,7 +22,6 @@ pub use asb::panel::PANEL_UUID;
 use asb::panel::{format_string_list, parse_string_list};
 use asb::setup::{self, SetupOptions};
 use asb_core::folder::read_dir_sorted;
-use asb_core::js::Lossless;
 use asb_core::linux_system::BoardCheck;
 use asb_core::platform::{Env, Platform};
 use asb_core::process::{RunEnd, RunError, RunOutput};
@@ -82,7 +81,7 @@ impl Bridge for FakeBridge {
             is_installed: codex["plugin"]["installed"] == true,
             is_enabled: false,
             versions: Vec::new(),
-            expected_version: None,
+            expected_version: String::new(),
             version_matches: false,
             trusts_session_start: false,
             trusts_session_end: false,
@@ -107,8 +106,8 @@ impl Bridge for FakeBridge {
                 config: text(&opencode["config"]),
                 detected: true,
                 plugin: skill(&opencode["plugin"]),
-                version: Lossless::Null,
-                expected_version: None,
+                version: None,
+                expected_version: String::new(),
                 version_matches: false,
                 skill: SkillState::Missing,
                 skill_current: None,
@@ -140,7 +139,7 @@ impl Bridge for FakeBridge {
                 "modified" => PiExtension::Modified,
                 _ => PiExtension::Missing,
             },
-            version: Lossless::Null,
+            version: None,
             live_receivers: 0,
             live_receiver_sessions: Vec::new(),
         })
@@ -174,7 +173,7 @@ impl Bridge for FakeBridge {
         if self.keeps_pi {
             state["pi"]["extension"] = json!("current");
         }
-        Ok(PiInstall { directory: text(&state["pi"]["directory"]), is_changed, version: None })
+        Ok(PiInstall { directory: text(&state["pi"]["directory"]), is_changed, version: String::new() })
     }
 
     fn uninstall_apps(&self, state: &BridgeState) -> io::Result<RemovedApps> {

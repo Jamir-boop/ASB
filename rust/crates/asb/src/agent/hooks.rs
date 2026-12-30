@@ -13,16 +13,16 @@ use asb_core::hook_install::{
     CANNOT_WRITE, HookAction, INVALID_SETTINGS, NOT_FOUND, PermissionRequestHook, QUESTIONS_ONLY, SETTINGS_CHANGED,
     claude, codex, home_form, phone_hook_launcher, read_hook_targets,
 };
-use asb_core::js::{Lossless, stringify_lossless};
+use asb_core::js;
 use asb_core::mcode::live::mcode_data_dir;
 use asb_core::path;
 use asb_core::platform::{Env, Platform, env_text, home_dir};
 use asb_core::program;
 use asb_core::sources::AppSource;
+use serde_json::json;
 
 use super::USAGE;
 use super::text::printable;
-use crate::hook::{object, text_of};
 
 const CHANGED_MESSAGE: &str = "Settings changed during the install. Run it again.";
 
@@ -183,9 +183,9 @@ fn hook_setup(app: &App, args: &[String], setup: &HookSetup) -> io::Result<HookR
     let home = home_dir()?;
     let shown = |folder: &str| printable(&home_form(folder, &home));
     if is_json {
-        let row = |dir: &str, state| object([("dir", text_of(dir)), (result_key(action), text_of(state))]);
-        let rows = targets.iter().map(|target| row(&target.dir, target.state)).collect();
-        (setup.log)(&stringify_lossless(&object([("targets", Lossless::Array(rows))])));
+        let rows: Vec<_> =
+            targets.iter().map(|target| json!({ "dir": target.dir, result_key(action): target.state })).collect();
+        (setup.log)(&js::stringify(&json!({ "targets": rows })));
     } else {
         let lines = targets.iter().map(|target| {
             let state = match target.state {
@@ -255,11 +255,9 @@ pub fn agy_hook_setup(args: &[String], setup: &HookSetup) -> io::Result<HookRepl
         }
     };
     if is_json {
-        let row = |file, state, kind| {
-            object([("file", text_of(file)), (result_key(action), text_of(state)), ("kind", text_of(kind))])
-        };
-        let rows = vec![row(&file, state, "hooks"), row(&title_file, title_state, "title")];
-        (setup.log)(&stringify_lossless(&object([("targets", Lossless::Array(rows))])));
+        let row = |file: &str, state, kind| json!({ "file": file, result_key(action): state, "kind": kind });
+        let rows = [row(&file, state, "hooks"), row(&title_file, title_state, "title")];
+        (setup.log)(&js::stringify(&json!({ "targets": rows })));
     } else {
         let (file, title_file) = (shown(&file), shown(&title_file));
         (setup.log)(&format!("agy hook ({file}): {state}\nagy title ({title_file}): {title_state}"));
@@ -311,7 +309,7 @@ pub fn mcode_hook_setup(args: &[String], setup: &HookSetup) -> io::Result<HookRe
         Some(action) => change_mcode_hook(action, &file, &launcher, platform, setup.before_rename),
     };
     (setup.log)(&if args.iter().any(|arg| arg == "--json") {
-        stringify_lossless(&object([("file", text_of(&file)), (result_key(action), text_of(state))]))
+        js::stringify(&json!({ "file": file, result_key(action): state }))
     } else {
         format!("mcode hook ({file}): {state}")
     });

@@ -5,13 +5,13 @@ use std::io;
 use std::sync::LazyLock;
 
 use asb_core::folder::read_dir_entries;
-use asb_core::js::{self, Lossless, Units, utf16_compare};
+use asb_core::js::{self, utf16_compare};
 use asb_core::machine_update::sha256_hex;
 use asb_core::path;
 use asb_core::runtime_text::{SystemCall as _, uninterrupted};
 use asb_core::safe_file::{contents, create_dir, remove_all, safe_parents, write_new_file};
 use regex::Regex;
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 
 use super::info;
 use crate::package::make_temporary_folder;
@@ -73,15 +73,11 @@ fn tree_files(root: &str) -> io::Result<Vec<String>> {
 fn read_record(directory: &str) -> Option<Vec<(String, String)>> {
     static HASH: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[a-f0-9]{64}$").unwrap());
     let bytes = contents(&path::join(&[directory, RECORD])).ok()??;
-    let record = js::parse_lossless(&String::from_utf8_lossy(&bytes)).ok()?;
-    if record.get("owner") != Some(&Lossless::String(Units::from("asb-bridge"))) {
-        return None;
-    }
-    let Some(Lossless::Object(files)) = record.get("files") else { return None };
-    let file = |(name, hash): (&Units, &Lossless)| {
-        let Lossless::String(hash) = hash else { return None };
-        let (name, hash) = (name.to_string_lossy(), hash.to_string_lossy());
-        (is_safe_relative_file(&name) && HASH.is_match(&hash)).then_some((name, hash))
+    let record = js::parse(&String::from_utf8_lossy(&bytes)).ok()?;
+    let files = record["files"].as_object().filter(|_| record["owner"] == "asb-bridge")?;
+    let file = |(name, hash): (&String, &Value)| {
+        let hash = hash.as_str().filter(|hash| is_safe_relative_file(name) && HASH.is_match(hash))?;
+        Some((name.clone(), hash.to_owned()))
     };
     files.iter().map(file).collect::<Option<Vec<_>>>().filter(|files| !files.is_empty())
 }

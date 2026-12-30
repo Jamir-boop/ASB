@@ -6,20 +6,21 @@ use std::sync::LazyLock;
 use asb_core::agy::mailbox::{agy_mailbox_dir, private_agy_mailbox};
 use asb_core::hook_install::INSTALLED;
 use asb_core::hook_install::agy::{agy_hook_status, agy_hooks_file};
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::machine_update::sha256_hex;
 use asb_core::path;
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::platform_paths::find_executable;
 use asb_core::safe_file::{contents, remove_all, safe_parents, write_new_file};
 use regex::Regex;
+use serde_json::{Value, json};
 
 use super::program_copy::ProgramCopy;
 use super::skill::{SkillState, check_skill, copy_skill, skill_state};
 use super::status::{LiveRows, session_ids};
 use super::{
-    BridgeOptions, absolute, bundle_version, entry_can_start, entry_starts_bun, info, is_own_server, json, object,
-    run_program, runtime_file,
+    BridgeOptions, absolute, bundle_version, entry_can_start, entry_starts_bun, info, is_own_server, run_program,
+    runtime_file,
 };
 
 const BUNDLE: &str = "bridge/dist/agy.js";
@@ -35,8 +36,8 @@ struct Paths {
 /// The MCP config of agy. The user can have keys in it, so ASB shows only its names and its hash.
 struct Config {
     bytes: Option<Vec<u8>>,
-    keys: Vec<Units>,
-    server: Option<Lossless>,
+    keys: Vec<String>,
+    server: Option<Value>,
 }
 
 pub(super) struct Target {
@@ -46,7 +47,7 @@ pub(super) struct Target {
     copy: Option<ProgramCopy>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgyStatus {
     pub detected: bool,
     /// The program that the installed entry starts is there: the private copy of ASB. True without an entry of ASB. The name is the one of 1.x.
@@ -57,29 +58,28 @@ pub struct AgyStatus {
     pub registered: bool,
     pub enabled: bool,
     pub version_matches: bool,
-    /// `null` also for a package with no version.
-    pub expected_version: Lossless,
-    pub version: Lossless,
+    pub expected_version: String,
+    pub version: Option<String>,
     pub live_receivers: usize,
-    pub live_receiver_sessions: Vec<Units>,
+    pub live_receiver_sessions: Vec<String>,
 }
 
 impl AgyStatus {
-    pub fn to_json(&self) -> Lossless {
-        object([
-            ("detected", json(self.detected)),
-            ("bun", json(self.bun)),
-            ("hook", json(self.hook)),
-            ("files", json(self.files.as_str())),
-            ("listOk", json(self.list_ok)),
-            ("registered", json(self.registered)),
-            ("enabled", json(self.enabled)),
-            ("versionMatches", json(self.version_matches)),
-            ("expectedVersion", Some(self.expected_version.clone())),
-            ("version", Some(self.version.clone())),
-            ("liveReceivers", json(self.live_receivers)),
-            ("liveReceiverSessions", super::status::text_list(&self.live_receiver_sessions)),
-        ])
+    pub fn to_json(&self) -> Value {
+        json!({
+            "detected": self.detected,
+            "bun": self.bun,
+            "hook": self.hook,
+            "files": self.files.as_str(),
+            "listOk": self.list_ok,
+            "registered": self.registered,
+            "enabled": self.enabled,
+            "versionMatches": self.version_matches,
+            "expectedVersion": self.expected_version,
+            "version": self.version,
+            "liveReceivers": self.live_receivers,
+            "liveReceiverSessions": self.live_receiver_sessions
+        })
     }
 }
 
@@ -117,21 +117,18 @@ fn read_config(file: &str) -> io::Result<Config> {
         return Ok(Config { bytes, keys: Vec::new(), server: None });
     }
     let invalid = || io::Error::other("Invalid agy MCP config.");
-    let config = js::parse_lossless(&text).map_err(|_| invalid())?;
-    let (mut keys, server) = match config.get("mcpServers") {
-        None | Some(Lossless::Null) => (Vec::new(), None),
-        Some(Lossless::Object(servers)) => {
-            (servers.keys().cloned().collect(), servers.get(&Units::from("asb-bridge")).cloned())
-        }
-        Some(_) => return Err(invalid()),
+    let config = js::parse(&text).map_err(|_| invalid())?;
+    let (mut keys, server) = match &config["mcpServers"] {
+        Value::Null => (Vec::new(), None),
+        Value::Object(servers) => (servers.keys().cloned().collect(), servers.get("asb-bridge").cloned()),
+        _ => return Err(invalid()),
     };
-    keys.sort_by(|a, b| a.as_slice().cmp(b.as_slice()));
-    Ok(Config { bytes, keys, server: server.filter(|server| *server != Lossless::Null) })
+    keys.sort_by(|a: &String, b| js::utf16_compare(a, b));
+    Ok(Config { bytes, keys, server: server.filter(|server| !server.is_null()) })
 }
 
 fn show_config(stage: &str, config: &Config, print: &dyn Fn(&str)) {
-    let keys = config.keys.iter().cloned().map(Lossless::String).collect();
-    let keys = js::stringify_lossless(&Lossless::Array(keys));
+    let keys = js::stringify(&config.keys);
     let hash = config.bytes.as_deref().map_or_else(|| "missing".to_owned(), sha256_hex);
     print(&format!("agy MCP {stage}: keys {keys}; sha256 {hash}"));
 }
@@ -148,10 +145,8 @@ pub(super) fn check_agy(options: &BridgeOptions, is_install: bool) -> io::Result
     }
     check_skill(&paths.directory, options.force)?;
     let before = read_config(&paths.config)?;
-    let is_foreign = before
-        .server
-        .as_ref()
-        .is_some_and(|server| js::truthy(&server.to_value()) && !is_own_server(server, &paths.bundle));
+    let is_foreign =
+        before.server.as_ref().is_some_and(|server| js::truthy(server) && !is_own_server(server, &paths.bundle));
     if is_foreign && !options.force {
         return Err(io::Error::other("ASB will not change a foreign asb-bridge entry in agy."));
     }
@@ -208,25 +203,18 @@ fn listed_entry(list: &str) -> Option<(bool, String)> {
 /// The list table can omit stdio arguments. Confirm the command there, and the exact bundle path in its config.
 fn is_registered(paths: &Paths, shown: &str) -> io::Result<bool> {
     let Some(server) = read_config(&paths.config)?.server else { return Ok(false) };
-    if !js::truthy(&server.to_value()) || !is_own_server(&server, &paths.bundle) {
+    if !js::truthy(&server) || !is_own_server(&server, &paths.bundle) {
         return Ok(false);
     }
-    let command = server.get("command");
-    if matches!(command, Some(Lossless::String(command)) if *command == Units::from(shown)) {
-        return Ok(true);
-    }
-    let command = match command {
-        None => "undefined".into(),
-        Some(command) => js::string_of(&command.to_value()).into_owned(),
-    };
-    Ok(shown == format!("{command} {}", paths.bundle))
+    let Some(command) = server["command"].as_str() else { return Ok(false) };
+    Ok(shown == command || shown == format!("{command} {}", paths.bundle))
 }
 
 /// `rows` are the live registry rows of the Claude home.
 pub fn status_agy(
     options: &BridgeOptions,
     root: &str,
-    expected_version: Option<&Lossless>,
+    expected_version: &str,
     rows: &LiveRows,
 ) -> io::Result<AgyStatus> {
     let paths = agy_paths(options)?;
@@ -248,13 +236,8 @@ pub fn status_agy(
     let shipped = if files == SkillState::Ok { contents(&path::join(&[root, BUNDLE]))? } else { None };
     let installed = if files == SkillState::Ok { contents(&paths.bundle).unwrap_or_default() } else { None };
     let version_matches = shipped.is_some() && installed == shipped && !entry_starts_bun(&paths.config);
-    let expected_version = expected_version.cloned().unwrap_or(Lossless::Null);
-    let package_version = bundle_version(shipped.as_deref()).unwrap_or(expected_version);
-    let version = if version_matches {
-        package_version.clone()
-    } else {
-        bundle_version(installed.as_deref()).unwrap_or(Lossless::Null)
-    };
+    let package_version = bundle_version(shipped.as_deref()).unwrap_or_else(|| expected_version.to_owned());
+    let version = if version_matches { Some(package_version.clone()) } else { bundle_version(installed.as_deref()) };
     let live = rows.of("agy-asb-bridge");
     let hook = match agy {
         Some(_) => agy_hook_status(&agy_hooks_file(&paths.home), "", Platform::CURRENT),

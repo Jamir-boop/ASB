@@ -4,7 +4,7 @@ use std::io::{self, Read as _};
 use std::sync::LazyLock;
 
 use asb_core::folder::read_dir_entries;
-use asb_core::js::{self, Lossless, Units, utf16_len, utf16_slice};
+use asb_core::js::{self, utf16_slice};
 use asb_core::path;
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::strip_windows_verbatim_path;
@@ -71,24 +71,17 @@ pub(super) fn read_config(home: &str) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-pub(super) fn source_value(section: Option<&String>) -> Option<Units> {
+pub(super) fn source_value(section: Option<&String>) -> Option<String> {
     static SOURCE: LazyLock<Regex> = LazyLock::new(|| {
         let text = r#"("(?:\\[^\n\r\u{2028}\u{2029}]|[^"\\])*"|'[^']*')"#;
         Regex::new(&format!("{LINE_START}{SPACE}source{SPACE}={SPACE}{text}{SPACE}{COMMENT}{LINE_END}")).unwrap()
     });
     let captures = SOURCE.captures(section?)?;
     let value = match captures[1].strip_prefix('\'') {
-        Some(text) => Units::from(&text[..text.len() - 1]),
-        None => match js::parse_lossless(&captures[1]).ok()? {
-            Lossless::String(value) => value,
-            _ => return None,
-        },
+        Some(text) => text[..text.len() - 1].to_owned(),
+        None => js::parse(&captures[1]).ok()?.as_str()?.to_owned(),
     };
-    // The prefix has no lone surrogate, so the text before the first one decides.
-    let text = value.to_string_lossy();
-    let start = text.split('\u{fffd}').next().unwrap_or_default();
-    let rest = value.slice(utf16_len(start) as isize, None);
-    Some(rest.between(&strip_windows_verbatim_path(start), ""))
+    Some(strip_windows_verbatim_path(&value))
 }
 
 pub(super) fn is_enabled(section: Option<&String>) -> bool {
@@ -169,8 +162,7 @@ fn failure_text(error: &io::Error, platform: Platform, command: &str) -> String 
 /// Codex runs the plugin of this package already. `codex plugin add` takes away the trust of the hooks when a file is new, and the program is new in
 /// each build of ASB, so it only has to be there. An error is a difference. The caller refused a linked folder above both sides.
 fn has_current_plugin(home: &str, root: &str) -> bool {
-    let Ok(Some(Lossless::String(version))) = package_version(root) else { return false };
-    let version = version.to_string_lossy();
+    let Ok(version) = package_version(root) else { return false };
     if !cached_versions(home).is_ok_and(|versions| versions.last() == Some(&version)) {
         return false;
     }
@@ -225,7 +217,7 @@ pub(super) fn install_codex(home: &str, options: &BridgeOptions) -> io::Result<C
     let config = sections(&target.config);
     let marketplace = config.get(MARKETPLACE);
     let has_other_source =
-        marketplace.is_some() && source_value(marketplace) != Some(strip_windows_verbatim_path(&root).as_str().into());
+        marketplace.is_some() && source_value(marketplace) != Some(strip_windows_verbatim_path(&root));
     let is_current = !options.force
         && marketplace.is_some()
         && is_enabled(config.get(PLUGIN))

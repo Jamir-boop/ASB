@@ -10,8 +10,8 @@ use asb_core::folder::is_folder;
 use asb_core::hook_install::agy::{CHANGED, NO_AGY, OTHER, agy_home, agy_hooks_file};
 use asb_core::hook_install::mcode::{mcode_hook_status, mcode_hooks_file};
 use asb_core::hook_install::{INSTALLED, NOT_FOUND, NOT_INSTALLED, QUESTIONS_ONLY, UNCHANGED};
-use asb_core::js::{self, Lossless};
-use asb_core::machine_group::{Group, group_path, object, text, valid_peer_address};
+use asb_core::js;
+use asb_core::machine_group::{Group, group_path, valid_peer_address};
 use asb_core::mcode::live::mcode_data_dir;
 use asb_core::path;
 use asb_core::platform::{Env, Platform, env_text, home_dir};
@@ -317,8 +317,8 @@ impl Current {
 }
 
 /// `None` for a file that is missing, cannot be read, or has no JSON.
-fn settings(file: &str) -> Option<Lossless> {
-    js::parse_lossless(&read_text(file).ok()?).ok()
+fn settings(file: &str) -> Option<Value> {
+    js::parse(&read_text(file).ok()?).ok()
 }
 
 /// One target of an app.
@@ -386,11 +386,10 @@ fn bridge_state(bridge: BridgeState) -> Current {
 
 fn phone_state(context: &FeatureContext) -> io::Result<Current> {
     let phone = settings(&phone_settings_path(context.env, context.platform, context.phone_home()));
-    let phone = phone.as_ref().filter(|phone| phone.get("enabled") == Some(&Lossless::Bool(true)));
+    let phone = phone.filter(|phone| phone["enabled"] == true).unwrap_or_default();
     let mut addresses = Vec::new();
-    for address in items(phone.and_then(|phone| phone.get("bindAddresses"))) {
-        let address = address.to_value();
-        let address = js::string_of(&address);
+    for address in items(&phone["bindAddresses"]) {
+        let address = js::string_of(address);
         if !is_ipv4(&address) {
             addresses.clear();
             break;
@@ -475,10 +474,10 @@ fn panel_state(context: &FeatureContext) -> Current {
 /// Read only: a load of the group would move an invalid file, and a list must change nothing.
 fn group_state(context: &FeatureContext) -> io::Result<Current> {
     let group = settings(&group_path(context.env, Platform::CURRENT, context.phone_home()));
-    let Some(group) = group.filter(|group| js::truthy(&group.to_value())) else {
+    let Some(group) = group.filter(js::truthy) else {
         return Ok(Current::new(State::Off, "Not in a group."));
     };
-    Ok(match Group::read(&group, true, valid_peer_address).map(|group| group.active_members().count()) {
+    Ok(match Group::read(&group.into(), true, valid_peer_address).map(|group| group.active_members().count()) {
         None => Current::new(State::Off, "group.json is not valid."),
         Some(1) => Current::new(State::On, "1 machine."),
         Some(count) => Current::new(State::On, format!("{count} machines.")),
@@ -486,11 +485,10 @@ fn group_state(context: &FeatureContext) -> io::Result<Current> {
 }
 
 fn connector_state(context: &FeatureContext) -> Current {
-    let config = settings(&connector_path(context.env, context.platform, context.home));
-    let field = |name: &str| config.as_ref().and_then(|config| config.get(name));
-    let count = match (field("schema"), field("connectors")) {
-        (Some(Lossless::Number(2.0)), Some(Lossless::Object(connectors))) => connectors.len(),
-        (Some(Lossless::Number(1.0)), _) => usize::from(field("deviceId").is_some_and(|id| js::truthy(&id.to_value()))),
+    let config = settings(&connector_path(context.env, context.platform, context.home)).unwrap_or_default();
+    let count = match (config["schema"].as_f64(), &config["connectors"]) {
+        (Some(2.0), Value::Object(connectors)) => connectors.len(),
+        (Some(1.0), _) => usize::from(js::truthy(&config["deviceId"])),
         _ => 0,
     };
     match count {
@@ -909,23 +907,24 @@ pub async fn change_features(
     results
 }
 
-fn row_json(row: &FeatureRow) -> Lossless {
+fn row_json(row: &FeatureRow) -> Value {
     let Feature { word, name, page, has_switch, .. } = *row.feature;
-    object([
-        ("id", text(word)),
-        ("name", text(name)),
-        ("page", page.map_or(Lossless::Null, text)),
-        ("switch", Lossless::Bool(has_switch)),
-        ("state", text(row.state.as_str())),
-        ("detail", text(&row.detail)),
-    ])
+    json!({
+        "id": word,
+        "name": name,
+        "page": page,
+        "switch": has_switch,
+        "state": row.state.as_str(),
+        "detail": row.detail
+    })
 }
 
-fn result_json((feature, change): &(&Feature, Change)) -> Lossless {
-    let folder = change.folder.as_deref().map(|folder| ("folder", text(folder)));
-    let fields =
-        [("id", text(feature.word)), ("result", text(change.outcome.as_str())), ("detail", text(&change.detail))];
-    object(fields.into_iter().chain(folder))
+fn result_json((feature, change): &(&Feature, Change)) -> Value {
+    let mut value = json!({ "id": feature.word, "result": change.outcome.as_str(), "detail": change.detail });
+    if let Some(folder) = &change.folder {
+        value["folder"] = json!(folder);
+    }
+    value
 }
 
 /// The exit code. It needs a `LocalSet`.
@@ -934,8 +933,8 @@ pub async fn main(args: &[&str], context: &FeatureContext<'_>) -> i32 {
         [words @ .., "--json"] => (true, words),
         words => (false, words),
     };
-    let print_json = |name: &str, rows: Vec<Lossless>| {
-        (context.print)(&js::stringify_lossless(&object([(name, Lossless::Array(rows))])));
+    let print_json = |name: &str, rows: Vec<Value>| {
+        (context.print)(&js::stringify(&json!({ name: rows })));
     };
     let (action, words) = match words {
         [] | ["list"] => {

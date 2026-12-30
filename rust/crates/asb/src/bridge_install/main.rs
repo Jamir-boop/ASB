@@ -2,7 +2,7 @@
 
 use std::io;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::path;
 use asb_core::platform::Runtime;
 use asb_core::program;
@@ -15,7 +15,6 @@ use super::program_copy::{ProgramCopy, lock_copies, remove_unused_copies};
 use super::{
     AgyStatus, BridgeOptions, ClaudeHomeStatus, CodexResult, CodexStatus, OpencodeInstall, PiInstall, SkillState,
     Status, absolute, agy, claude, detect_targets, link_claude_registry, mcode, opencode, opencode_paths, pi, status,
-    text_of,
 };
 
 const USAGE: &str = "Use: asb bridge status [--json] [--claude-home <path> ...]
@@ -194,7 +193,7 @@ fn show_status(args: &[String], context: &BridgeOptions) -> io::Result<i32> {
     }
     let result = status(&options)?;
     if is_json {
-        (context.print)(&js::stringify_lossless(&result.to_json()));
+        (context.print)(&js::stringify(&result.to_json()));
     } else {
         status_lines(&result).iter().for_each(|line| (context.print)(line));
     }
@@ -214,8 +213,8 @@ fn or_missing(text: Option<&str>) -> &str {
     text.filter(|text| !text.is_empty()).unwrap_or("missing")
 }
 
-fn version_state(matches: bool, expected: Option<&Lossless>) -> String {
-    if matches { "current".to_owned() } else { format!("expected {}", text_of(expected)) }
+fn version_state(matches: bool, expected: &str) -> String {
+    if matches { "current".to_owned() } else { format!("expected {expected}") }
 }
 
 fn codex_line(item: &CodexStatus) -> String {
@@ -227,9 +226,9 @@ fn codex_line(item: &CodexStatus) -> String {
     format!(
         "Codex {}: marketplace {}; plugin {plugin}; version {} ({}); hooks start={} end={}; skill {}; state files {}",
         item.home,
-        or_missing(item.marketplace_source.as_ref().map(Units::to_string_lossy).as_deref()),
+        or_missing(item.marketplace_source.as_deref()),
         or_missing(item.version()),
-        version_state(item.version_matches, item.expected_version.as_ref()),
+        version_state(item.version_matches, &item.expected_version),
         item.trusts_session_start,
         item.trusts_session_end,
         skill_text(item.skill, item.skill_current, &format!("--codex-home {}", item.home)),
@@ -258,12 +257,8 @@ fn agy_lines(agy: &AgyStatus) -> Vec<String> {
         agy.live_receivers,
     )];
     if is_outdated {
-        let version = match &agy.version {
-            Lossless::Null => "unknown".to_owned(),
-            version => text_of(Some(version)),
-        };
-        let package = text_of(Some(&agy.expected_version));
-        lines.push(format!("agy: update needed (installed {version}, package {package})"));
+        let version = agy.version.as_deref().unwrap_or("unknown");
+        lines.push(format!("agy: update needed (installed {version}, package {})", agy.expected_version));
     }
     lines
 }
@@ -285,13 +280,12 @@ fn status_lines(result: &Status) -> Vec<String> {
     lines.extend(result.claude_homes.iter().map(claude_line));
     lines.push(claude.requirement.into());
     let opencode = &result.opencode;
-    let is_known = |version: &Lossless| js::truthy(&version.to_value());
     lines.push(format!(
         "OpenCode {}: plugin {}; version {} ({}); skill {}; opencode {}; live receivers {}",
         opencode.config,
         opencode.plugin.as_str(),
-        if is_known(&opencode.version) { text_of(Some(&opencode.version)) } else { "missing".into() },
-        version_state(opencode.version_matches, opencode.expected_version.as_ref()),
+        or_missing(opencode.version.as_deref()),
+        version_state(opencode.version_matches, &opencode.expected_version),
         skill_text(opencode.skill, opencode.skill_current, "--opencode"),
         or_missing(opencode.opencode_version.as_deref()),
         opencode.live_receivers,
@@ -299,7 +293,7 @@ fn status_lines(result: &Status) -> Vec<String> {
     lines.extend(opencode.warning.map(|warning| format!("Warning: {warning}")));
     lines.extend(agy_lines(&result.agy));
     let pi = &result.pi;
-    let version = if is_known(&pi.version) { format!(" {}", text_of(Some(&pi.version))) } else { String::new() };
+    let version = pi.version.as_ref().map(|version| format!(" {version}")).unwrap_or_default();
     lines.push(format!(
         "Pi {}: extension {}{version}; pi {}{}; live receivers {}",
         pi.directory,
@@ -413,14 +407,14 @@ fn show_install(result: &Installed, options: &BridgeOptions) -> io::Result<i32> 
         print(&format!("Claude {home}: installed"));
     }
     if let Some(opencode) = &result.opencode {
-        print(&format!("OpenCode {}: installed {}", opencode.config, text_of(opencode.version.as_ref())));
+        print(&format!("OpenCode {}: installed {}", opencode.config, opencode.version));
     }
     if let Some(directory) = &result.agy {
         print(&format!("agy {directory}: installed; start a new agy session"));
     }
     if let Some(PiInstall { directory, is_changed, version }) = &result.pi {
         let state = if *is_changed { "installed" } else { "unchanged" };
-        print(&format!("Pi {directory}: {state} {}; start new Pi sessions to use it", text_of(version.as_ref())));
+        print(&format!("Pi {directory}: {state} {version}; start new Pi sessions to use it"));
     }
     if let Some(directory) = &result.mcode {
         print(&format!("MiniMax Code {directory}: installed; start a new mcode session"));

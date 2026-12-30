@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use asb_core::agy::mailbox::StopHook;
 use asb_core::focus::ProcessIdentity;
-use asb_core::js::{Lossless, Units, stringify_lossless};
+use asb_core::js::{self, Lossless};
 use asb_core::mcode::live::{
     McodeProcess, is_mcode_session_id, mcode_ask_file, mcode_process, mcode_records_dir, mcode_windows_process,
     mcode_wt_file,
@@ -19,10 +19,10 @@ use asb_core::program;
 use asb_core::requests::{checked_approval, checked_questions};
 use asb_core::runtime_text::remove_file;
 use asb_core::safe_file::{create_private_dir, read_record};
+use serde_json::{Value, json};
 
 use crate::hook::{
-    MAX_INPUT, MAX_SHOWN, RecordTools, Reply, is_text, is_truthy, item, object, object_of, open_request, read_input,
-    shown, text_in, text_of, write_record,
+    MAX_INPUT, MAX_SHOWN, RecordTools, Reply, item, object_of, open_request, present, read_input, shown, write_record,
 };
 
 const NEUTRAL: &str = "{}";
@@ -41,28 +41,28 @@ fn next_state(event: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
-fn session_id(hook: &Lossless) -> Option<String> {
-    Some(text_in(hook, "session_id")?.to_string_lossy()).filter(|id| is_mcode_session_id(id))
+fn session_id(hook: &Value) -> Option<String> {
+    hook["session_id"].as_str().filter(|id| is_mcode_session_id(id)).map(str::to_owned)
 }
 
 /// Writes the record of the session and gives it; `None` for an event that has none.
-pub fn write_mcode_record(hook: &Lossless, tools: &RecordTools) -> io::Result<Option<Lossless>> {
+pub fn write_mcode_record(hook: &Value, tools: &RecordTools) -> io::Result<Option<Value>> {
     // The time of the event: the lookup of the agent can need seconds on Windows.
     let now_ms = tools.now_ms();
     let (home, platform) = (tools.home()?, tools.platform);
-    let next = text_in(hook, "hook_event_name").and_then(|event| next_state(&event.to_string_lossy()));
-    let folder = text_in(hook, "cwd").filter(|folder| path::is_absolute(&folder.to_string_lossy()));
+    let next = hook["hook_event_name"].as_str().and_then(next_state);
+    let folder = hook["cwd"].as_str().filter(|folder| path::is_absolute(folder));
     let (Some((state, event)), Some(id), Some(folder)) = (next, session_id(hook), folder) else { return Ok(None) };
     let dir = tools.dir.map_or_else(|| mcode_records_dir(tools.env, home, platform), str::to_owned);
     let file = path::join(&[&dir, &format!("{id}.json")]);
-    let previous = read_record(&file, platform).map(Lossless::from);
+    let previous = read_record(&file, platform);
     let old =
-        |key: &str| previous.as_ref().and_then(|record| record.get(key)).filter(|value| is_truthy(value)).cloned();
+        |key: &str| previous.as_ref().and_then(|record| record.get(key)).filter(|value| js::truthy(value)).cloned();
     let start_pid = tools.start_pid.unwrap_or_else(std::process::id);
     // The search runs at each event: a resumed session runs in a new mcode process. A Windows lookup starts PowerShell, so it runs only at SessionStart
     // or when the recorded process is gone; Windows has no kitty fields.
     let is_old_alive =
-        || matches!(old("agyPid"), Some(Lossless::Number(pid)) if is_pid(pid) && (tools.is_alive)(pid as u32));
+        || old("agyPid").and_then(|pid| pid.as_f64()).is_some_and(|pid| is_pid(pid) && (tools.is_alive)(pid as u32));
     let mut found: Option<McodeProcess> = None;
     let process = if !platform.is_windows() {
         found = mcode_process(start_pid, tools.read);
@@ -76,28 +76,28 @@ pub fn write_mcode_record(hook: &Lossless, tools: &RecordTools) -> io::Result<Op
     let [window_id, kitty_pid, listen_on] = match &found {
         _ if platform.is_windows() => [None, None, None],
         Some(process) => [&process.kitty_window_id, &process.kitty_pid, &process.kitty_listen_on]
-            .map(|value| value.as_deref().map(text_of)),
+            .map(|value| value.as_deref().map(Value::from)),
         None => ["kittyWindowId", "kittyPid", "kittyListenOn"].map(old),
     };
     let fields = [
-        ("conversationId", Some(text_of(&id))),
-        ("workspace", Some(folder.clone().into())),
-        ("state", Some(text_of(state))),
-        ("stateAtMs", Some(now_ms.clone())),
-        ("event", Some(text_of(event))),
-        ("createdAtMs", Some(old("createdAtMs").unwrap_or_else(|| now_ms.clone()))),
+        ("conversationId", Some(id.as_str().into())),
+        ("workspace", Some(folder.into())),
+        ("state", Some(state.into())),
+        ("stateAtMs", Some(now_ms.into())),
+        ("event", Some(event.into())),
+        ("createdAtMs", Some(old("createdAtMs").unwrap_or_else(|| now_ms.into()))),
         ("agyPid", pid),
         ("agyStartTicks", ticks),
         ("kittyWindowId", window_id),
         ("kittyPid", kitty_pid),
         ("kittyListenOn", listen_on),
     ];
-    let record = object(fields.into_iter().filter_map(|(key, value)| Some((key, value?))));
+    let record = present(fields);
     create_private_dir(&dir)?;
-    write_record(&file, stringify_lossless(&record).as_bytes())?;
+    write_record(&file, js::stringify(&record).as_bytes())?;
     // The time of this `ask_user` call, before the question goes to the engine: a phone answer of an older request types nothing.
-    if is_text(hook.get("hook_event_name"), "PreToolUse") && is_text(hook.get("tool_name"), "ask_user") {
-        write_record(&mcode_ask_file(&dir, &id), stringify_lossless(&object([("askAtMs", now_ms)])).as_bytes())?;
+    if hook["hook_event_name"] == "PreToolUse" && hook["tool_name"] == "ask_user" {
+        write_record(&mcode_ask_file(&dir, &id), js::stringify(&json!({ "askAtMs": now_ms })).as_bytes())?;
     }
     Ok(Some(record))
 }
@@ -106,49 +106,46 @@ fn is_pid(value: f64) -> bool {
     value.fract() == 0.0 && (1.0..=f64::from(u32::MAX)).contains(&value)
 }
 
-fn fields_of(process: &ProcessIdentity) -> [Option<Lossless>; 2] {
-    [Some(Lossless::Number(process.pid.into())), Some(text_of(&process.start_ticks))]
+fn fields_of(process: &ProcessIdentity) -> [Option<Value>; 2] {
+    [Some(process.pid.into()), Some(process.start_ticks.as_str().into())]
 }
 
 /// The body of `POST /api/agent/wait`.
-fn request_body(hook: &Lossless, kind: &str, value: Lossless) -> Option<Lossless> {
-    let id = session_id(hook)?;
-    Some(object([("provider", text_of("mcode")), ("sessionKey", text_of(&id)), (kind, value)]))
+fn request_body(hook: &Value, kind: &str, value: Value) -> Option<Value> {
+    Some(json!({ "provider": "mcode", "sessionKey": session_id(hook)?, kind: value }))
 }
 
 /// The ASB question of an mcode `ask_user` call, or `None` when the input does not fit the limits.
-pub fn mcode_question_body(hook: &Lossless) -> Option<Lossless> {
+pub fn mcode_question_body(hook: &Value) -> Option<Value> {
     let input = hook.get("tool_input")?;
-    if input.get("mode").is_some_and(|mode| !is_text(Some(mode), "questionnaire")) {
+    if input.get("mode").is_some_and(|mode| mode != "questionnaire") {
         return None;
     }
-    let Some(Lossless::Array(steps)) = input.get("steps") else { return None };
-    let option = |option: &Lossless| {
-        let label = text_in(option, "label")?.trim();
-        let description = text_in(option, "description").map(Units::trim).filter(|description| !description.is_empty());
-        let fields = [("label", Some(label)), ("description", description)];
-        Some(object(fields.into_iter().filter_map(|(key, value)| Some((key, value?.into())))))
-    };
-    let question = |step: &Lossless| {
-        let question = text_in(step, "question")?.trim();
-        let Some(Lossless::Array(options)) = step.get("options") else { return None };
-        if !(2..=4).contains(&options.len()) {
-            return None;
+    // mcode trims each text before it shows it.
+    let trimmed = |value: &Value| value.as_str().map(|text| js::trim(text).to_owned());
+    let option = |option: &Value| {
+        let mut shown = json!({ "label": trimmed(&option["label"])? });
+        if let Some(description) = trimmed(&option["description"]).filter(|text| !text.is_empty()) {
+            shown["description"] = description.into();
         }
-        let options = options.iter().map(option).collect::<Option<_>>()?;
-        // mcode trims each text before it shows it; the header is cut to the limit of ASB.
-        let header = text_in(step, "header").map(|header| header.trim().slice(0, Some(MAX_HEADER)));
-        let fields = [
-            ("question", Some(question.into())),
-            ("header", header.filter(|header| !header.is_empty()).map(Lossless::from)),
-            ("options", Some(Lossless::Array(options))),
-            ("multiSelect", Some(Lossless::Bool(is_text(step.get("selectionMode"), "multiple")))),
-        ];
-        Some(object(fields.into_iter().filter_map(|(key, value)| Some((key, value?)))))
+        Some(shown)
     };
-    let questions = Lossless::Array(steps.iter().map(question).collect::<Option<_>>()?);
-    checked_questions(&questions)?;
-    request_body(hook, "question", object([("questions", questions)]))
+    let question = |step: &Value| {
+        let mut shown = json!({ "question": trimmed(&step["question"])? });
+        let options = step["options"].as_array().filter(|options| (2..=4).contains(&options.len()))?;
+        // The header is cut to the limit of ASB.
+        let header = trimmed(&step["header"]).unwrap_or_default();
+        let header = js::utf16_slice(&header, 0, Some(MAX_HEADER));
+        if !header.is_empty() {
+            shown["header"] = header.into();
+        }
+        shown["options"] = options.iter().map(option).collect::<Option<_>>()?;
+        shown["multiSelect"] = (step["selectionMode"] == "multiple").into();
+        Some(shown)
+    };
+    let questions: Value = input["steps"].as_array()?.iter().map(question).collect::<Option<_>>()?;
+    checked_questions(&Lossless::from(questions.clone()))?;
+    request_body(hook, "question", json!({ "questions": questions }))
 }
 
 /// `[A-Za-z0-9_.:-]{1,100}`
@@ -158,32 +155,27 @@ fn is_tool_name(name: &str) -> bool {
 }
 
 /// The ASB approval of a PermissionRequest: the tool name, and the command or the file when the input has one. No deny note.
-pub fn mcode_approval_body(hook: &Lossless) -> Option<Lossless> {
-    let name = text_in(hook, "tool_name")?.to_string_lossy();
-    if !is_tool_name(&name) {
-        return None;
-    }
-    let input = hook.get("tool_input");
-    let text = |key: &str| input.and_then(|input| input.get(key)).filter(|value| matches!(value, Lossless::String(_)));
-    let mut display = vec![item("Tool", (&*name).into(), true)];
+pub fn mcode_approval_body(hook: &Value) -> Option<Value> {
+    let name = hook["tool_name"].as_str().filter(|name| is_tool_name(name))?;
+    let text = |key: &str| hook["tool_input"][key].as_str();
+    let mut display = vec![item("Tool", name, true)];
     let detail = text("command").map(|command| ("Command", command));
-    if let Some((label, Lossless::String(value))) =
-        detail.or_else(|| Some(("File", text("path").or_else(|| text("file_path"))?)))
-    {
+    if let Some((label, value)) = detail.or_else(|| Some(("File", text("path").or_else(|| text("file_path"))?))) {
         let clean = shown(value, MAX_SHOWN);
         if !clean.is_empty() {
-            display.push(item(label, clean, true));
+            display.push(item(label, &clean, true));
         }
     }
-    let approval = checked_approval(&object([
-        ("kind", text_of("tool")),
-        ("title", text_of(&format!("Allow {name}?"))),
-        ("display", Lossless::Array(display)),
-        ("note", Lossless::Bool(false)),
-        ("allowLabel", text_of("Allow")),
-        ("allowAlwaysLabel", text_of("Always allow matching actions")),
-    ]))?;
-    request_body(hook, "approval", approval.to_json())
+    let approval = json!({
+        "kind": "tool",
+        "title": format!("Allow {name}?"),
+        "display": display,
+        "note": false,
+        "allowLabel": "Allow",
+        "allowAlwaysLabel": "Always allow matching actions"
+    });
+    let approval = checked_approval(&Lossless::from(approval))?;
+    request_body(hook, "approval", approval.to_json().to_value())
 }
 
 /// The output of the hook; `None` for no output at all, for an input that is too large or does not fit the event. `write` and `post` are
@@ -192,8 +184,8 @@ pub fn mcode_hook(
     event: Option<&str>,
     input: impl FnOnce(usize) -> io::Result<Option<String>>,
     tools: &RecordTools,
-    write: impl FnOnce(&Lossless, &RecordTools) -> io::Result<Option<Lossless>>,
-    post: impl FnOnce(Lossless),
+    write: impl FnOnce(&Value, &RecordTools) -> io::Result<Option<Value>>,
+    post: impl FnOnce(Value),
 ) -> Option<String> {
     run(event, input, tools, write, post).unwrap_or_else(|_| Some(NEUTRAL.to_owned()))
 }
@@ -202,19 +194,18 @@ fn run(
     event: Option<&str>,
     input: impl FnOnce(usize) -> io::Result<Option<String>>,
     tools: &RecordTools,
-    write: impl FnOnce(&Lossless, &RecordTools) -> io::Result<Option<Lossless>>,
-    post: impl FnOnce(Lossless),
+    write: impl FnOnce(&Value, &RecordTools) -> io::Result<Option<Value>>,
+    post: impl FnOnce(Value),
 ) -> io::Result<Option<String>> {
     let neutral = Ok(Some(NEUTRAL.to_owned()));
     let Some(text) = input(MAX_INPUT)? else { return Ok(None) };
     let Some(hook) = object_of(&text)? else { return Ok(None) };
-    let name = hook.get("hook_event_name");
-    if !event.map_or(name.is_none(), |event| is_text(name, event)) {
+    if hook.get("hook_event_name") != event.map(Value::from).as_ref() {
         return Ok(None);
     }
     if event == Some("SessionEnd") {
         // mcode 0.8.9 sends idle_timeout (TUI still open) and archive as "other"; the record stays unless the reason is logout or archive.
-        let is_end = ["archive", "logout"].iter().any(|reason| is_text(hook.get("reason"), reason));
+        let is_end = ["archive", "logout"].iter().any(|reason| hook["reason"] == *reason);
         if let Some(id) = session_id(&hook).filter(|_| is_end) {
             let dir = match tools.dir {
                 Some(dir) => dir.to_owned(),
@@ -229,12 +220,12 @@ fn run(
         return neutral;
     }
     // A subagent tool event has the ID of the agent and the child's session ID: no record, no request.
-    if hook.get("agent_id").is_some_and(|id| *id != Lossless::Null) {
+    if !hook["agent_id"].is_null() {
         return neutral;
     }
     write(&hook, tools)?;
     let body = match event {
-        Some("PreToolUse") if is_text(hook.get("tool_name"), "ask_user") => mcode_question_body(&hook),
+        Some("PreToolUse") if hook["tool_name"] == "ask_user" => mcode_question_body(&hook),
         Some("PermissionRequest") => mcode_approval_body(&hook),
         _ => None,
     };
@@ -242,10 +233,10 @@ fn run(
         post(body);
     }
     if event == Some("Stop") {
-        let id = text_in(&hook, "session_id").map(Units::to_string_lossy).unwrap_or_default();
-        let continuation_active = hook.get("continuationActive") == Some(&Lossless::Bool(true));
-        if let Some(text) = take_mcode_mailbox(&StopHook { conversation_id: &id, continuation_active }, tools.env)? {
-            return Ok(Some(stringify_lossless(&object([("decision", text_of("block")), ("reason", text.into())]))));
+        let id = hook["session_id"].as_str().unwrap_or_default();
+        let continuation_active = hook["continuationActive"] == true;
+        if let Some(text) = take_mcode_mailbox(&StopHook { conversation_id: id, continuation_active }, tools.env)? {
+            return Ok(Some(js::stringify(&json!({ "decision": "block", "reason": text.to_string_lossy() }))));
         }
     }
     neutral

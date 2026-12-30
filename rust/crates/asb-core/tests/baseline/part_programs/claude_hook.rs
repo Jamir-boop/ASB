@@ -219,6 +219,8 @@ fn invalid_json_and_wrong_types_are_refused_the_file_and_the_dir_stay_as_they_ar
         // No baseline case: a byte order mark, and a null list.
         "\u{feff}{}",
         "{\"hooks\":{\"PermissionRequest\":null}}",
+        // ASB cannot write half an emoji back.
+        "{\"env\":\"\\ud83d\"}",
     ];
     for (index, text) in texts.into_iter().enumerate() {
         let config = target(&home, &format!("bad-{index}"), Some(text));

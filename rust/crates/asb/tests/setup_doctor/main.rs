@@ -7,10 +7,3 @@ mod doctor;
 mod engine;
 mod fake;
 mod group;
-
-use asb_core::js::Lossless;
-use serde_json::Value;
-
-fn lossless(value: Value) -> Lossless {
-    value.into()
-}

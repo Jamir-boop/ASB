@@ -8,7 +8,6 @@ use crate::bridge_install::{
     BridgeOptions, ClaudeStatus, CodexResult, CodexStatus, OpencodeStatus, PiInstall, PiStatus, SkillState, install,
     next_steps, status, status_agy, status_pi, uninstall,
 };
-use crate::group::shown;
 
 /// The apps that ASB found, with the state of ASB Bridge in each one.
 #[derive(Clone, Debug, PartialEq)]
@@ -87,7 +86,7 @@ impl Bridge for AsbBridge<'_> {
     }
 
     fn is_agy_registered(&self) -> io::Result<bool> {
-        Ok(status_agy(&self.state_options(), self.root, None, &Default::default())?.registered)
+        Ok(status_agy(&self.state_options(), self.root, "", &Default::default())?.registered)
     }
 
     fn pi(&self) -> io::Result<PiStatus> {
@@ -104,8 +103,7 @@ impl Bridge for AsbBridge<'_> {
 
     fn install_opencode(&self, config: &str) -> io::Result<String> {
         let options = BridgeOptions { opencode: true, opencode_config: Some(config.to_owned()), ..self.options() };
-        let installed = install(&options)?.opencode;
-        Ok(shown(installed.and_then(|opencode| opencode.version).as_ref()))
+        Ok(install(&options)?.opencode.map(|opencode| opencode.version).unwrap_or_default())
     }
 
     fn install_agy(&self) -> io::Result<()> {

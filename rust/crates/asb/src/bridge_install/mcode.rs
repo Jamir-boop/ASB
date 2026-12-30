@@ -7,20 +7,18 @@ use asb_core::hook_install::mcode::{
     McpEntry, McpState, change_mcode_mcp, mcode_hook_status, mcode_hooks_file, mcode_mcp_file, mcode_mcp_status,
 };
 use asb_core::hook_install::{HookAction, INSTALLED, NOT_INSTALLED, REMOVED, UNCHANGED};
-use asb_core::js::{Lossless, Units};
 use asb_core::mcode::live::mcode_data_dir;
 use asb_core::mcode::mailbox::mcode_mailbox_dir;
 use asb_core::path;
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::platform_paths::find_executable;
 use asb_core::safe_file::{contents, remove_all};
+use serde_json::{Value, json};
 
 use super::program_copy::ProgramCopy;
 use super::skill::{Files, SkillState, check_skill, copy_skill, skill_state};
-use super::status::{LiveRows, session_ids, text_list};
-use super::{
-    BridgeOptions, absolute, bundle_version, entry_can_start, entry_starts_bun, info, json, object, runtime_file,
-};
+use super::status::{LiveRows, session_ids};
+use super::{BridgeOptions, absolute, bundle_version, entry_can_start, entry_starts_bun, info, runtime_file};
 
 const BUNDLE: &str = "bridge/dist/mcode.js";
 const CONSOLE_HELPER: &str = "scripts/asb-console-input.ps1";
@@ -37,7 +35,7 @@ pub(super) struct Target {
     copy: Option<ProgramCopy>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct McodeStatus {
     pub detected: bool,
     /// The program that the installed entry starts is there: the private copy of ASB. True without an entry of ASB. The name is the one of 1.x.
@@ -46,27 +44,26 @@ pub struct McodeStatus {
     pub files: SkillState,
     pub registered: bool,
     pub foreign: bool,
-    /// `null` also for a package with no version.
-    pub expected_version: Lossless,
+    pub expected_version: String,
     pub version_matches: bool,
     pub live_receivers: usize,
-    pub live_receiver_sessions: Vec<Units>,
+    pub live_receiver_sessions: Vec<String>,
 }
 
 impl McodeStatus {
-    pub fn to_json(&self) -> Lossless {
-        object([
-            ("detected", json(self.detected)),
-            ("bun", json(self.bun)),
-            ("hook", json(self.hook)),
-            ("files", json(self.files.as_str())),
-            ("registered", json(self.registered)),
-            ("foreign", json(self.foreign)),
-            ("expectedVersion", Some(self.expected_version.clone())),
-            ("versionMatches", json(self.version_matches)),
-            ("liveReceivers", json(self.live_receivers)),
-            ("liveReceiverSessions", text_list(&self.live_receiver_sessions)),
-        ])
+    pub fn to_json(&self) -> Value {
+        json!({
+            "detected": self.detected,
+            "bun": self.bun,
+            "hook": self.hook,
+            "files": self.files.as_str(),
+            "registered": self.registered,
+            "foreign": self.foreign,
+            "expectedVersion": self.expected_version,
+            "versionMatches": self.version_matches,
+            "liveReceivers": self.live_receivers,
+            "liveReceiverSessions": self.live_receiver_sessions
+        })
     }
 }
 
@@ -158,7 +155,7 @@ pub(super) fn uninstall_mcode(target: Target, options: &BridgeOptions) -> io::Re
 pub fn status_mcode(
     options: &BridgeOptions,
     root: &str,
-    expected_version: Option<&Lossless>,
+    expected_version: &str,
     rows: &LiveRows,
 ) -> io::Result<McodeStatus> {
     let paths = mcode_paths(options)?;
@@ -175,9 +172,7 @@ pub fn status_mcode(
         files,
         registered: current == McpState::Own { installed: true },
         foreign: current == McpState::Foreign,
-        expected_version: bundle_version(shipped.as_deref())
-            .or_else(|| expected_version.cloned())
-            .unwrap_or(Lossless::Null),
+        expected_version: bundle_version(shipped.as_deref()).unwrap_or_else(|| expected_version.to_owned()),
         version_matches: shipped.is_some() && installed == shipped && !entry_starts_bun(&mcp_file),
         live_receivers: live.len(),
         live_receiver_sessions: session_ids(&live),

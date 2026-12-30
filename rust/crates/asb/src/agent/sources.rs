@@ -4,14 +4,15 @@ use std::fs::OpenOptions;
 use std::io::{self, Read as _};
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js::{self, Units};
 use asb_core::path;
 use asb_core::sources::store_identity;
 use asb_engine::instance::RequestOptions;
+use serde_json::{Value, json};
 
+use super::Failure;
 use super::engine::{Engine, copy, is_revision, is_same, ui_evidence};
-use super::{Failure, set, success};
-use crate::hook::{is_text, is_truthy, object, read_input, text_in, text_of};
+use crate::hook::read_input;
 
 const FIELDS: &[&str] = &[
     "id",
@@ -52,17 +53,20 @@ impl SourceCommand<'_> {
     }
 
     /// The fields from the JSON file of the user, or from stdin.
-    pub fn read_input(&self) -> Result<Option<Lossless>, Failure> {
+    pub fn read_input(&self) -> Result<Option<Value>, Failure> {
         let (Self::Add { file } | Self::Update { file, .. }) = self else { return Ok(None) };
         let invalid = |message: &str| Failure::new("invalid_input", message);
         let text = if *file == "-" { read_input(MAX_INPUT).map_err(unreadable) } else { read_file(file) };
         let text = text.map_err(invalid)?;
         let text = text.ok_or_else(|| invalid("The source JSON must be at most 64 KiB."))?;
-        let value = js::parse_lossless(&text);
+        let value = js::parse(&text);
         let value = value.map_err(|_| invalid("The source file must contain one JSON object."))?;
-        let is_editable = |key: &Units| EDITABLE.iter().any(|name| *key == Units::from(*name));
         match &value {
-            Lossless::Object(fields) if !fields.is_empty() && fields.keys().all(is_editable) => Ok(Some(value)),
+            Value::Object(fields)
+                if !fields.is_empty() && fields.keys().all(|key| EDITABLE.contains(&key.as_str())) =>
+            {
+                Ok(Some(value))
+            }
             _ => Err(invalid(&format!("Use only these editable source fields: {}.", EDITABLE.join(", ")))),
         }
     }
@@ -92,8 +96,8 @@ fn read_file(file: &str) -> Result<Option<String>, &'static str> {
 }
 
 /// The source with this ID, else the one with this name.
-fn find_source<'a>(sources: &'a [Lossless], selector: &str) -> Result<Option<&'a Lossless>, Failure> {
-    let with = |key: &'static str| sources.iter().filter(move |source| is_text(source.get(key), selector));
+fn find_source<'a>(sources: &'a [Value], selector: &str) -> Result<Option<&'a Value>, Failure> {
+    let with = |key: &'static str| sources.iter().filter(move |source| source[key] == selector);
     if let Some(source) = with("id").next() {
         return Ok(Some(source));
     }
@@ -104,46 +108,40 @@ fn find_source<'a>(sources: &'a [Lossless], selector: &str) -> Result<Option<&'a
     Ok(with("name").next())
 }
 
-fn resolved(folder: &Units) -> String {
-    let folder = folder.to_string_lossy();
-    path::resolve_here(&folder).unwrap_or(folder)
-}
-
-fn is_equal_field(key: &Units, left: Option<&Lossless>, right: Option<&Lossless>) -> bool {
-    let (Some(Lossless::String(old)), Some(Lossless::String(new))) = (left, right) else {
+fn is_equal_field(key: &str, left: Option<&Value>, right: Option<&Value>) -> bool {
+    let (Some(Value::String(old)), Some(Value::String(new))) = (left, right) else {
         return is_same(left, right);
     };
-    let is_absolute = |folder: &Units| path::is_absolute(&folder.to_string_lossy());
-    match key.to_string_lossy().as_str() {
-        "color" => old.to_lower_case() == new.to_lower_case(),
-        "label" => old.trim() == new.trim(),
+    let resolved = |folder: &str| path::resolve_here(folder).unwrap_or_else(|_| folder.to_owned());
+    match key {
+        "color" => old.to_lowercase() == new.to_lowercase(),
+        "label" => js::trim(old) == js::trim(new),
         "dataDir" | "projectsDir" | "launcher" if !old.is_empty() && !new.is_empty() => {
-            is_absolute(old) && is_absolute(new) && resolved(old) == resolved(new)
+            path::is_absolute(old) && path::is_absolute(new) && resolved(old) == resolved(new)
         }
         _ => old == new,
     }
 }
 
 /// The source already has each field of the input. An input for the same store can name its folder in another way.
-fn has_fields(source: &Lossless, input: &Lossless, is_same_store: bool) -> bool {
-    let Lossless::Object(fields) = input else { return false };
-    let source_field = |key: &Units| if let Lossless::Object(fields) = source { fields.get(key) } else { None };
-    fields.iter().all(|(key, value)| {
-        is_same_store && *key == Units::from("dataDir") || is_equal_field(key, source_field(key), Some(value))
+fn has_fields(source: &Value, input: &Value, is_same_store: bool) -> bool {
+    input.as_object().is_some_and(|fields| {
+        fields
+            .iter()
+            .all(|(key, value)| is_same_store && key == "dataDir" || is_equal_field(key, source.get(key), Some(value)))
     })
 }
 
-fn identity_of(source: &Lossless) -> io::Result<Option<Units>> {
-    let (Some(provider), Some(folder)) = (text_in(source, "provider"), text_in(source, "dataDir")) else {
+fn identity_of(source: &Value) -> io::Result<Option<Units>> {
+    let (Some(provider), Some(folder)) = (source["provider"].as_str(), source["dataDir"].as_str()) else {
         return Ok(None);
     };
-    store_identity(&provider.to_string_lossy(), folder).map(Some)
+    store_identity(provider, &folder.into()).map(Some)
 }
 
 /// The registered source of the store that the input names.
-fn source_of_store<'a>(sources: &'a [Lossless], input: &Lossless) -> Result<Option<&'a Lossless>, Failure> {
-    let is_absolute = |folder: &Units| path::is_absolute(&folder.to_string_lossy());
-    if text_in(input, "provider").is_none() || !text_in(input, "dataDir").is_some_and(is_absolute) {
+fn source_of_store<'a>(sources: &'a [Value], input: &Value) -> Result<Option<&'a Value>, Failure> {
+    if !input["provider"].is_string() || !input["dataDir"].as_str().is_some_and(path::is_absolute) {
         return Err(Failure::new("invalid_input", "A new source needs a provider and an absolute dataDir."));
     }
     let identity = identity_of(input)?;
@@ -156,22 +154,22 @@ fn source_of_store<'a>(sources: &'a [Lossless], input: &Lossless) -> Result<Opti
 }
 
 /// `{ ...left, ...right }`
-fn merged(mut left: Lossless, right: &Lossless) -> Lossless {
-    if let (Lossless::Object(fields), Lossless::Object(more)) = (&mut left, right) {
+fn merged(mut left: Value, right: &Value) -> Value {
+    if let (Value::Object(fields), Value::Object(more)) = (&mut left, right) {
         fields.extend(more.iter().map(|(key, value)| (key.clone(), value.clone())));
     }
     left
 }
 
 /// The editable fields of a source with the ones of the input.
-fn updated(source: &Lossless, input: &Lossless) -> Lossless {
+fn updated(source: &Value, input: &Value) -> Value {
     let mut next = merged(copy(source, FIELDS), input);
-    if !is_text(next.get("provider"), CLAUDE)
-        && let Lossless::Object(fields) = &mut next
+    if next["provider"] != CLAUDE
+        && let Some(fields) = next.as_object_mut()
     {
         for key in ["projectsDir", "remoteClaude"] {
             if input.get(key).is_none() {
-                fields.shift_remove(&Units::from(key));
+                fields.shift_remove(key);
             }
         }
     }
@@ -181,17 +179,18 @@ fn updated(source: &Lossless, input: &Lossless) -> Lossless {
 pub(super) async fn run(
     engine: &Engine<'_>,
     command: SourceCommand<'_>,
-    input: Option<Lossless>,
-) -> Result<Lossless, Failure> {
+    input: Option<Value>,
+) -> Result<Value, Failure> {
     let (report, sources) = engine.sources().await?;
-    let input = input.unwrap_or(Lossless::Null);
+    let input = input.unwrap_or_default();
     let not_found = || Failure::new("source_not_found", "This app source is not registered.");
     let (current, change) = match command {
-        SourceCommand::List => return Ok(merged(success(command.name(), []), &report)),
+        SourceCommand::List => return Ok(merged(json!({ "ok": true, "command": command.name() }), &report)),
         SourceCommand::Get(selector) => {
             let source = find_source(&sources, selector)?.ok_or_else(not_found)?;
-            let revision = report.get("revision").cloned().unwrap_or(Lossless::Null);
-            return Ok(success(command.name(), [("revision", revision), ("source", source.clone())]));
+            return Ok(
+                json!({ "ok": true, "command": command.name(), "revision": report["revision"], "source": source }),
+            );
         }
         SourceCommand::Remove(selector) => {
             let current = find_source(&sources, selector)?;
@@ -200,12 +199,12 @@ pub(super) async fn run(
         SourceCommand::Add { .. } => match source_of_store(&sources, &input)? {
             Some(source) if has_fields(source, &input, true) => (Some(source), None),
             Some(source) => {
-                let id = text_in(source, "id").cloned().unwrap_or_else(|| "".into());
-                let message = id.between("This session store is registered as ", ". Use sources update ");
-                let message = [message.as_slice(), id.between("", " --file <json-file>.").as_slice()].concat();
-                return Err(Failure { code: "source_exists".into(), message: message.into() });
+                let id = source["id"].as_str().unwrap_or_default();
+                let message =
+                    format!("This session store is registered as {id}. Use sources update {id} --file <json-file>.");
+                return Err(Failure::new("source_exists", &message));
             }
-            None => (None, Some(Some(merged(object([("enabled", Lossless::Bool(true))]), &input)))),
+            None => (None, Some(Some(merged(json!({ "enabled": true }), &input)))),
         },
         SourceCommand::Update { id, .. } => {
             let current = find_source(&sources, id)?.ok_or_else(not_found)?;
@@ -219,58 +218,56 @@ pub(super) async fn run(
 async fn save(
     engine: &Engine<'_>,
     command: &str,
-    report: &Lossless,
-    sources: &[Lossless],
-    mut source: Option<Lossless>,
-    change: Option<Option<Lossless>>,
-) -> Result<Lossless, Failure> {
+    report: &Value,
+    sources: &[Value],
+    mut source: Option<Value>,
+    change: Option<Option<Value>>,
+) -> Result<Value, Failure> {
     let is_changed = change.is_some();
     let acknowledged_after_ms = if is_changed { js::now_ms() as f64 } else { 0.0 };
-    let mut target = report.get("revision").cloned();
+    let mut target = report["revision"].clone();
     if let Some(next) = change {
-        let revision = text_in(report, "revision").map(Units::to_string_lossy).unwrap_or_default();
+        let revision = report["revision"].as_str().unwrap_or_default();
         let (route, body) = match &next {
-            Some(next) => ("/api/sources".to_owned(), object([("source", next.clone())])),
+            Some(next) => ("/api/sources".to_owned(), json!({ "source": next })),
             None => {
-                let id = source.as_ref().and_then(|source| text_in(source, "id")).map(Units::to_string_lossy);
-                (format!("/api/sources/{}/remove", id.unwrap_or_default()), object([]))
+                let id = source.as_ref().and_then(|source| source["id"].as_str()).unwrap_or_default();
+                (format!("/api/sources/{id}/remove"), json!({}))
             }
         };
         let options = RequestOptions {
             method: "POST",
-            body: Some(body),
+            body: Some(body.into()),
             headers: vec![("If-Match", format!("\"{revision}\""))],
             timeout: Duration::from_secs(15),
             ..RequestOptions::default()
         };
         let saved = engine.api(&route, options).await?;
         let invalid = |message: &str| Err(Failure::new("invalid_response", message));
-        if !is_revision(saved.get("revision")) {
+        if !is_revision(&saved["revision"]) {
             return invalid("ASB saved the request but did not return a source revision.");
         }
-        if !is_revision(saved.get("savedRevision")) {
+        if !is_revision(&saved["savedRevision"]) {
             return invalid("ASB saved the request but did not return its write revision.");
         }
-        target = saved.get("savedRevision").cloned();
-        if let (Some(next), Some(Lossless::Array(items))) = (next, saved.get("sources")) {
+        target = saved["savedRevision"].clone();
+        if let (Some(next), Some(items)) = (next, saved["sources"].as_array()) {
             source = saved_source(&next, items, sources).cloned();
         }
     }
-    let target = target.unwrap_or(Lossless::Null);
     let verification = verify(engine, &target, acknowledged_after_ms).await;
-    let is_verified = |part: &str| verification.get(part).is_some_and(|part| is_text(part.get("status"), "verified"));
-    let is_ok = is_verified("saved") && is_verified("backend");
-    let source = source.filter(is_truthy).map(|source| ("source", source));
-    let mut result =
-        success(command, [("changed", Lossless::Bool(is_changed)), ("revision", target)].into_iter().chain(source));
-    set(&mut result, "ok", Lossless::Bool(is_ok));
-    set(&mut result, "verification", verification);
+    let is_ok = ["saved", "backend"].iter().all(|part| verification[part]["status"] == "verified");
+    let mut result = json!({ "ok": is_ok, "command": command, "changed": is_changed, "revision": target });
+    if let Some(source) = source.filter(js::truthy) {
+        result["source"] = source;
+    }
+    result["verification"] = verification;
     Ok(result)
 }
 
 /// The saved source in the reply: the one with the same ID, or for a new one the first with an ID that was not there before.
-fn saved_source<'a>(next: &Lossless, items: &'a [Lossless], old_sources: &[Lossless]) -> Option<&'a Lossless> {
-    let id = next.get("id").filter(|id| is_truthy(id));
+fn saved_source<'a>(next: &Value, items: &'a [Value], old_sources: &[Value]) -> Option<&'a Value> {
+    let id = next.get("id").filter(|id| js::truthy(id));
     items.iter().find(|item| match id {
         Some(_) => is_same(item.get("id"), id),
         None => !old_sources.iter().any(|old| is_same(old.get("id"), item.get("id"))),
@@ -278,39 +275,37 @@ fn saved_source<'a>(next: &Lossless, items: &'a [Lossless], old_sources: &[Lossl
 }
 
 /// `{ saved, backend, ui, error }`: what the engine and its boards have now. An error stays in the result.
-async fn verify(engine: &Engine<'_>, target: &Lossless, acknowledged_after_ms: f64) -> Lossless {
-    let unverified = || ("status", text_of("unverified"));
-    let mut result = object([
-        ("saved", object([unverified(), ("revision", target.clone())])),
-        ("backend", object([unverified()])),
-        ("ui", object([unverified(), ("clients", Lossless::Array(Vec::new()))])),
-    ]);
+async fn verify(engine: &Engine<'_>, target: &Value, acknowledged_after_ms: f64) -> Value {
+    let mut result = json!({
+        "saved": { "status": "unverified", "revision": target },
+        "backend": { "status": "unverified" },
+        "ui": { "status": "unverified", "clients": [] }
+    });
     if let Err(failure) = check(engine, target, acknowledged_after_ms, &mut result).await {
-        set(&mut result, "error", failure.into_json("verification_failed"));
+        result["error"] = failure.into_json("verification_failed");
     }
     result
 }
 
 async fn check(
     engine: &Engine<'_>,
-    target: &Lossless,
+    target: &Value,
     acknowledged_after_ms: f64,
-    result: &mut Lossless,
+    result: &mut Value,
 ) -> Result<(), Failure> {
     let (report, _) = engine.sources().await?;
-    let revision = report.get("revision").cloned().unwrap_or(Lossless::Null);
-    let status = if revision == *target { "verified" } else { "changed-after-write" };
-    set(result, "saved", object([("status", text_of(status)), ("revision", revision)]));
+    let revision = &report["revision"];
+    let status = if revision == target { "verified" } else { "changed-after-write" };
+    result["saved"] = json!({ "status": status, "revision": revision });
     let end_ms = js::now_ms() + VERIFY_MS;
     let wait = |most_ms: i64| Duration::from_millis((end_ms - js::now_ms()).clamp(1, most_ms).unsigned_abs());
     loop {
         let instance = engine.status(wait(2_000)).await?;
-        let revision = instance.get("backendRevision").cloned().unwrap_or(Lossless::Null);
-        let status = if revision == *target { "verified" } else { "pending" };
-        set(result, "backend", object([("status", text_of(status)), ("sourcesRevision", revision)]));
-        let ui = ui_evidence(&instance, Some(target), acknowledged_after_ms);
-        let is_pending = is_text(ui.get("status"), "pending");
-        set(result, "ui", ui);
+        let revision = &instance["backendRevision"];
+        let status = if revision == target { "verified" } else { "pending" };
+        result["backend"] = json!({ "status": status, "sourcesRevision": revision });
+        result["ui"] = ui_evidence(&instance, Some(target), acknowledged_after_ms);
+        let is_pending = result["ui"]["status"] == "pending";
         if !is_pending || js::now_ms() >= end_ms {
             return Ok(());
         }

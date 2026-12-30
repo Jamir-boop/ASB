@@ -912,7 +912,7 @@ fn status_uses_shipped_plugin_metadata_without_bridge_package_json_and_missing_r
         assert!(f.calls().is_empty());
         assert_eq!(snapshot(&f.home), before);
     }
-    f.run(&["status"]).refused("Cannot read properties of null (reading 'version')");
+    f.run(&["status"]).refused("Missing ASB Bridge runtime file");
     write(format!("{}/bridge/.codex-plugin/plugin.json", f.root), "{\"version\":\"0.3.0\"}\n");
     assert_eq!(f.report()["codex"][0]["plugin"]["expectedVersion"], "0.3.0");
 

@@ -8,17 +8,17 @@ use std::process::Stdio;
 use std::rc::Rc;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::linux_system::{
     BoardCheck, BoardProbe, CachedBoardCheck, MSYS2_FOLDER, VERSION, board_check_file, cached_board_check,
     forget_board_check, library_folders, package_program, with_library_folder,
 };
-use asb_core::machine_group::object;
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::process::{run_command, start_text, start_with};
 use asb_core::program;
 use asb_core::resume::detach;
 use asb_engine::instance::{RequestOptions, ServiceRuntime, find_running_service, request_instance};
+use serde_json::json;
 use tokio::process::{Child, Command};
 use tokio::sync::{Notify, oneshot};
 use tokio::task::{spawn_blocking, spawn_local};
@@ -337,12 +337,12 @@ pub async fn main(env: &Env, home: &str, platform: Platform, root: &str, program
         Box::pin(async move {
             let options = RequestOptions {
                 method: "POST",
-                body: Some(object([("window", Lossless::String(kind.into()))])),
+                body: Some(json!({ "window": kind }).into()),
                 timeout: Duration::from_secs(5),
                 ..RequestOptions::default()
             };
             let reply = request_instance(&runtime, "/api/engine/show-window", options).await;
-            reply.is_ok_and(|reply| reply.status_code == 200 && reply.body.get("shown") == Some(&Lossless::Bool(true)))
+            reply.is_ok_and(|reply| reply.status_code == 200 && reply.body.to_value()["shown"] == true)
         })
     };
     let tools = EngineTools::new(env, home, program, &find);

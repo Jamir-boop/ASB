@@ -19,8 +19,6 @@ use asb_core::platform::Platform;
 use asb_core::safe_file::{create_private_dir, write_atomic};
 use serde_json::{Value, json};
 
-use super::lossless;
-
 const PROGRAM: &str = env!("CARGO_BIN_EXE_asb");
 const SESSION: &str = "cccccccc-dddd-4eee-8fff-000000000007";
 const REQUEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -402,7 +400,7 @@ fn one_total_deadline_cuts_a_held_poll_short_with_no_decision() {
 fn a_claude_question_goes_to_the_same_route_and_its_answers_come_back_with_the_questions() {
     let one = r#"[{"question":"Which item?","header":"Item","options":[{"label":"One","description":"First item"}],"multiSelect":false}]"#;
     // The questions go back unchanged, with their unknown keys.
-    let two = r#"[{"question":"Colors?","options":[{"label":"A"},{"label":"B"}],"multiSelect":true,"extra":"kept"},{"question":"Size?","options":[{"label":"Large"}]}]"#;
+    let two = r#"[{"question":"Colors?","options":[{"label":"A"},{"label":"B"}],"multiSelect":true,"extra":[1,"kept"]},{"question":"Size?","options":[{"label":"Large"}]}]"#;
     for (questions, answers) in
         [(one, r#"{"Which item?":"One"}"#), (two, r#"{"Colors?":"A, B","Size?":"Large, typed"}"#)]
     {
@@ -437,7 +435,7 @@ fn the_claude_hook_prints_the_exact_allow_and_deny_decisions_of_the_phone() {
     let bash = permission("Bash", json!({ "command": "echo synthetic", "description": "Say it" }));
     let home = Home::answered(json!({ "state": "answered", "decision": "allow" }));
     assert_eq!(home.output("claude-wait", &bash), decision(ALLOW));
-    let approval = claude_approval(&lossless(&bash)).unwrap().to_value();
+    let approval = claude_approval(&bash).unwrap();
     let body = json!({ "provider": "claude", "sessionKey": SESSION, "approval": approval });
     assert_eq!(home.requests(), wait_requests(body));
     for (end, expected) in [
@@ -455,8 +453,17 @@ fn the_claude_hook_prints_the_exact_allow_and_deny_decisions_of_the_phone() {
 }
 
 #[test]
+fn half_an_emoji_in_the_input_of_a_hook_does_not_lose_the_request() {
+    let home = Home::answered(json!({ "state": "answered", "decision": "allow" }));
+    let hook = permission("Bash", json!({ "command": "<command>" })).to_string();
+    let hook = hook.replace("<command>", r"echo \ud83d");
+    assert_eq!(home.run(&["claude-wait"], &hook), (Some(0), decision(ALLOW)));
+    assert_eq!(home.requests()[0][3]["approval"]["display"][0]["text"], "echo \u{fffd}");
+}
+
+#[test]
 fn claude_allow_always_returns_updated_permissions_when_suggestions_exist() {
-    let suggestions = r#"[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"echo *"}],"behavior":"allow","destination":"session"}]"#;
+    let suggestions = r#"[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"echo *"}],"behavior":"allow","destination":"session","extra":12345678901234567890}]"#;
     let mut bash = permission("Bash", json!({ "command": "echo synthetic" }));
     bash["permission_suggestions"] = serde_json::from_str(suggestions).unwrap();
 
@@ -477,7 +484,7 @@ fn claude_allow_always_returns_updated_permissions_when_suggestions_exist() {
 #[test]
 fn a_plan_allow_gives_the_unchanged_input_and_the_bypass_mode_and_a_plan_deny_keeps_planning() {
     let plan = "Synthetic plan\nwith two lines";
-    let input = r#"{"plan":"Synthetic plan\nwith two lines","planFilePath":"/work/plans/p.md","syntheticUnknown":{"nested":[1,"two",null]},"flag":false}"#;
+    let input = r#"{"plan":"Synthetic plan\nwith two lines","planFilePath":"/work/plans/p.md","syntheticUnknown":{"nested":[1,12345678901234567890,null]},"flag":false}"#;
     // As text: the order of the input stays.
     let hook = permission("ExitPlanMode", json!("<input>")).to_string().replace("\"<input>\"", input);
     let allow = json!({ "state": "answered", "decision": "allow" });

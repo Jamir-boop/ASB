@@ -7,7 +7,7 @@ use std::io::{self, ErrorKind};
 use std::pin::Pin;
 
 use asb_core::folder::read_dir_sorted;
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::path::posix;
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::process::{RunError, RunOptions, RunOutput, Runner, run_command};
@@ -494,14 +494,9 @@ pub async fn main<'a>(args: &[&str], options: &ServiceOptions<'a>) -> io::Result
         let mut follow = false;
         if let Some(ref runtime) = running {
             let reply = request_status(options, runtime).await?;
-            let clients = reply.body.get("ui").and_then(|ui| ui.get("clients")).and_then(|value| match value {
-                Lossless::Array(items) => Some(items),
-                _ => None,
-            });
-            if reply.status_code != 200 || clients.is_none() {
-                return Err(io::Error::other("Cannot read ASB board status."));
-            }
-            follow = clients.is_some_and(|items| !items.is_empty());
+            let body = reply.body.to_value();
+            let clients = body["ui"]["clients"].as_array().filter(|_| reply.status_code == 200);
+            follow = !clients.ok_or_else(|| io::Error::other("Cannot read ASB board status."))?.is_empty();
         }
         if let Some(ref previous) = session {
             remove_unit(&session_file, previous, options.run_cmd, options.log, false)?;

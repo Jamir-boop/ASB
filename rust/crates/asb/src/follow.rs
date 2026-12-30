@@ -3,7 +3,7 @@
 use std::io::{self, Read};
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::linux_system::VERSION;
 use asb_core::path::resolve_here;
 use asb_core::platform::{Env, Platform};
@@ -12,6 +12,7 @@ use asb_core::program;
 use asb_engine::instance::{
     QuitMarker, RequestOptions, ServiceRuntime, find_running_service, read_quit_marker, request_instance,
 };
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::time::{Instant, sleep};
 
@@ -37,10 +38,10 @@ pub enum FollowState {
 impl FollowState {
     fn line(&self) -> String {
         let value = match self {
-            Self::Alive => serde_json::json!({ "state": "alive" }),
-            Self::Quit => serde_json::json!({ "state": "quit" }),
+            Self::Alive => json!({ "state": "alive" }),
+            Self::Quit => json!({ "state": "quit" }),
             Self::Moved(next) => {
-                serde_json::json!({ "state": "moved", "url": format!("http://127.0.0.1:{}", next.port),
+                json!({ "state": "moved", "url": format!("http://127.0.0.1:{}", next.port),
                 "token": next.source_token, "pid": next.pid })
             }
         };
@@ -53,7 +54,7 @@ pub struct FollowTools<'a> {
     pub find: FindFn<'a>,
     pub marker: &'a dyn Fn() -> Option<QuitMarker>,
     /// The body of `/api/agent/status`, or `None` when the engine gives none.
-    pub status: &'a dyn Fn(ServiceRuntime) -> BoxFuture<'a, Option<Lossless>>,
+    pub status: &'a dyn Fn(ServiceRuntime) -> BoxFuture<'a, Option<Value>>,
     pub pid_state: &'a dyn Fn(u32) -> PidState,
     pub version: &'a str,
     pub root: &'a str,
@@ -88,14 +89,9 @@ pub async fn follow_engine(old: &OldEngine, tools: FollowTools<'_>) -> FollowSta
     }
 }
 
-fn is_same_package(info: &Lossless, version: &str, root: &str) -> bool {
-    let text = |key| match info.get(key) {
-        Some(Lossless::String(text)) => Some(text.to_string_lossy()),
-        _ => None,
-    };
-    text("appVersion").as_deref() == Some(version)
-        && text("rootDir").and_then(|folder| Some(resolve_here(&folder).ok()? == resolve_here(root).ok()?))
-            == Some(true)
+fn is_same_package(info: &Value, version: &str, root: &str) -> bool {
+    let is_root = |folder| Some(resolve_here(folder).ok()? == resolve_here(root).ok()?);
+    info["appVersion"] == version && info["rootDir"].as_str().and_then(is_root) == Some(true)
 }
 
 /// The line {"pid","token"} of the board, at most 4096 bytes.
@@ -111,15 +107,10 @@ pub fn read_old_engine(mut input: impl Read) -> Option<OldEngine> {
             break &bytes[..];
         }
     };
-    let value = js::parse_lossless(&String::from_utf8_lossy((line.len() <= MAX_LINE).then_some(line)?)).ok()?;
-    let pid = match value.get("pid") {
-        Some(Lossless::Number(pid)) if pid.fract() == 0.0 && (1.0..=2_147_483_647.0).contains(pid) => *pid as u32,
-        _ => return None,
-    };
-    match value.get("token") {
-        Some(Lossless::String(token)) if !token.is_empty() => Some(OldEngine { pid, token: token.to_string_lossy() }),
-        _ => None,
-    }
+    let value = js::parse(&String::from_utf8_lossy((line.len() <= MAX_LINE).then_some(line)?)).ok()?;
+    let pid = value["pid"].as_u64().filter(|pid| (1..=2_147_483_647).contains(pid))? as u32;
+    let token = value["token"].as_str().filter(|token| !token.is_empty())?.to_owned();
+    Some(OldEngine { pid, token })
 }
 
 /// `asb --follow`: prints the state as one JSON line; a bad line of the board gives exit code 2.
@@ -132,7 +123,7 @@ pub async fn main(env: &Env, home: &str, platform: Platform, root: &str) -> i32 
     let status = |runtime: ServiceRuntime| -> BoxFuture<'_, _> {
         Box::pin(async move {
             let reply = request_instance(&runtime, "/api/agent/status", RequestOptions::default()).await.ok()?;
-            (reply.status_code == 200).then_some(reply.body)
+            (reply.status_code == 200).then(|| reply.body.to_value())
         })
     };
     let marker = || read_quit_marker(env, platform, home);

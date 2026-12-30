@@ -4,14 +4,14 @@ use std::io;
 use std::sync::LazyLock;
 
 use asb_core::folder::{FolderEntry, read_dir_entries};
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::path;
 use asb_core::platform::{Platform, env_text};
 use asb_core::platform_paths::find_executable;
 use asb_core::process::{PidState, pid_state};
 use asb_core::safe_file::remove_all;
 use regex::Regex;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::agy::{AgyStatus, status_agy};
 use super::codex::{
@@ -23,8 +23,8 @@ use super::opencode::{OpencodePaths, opencode_paths};
 use super::pi::{PiStatus, status_pi};
 use super::skill::{SkillState, skill_current, skill_state};
 use super::{
-    BridgeOptions, CLAUDE_SKILL, CODEX_SKILL, OPENCODE_SKILL, absolute, is_real_folder, is_same, json, object,
-    package_version, read_json, run_program,
+    BridgeOptions, CLAUDE_SKILL, CODEX_SKILL, OPENCODE_SKILL, absolute, is_real_folder, package_version, read_json,
+    run_program,
 };
 use crate::package::make_temporary_folder;
 
@@ -39,15 +39,15 @@ pub struct Targets {
     pub opencode_config: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodexStatus {
     pub home: String,
     pub has_marketplace: bool,
-    pub marketplace_source: Option<Units>,
+    pub marketplace_source: Option<String>,
     pub is_installed: bool,
     pub is_enabled: bool,
     pub versions: Vec<String>,
-    pub expected_version: Option<Lossless>,
+    pub expected_version: String,
     pub version_matches: bool,
     pub trusts_session_start: bool,
     pub trusts_session_end: bool,
@@ -63,30 +63,25 @@ impl CodexStatus {
         self.versions.last().map(String::as_str)
     }
 
-    pub fn to_json(&self) -> Lossless {
-        let plugin = object([
-            ("installed", json(self.is_installed)),
-            ("enabled", json(self.is_enabled)),
-            ("versions", json(self.versions.clone())),
-            ("version", json(self.version())),
-            ("expectedVersion", self.expected_version.clone()),
-            ("versionMatches", json(self.version_matches)),
-        ]);
-        let source = self.marketplace_source.clone().map_or(Lossless::Null, Lossless::String);
-        object([
-            ("home", json(&*self.home)),
-            ("marketplace", Some(object([("installed", json(self.has_marketplace)), ("source", Some(source))]))),
-            ("plugin", Some(plugin)),
-            (
-                "hooks",
-                json(json!({ "session_start": self.trusts_session_start, "session_end": self.trusts_session_end })),
-            ),
-            ("skill", json(self.skill.as_str())),
-            ("skillCurrent", json(self.skill_current)),
-            ("oldPlugin", json(self.old_plugin)),
-            ("warning", json(self.warning)),
-            ("stateFiles", json(self.state_files)),
-        ])
+    pub fn to_json(&self) -> Value {
+        json!({
+            "home": self.home,
+            "marketplace": { "installed": self.has_marketplace, "source": self.marketplace_source },
+            "plugin": {
+                "installed": self.is_installed,
+                "enabled": self.is_enabled,
+                "versions": self.versions,
+                "version": self.version(),
+                "expectedVersion": self.expected_version,
+                "versionMatches": self.version_matches
+            },
+            "hooks": { "session_start": self.trusts_session_start, "session_end": self.trusts_session_end },
+            "skill": self.skill.as_str(),
+            "skillCurrent": self.skill_current,
+            "oldPlugin": self.old_plugin,
+            "warning": self.warning,
+            "stateFiles": self.state_files
+        })
     }
 }
 
@@ -109,13 +104,13 @@ pub struct ClaudeHomeStatus {
     pub skill_current: Option<bool>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpencodeStatus {
     pub config: String,
     pub detected: bool,
     pub plugin: SkillState,
-    pub version: Lossless,
-    pub expected_version: Option<Lossless>,
+    pub version: Option<String>,
+    pub expected_version: String,
     pub version_matches: bool,
     pub skill: SkillState,
     pub skill_current: Option<bool>,
@@ -124,10 +119,10 @@ pub struct OpencodeStatus {
     pub opencode_version: Option<String>,
     pub warning: Option<&'static str>,
     pub live_receivers: usize,
-    pub live_receiver_sessions: Vec<Units>,
+    pub live_receiver_sessions: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
     pub codex: Vec<CodexStatus>,
     pub claude: ClaudeStatus,
@@ -137,7 +132,7 @@ pub struct Status {
     pub pi: PiStatus,
     pub mcode: McodeStatus,
     pub live_receivers: usize,
-    pub live_receiver_sessions: Vec<Units>,
+    pub live_receiver_sessions: Vec<String>,
     pub codex_version: Option<String>,
     /// The whole answer of `opencode --version`.
     pub opencode_version: Option<String>,
@@ -145,62 +140,52 @@ pub struct Status {
 
 impl Status {
     /// The value of `asb bridge status --json`. The engine reads it.
-    pub fn to_json(&self) -> Lossless {
+    pub fn to_json(&self) -> Value {
         let claude = &self.claude;
         let claude_home = |item: &ClaudeHomeStatus| {
             json!({
                 "home": item.home,
                 "detected": item.detected,
                 "skill": item.skill.as_str(),
-                "skillCurrent": item.skill_current,
+                "skillCurrent": item.skill_current
             })
         };
         let opencode = &self.opencode;
-        object([
-            ("codex", Some(Lossless::Array(self.codex.iter().map(CodexStatus::to_json).collect()))),
-            (
-                "claude",
-                json(json!({
-                    "home": claude.home,
-                    "detected": claude.detected,
-                    "skill": claude.skill.as_str(),
-                    "skillCurrent": claude.skill_current,
-                    "version": claude.version,
-                    "requirement": claude.requirement,
-                })),
-            ),
-            ("claudeHomes", json(self.claude_homes.iter().map(claude_home).collect::<Vec<_>>())),
-            (
-                "opencode",
-                Some(object([
-                    ("config", json(&*opencode.config)),
-                    ("detected", json(opencode.detected)),
-                    ("plugin", json(opencode.plugin.as_str())),
-                    ("version", Some(opencode.version.clone())),
-                    ("expectedVersion", opencode.expected_version.clone()),
-                    ("versionMatches", json(opencode.version_matches)),
-                    ("skill", json(opencode.skill.as_str())),
-                    ("skillCurrent", json(opencode.skill_current)),
-                    ("claudeConfigDir", json(&*opencode.claude_config_dir)),
-                    ("stateDir", json(&*opencode.state_dir)),
-                    ("opencodeVersion", json(opencode.opencode_version.clone())),
-                    ("warning", json(opencode.warning)),
-                    ("liveReceivers", json(opencode.live_receivers)),
-                    ("liveReceiverSessions", text_list(&opencode.live_receiver_sessions)),
-                ])),
-            ),
-            ("agy", Some(self.agy.to_json())),
-            ("pi", Some(self.pi.to_json())),
-            ("mcode", Some(self.mcode.to_json())),
-            ("liveReceivers", json(self.live_receivers)),
-            ("liveReceiverSessions", text_list(&self.live_receiver_sessions)),
-            ("versions", json(json!({ "codex": self.codex_version, "opencode": self.opencode_version }))),
-        ])
+        json!({
+            "codex": self.codex.iter().map(CodexStatus::to_json).collect::<Vec<_>>(),
+            "claude": {
+                "home": claude.home,
+                "detected": claude.detected,
+                "skill": claude.skill.as_str(),
+                "skillCurrent": claude.skill_current,
+                "version": claude.version,
+                "requirement": claude.requirement
+            },
+            "claudeHomes": self.claude_homes.iter().map(claude_home).collect::<Vec<_>>(),
+            "opencode": {
+                "config": opencode.config,
+                "detected": opencode.detected,
+                "plugin": opencode.plugin.as_str(),
+                "version": opencode.version,
+                "expectedVersion": opencode.expected_version,
+                "versionMatches": opencode.version_matches,
+                "skill": opencode.skill.as_str(),
+                "skillCurrent": opencode.skill_current,
+                "claudeConfigDir": opencode.claude_config_dir,
+                "stateDir": opencode.state_dir,
+                "opencodeVersion": opencode.opencode_version,
+                "warning": opencode.warning,
+                "liveReceivers": opencode.live_receivers,
+                "liveReceiverSessions": opencode.live_receiver_sessions
+            },
+            "agy": self.agy.to_json(),
+            "pi": self.pi.to_json(),
+            "mcode": self.mcode.to_json(),
+            "liveReceivers": self.live_receivers,
+            "liveReceiverSessions": self.live_receiver_sessions,
+            "versions": { "codex": self.codex_version, "opencode": self.opencode_version }
+        })
     }
-}
-
-pub(super) fn text_list(texts: &[Units]) -> Option<Lossless> {
-    Some(Lossless::Array(texts.iter().cloned().map(Lossless::String).collect()))
 }
 
 /// The entries of a folder, and none when it is missing.
@@ -213,16 +198,15 @@ pub(super) fn entries(directory: &str) -> io::Result<Vec<FolderEntry>> {
 
 /// The registry rows of a Claude home whose process runs.
 #[derive(Clone, Debug, Default)]
-pub struct LiveRows(Vec<Lossless>);
+pub struct LiveRows(Vec<Value>);
 
 impl LiveRows {
     pub fn read(claude_home: &str) -> io::Result<Self> {
         let sessions = path::join(&[claude_home, "sessions"]);
-        let is_live = |row: &Lossless| match row.get("pid") {
-            Some(Lossless::Number(pid)) if pid.fract() == 0.0 && *pid > 0.0 && *pid <= f64::from(i32::MAX) => {
-                pid_state(*pid as u32) != PidState::Gone
-            }
-            _ => false,
+        let is_live = |row: &Value| {
+            row["pid"].as_f64().is_some_and(|pid| {
+                pid.fract() == 0.0 && pid > 0.0 && pid <= f64::from(i32::MAX) && pid_state(pid as u32) != PidState::Gone
+            })
         };
         let rows =
             entries(&sessions)?.into_iter().filter(|entry| entry.file_type.is_file() && entry.name.ends_with(".json"));
@@ -230,18 +214,13 @@ impl LiveRows {
         Ok(Self(rows.filter_map(|entry| read_json(&path::join(&[&sessions, &entry.name]))).filter(is_live).collect()))
     }
 
-    pub(super) fn of(&self, entrypoint: &str) -> Vec<&Lossless> {
-        let entrypoint = Lossless::String(entrypoint.into());
-        self.0.iter().filter(|row| row.get("entrypoint") == Some(&entrypoint)).collect()
+    pub(super) fn of(&self, entrypoint: &str) -> Vec<&Value> {
+        self.0.iter().filter(|row| row["entrypoint"] == entrypoint).collect()
     }
 }
 
-pub(super) fn session_ids(rows: &[&Lossless]) -> Vec<Units> {
-    let id = |row: &&Lossless| match row.get("sessionId") {
-        Some(Lossless::String(id)) => Some(id.clone()),
-        _ => None,
-    };
-    rows.iter().filter_map(id).collect()
+pub(super) fn session_ids(rows: &[&Value]) -> Vec<String> {
+    rows.iter().filter_map(|row| row["sessionId"].as_str()).map(str::to_owned).collect()
 }
 
 pub fn detect_targets(options: &BridgeOptions) -> io::Result<Targets> {
@@ -285,7 +264,7 @@ fn tool_version(name: &str, options: &BridgeOptions) -> io::Result<Option<String
     Ok(output.ok().and_then(Result::ok).map(|output| js::trim(&output.stdout).to_owned()))
 }
 
-fn codex_status(home: String, root: &str, expected_version: Option<&Lossless>) -> io::Result<CodexStatus> {
+fn codex_status(home: String, root: &str, expected_version: &str) -> io::Result<CodexStatus> {
     let config = read_config(&home)?;
     let parsed = sections(&config);
     let old_plugin = has_old_plugin(&config);
@@ -293,14 +272,13 @@ fn codex_status(home: String, root: &str, expected_version: Option<&Lossless>) -
     let trusts =
         |event: &str| parsed.contains_key(&format!(r#"hooks.state."asb-bridge@asb:hooks/hooks.json:{event}:0:0""#));
     let skill = path::join(&[&home, "skills/bridge"]);
-    let version = versions.last().map(|version| Lossless::String((&**version).into())).unwrap_or(Lossless::Null);
     Ok(CodexStatus {
         has_marketplace: parsed.contains_key(MARKETPLACE),
         marketplace_source: source_value(parsed.get(MARKETPLACE)),
         is_installed: parsed.contains_key(PLUGIN),
         is_enabled: is_enabled(parsed.get(PLUGIN)),
-        version_matches: is_same(Some(&version), expected_version),
-        expected_version: expected_version.cloned(),
+        version_matches: versions.last().is_some_and(|version| version == expected_version),
+        expected_version: expected_version.to_owned(),
         trusts_session_start: trusts("session_start"),
         trusts_session_end: trusts("session_end"),
         skill: skill_state(&skill)?,
@@ -322,22 +300,22 @@ fn opencode_status(
     paths: &OpencodePaths,
     raw_version: Option<&str>,
     detected: bool,
-    expected_version: Option<&Lossless>,
+    expected_version: &str,
     rows: &LiveRows,
 ) -> io::Result<OpencodeStatus> {
     static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9]+\.[0-9]+\.[0-9]+").unwrap());
     let opencode_version = raw_version.and_then(|text| VERSION.find(text)).map(|version| version.as_str().to_owned());
     let installed = read_json(&path::join(&[&paths.plugin(), "package.json"]));
-    let version = installed.as_ref().and_then(|package| package.get("version")).cloned().unwrap_or(Lossless::Null);
+    let version = installed.and_then(|package| Some(package["version"].as_str()?.to_owned()));
     let live = rows.of("opencode-asb-bridge");
     let is_old = opencode_version.as_deref().is_some_and(|version| is_older(version, [2.0, 1.0, 2.0]));
     Ok(OpencodeStatus {
         config: paths.config.clone(),
         detected,
         plugin: skill_state(&paths.plugin())?,
-        version_matches: is_same(Some(&version), expected_version),
+        version_matches: version.as_deref() == Some(expected_version),
         version,
-        expected_version: expected_version.cloned(),
+        expected_version: expected_version.to_owned(),
         skill: skill_state(&paths.skill())?,
         skill_current: skill_current(&paths.skill(), &path::join(&[root, OPENCODE_SKILL])),
         claude_config_dir: options.claude_home()?,
@@ -367,8 +345,7 @@ fn claude_home_status(home: String, root: &str) -> io::Result<ClaudeHomeStatus> 
 pub fn status(options: &BridgeOptions) -> io::Result<Status> {
     let targets = detect_targets(options)?;
     let root = options.root()?;
-    let expected_version = package_version(&root)?;
-    let expected_version = expected_version.as_ref();
+    let expected_version = &package_version(&root)?;
     let codex = targets
         .codex_homes
         .into_iter()

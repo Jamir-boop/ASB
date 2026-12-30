@@ -3,7 +3,7 @@
 use std::io;
 use std::sync::LazyLock;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::path;
 use asb_core::platform::env_text;
 use asb_core::platform_paths::find_executable;
@@ -11,13 +11,12 @@ use asb_core::runtime_text::remove_file;
 use asb_core::safe_file::{contents, remove_all, safe_parents};
 use indexmap::IndexMap;
 use regex::Regex;
+use serde_json::{Value, json};
 
 use super::program_copy::ProgramCopy;
 use super::skill::{Files, check_skill, copy_skill, replace_folder, skill_files, skill_state};
 use super::status::entries;
-use super::{
-    BridgeOptions, OPENCODE_SKILL, absolute, json, object, package_version, read_json, run_program, runtime_file,
-};
+use super::{BridgeOptions, OPENCODE_SKILL, absolute, package_version, read_json, run_program, runtime_file};
 
 const SETTINGS: &str = "asb-bridge.json";
 
@@ -42,11 +41,11 @@ impl OpencodePaths {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpencodeInstall {
     pub config: String,
     pub state: String,
-    pub version: Option<Lossless>,
+    pub version: String,
     pub claude_config_dir: String,
 }
 
@@ -128,19 +127,15 @@ pub(super) fn install_opencode(
     let version = package_version(&root)?;
     let bundle = runtime_file(&root, "bridge/dist/opencode.js")?;
     let claude_config_dir = options.claude_home()?;
-    let package = object([
-        ("name", json("asb-bridge")),
-        ("version", version.clone()),
-        ("type", json("module")),
-        ("exports", json(serde_json::json!({ ".": "./index.js" }))),
-    ]);
-    let settings = object([
-        ("schema", json(1)),
-        ("claudeConfigDir", json(&*claude_config_dir)),
-        ("stateDir", json(paths.bridge_state())),
-        // The plugin starts it for each session.
-        ("program", json(copy.file())),
-    ]);
+    let package =
+        json!({ "name": "asb-bridge", "version": version, "type": "module", "exports": { ".": "./index.js" } });
+    // The plugin starts `program` for each session.
+    let settings = json!({
+        "schema": 1,
+        "claudeConfigDir": claude_config_dir,
+        "stateDir": paths.bridge_state(),
+        "program": copy.file()
+    });
     let files: Files = vec![
         ("index.js".into(), bundle),
         ("package.json".into(), pretty_file(&package)),
@@ -152,8 +147,8 @@ pub(super) fn install_opencode(
     Ok(OpencodeInstall { config: paths.config, state: paths.state, version, claude_config_dir })
 }
 
-pub(super) fn pretty_file(value: &Lossless) -> Vec<u8> {
-    format!("{}\n", js::stringify_pretty_lossless(value)).into_bytes()
+pub(super) fn pretty_file(value: &Value) -> Vec<u8> {
+    format!("{}\n", js::stringify_pretty(value)).into_bytes()
 }
 
 pub(super) fn check_uninstall(paths: &OpencodePaths, force: bool) -> io::Result<()> {
@@ -166,9 +161,9 @@ pub(super) fn uninstall_opencode(options: &BridgeOptions, paths: OpencodePaths) 
     check_uninstall(&paths, options.force)?;
     let mut claude_config_dir = options.claude_home()?;
     // No good record: the Claude home of the command line counts.
-    if let Some(Lossless::String(folder)) =
-        read_json(&path::join(&[&paths.plugin(), SETTINGS])).as_ref().and_then(|file| file.get("claudeConfigDir"))
-        && let Ok(folder) = absolute(&folder.to_string_lossy())
+    let settings = read_json(&path::join(&[&paths.plugin(), SETTINGS])).unwrap_or_default();
+    if let Some(folder) = settings["claudeConfigDir"].as_str()
+        && let Ok(folder) = absolute(folder)
     {
         claude_config_dir = folder;
     }
@@ -193,16 +188,14 @@ fn withdraw_rows(claude_config_dir: &str) -> io::Result<()> {
 
 fn withdraw_row(sessions: &str, file: &str) -> io::Result<()> {
     let Some(bytes) = contents(file)? else { return Ok(()) };
-    let row = js::parse_lossless(&String::from_utf8_lossy(&bytes)).map_err(io::Error::other)?;
-    if row.get("entrypoint") != Some(&Lossless::String(Units::from("opencode-asb-bridge"))) {
+    let row = js::parse(&String::from_utf8_lossy(&bytes)).map_err(io::Error::other)?;
+    if row["entrypoint"] != "opencode-asb-bridge" {
         return Ok(());
     }
-    let Some(Lossless::Number(pid)) = row.get("pid") else { return Ok(()) };
-    if pid.fract() != 0.0 || *pid <= 0.0 {
-        return Ok(());
-    }
+    let pid = row["pid"].as_f64().filter(|pid| pid.fract() == 0.0 && *pid > 0.0);
+    let Some(pid) = pid else { return Ok(()) };
     remove_file(file)?;
-    let start = format!("{}.", pid);
+    let start = format!("{pid}.");
     for other in entries(sessions)? {
         if other.file_type.is_file() && other.name.starts_with(&start) && other.name.ends_with(".key") {
             remove_file(path::join(&[sessions, &other.name]))?;

@@ -6,15 +6,14 @@ use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use asb_core::js::{Lossless, Units, stringify_lossless};
+use asb_core::js::{self, Lossless};
 use asb_core::platform::{Platform, current_env, home_dir};
 use asb_core::program;
-use asb_engine::instance::{InstanceReply, RequestOptions, read_service_runtime, request_instance};
+use asb_core::requests::is_hidden;
+use asb_engine::instance::{RequestOptions, read_service_runtime, request_instance};
+use serde_json::{Value, json};
 
-use crate::hook::{
-    MAX_INPUT, MAX_SHOWN, Reply, cut, end_after, is_hidden_unit, is_text, item, object, object_of, read_input, shown,
-    text_in, text_of,
-};
+use crate::hook::{MAX_INPUT, MAX_SHOWN, Reply, cut, end_after, item, object_of, read_input, shown};
 
 /// The Codex app shows its own approval after this time.
 const CODEX_LIMIT: Duration = Duration::from_secs(30);
@@ -39,244 +38,172 @@ impl Provider {
     }
 }
 
-fn units(text: &str) -> Units {
-    text.into()
-}
-
-fn joined(parts: &[&Units]) -> Units {
-    parts.iter().map(|part| part.as_slice()).collect::<Vec<_>>().join(units(", ").as_slice()).into()
-}
-
-fn length(value: Option<&Lossless>) -> usize {
-    if let Some(Lossless::String(text)) = value { text.len() } else { 0 }
+/// The length of a text in UTF-16 units; 0 for another value.
+fn length(value: &Value) -> usize {
+    value.as_str().map_or(0, js::utf16_len)
 }
 
 /// The names of the input fields.
-fn input_names(input: Option<&Lossless>) -> Lossless {
-    let more = units("…");
-    let mut names = Vec::new();
-    if let Some(Lossless::Object(fields)) = input {
-        names.extend(fields.keys().take(MAX_NAMES));
-        if fields.len() > MAX_NAMES {
-            names.push(&more);
-        }
+fn input_names(input: &Value) -> Value {
+    let fields = input.as_object();
+    let mut names: Vec<&str> =
+        fields.into_iter().flat_map(|fields| fields.keys()).take(MAX_NAMES).map(String::as_str).collect();
+    if fields.is_some_and(|fields| fields.len() > MAX_NAMES) {
+        names.push("…");
     }
-    item("Input", shown(&joined(&names), MAX_SHOWN), false)
+    item("Input", &shown(&names.join(", "), MAX_SHOWN), false)
+}
+
+/// The name of the tool, when a phone can show it.
+fn tool_name(hook: &Value) -> Option<&str> {
+    let is_bad = |char: char| is_hidden(char) || matches!(char, '\t' | '\n');
+    hook["tool_name"].as_str().filter(|name| !name.is_empty() && !name.contains(is_bad))
+}
+
+/// `None` for a value that shows no text.
+fn shown_text(value: &Value, max: usize) -> Option<String> {
+    Some(shown(value.as_str()?, max)).filter(|text| !text.is_empty())
 }
 
 /// The approval that the phone shows for a Claude Code PermissionRequest, or `None` when the request must stay on the PC only. The full tool input
 /// never leaves the client: never a file content, an old or a new string, or a fetch prompt.
-pub fn claude_approval(hook: &Lossless) -> Option<Lossless> {
-    let name = text_in(hook, "tool_name")?;
-    let is_bad = |unit: &u16| is_hidden_unit(*unit) || matches!(unit, 0x09 | 0x0a);
-    if name.is_empty() || name.as_slice().iter().any(is_bad) {
-        return None;
-    }
-    let input = hook.get("tool_input").filter(|input| matches!(input, Lossless::Object(_)));
-    let field = |key: &str| input.and_then(|input| input.get(key));
-    let tool = name.to_string_lossy();
-    if tool == "ExitPlanMode" {
+pub fn claude_approval(hook: &Value) -> Option<Value> {
+    let name = tool_name(hook)?;
+    let input = &hook["tool_input"];
+    let is_subagent = !hook["agent_id"].is_null();
+    if name == "ExitPlanMode" {
         // A subagent's plan stays on the PC: what its session setMode does is not proven.
-        if hook.get("agent_id").is_some_and(|id| *id != Lossless::Null) {
+        if is_subagent {
             return None;
         }
-        let plan = field("plan")
-            .and_then(|value| if let Lossless::String(text) = value { Some(shown(text, MAX_SHOWN)) } else { None })
-            .filter(|plan| !plan.is_empty())?;
-        let after = units("Bypass permissions mode, if this session allows it");
-        return Some(object([
-            ("kind", text_of("plan")),
-            ("title", text_of("Approve this plan?")),
-            ("note", Lossless::Bool(true)),
-            ("display", Lossless::Array(vec![item("Plan", plan, false), item("After approval", after, false)])),
-        ]));
+        let plan = shown_text(&input["plan"], MAX_SHOWN)?;
+        let after = "Bypass permissions mode, if this session allows it";
+        return Some(json!({
+            "kind": "plan",
+            "title": "Approve this plan?",
+            "note": true,
+            "display": [item("Plan", &plan, false), item("After approval", after, false)]
+        }));
     }
-    let main_text = |label: &str, key: &str, max: usize| {
-        let Some(Lossless::String(text)) = field(key) else { return None };
-        let value = shown(text, max);
-        (!value.is_empty()).then(|| item(label, value, true))
-    };
-    let part = |label: &str, key: &str| {
-        field(key).and_then(|value| {
-            if let Lossless::String(text) = value { Some(item(label, shown(text, 500), false)) } else { None }
-        })
-    };
-    let display = match &*tool {
+    let main_text = |label: &str, key: &str, max: usize| Some(item(label, &shown_text(&input[key], max)?, true));
+    let part = |label: &str, key: &str| Some(item(label, &shown(input[key].as_str()?, 500), false));
+    let display = match name {
         "Bash" => {
             let mut display = vec![main_text("Command", "command", MAX_SHOWN)?];
             display.extend(part("Description", "description"));
             display
         }
         "Write" => {
-            let size = format!("{} characters", length(field("content")));
-            vec![main_text("File", "file_path", MAX_SHOWN)?, item("Size", units(&size), false)]
+            let size = format!("{} characters", length(&input["content"]));
+            vec![main_text("File", "file_path", MAX_SHOWN)?, item("Size", &size, false)]
         }
         "Edit" => {
-            let all = if field("replace_all") == Some(&Lossless::Bool(true)) { ", all matches" } else { "" };
-            let (old, new) = (length(field("old_string")), length(field("new_string")));
+            let all = if input["replace_all"] == true { ", all matches" } else { "" };
+            let (old, new) = (length(&input["old_string"]), length(&input["new_string"]));
             let change = format!("{old} to {new} characters{all}");
-            vec![main_text("File", "file_path", MAX_SHOWN)?, item("Change", units(&change), false)]
+            vec![main_text("File", "file_path", MAX_SHOWN)?, item("Change", &change, false)]
         }
         "NotebookEdit" => vec![main_text("File", "notebook_path", MAX_SHOWN)?],
         "WebFetch" => vec![main_text("URL", "url", 2_000)?],
         "WebSearch" => part("Query", "query").into_iter().collect(),
-        _ if units("mcp__").as_slice() == name.slice(0, Some(5)).as_slice() => {
-            let server =
-                hook.get("mcp_server").and_then(|server| text_in(server, "name")).filter(|name| !name.is_empty());
-            vec![
-                item("Server", shown(&server.cloned().unwrap_or_else(|| server_in(name)), MAX_SHOWN), false),
-                input_names(input),
-            ]
+        _ => {
+            let server = name.strip_prefix("mcp__").map(|rest| {
+                let named = hook["mcp_server"]["name"].as_str().filter(|name| !name.is_empty());
+                let in_name = rest.split_once("__").map_or(rest, |(server, _)| server);
+                item("Server", &shown(named.unwrap_or(in_name), MAX_SHOWN), false)
+            });
+            server.into_iter().chain([input_names(input)]).collect()
         }
-        _ => vec![input_names(input)],
     };
-    let is_subagent = hook.get("agent_id").is_some_and(|id| *id != Lossless::Null);
-    let title = name.between("Allow ", if is_subagent { " for a subagent?" } else { "?" });
-    let mut approval = vec![
-        ("kind", text_of("tool")),
-        ("title", cut(title, 300).into()),
-        ("display", Lossless::Array(display)),
-        ("note", Lossless::Bool(true)),
-    ];
+    let title = format!("Allow {name}{}", if is_subagent { " for a subagent?" } else { "?" });
+    let mut approval = json!({ "kind": "tool", "title": cut(&title, 300), "display": display, "note": true });
     if has_permission_suggestions(hook) {
-        approval.push(("allowAlwaysLabel", text_of("Always allow")));
+        approval["allowAlwaysLabel"] = "Always allow".into();
     }
-    Some(object(approval))
+    Some(approval)
 }
 
-fn has_permission_suggestions(hook: &Lossless) -> bool {
-    matches!(hook.get("permission_suggestions"), Some(Lossless::Array(items)) if !items.is_empty())
+fn has_permission_suggestions(hook: &Value) -> bool {
+    hook["permission_suggestions"].as_array().is_some_and(|items| !items.is_empty())
 }
 
-/// `name.split('__')[1]` of a name that starts with `mcp__`.
-fn server_in(name: &Units) -> Units {
-    let rest = name.slice(5, None);
-    let end = rest.as_slice().windows(2).position(|pair| pair == units("__").as_slice());
-    rest.slice(0, end.map(|end| end as isize))
-}
-
-fn codex_approval(hook: &Lossless) -> Option<Lossless> {
-    let name = text_in(hook, "tool_name")?;
-    let is_bad = |unit: &u16| is_hidden_unit(*unit) || matches!(unit, 0x09 | 0x0a);
-    if name.is_empty() || name.as_slice().iter().any(is_bad) {
-        return None;
-    }
-    let input = hook.get("tool_input").filter(|input| matches!(input, Lossless::Object(_)));
-    let field = |key: &str| input.and_then(|input| input.get(key));
-    let shown_text = |value: Option<&Lossless>, max: usize| match value {
-        Some(Lossless::String(text)) => {
-            let value = shown(text, max);
-            (!value.is_empty()).then_some(value)
-        }
-        _ => None,
-    };
-    let tool = name.to_string_lossy();
-    let (title, display) = if tool == "Bash" {
-        let command = shown_text(field("command"), MAX_SHOWN)?;
-        let mut display = vec![item("Command", command, true)];
-        if let Some(folder) = shown_text(hook.get("cwd"), MAX_SHOWN) {
-            display.push(item("Folder", folder, true));
-        }
-        (units("Allow a shell command?"), display)
+fn codex_approval(hook: &Value) -> Option<Value> {
+    let name = tool_name(hook)?;
+    let input = &hook["tool_input"];
+    let folder = shown_text(&hook["cwd"], MAX_SHOWN).map(|folder| item("Folder", &folder, true));
+    let (title, display) = if name == "Bash" {
+        let command = item("Command", &shown_text(&input["command"], MAX_SHOWN)?, true);
+        ("Allow a shell command?".to_owned(), [Some(command), folder])
     } else {
-        let mut display = Vec::new();
-        if let Some(folder) = shown_text(hook.get("cwd"), MAX_SHOWN) {
-            display.push(item("Folder", folder, true));
-        }
-        display.push(input_names(input));
-        (cut(name.between("Allow ", "?"), 300), display)
+        (cut(&format!("Allow {name}?"), 300), [folder, Some(input_names(input))])
     };
-    Some(object([
-        ("kind", text_of("tool")),
-        ("title", title.into()),
-        ("display", Lossless::Array(display)),
-        ("note", Lossless::Bool(true)),
-    ]))
+    let display: Vec<_> = display.into_iter().flatten().collect();
+    Some(json!({ "kind": "tool", "title": title, "display": display, "note": true }))
 }
 
 /// A request of the app that a phone can answer.
 struct Request<'a> {
     provider: Provider,
-    hook: &'a Lossless,
+    hook: &'a Value,
     /// The questions as they came: the app gets them back.
-    questions: Option<&'a Lossless>,
+    questions: Option<&'a Value>,
 }
 
 impl<'a> Request<'a> {
     /// The request, and the body that opens it in the engine.
-    fn of(provider: Provider, hook: &'a Lossless) -> Option<(Self, Lossless)> {
-        let session = text_in(hook, "session_id").filter(|id| !id.is_empty())?;
-        if !is_text(hook.get("hook_event_name"), "PermissionRequest") {
+    fn of(provider: Provider, hook: &'a Value) -> Option<(Self, Value)> {
+        let session = hook["session_id"].as_str().filter(|id| !id.is_empty())?;
+        if hook["hook_event_name"] != "PermissionRequest" {
             return None;
         }
-        let is_question = provider == Provider::Claude && is_text(hook.get("tool_name"), "AskUserQuestion");
-        let questions = if is_question {
-            let questions = hook.get("tool_input")?.get("questions");
-            Some(questions.filter(|questions| matches!(questions, Lossless::Array(_)))?)
-        } else {
-            None
-        };
-        let part = match (questions, provider) {
-            (Some(questions), _) => ("question", object([("questions", questions.clone())])),
+        let is_question = provider == Provider::Claude && hook["tool_name"] == "AskUserQuestion";
+        let questions = is_question.then(|| &hook["tool_input"]["questions"]);
+        let (key, part) = match (questions, provider) {
+            (Some(questions), _) if questions.is_array() => ("question", json!({ "questions": questions })),
+            (Some(_), _) => return None,
             (None, Provider::Claude) => ("approval", claude_approval(hook)?),
             (None, Provider::Codex) => ("approval", codex_approval(hook)?),
         };
-        let limit = (provider == Provider::Codex).then_some(("closeBeforeCodexHookEnds", Lossless::Bool(true)));
-        let fields = [("provider", text_of(provider.name())), ("sessionKey", session.clone().into()), part];
-        let body = object(fields.into_iter().chain(limit));
+        let mut body = json!({ "provider": provider.name(), "sessionKey": session, key: part });
+        if provider == Provider::Codex {
+            body["closeBeforeCodexHookEnds"] = true.into();
+        }
         Some((Self { provider, hook, questions }, body))
     }
 
     /// The decision for the app from an answered request; `None` for a reply that the engine never sends.
-    fn decision(&self, reply: &Lossless) -> Option<Lossless> {
-        let is_plan = self.provider == Provider::Claude && is_text(self.hook.get("tool_name"), "ExitPlanMode");
-        let allow = ("behavior", text_of("allow"));
+    fn decision(&self, reply: &Value) -> Option<Value> {
+        let is_claude = self.provider == Provider::Claude;
+        let is_plan = is_claude && self.hook["tool_name"] == "ExitPlanMode";
         if let Some(questions) = self.questions {
-            let answers = reply.get("answers").filter(|answers| matches!(answers, Lossless::Object(_)))?;
-            let input = object([("questions", questions.clone()), ("answers", answers.clone())]);
-            return Some(object([allow, ("updatedInput", input)]));
+            let answers = Some(&reply["answers"]).filter(|answers| answers.is_object())?;
+            return Some(
+                json!({ "behavior": "allow", "updatedInput": { "questions": questions, "answers": answers } }),
+            );
         }
-        let decision = reply.get("decision");
-        if is_text(decision, "allow") || is_text(decision, "allow_always") {
-            let is_always = is_text(decision, "allow_always");
+        let decision = reply["decision"].as_str()?;
+        if matches!(decision, "allow" | "allow_always") {
+            let mut allow = json!({ "behavior": "allow" });
             if is_plan {
                 // Claude ignores a plan allow without updatedInput; the mode change is the owner's choice for a plan approval.
-                let mode = object([
-                    ("type", text_of("setMode")),
-                    ("mode", text_of("bypassPermissions")),
-                    ("destination", text_of("session")),
-                ]);
-                let input = self.hook.get("tool_input")?.clone();
-                return Some(object([
-                    allow,
-                    ("updatedInput", input),
-                    ("updatedPermissions", Lossless::Array(vec![mode])),
-                ]));
+                allow["updatedInput"] = self.hook.get("tool_input")?.clone();
+                allow["updatedPermissions"] =
+                    json!([{ "type": "setMode", "mode": "bypassPermissions", "destination": "session" }]);
+            } else if decision == "allow_always" && is_claude && has_permission_suggestions(self.hook) {
+                allow["updatedPermissions"] = self.hook["permission_suggestions"].clone();
             }
-            if is_always
-                && self.provider == Provider::Claude
-                && let Some(suggestions @ Lossless::Array(items)) = self.hook.get("permission_suggestions")
-                && !items.is_empty()
-            {
-                return Some(object([allow, ("updatedPermissions", suggestions.clone())]));
-            }
-            return Some(object([allow]));
+            return Some(allow);
         }
-        if !is_text(decision, "deny") {
+        if decision != "deny" {
             return None;
         }
         let message = match reply.get("note") {
-            None => units(if is_plan { "Keep planning." } else { "Denied." }),
-            Some(Lossless::String(note)) => {
-                if is_plan {
-                    note.between("Keep planning: ", "")
-                } else {
-                    note.clone()
-                }
-            }
-            Some(_) => return None,
+            None if is_plan => "Keep planning.".to_owned(),
+            None => "Denied.".to_owned(),
+            Some(note) if is_plan => format!("Keep planning: {}", note.as_str()?),
+            Some(note) => note.as_str()?.to_owned(),
         };
-        Some(object([("behavior", text_of("deny")), ("message", message.into())]))
+        Some(json!({ "behavior": "deny", "message": message }))
     }
 }
 
@@ -286,7 +213,7 @@ fn is_request_id(id: &str) -> bool {
 }
 
 /// Opens the request and polls for its end. An error is a wait that failed.
-async fn wait(request: &Request<'_>, body: Lossless, deadline: Option<Instant>) -> Option<Lossless> {
+async fn wait(request: &Request<'_>, body: Value, deadline: Option<Instant>) -> Option<Value> {
     // In whole milliseconds, as in 1.26.0; `None` after the end.
     let within = |limit: Duration| {
         let Some(deadline) = deadline else { return Some(limit) };
@@ -295,26 +222,28 @@ async fn wait(request: &Request<'_>, body: Lossless, deadline: Option<Instant>) 
         Some(limit.min(left)).filter(|left| !left.is_zero())
     };
     let runtime = read_service_runtime(&current_env(), Platform::CURRENT, &home_dir().ok()?)?;
-    let post = |route: String, body: Option<Lossless>, timeout: Duration, max_bytes: usize| {
+    let post = |route: String, body: Option<Value>, timeout: Duration, max_bytes: usize| {
+        let body = body.map(Lossless::from);
         let options = RequestOptions { method: "POST", body, headers: Vec::new(), timeout, max_bytes };
         let runtime = &runtime;
-        async move { request_instance(runtime, &route, options).await.ok().filter(|reply| reply.status_code == 200) }
+        async move {
+            let reply = request_instance(runtime, &route, options).await.ok()?;
+            (reply.status_code == 200).then(|| reply.body.to_value())
+        }
     };
-    let InstanceReply { body: opened, .. } =
-        post("/api/agent/wait".into(), Some(body), within(OPEN_LIMIT)?, 4096).await?;
-    let id = text_in(&opened, "requestId")?.to_string_lossy();
-    if opened.get("wait") != Some(&Lossless::Bool(true)) || !is_request_id(&id) {
+    let opened = post("/api/agent/wait".into(), Some(body), within(OPEN_LIMIT)?, 4096).await?;
+    let id = opened["requestId"].as_str()?;
+    if opened["wait"] != true || !is_request_id(id) {
         return None;
     }
     loop {
         let timeout = within(POLL_LIMIT)?;
-        let InstanceReply { body: reply, .. } = post(format!("/api/agent/wait/{id}"), None, timeout, MAX_REPLY).await?;
+        let reply = post(format!("/api/agent/wait/{id}"), None, timeout, MAX_REPLY).await?;
         within(POLL_LIMIT)?;
-        if is_text(reply.get("state"), "answered") {
-            return request.decision(&reply);
-        }
-        if !is_text(reply.get("state"), "open") {
-            return None;
+        match reply["state"].as_str()? {
+            "answered" => return request.decision(&reply),
+            "open" => {}
+            _ => return None,
         }
     }
 }
@@ -351,6 +280,6 @@ fn answer(provider: Provider, deadline: Option<Instant>) -> io::Result<Option<St
     let Some(hook) = object_of(&text)? else { return Ok(None) };
     let Some((request, body)) = Request::of(provider, &hook) else { return Ok(None) };
     let Some(decision) = asb_engine::runtime()?.block_on(wait(&request, body, deadline)) else { return Ok(None) };
-    let output = object([("hookEventName", text_of("PermissionRequest")), ("decision", decision)]);
-    Ok(Some(stringify_lossless(&object([("hookSpecificOutput", output)]))))
+    let output = json!({ "hookEventName": "PermissionRequest", "decision": decision });
+    Ok(Some(js::stringify(&json!({ "hookSpecificOutput": output }))))
 }

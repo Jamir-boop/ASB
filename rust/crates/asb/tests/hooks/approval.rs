@@ -5,13 +5,11 @@ use asb_core::requests::MAX_DISPLAY_TEXT;
 use asb_core::requests::checked_approval;
 use serde_json::{Map, Value, json};
 
-use super::lossless;
-
 fn approval_of(tool: &str, input: Value, extra: Value) -> Option<Value> {
     let mut hook = json!({ "session_id": "cccccccc-dddd-4eee-8fff-000000000007", "cwd": "/work", "hook_event_name": "PermissionRequest",
         "tool_name": tool, "tool_input": input });
     hook.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-    Some(claude_approval(&lossless(&hook))?.to_value())
+    claude_approval(&hook)
 }
 
 fn approval(tool: &str, input: Value) -> Option<Value> {
@@ -164,7 +162,7 @@ fn permission_suggestions_add_allow_always_label() {
     let with =
         approval_of("Bash", json!({ "command": "ls" }), json!({ "permission_suggestions": suggestions })).unwrap();
     assert_eq!(with["allowAlwaysLabel"], "Always allow");
-    assert!(checked_approval(&lossless(&with)).is_some());
+    assert!(checked_approval(&with.into()).is_some());
     for extra in [json!({}), json!({ "permission_suggestions": [] }), json!({ "permission_suggestions": null })] {
         let without = approval_of("Bash", json!({ "command": "ls" }), extra).unwrap();
         assert_eq!(without.get("allowAlwaysLabel"), None);
@@ -180,6 +178,6 @@ fn the_engine_takes_each_approval_of_the_client() {
         ("WebFetch", json!({ "url": "https://example.com/x" })),
         ("ExitPlanMode", json!({ "plan": "p".repeat(MAX_DISPLAY_TEXT) })),
     ] {
-        assert!(checked_approval(&lossless(&approval(tool, input).unwrap())).is_some(), "{tool}");
+        assert!(checked_approval(&approval(tool, input).unwrap().into()).is_some(), "{tool}");
     }
 }

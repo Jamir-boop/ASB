@@ -8,12 +8,11 @@ use std::sync::atomic::{AtomicI64, AtomicU32, Ordering::Relaxed};
 use asb::hook::RecordTools;
 use asb::hook_agy::{agy_hook, agy_next_state, agy_title, write_agy_record};
 use asb_core::folder::read_dir_sorted;
-use asb_core::js::Lossless;
 use asb_core::platform::{Env, Platform};
 use asb_core::process::RunOptions;
 use serde_json::{Value, json};
 
-use super::{Walk, lossless, no_process, output, slow_lookup, stat_line, tools};
+use super::{Walk, no_process, output, slow_lookup, stat_line, tools};
 
 /// ASB takes no address with a Windows path.
 const KITTY: &str = "unix:/tmp/made-up-kitty.sock";
@@ -161,7 +160,7 @@ fn windows_writes_a_fresh_agy_process_at_session_start_or_when_the_old_record_ha
     };
     let write = |event: &str| {
         let hook = json!({ "conversationId": ID, "cwd": fixture.workspace(), "hookEventName": event });
-        write_agy_record(&lossless(&hook), &tools).unwrap();
+        write_agy_record(&hook, &tools).unwrap();
         let record = fixture.record();
         assert!(["kittyWindowId", "kittyPid", "kittyListenOn"].iter().all(|key| record.get(key).is_none()));
         (record["agyPid"].as_u64().unwrap(), record["agyStartTicks"].as_str().unwrap().to_owned())
@@ -190,7 +189,7 @@ fn a_windows_record_has_the_time_of_the_event_and_not_of_its_process_lookup() {
         ..tools(&fixture.env, &fixture.home, Platform::Windows, &no_read)
     };
     let hook = json!({ "conversationId": ID, "cwd": fixture.workspace(), "hookEventName": "SessionStart" });
-    write_agy_record(&lossless(&hook), &tools).unwrap();
+    write_agy_record(&hook, &tools).unwrap();
     let record = fixture.record();
     assert!(record["stateAtMs"].as_i64().unwrap() <= started_ms.load(Relaxed), "{record}");
     assert_eq!(record["createdAtMs"], record["stateAtMs"]);
@@ -370,7 +369,7 @@ fn bad_input_a_bad_id_a_bad_workspace_an_unwritable_folder_and_an_error_still_gi
     assert_eq!(fixture.run("PreToolUse", ask("ask_question")), ASK);
     let (lines, reply) = output();
     let input = fixture.hook("PreToolUse", ask("ask_question")).to_string();
-    let forced = |_: &Lossless, _: &RecordTools| Err(io::Error::other("forced"));
+    let forced = |_: &Value, _: &RecordTools| Err(io::Error::other("forced"));
     agy_hook("PreToolUse", |_| Ok(Some(input)), &reply, &fixture.tools(&tree), forced, |_| panic!("no request"));
     assert_eq!(*lines.lock().unwrap(), [ASK]);
 }
@@ -414,9 +413,9 @@ fn ask_question_posts_its_questions_other_tools_post_none_and_a_post_comes_after
         let mut bodies = Vec::new();
         let hook = fixture.hook(event, json!({ "conversationId": ID.to_uppercase(), "toolCall": tool })).to_string();
         let (lines, reply) = output();
-        let post = |body: Lossless| {
+        let post = |body: Value| {
             assert_eq!(fixture.record()["state"], "question");
-            bodies.push(body.to_value());
+            bodies.push(body);
         };
         agy_hook(event, |_| Ok(Some(hook)), &reply, &fixture.tools(&tree), write_agy_record, post);
         assert_eq!(*lines.lock().unwrap(), [if event == "PreToolUse" { ASK } else { "{}" }]);
@@ -454,7 +453,7 @@ fn the_three_approval_tools_post_cards_with_no_content_and_no_edit_text() {
             json!({ "conversationId": ID.to_uppercase(), "toolCall": { "id": "t1", "name": name, "args": args } });
         let hook = fixture.hook("PreToolUse", tool).to_string();
         let (lines, reply) = output();
-        let post = |body: Lossless| bodies.borrow_mut().push(body.to_value());
+        let post = |body: Value| bodies.borrow_mut().push(body);
         agy_hook("PreToolUse", |_| Ok(Some(hook)), &reply, &fixture.tools(&tree), write_agy_record, post);
         assert_eq!(*lines.lock().unwrap(), [ASK]);
     }
@@ -476,10 +475,7 @@ fn the_three_approval_tools_post_cards_with_no_content_and_no_edit_text() {
     // Their events change no state.
     for name in ["run_command", "edit_file", "write_file"] {
         for event in ["PreToolUse", "PostToolUse"] {
-            assert_eq!(
-                agy_next_state(&lossless(&json!({ "hookEventName": event, "toolCall": { "name": name } }))),
-                None
-            );
+            assert_eq!(agy_next_state(&json!({ "hookEventName": event, "toolCall": { "name": name } })), None);
         }
     }
 }
@@ -569,7 +565,7 @@ mod mailbox {
         assert_eq!(fixture.run("PreInvocation", json!({})), "{}");
         let (lines, reply) = output();
         let input = fixture.hook("Stop", json!({ "fullyIdle": true })).to_string();
-        let fault = |_: &Lossless, _: &RecordTools| Err(io::Error::other("fixture"));
+        let fault = |_: &Value, _: &RecordTools| Err(io::Error::other("fixture"));
         agy_hook("Stop", |_| Ok(Some(input)), &reply, &fixture.tools(&tree), fault, |_| ());
         assert_eq!(*lines.lock().unwrap(), ["{}"]);
         assert_eq!(mailbox.waiting_id(), INPUT);

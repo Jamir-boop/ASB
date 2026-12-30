@@ -17,14 +17,13 @@ use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
 use super::engine::{Engine, Replies, token};
-use super::lossless;
 
 const FINGERPRINT: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 fn link() -> String {
     let link = JoinLink {
         group_id: "0123456789abcdef".to_owned(),
-        addresses: lossless(json!([{ "kind": "lan", "address": "192.168.1.10" }])),
+        addresses: json!([{ "kind": "lan", "address": "192.168.1.10" }]).into(),
         port: 4630,
         fingerprint: FINGERPRINT.to_owned(),
         code: "A".repeat(27),

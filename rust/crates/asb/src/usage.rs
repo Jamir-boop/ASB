@@ -4,14 +4,14 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::path;
 use asb_core::platform::{Env, Platform};
 use asb_core::program;
 use asb_core::runtime_text::{self, uninterrupted};
 use asb_core::safe_file::write_new_file;
 use asb_engine::instance::{RequestOptions, read_service_runtime, request_instance};
-use indexmap::IndexMap;
+use serde_json::{Value, json};
 
 const INVALID_REPLY: &str = "ASB sent an invalid reply.";
 const USAGE: &str = "Usage: asb usage export <file> | import <file> | backup [now | on | off] [--time HH:MM] [--keep N] [--folder <path>|default]";
@@ -101,15 +101,15 @@ pub fn format_size(bytes: f64) -> String {
     format!("{}.{} MB", tenths / 10, tenths % 10)
 }
 
-async fn request_json(options: &UsageOptions<'_>, route: &str, request: RequestOptions) -> Result<Lossless, String> {
+async fn request_json(options: &UsageOptions<'_>, route: &str, request: RequestOptions) -> Result<Value, String> {
     let runtime = read_service_runtime(options.env, options.platform, options.home?);
     let runtime = runtime.ok_or("ASB is not running. Start it: asb engine start.")?;
     let reply = request_instance(&runtime, route, request).await.map_err(|error| error.message)?;
-    match (reply.status_code, reply.body.get("error")) {
-        (200, _) => Ok(reply.body),
-        (_, Some(Lossless::String(message))) => Err(message.to_string_lossy()),
-        (status, _) => Err(format!("ASB returned HTTP {status}.")),
+    let body = reply.body.to_value();
+    if reply.status_code == 200 {
+        return Ok(body);
     }
+    Err(body["error"].as_str().map_or_else(|| format!("ASB returned HTTP {}.", reply.status_code), str::to_owned))
 }
 
 // shortcut: export and import hold the document as values, about 1.4 GB for 60 MB (900,000 hours); read it as a stream when a ledger comes near that.
@@ -124,13 +124,13 @@ async fn export_usage(file: &str, options: &UsageOptions<'_>) -> Result<(), Stri
     }
     let request = RequestOptions { timeout: MINUTE, max_bytes: MAX_BYTES, ..RequestOptions::default() };
     let document = request_json(options, "/api/usage/export", request).await?;
-    write_new_file(file, js::stringify_lossless(&document).as_bytes(), 0o600).map_err(|error| error.to_string())?;
-    let Some(Lossless::Array(machines)) = document.get("machines") else {
+    write_new_file(file, js::stringify(&document).as_bytes(), 0o600).map_err(|error| error.to_string())?;
+    let Some(machines) = document["machines"].as_array() else {
         return Err(INVALID_REPLY.into());
     };
     let mut hours = 0;
     for machine in machines {
-        let Some(Lossless::Array(records)) = machine.get("records") else {
+        let Some(records) = machine["records"].as_array() else {
             return Err(INVALID_REPLY.into());
         };
         hours += records.len();
@@ -149,19 +149,20 @@ async fn import_usage(file: &str, options: &UsageOptions<'_>) -> Result<(), Stri
         return Err("The file is too large for an ASB usage export.".into());
     }
     // The user names the file, so a pipe is right too: `asb usage import <(zcat usage.json.gz)`.
-    let document = runtime_text::read_text(file).ok().and_then(|text| js::parse_lossless(&text).ok());
+    let document = runtime_text::read_text(file).ok().and_then(|text| js::parse(&text).ok());
     let document = document.ok_or("This file is not an ASB usage export.")?;
-    let request = RequestOptions { method: "POST", body: Some(document), timeout: MINUTE, ..RequestOptions::default() };
+    let request =
+        RequestOptions { method: "POST", body: Some(document.into()), timeout: MINUTE, ..RequestOptions::default() };
     let reply = request_json(options, "/api/usage/import", request).await?;
-    let Some(Lossless::Array(machines)) = reply.get("machines") else {
+    let Some(machines) = reply["machines"].as_array() else {
         return Err(INVALID_REPLY.into());
     };
     let mut parts = Vec::with_capacity(machines.len());
     for machine in machines {
         parts.push(format!(
             "{} ({})",
-            lossy_str(machine.get("name")),
-            plural(number_val(machine.get("hours")), "hour")
+            machine["name"].as_str().unwrap_or_default(),
+            plural(number_val(&machine["hours"]), "hour")
         ));
     }
     (options.print)(&format!(
@@ -172,64 +173,48 @@ async fn import_usage(file: &str, options: &UsageOptions<'_>) -> Result<(), Stri
     Ok(())
 }
 
-fn lossy_str(value: Option<&Lossless>) -> String {
-    match value {
-        Some(Lossless::String(units)) => units.to_string_lossy(),
-        _ => String::new(),
-    }
+fn number_val(value: &Value) -> f64 {
+    value.as_f64().unwrap_or(f64::NAN)
 }
 
-fn number_val(value: Option<&Lossless>) -> f64 {
-    match value {
-        Some(Lossless::Number(value)) => *value,
-        _ => f64::NAN,
-    }
-}
-
-fn bool_val(value: Option<&Lossless>) -> bool {
-    value == Some(&Lossless::Bool(true))
-}
-
-fn print_status(status: &Lossless, now_ms: i64, print: &dyn Fn(&str)) {
-    let keep = number_val(status.get("keep"));
+fn print_status(status: &Value, now_ms: i64, print: &dyn Fn(&str)) {
+    let keep = number_val(&status["keep"]);
     let keeps = if keep == 1.0 { "Keeps 1 file.".to_owned() } else { format!("Keeps the last {} files.", keep) };
-    let enabled = bool_val(status.get("enabled"));
-    let time = lossy_str(status.get("time"));
+    let enabled = status["enabled"] == true;
+    let time = status["time"].as_str().unwrap_or_default();
     let state = if enabled { format!("on, at {time}") } else { "off".to_owned() };
     print(&format!("Daily backup: {state}. {keeps}"));
-    let folder = lossy_str(status.get("folder"));
-    let path_text = lossy_str(status.get("path"));
+    let folder = status["folder"].as_str().unwrap_or_default();
+    let path_text = status["path"].as_str().unwrap_or_default();
     let default_tag = if folder.is_empty() { " (default)" } else { "" };
     print(&format!("Folder: {path_text}{default_tag}"));
     if enabled {
-        let next_at = number_val(status.get("nextAtMs"));
+        let next_at = number_val(&status["nextAtMs"]);
         if next_at > now_ms as f64 {
             print(&format!("Next backup: {}.", format_stamp(next_at)));
         } else {
             print("Next backup: in a few minutes.");
         }
     }
-    if bool_val(status.get("running")) {
+    if status["running"] == true {
         print("A backup is running.");
     }
-    let files = match status.get("files") {
-        Some(Lossless::Array(items)) => items.as_slice(),
-        _ => &[],
-    };
+    let files = status["files"].as_array().map_or(&[][..], Vec::as_slice);
     if files.is_empty() {
         print("Backups: none yet.");
     } else {
         print("Backups:");
         for file in files {
-            let name = lossy_str(file.get("name"));
-            let modified = number_val(file.get("modifiedAtMs"));
-            let bytes = number_val(file.get("bytes"));
+            let name = file["name"].as_str().unwrap_or_default();
+            let modified = number_val(&file["modifiedAtMs"]);
+            let bytes = number_val(&file["bytes"]);
             print(&format!("  {name}  {}  {}", format_stamp(modified), format_size(bytes)));
         }
     }
-    if let Some(last_error) = status.get("lastError").filter(|value| !matches!(value, Lossless::Null)) {
-        let at = number_val(last_error.get("atMs"));
-        let message = lossy_str(last_error.get("message"));
+    let last_error = &status["lastError"];
+    if !last_error.is_null() {
+        let at = number_val(&last_error["atMs"]);
+        let message = last_error["message"].as_str().unwrap_or_default();
         print(&format!("Last backup failed ({}): {message}", format_stamp(at)));
     }
 }
@@ -280,16 +265,16 @@ async fn backup_command(
             "/api/usage/backup/now",
             RequestOptions {
                 method: "POST",
-                body: Some(Lossless::Object(IndexMap::new())),
+                body: Some(json!({}).into()),
                 timeout: Duration::from_secs(120),
                 ..RequestOptions::default()
             },
         )
         .await?;
-        let made = reply.get("made").filter(|made| **made != Lossless::Null).ok_or("ASB made no backup.")?;
-        let machines = number_val(made.get("machines"));
-        let hours = number_val(made.get("hours"));
-        let saved_path = lossy_str(made.get("path"));
+        let made = reply.get("made").filter(|made| !made.is_null()).ok_or("ASB made no backup.")?;
+        let machines = number_val(&made["machines"]);
+        let hours = number_val(&made["hours"]);
+        let saved_path = made["path"].as_str().unwrap_or_default();
         (options.print)(&format!(
             "Saved the usage of {} ({}) to {saved_path}.",
             plural(machines, "machine"),
@@ -301,39 +286,22 @@ async fn backup_command(
         request_json(options, "/api/usage/backup", RequestOptions { timeout: MINUTE, ..RequestOptions::default() })
             .await?;
     if let Some(action_name) = action {
-        let mut body = IndexMap::new();
-        body.insert("enabled".into(), Lossless::Bool(action_name == "on"));
-        let time_value = match parsed_options.get("--time") {
-            Some(time) => Lossless::String((*time).into()),
-            None => status.get("time").cloned().unwrap_or(Lossless::Null),
+        let time = parsed_options.get("--time").map_or_else(|| status["time"].clone(), |time| json!(time));
+        let keep = parsed_options.get("--keep").and_then(|keep| keep.parse::<u32>().ok());
+        let keep = keep.map_or_else(|| status["keep"].clone(), Value::from);
+        let folder = match parsed_options.get("--folder") {
+            None => status["folder"].clone(),
+            Some(&"default") => json!(""),
+            Some(folder) => Value::String(match options.cwd {
+                Some(cwd) => path::resolve(cwd, &[folder]),
+                None => path::resolve_here(folder).map_err(|error| error.to_string())?,
+            }),
         };
-        body.insert("time".into(), time_value);
-        let keep_value = match parsed_options.get("--keep") {
-            Some(keep) => Lossless::Number(keep.parse::<f64>().unwrap_or(f64::NAN)),
-            None => status.get("keep").cloned().unwrap_or(Lossless::Null),
-        };
-        body.insert("keep".into(), keep_value);
-        let folder_value = match parsed_options.get("--folder") {
-            None => status.get("folder").cloned().unwrap_or(Lossless::Null),
-            Some(&"default") => Lossless::String("".into()),
-            Some(folder) => {
-                let resolved = match options.cwd {
-                    Some(cwd) => path::resolve(cwd, &[folder]),
-                    None => path::resolve_here(folder).map_err(|error| error.to_string())?,
-                };
-                Lossless::String(resolved.as_str().into())
-            }
-        };
-        body.insert("folder".into(), folder_value);
+        let body = json!({ "enabled": action_name == "on", "time": time, "keep": keep, "folder": folder });
         status = request_json(
             options,
             "/api/usage/backup/settings",
-            RequestOptions {
-                method: "POST",
-                body: Some(Lossless::Object(body)),
-                timeout: MINUTE,
-                ..RequestOptions::default()
-            },
+            RequestOptions { method: "POST", body: Some(body.into()), timeout: MINUTE, ..RequestOptions::default() },
         )
         .await?;
     }

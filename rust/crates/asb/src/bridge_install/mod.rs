@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use asb_core::folder::is_file;
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::path;
 use asb_core::platform::{Env, Platform, env_text, home_dir};
 use asb_core::platform_paths::find_executable;
@@ -18,6 +18,7 @@ use asb_core::program;
 use asb_core::runtime_text::{SystemCall as _, uninterrupted};
 use asb_core::safe_file::contents;
 use regex::Regex;
+use serde_json::{Value, json};
 
 mod agy;
 mod claude;
@@ -186,37 +187,25 @@ fn is_real_folder(file: &str) -> io::Result<bool> {
     Ok(info(file)?.is_some_and(|info| info.is_dir()))
 }
 
-/// The version of the package, as its manifest has it. `None` when it has none.
-fn package_version(root: &str) -> io::Result<Option<Lossless>> {
-    let bytes = contents(&path::join(&[root, PLUGIN_MANIFEST]))?;
-    let text = bytes.map_or("null".into(), |bytes| String::from_utf8_lossy(&bytes).into_owned());
-    match js::parse_lossless(&text).map_err(io::Error::other)? {
-        Lossless::Null => Err(io::Error::other("Cannot read properties of null (reading 'version')")),
-        manifest => Ok(manifest.get("version").cloned()),
-    }
-}
-
-/// `${value}`
-fn text_of(value: Option<&Lossless>) -> String {
-    value.map_or_else(|| "undefined".to_owned(), |value| js::string_of(&value.to_value()).into_owned())
-}
-
-/// `left === right` for values of JSON: two objects are never the same one.
-fn is_same(left: Option<&Lossless>, right: Option<&Lossless>) -> bool {
-    left == right && !matches!(left, Some(Lossless::Array(_) | Lossless::Object(_)))
+/// The version of the package, as its manifest has it.
+fn package_version(root: &str) -> io::Result<String> {
+    let manifest = runtime_file(root, PLUGIN_MANIFEST)?;
+    let manifest = js::parse(&String::from_utf8_lossy(&manifest)).map_err(io::Error::other)?;
+    let version = manifest["version"].as_str().map(str::to_owned);
+    version.ok_or_else(|| io::Error::other(format!("No version in {PLUGIN_MANIFEST}.")))
 }
 
 /// The JSON file of an installed part; `None` when it is missing, is `null`, or cannot be read.
-fn read_json(file: &str) -> Option<Lossless> {
+fn read_json(file: &str) -> Option<Value> {
     let bytes = contents(file).ok()??;
-    js::parse_lossless(&String::from_utf8_lossy(&bytes)).ok().filter(|value| *value != Lossless::Null)
+    js::parse(&String::from_utf8_lossy(&bytes)).ok().filter(|value| !value.is_null())
 }
 
 /// Bun embeds the bridge package manifest in the bundle. Read it without running the installed code.
-fn bundle_version(bytes: Option<&[u8]>) -> Option<Lossless> {
+fn bundle_version(bytes: Option<&[u8]>) -> Option<String> {
     static VERSION: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"\{name:"asb-bridge",version:"([0-9]+\.[0-9]+\.[0-9]+)""#).unwrap());
-    Some(Lossless::String(VERSION.captures(&String::from_utf8_lossy(bytes?))?[1].into()))
+    Some(VERSION.captures(&String::from_utf8_lossy(bytes?))?[1].to_owned())
 }
 
 /// The last part of a path of either system names Bun.
@@ -226,15 +215,14 @@ fn is_bun(command: &str) -> bool {
 }
 
 /// The entry of ASB in an MCP file of agy or mcode has exactly this argument.
-fn is_own_server(server: &Lossless, bundle: &str) -> bool {
-    matches!(server.get("args"), Some(Lossless::Array(args)) if args[..] == [Lossless::String(bundle.into())])
+fn is_own_server(server: &Value, bundle: &str) -> bool {
+    server["args"] == json!([bundle])
 }
 
 /// The `asb-bridge` entry in an MCP file of agy or mcode, and its command.
-fn mcp_entry(config_file: &str) -> Option<(Lossless, String)> {
-    let server = read_json(config_file)?.get("mcpServers")?.get("asb-bridge")?.clone();
-    let Some(Lossless::String(command)) = server.get("command") else { return None };
-    let command = command.to_string_lossy();
+fn mcp_entry(config_file: &str) -> Option<(Value, String)> {
+    let server = read_json(config_file)?["mcpServers"]["asb-bridge"].clone();
+    let command = server["command"].as_str()?.to_owned();
     Some((server, command))
 }
 
@@ -291,14 +279,4 @@ fn run_program(
     }
     let args: Vec<&str> = line.args.iter().map(String::as_str).collect();
     Ok(run(&line.command, &args, &options))
-}
-
-/// An object of the JSON output. A field with `None` is not there.
-fn object<const COUNT: usize>(fields: [(&str, Option<Lossless>); COUNT]) -> Lossless {
-    let fields = fields.into_iter().filter_map(|(name, value)| Some((name.into(), value?)));
-    Lossless::Object(fields.collect())
-}
-
-fn json(value: impl Into<serde_json::Value>) -> Option<Lossless> {
-    Some(value.into().into())
 }

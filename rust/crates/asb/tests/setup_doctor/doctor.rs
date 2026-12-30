@@ -17,7 +17,6 @@ use serde_json::{Value, json};
 
 use super::engine::{Engine, token};
 use super::fake::{Fake, HOME, OS_RELEASE, TRAY, probe, write_program};
-use super::lossless;
 
 const DEBIAN: &str =
     "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nNAME=\"Debian GNU/Linux\"\nVERSION_ID=\"13\"\nID=debian\n";
@@ -585,10 +584,9 @@ fn the_firewall_functions_without_the_engine() {
     let enabled = |_: &str| Ok("ENABLED=yes\n".to_owned());
     assert_eq!(firewall_state(&env, &missing, &refused), Firewall::None);
     assert_eq!(firewall_state(&env, &running, &enabled), Firewall::Firewalld);
-    let address = lossless(json!({ "address": "192.168.1.20", "interface": "wlp2s0" }));
+    let address = json!({ "address": "192.168.1.20", "interface": "wlp2s0" });
     let never = |_: &str, _: &[&str], _: &RunOptions| panic!("not called");
-    let port = lossless(json!(4630));
-    let lines = linux_firewall_lines(Firewall::None, &[&address], Some(&port), "sudo", &env, &never);
+    let lines = linux_firewall_lines(Firewall::None, &[&address], &json!(4630), "sudo", &env, &never);
     assert_eq!(lines, FirewallLines::default());
 }
 

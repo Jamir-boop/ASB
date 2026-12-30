@@ -12,10 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use asb::hook::{RecordTools, Reply};
-use asb_core::js::{self, Lossless};
 use asb_core::platform::{Env, Platform};
 use asb_core::process::{RunError, RunOptions, RunOutput};
-use serde_json::Value;
 
 /// `/proc/<pid>/stat`
 fn stat_line(pid: u32, name: &str, parent: u32, ticks: &str) -> String {
@@ -50,10 +48,6 @@ fn tools<'a>(
     }
 }
 
-fn lossless(value: &Value) -> Lossless {
-    js::parse_lossless(&value.to_string()).unwrap()
-}
-
 /// What the hook wrote to stdout.
 fn output() -> (Arc<Mutex<Vec<String>>>, Reply) {
     let lines = Arc::new(Mutex::new(Vec::new()));
@@ -63,7 +57,7 @@ fn output() -> (Arc<Mutex<Vec<String>>>, Reply) {
 
 /// A PowerShell that needs some time and fails. It keeps the time of its start: a record has an earlier time or the same one.
 fn slow_lookup(started_ms: &AtomicI64) -> Result<RunOutput, RunError> {
-    started_ms.store(js::now_ms(), Relaxed);
+    started_ms.store(asb_core::js::now_ms(), Relaxed);
     std::thread::sleep(Duration::from_millis(50));
     Err(RunError { message: "timeout".to_owned(), ..RunError::default() })
 }

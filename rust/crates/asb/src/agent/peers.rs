@@ -4,46 +4,48 @@ use std::io;
 
 use asb_core::claude::registry::{ClaudeRegistry, LiveRecord, RegistryIo};
 use asb_core::folder::{is_file, read_dir_sorted};
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::process::process_start;
 use asb_core::{path, runtime_text};
+use serde_json::{Value, json};
 
-use super::{Failure, canonical, success};
-use crate::hook::{is_text, object, text_in, text_of};
+use super::{Failure, canonical};
 
 const CODEX: &str = "codex";
 const CLAUDE: &str = "claude-desktop-code";
 
 /// The home folder of the app of a source.
 struct Store<'a> {
-    name: Option<&'a Lossless>,
+    name: Option<&'a Value>,
     home: String,
 }
 
 struct Peer {
     record: LiveRecord,
     /// The name of the source; `None` for a source without a name.
-    instance: Option<Lossless>,
+    instance: Option<Value>,
     /// `<instance>/<name>`
-    address: Units,
+    address: String,
 }
 
 impl Peer {
-    fn into_json(self, is_duplicate: bool) -> Lossless {
+    fn to_json(&self, is_duplicate: bool) -> Value {
         let Self { record, instance, address } = self;
-        let text = |text: Option<String>| text.map_or(Lossless::Null, |text| text_of(&text));
-        let fields = [
-            ("name", record.name.into()),
-            ("address", address.into()),
-            ("sessionId", text_of(&record.session_id)),
-            ("pid", Lossless::Number(record.pid.into())),
-            ("status", text(record.status)),
-            ("cwd", text(record.cwd)),
-            ("kind", text(record.kind)),
-            ("entrypoint", text(record.entrypoint)),
-            ("duplicate", Lossless::Bool(is_duplicate)),
-        ];
-        object(instance.map(|instance| ("instance", instance)).into_iter().chain(fields))
+        let mut peer = json!({
+            "name": record.name.to_string_lossy(),
+            "address": address,
+            "sessionId": record.session_id,
+            "pid": record.pid,
+            "status": record.status,
+            "cwd": record.cwd,
+            "kind": record.kind,
+            "entrypoint": record.entrypoint,
+            "duplicate": is_duplicate
+        });
+        if let Some(instance) = instance {
+            peer["instance"] = instance.clone();
+        }
+        peer
     }
 }
 
@@ -77,15 +79,12 @@ fn homes_in(environment: &[u8]) -> Homes {
 }
 
 /// The folder with the settings of a Claude Code profile.
-fn profile_of(source: &Lossless) -> Option<String> {
-    let projects_dir = text_in(source, "projectsDir").filter(|folder| !folder.is_empty())?.to_string_lossy();
-    is_text(source.get("provider"), CLAUDE).then(|| path::dirname(&projects_dir).to_owned())
+fn profile_of(source: &Value) -> Option<String> {
+    let projects_dir = source["projectsDir"].as_str().filter(|folder| !folder.is_empty())?;
+    (source["provider"] == CLAUDE).then(|| path::dirname(projects_dir).to_owned())
 }
 
-fn stores_of<'a>(
-    sources: &'a [Lossless],
-    folder_of: impl Fn(&Lossless) -> Option<String>,
-) -> io::Result<Vec<Store<'a>>> {
+fn stores_of<'a>(sources: &'a [Value], folder_of: impl Fn(&Value) -> Option<String>) -> io::Result<Vec<Store<'a>>> {
     let stores = sources.iter().filter_map(|source| Some((source.get("name"), folder_of(source)?)));
     stores.map(|(name, folder)| Ok(Store { name, home: canonical(&folder)? })).collect()
 }
@@ -108,7 +107,7 @@ fn peer_of(
         Some(Some(folder)) if path::is_absolute(&folder) => Some(canonical(&folder)?),
         _ => None,
     };
-    let mut instance = Some(text_of("unknown"));
+    let mut instance = Some(Value::from("unknown"));
     let mut other_home = None;
     if let Some(own_home) = own_home {
         let found: Vec<_> = stores.iter().filter(|store| store.home == own_home).collect();
@@ -118,18 +117,14 @@ fn peer_of(
             _ => {}
         }
     }
-    let shown = match &instance {
-        Some(Lossless::String(name)) => name.clone(),
-        Some(name) => (&*js::string_of(&name.to_value())).into(),
-        None => "undefined".into(),
-    };
-    let address = [shown.between("", "/").as_slice(), record.name.as_slice()].concat().into();
+    let shown = instance.as_ref().map_or("undefined".into(), js::string_of);
+    let address = format!("{shown}/{}", record.name.to_string_lossy());
     Ok((Peer { record, instance, address }, other_home))
 }
 
-pub(super) fn list(sources: &[Lossless], home: &str) -> Result<Lossless, Failure> {
+pub(super) fn list(sources: &[Value], home: &str) -> Result<Value, Failure> {
     let codex = stores_of(sources, |source| {
-        is_text(source.get("provider"), CODEX).then(|| text_in(source, "dataDir").map(Units::to_string_lossy))?
+        source["dataDir"].as_str().filter(|_| source["provider"] == CODEX).map(str::to_owned)
     })?;
     let claude = stores_of(sources, profile_of)?;
     let mut folders: Vec<_> =
@@ -148,7 +143,7 @@ pub(super) fn list(sources: &[Lossless], home: &str) -> Result<Lossless, Failure
         other_homes.extend(other_home);
     }
     peers.sort_by(|left, right| {
-        left.address.as_slice().cmp(right.address.as_slice()).then(left.record.pid.cmp(&right.record.pid))
+        js::utf16_compare(&left.address, &right.address).then(left.record.pid.cmp(&right.record.pid))
     });
     for entry in read_dir_sorted(home).unwrap_or_default().iter().filter(|entry| entry.starts_with(".codex")) {
         let folder = path::join(&[home, entry]);
@@ -162,16 +157,11 @@ pub(super) fn list(sources: &[Lossless], home: &str) -> Result<Lossless, Failure
     }
     other_homes.sort_by(|left, right| left.0.cmp(right.0).then_with(|| js::utf16_compare(&left.1, &right.1)));
     other_homes.dedup();
-    let names: Vec<_> = peers.iter().map(|peer| peer.record.name.clone()).collect();
-    let is_duplicate = |peer: &Peer| names.iter().filter(|name| **name == peer.record.name).count() > 1;
-    let peers = peers.into_iter().map(|peer| {
-        let is_duplicate = is_duplicate(&peer);
-        peer.into_json(is_duplicate)
-    });
-    let peers = Lossless::Array(peers.collect());
-    let other_homes =
-        other_homes.iter().map(|(provider, home)| object([("provider", text_of(provider)), ("home", text_of(home))]));
-    Ok(success("peers", [("peers", peers), ("notInAsb", Lossless::Array(other_homes.collect()))]))
+    let is_duplicate = |peer: &Peer| peers.iter().filter(|other| other.record.name == peer.record.name).count() > 1;
+    let shown: Vec<_> = peers.iter().map(|peer| peer.to_json(is_duplicate(peer))).collect();
+    let other_homes: Vec<_> =
+        other_homes.iter().map(|(provider, home)| json!({ "provider": provider, "home": home })).collect();
+    Ok(json!({ "ok": true, "command": "peers", "peers": shown, "notInAsb": other_homes }))
 }
 
 #[cfg(test)]

@@ -130,7 +130,7 @@ fn install_records_reject_traversal_ambiguous_separators_controls_versions_and_m
     }
     write(home.record_file(), "{\"no\": JSON}");
     let error = home.install_error();
-    assert_eq!(error, "Unexpected token 'J', \"{\"no\": JSON}\" is not valid JSON");
+    assert_eq!(error, "expected value at line 1 column 8");
     assert_eq!(fs::read_to_string(home.path("outside.txt")).unwrap(), "Outside file.\n");
 }
 

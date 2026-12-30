@@ -4,18 +4,18 @@ use std::io;
 
 use asb_core::folder::is_file;
 use asb_core::hook_install::agy::DoctorRow;
-use asb_core::js::{Lossless, Units};
 use asb_core::path;
 use asb_core::pi::pi_agent_dir;
 use asb_core::platform::env_text;
 use asb_core::platform_paths::{find_executable, pi_bridge_state_dir};
 use asb_core::safe_file::{contents, remove_all};
+use serde_json::{Value, json};
 
 use super::opencode::pretty_file;
 use super::program_copy::ProgramCopy;
 use super::skill::{Files, SkillState, check_skill, has_files, replace_folder, skill_state};
-use super::status::{LiveRows, session_ids, text_list};
-use super::{BridgeOptions, absolute, is_bun, json, object, package_version, read_json};
+use super::status::{LiveRows, session_ids};
+use super::{BridgeOptions, absolute, is_bun, package_version, read_json};
 
 /// Each file of the package with its name in the extension.
 const BUNDLES: [(&str, &str); 2] = [("bridge/dist/pi.js", "index.js"), ("bridge/dist/pi-host.js", "host.js")];
@@ -27,11 +27,11 @@ pub(super) struct Target {
     copy: Option<ProgramCopy>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PiInstall {
     pub directory: String,
     pub is_changed: bool,
-    pub version: Option<Lossless>,
+    pub version: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,29 +55,29 @@ impl PiExtension {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PiStatus {
     pub detected: bool,
     /// The program that the extension starts is there: the private copy of ASB. True without an extension. The name is the one of 1.x.
     pub bun: bool,
     pub directory: String,
     pub extension: PiExtension,
-    pub version: Lossless,
+    pub version: Option<String>,
     pub live_receivers: usize,
-    pub live_receiver_sessions: Vec<Units>,
+    pub live_receiver_sessions: Vec<String>,
 }
 
 impl PiStatus {
-    pub fn to_json(&self) -> Lossless {
-        object([
-            ("detected", json(self.detected)),
-            ("bun", json(self.bun)),
-            ("directory", json(&*self.directory)),
-            ("extension", json(self.extension.as_str())),
-            ("version", Some(self.version.clone())),
-            ("liveReceivers", json(self.live_receivers)),
-            ("liveReceiverSessions", text_list(&self.live_receiver_sessions)),
-        ])
+    pub fn to_json(&self) -> Value {
+        json!({
+            "detected": self.detected,
+            "bun": self.bun,
+            "directory": self.directory,
+            "extension": self.extension.as_str(),
+            "version": self.version,
+            "liveReceivers": self.live_receivers,
+            "liveReceiverSessions": self.live_receiver_sessions
+        })
     }
 }
 
@@ -120,15 +120,15 @@ pub(super) fn install_pi(target: Target, root: &str, options: &BridgeOptions) ->
         folder => absolute(folder)?,
     };
     let copy = target.copy.expect("an install reads the program");
-    let package = object([("name", json("asb-bridge")), ("version", version.clone()), ("type", json("module"))]);
+    let package = json!({ "name": "asb-bridge", "version": version, "type": "module" });
     // Pi can start from a desktop launcher with another PATH, so the extension keeps the whole path of the program that it starts. The key has the
     // name of 1.x, which put Bun there.
-    let settings = object([
-        ("schema", json(1)),
-        ("claudeConfigDir", json(claude_config_dir)),
-        ("stateDir", json(pi_bridge_state_dir(options.env, &target.home, options.platform))),
-        ("bun", json(copy.file())),
-    ]);
+    let settings = json!({
+        "schema": 1,
+        "claudeConfigDir": claude_config_dir,
+        "stateDir": pi_bridge_state_dir(options.env, &target.home, options.platform),
+        "bun": copy.file()
+    });
     files.push(("package.json".into(), pretty_file(&package)));
     files.push((SETTINGS.into(), pretty_file(&settings)));
     copy.write_for(&path::join(&[&target.directory, SETTINGS]), None)?;
@@ -157,12 +157,10 @@ pub fn status_pi(options: &BridgeOptions, root: &str, rows: &LiveRows) -> io::Re
             is_current &= bytes.is_some() && contents(&path::join(&[&directory, installed]))? == bytes;
         }
     }
-    let field =
-        |file: &str, name: &str| read_json(&path::join(&[&directory, file])).and_then(|file| file.get(name).cloned());
-    let saved = match field(SETTINGS, "bun") {
-        Some(Lossless::String(program)) => program.to_string_lossy(),
-        _ => String::new(),
+    let field = |file: &str, name: &str| {
+        read_json(&path::join(&[&directory, file])).and_then(|file| Some(file[name].as_str()?.to_owned()))
     };
+    let saved = field(SETTINGS, "bun").unwrap_or_default();
     // The extension of 1.x starts Bun.
     is_current &= path::is_absolute(&saved) && !is_bun(&saved);
     let live = rows.of("pi-asb-bridge");
@@ -175,7 +173,7 @@ pub fn status_pi(options: &BridgeOptions, root: &str, rows: &LiveRows) -> io::Re
             SkillState::Ok => PiExtension::Old,
             _ => PiExtension::Modified,
         },
-        version: field("package.json", "version").unwrap_or(Lossless::Null),
+        version: field("package.json", "version"),
         directory,
         live_receivers: live.len(),
         live_receiver_sessions: session_ids(&live),

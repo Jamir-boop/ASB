@@ -10,10 +10,11 @@ use asb::desktop::{Board, LauncherTools, open};
 use asb::follow::{FollowState, FollowTools, OldEngine, follow_engine, read_old_engine};
 use asb::instance::{QuitMarker, ServiceRuntime};
 use asb::service::BoxFuture;
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::linux_system::{BoardCheck, BoardVersions};
 use asb_core::platform::{Env, Platform};
 use asb_core::process::PidState;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, oneshot};
 use tokio::time::Instant;
@@ -621,8 +622,8 @@ fn followed(
             finds.set(finds.get() + 1);
             Box::pin(ready(next.clone()))
         };
-        let status = |_: ServiceRuntime| -> BoxFuture<'_, Option<Lossless>> {
-            Box::pin(ready(status.map(|text| js::parse_lossless(text).unwrap())))
+        let status = |_: ServiceRuntime| -> BoxFuture<'_, Option<Value>> {
+            Box::pin(ready(status.map(|text| js::parse(text).unwrap())))
         };
         let pid_state = |pid| {
             assert_eq!(pid, 10);

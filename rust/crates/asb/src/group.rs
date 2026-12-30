@@ -4,8 +4,8 @@ use std::fmt;
 use std::io::{self, Read};
 use std::time::{Duration, Instant};
 
-use asb_core::js::{self, LocalFields, Lossless, Units};
-use asb_core::machine_group::{JoinLink, group_path, object, text};
+use asb_core::js::{self, LocalFields};
+use asb_core::machine_group::{JoinLink, group_path};
 use asb_core::path;
 use asb_core::platform::{Env, Platform};
 use asb_core::program;
@@ -15,6 +15,7 @@ use asb_engine::gateway::{phone_tls_dir, tls_files};
 use asb_engine::instance::{
     RequestOptions, ServiceRuntime, find_running_service, read_service_runtime, request_instance,
 };
+use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
 use crate::hook::wait_for_input;
@@ -127,27 +128,18 @@ fn parse_args<'a>(args: &'a [&'a str]) -> Option<(&'a str, Command<'a>)> {
 }
 
 /// `${value}` of a field of a reply.
-pub(crate) fn shown(value: Option<&Lossless>) -> String {
-    value.map_or_else(|| "undefined".to_owned(), |value| js::string_of(&value.to_value()).into_owned())
-}
-
-fn is_true(value: Option<&Lossless>) -> bool {
-    value == Some(&Lossless::Bool(true))
-}
-
-/// `Boolean(value)`
-fn is_truthy(value: Option<&Lossless>) -> bool {
-    value.is_some_and(|value| js::truthy(&value.to_value()))
+pub(crate) fn shown(value: &Value) -> String {
+    js::string_of(value).into_owned()
 }
 
 /// The items of a list; none for a field that has no list.
-pub(crate) fn items(value: Option<&Lossless>) -> &[Lossless] {
-    if let Some(Lossless::Array(items)) = value { items } else { &[] }
+pub(crate) fn items(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
 }
 
 /// The first units of a text, for a person.
-fn start_of(value: Option<&Lossless>, length: isize) -> String {
-    js::utf16_slice(&shown(value), 0, Some(length)).to_owned()
+fn start_of(value: &Value, length: isize) -> String {
+    js::utf16_slice(&js::string_of(value), 0, Some(length)).to_owned()
 }
 
 /// Groups of four characters, which two people can compare.
@@ -157,49 +149,40 @@ fn grouped(fingerprint: &str) -> String {
 }
 
 /// `new Date(value)`; `None` is one with no time.
-fn time_of(value: Option<&Lossless>) -> Option<LocalFields> {
-    let time_ms = match value? {
-        Lossless::Null => 0,
-        Lossless::Number(ms) if ms.abs() <= 8.64e15 => ms.trunc() as i64,
-        Lossless::String(text) => js::date_parse(&text.to_string_lossy())?,
-        _ => return None,
-    };
-    js::local_fields(time_ms)
+fn time_of(value: &Value) -> Option<LocalFields> {
+    js::local_fields(match value {
+        Value::Null => 0,
+        Value::String(text) => js::date_parse(text)?,
+        value => value.as_f64()? as i64,
+    })
 }
 
 /// One request to the engine, with the reply of status 200 or the error text.
-pub async fn api(runtime: &ServiceRuntime, route: &str, options: RequestOptions) -> Result<Lossless, Failure> {
+pub async fn api(runtime: &ServiceRuntime, route: &str, options: RequestOptions) -> Result<Value, Failure> {
     let reply = request_instance(runtime, route, options).await.map_err(|error| failure(error.message))?;
+    let body = reply.body.to_value();
     if reply.status_code == 200 {
-        return Ok(reply.body);
+        return Ok(body);
     }
-    let text_of = |name: &str| match reply.body.get(name) {
-        Some(Lossless::String(text)) => Some(text.to_string_lossy()),
-        _ => None,
-    };
+    let text_of = |name: &str| body[name].as_str().map(str::to_owned);
     let message = text_of("error").unwrap_or_else(|| format!("ASB returned HTTP {}.", reply.status_code));
     Err(Failure { message, suggestion: text_of("suggestion") })
 }
 
 const REQUEST_LIMIT: Duration = Duration::from_secs(15);
 
-async fn get(runtime: &ServiceRuntime, route: &str) -> Result<Lossless, Failure> {
+async fn get(runtime: &ServiceRuntime, route: &str) -> Result<Value, Failure> {
     api(runtime, route, RequestOptions { timeout: REQUEST_LIMIT, ..RequestOptions::default() }).await
 }
 
-async fn post<const N: usize>(
-    runtime: &ServiceRuntime,
-    route: &str,
-    body: [(&str, Lossless); N],
-    timeout: Duration,
-) -> Result<Lossless, Failure> {
-    let options = RequestOptions { method: "POST", body: Some(object(body)), timeout, ..RequestOptions::default() };
+async fn post(runtime: &ServiceRuntime, route: &str, body: Value, timeout: Duration) -> Result<Value, Failure> {
+    let options = RequestOptions { method: "POST", body: Some(body.into()), timeout, ..RequestOptions::default() };
     api(runtime, route, options).await
 }
 
 /// The engine sends `relay` only for a group with another machine (`status` of the relay).
-fn relay_text(relay: &Lossless) -> String {
-    let state = shown(relay.get("state"));
+fn relay_text(relay: &Value) -> String {
+    let state = shown(&relay["state"]);
     match state.as_str() {
         "running" => "Message relay: running.".to_owned(),
         _ => "Message relay: not running.".to_owned(),
@@ -210,98 +193,99 @@ fn on_off(is_on: bool) -> &'static str {
     if is_on { "on" } else { "off" }
 }
 
-fn board_sync_text(value: &Lossless) -> String {
-    format!("Board sync: {}.", on_off(value.get("boardSync") != Some(&Lossless::Bool(false))))
+fn board_sync_text(value: &Value) -> String {
+    format!("Board sync: {}.", on_off(value["boardSync"] != false))
 }
 
-fn auto_update_text(value: &Lossless) -> String {
-    format!("Automatic updates: {}.", on_off(is_true(value.get("autoUpdate"))))
+fn auto_update_text(value: &Value) -> String {
+    format!("Automatic updates: {}.", on_off(value["autoUpdate"] == true))
 }
 
-fn version_text(machine: &Lossless) -> String {
-    if !is_truthy(machine.get("asbVersion")) {
+fn version_text(machine: &Value) -> String {
+    if !js::truthy(&machine["asbVersion"]) {
         return String::new();
     }
-    let build = machine.get("asbBuild");
-    let build = if is_truthy(build) { format!(" ({})", start_of(build, 7)) } else { String::new() };
-    let update = machine.get("update").unwrap_or(&Lossless::Null);
-    let state = match shown(update.get("state")).as_str() {
+    let build = &machine["asbBuild"];
+    let build = if js::truthy(build) { format!(" ({})", start_of(build, 7)) } else { String::new() };
+    let update = &machine["update"];
+    let state = match shown(&update["state"]).as_str() {
         "running" => ", updating".to_owned(),
-        "failed" => format!(", update failed: {}", shown(update.get("error"))),
+        "failed" => format!(", update failed: {}", shown(&update["error"])),
         _ => String::new(),
     };
-    format!(" ASB {}{build}{state}", shown(machine.get("asbVersion")))
+    format!(" ASB {}{build}{state}", shown(&machine["asbVersion"]))
 }
 
-fn member_text(member: &Lossless, times: &LocaleTimes) -> String {
-    let state = if is_truthy(member.get("isSelf")) {
+fn member_text(member: &Value, times: &LocaleTimes) -> String {
+    let state = if js::truthy(&member["isSelf"]) {
         "this machine".to_owned()
-    } else if is_truthy(member.get("online")) {
+    } else if js::truthy(&member["online"]) {
         "online".to_owned()
-    } else if is_truthy(member.get("lastOkAtMs")) {
-        format!("offline, last seen {}", times.date_and_time(time_of(member.get("lastOkAtMs"))))
+    } else if js::truthy(&member["lastOkAtMs"]) {
+        format!("offline, last seen {}", times.date_and_time(time_of(&member["lastOkAtMs"])))
     } else {
         "offline".to_owned()
     };
-    let address = |item: &Lossless| format!("{}:{}", shown(item.get("kind")), shown(item.get("address")));
-    let addresses: Vec<String> = items(member.get("addresses")).iter().map(address).collect();
-    let (name, id) = (shown(member.get("name")), start_of(member.get("machineId"), 8));
+    let address = |item: &Value| format!("{}:{}", shown(&item["kind"]), shown(&item["address"]));
+    let addresses: Vec<String> = items(&member["addresses"]).iter().map(address).collect();
+    let (name, id) = (shown(&member["name"]), start_of(&member["machineId"], 8));
     format!("  {name} ({id}): {state} {}{}", addresses.join(", "), version_text(member))
 }
 
-fn group_text(value: &Lossless, times: &LocaleTimes) -> String {
-    let own = value.get("self").unwrap_or(&Lossless::Null);
-    let name = shown(own.get("name"));
+fn group_text(value: &Value, times: &LocaleTimes) -> String {
+    let own = &value["self"];
+    let name = shown(&own["name"]);
     let settings = [
-        format!("Network access: {}.", on_off(is_truthy(value.get("networkEnabled")))),
+        format!("Network access: {}.", on_off(js::truthy(&value["networkEnabled"]))),
         board_sync_text(value),
         auto_update_text(value),
     ];
-    if !is_truthy(value.get("groupId")) {
+    if !js::truthy(&value["groupId"]) {
         let first = format!("This machine is not in a group. Its suggested name is {name}.");
         return [&[first][..], &settings].concat().join("\n");
     }
-    let id = start_of(own.get("machineId"), 8);
-    let mut lines = vec![format!("Group {}. This machine: {name} ({id}).", shown(value.get("groupId")))];
+    let id = start_of(&own["machineId"], 8);
+    let mut lines = vec![format!("Group {}. This machine: {name} ({id}).", shown(&value["groupId"]))];
     lines.extend(settings);
     lines.push("Machines:".to_owned());
-    lines.extend(items(value.get("members")).iter().map(|member| member_text(member, times)));
-    let phones: Vec<String> = items(value.get("phones")).iter().map(|phone| shown(phone.get("name"))).collect();
+    lines.extend(items(&value["members"]).iter().map(|member| member_text(member, times)));
+    let phones: Vec<String> = items(&value["phones"]).iter().map(|phone| shown(&phone["name"])).collect();
     lines.push(format!("Phones: {}.", if phones.is_empty() { "none".to_owned() } else { phones.join(", ") }));
-    lines.extend(value.get("relay").filter(|relay| is_truthy(Some(relay))).map(relay_text));
+    if js::truthy(&value["relay"]) {
+        lines.push(relay_text(&value["relay"]));
+    }
     lines.join("\n")
 }
 
-pub fn network_text(value: &Lossless) -> String {
-    let is_enabled = is_truthy(value.get("enabled"));
-    let listening = items(value.get("listening"));
+pub fn network_text(value: &Value) -> String {
+    let is_enabled = js::truthy(&value["enabled"]);
+    let listening = items(&value["listening"]);
     if !is_enabled && listening.is_empty() {
         return "Network access is off.".to_owned();
     }
-    let address = |item: &Lossless| format!("{} ({})", shown(item.get("address")), shown(item.get("kind")));
+    let address = |item: &Value| format!("{} ({})", shown(&item["address"]), shown(&item["kind"]));
     let addresses: Vec<String> = listening.iter().map(address).collect();
-    let error = value.get("error").filter(|error| is_truthy(Some(error)));
     format!(
         "Network access is on{}, port {}: {}.{}",
         if is_enabled { "" } else { " for group machines only" },
-        shown(value.get("port")),
+        shown(&value["port"]),
         if addresses.is_empty() { "not listening now".to_owned() } else { addresses.join(", ") },
-        error.map_or_else(String::new, |error| format!(" {}", shown(Some(error)))),
+        if js::truthy(&value["error"]) { format!(" {}", shown(&value["error"])) } else { String::new() },
     )
 }
 
-fn phone_text(value: &Lossless, times: &LocaleTimes) -> String {
-    let phone = |device: &Lossless| {
-        let seen = device.get("lastSeenAtMs");
+fn phone_text(value: &Value, times: &LocaleTimes) -> String {
+    let phone = |device: &Value| {
+        let seen = &device["lastSeenAtMs"];
         format!(
             "  {} ({}): paired {}, last seen {}",
-            shown(device.get("name")),
-            shown(device.get("id")),
-            times.date(time_of(device.get("createdAtMs"))),
-            if is_truthy(seen) { times.date_and_time(time_of(seen)) } else { "never".to_owned() }
+            shown(&device["name"]),
+            shown(&device["id"]),
+            times.date(time_of(&device["createdAtMs"])),
+            if js::truthy(seen) { times.date_and_time(time_of(seen)) } else { "never".to_owned() }
         )
     };
-    let phones: Vec<String> = items(value.get("devices")).iter().map(phone).collect();
+    let phones: Vec<String> = items(&value["devices"]).iter().map(phone).collect();
     let head = if phones.is_empty() { "Paired phones: none." } else { "Paired phones:" };
     [&[network_text(value), head.to_owned()][..], &phones].concat().join("\n")
 }
@@ -463,23 +447,23 @@ async fn phone(
     print: &dyn Fn(&str),
 ) -> Result<(), Failure> {
     if *command == Command::Pair {
-        let value = post(runtime, "/api/phone/pairing", [], REQUEST_LIMIT).await?;
+        let value = post(runtime, "/api/phone/pairing", json!({}), REQUEST_LIMIT).await?;
         print(&format!(
             "Pairing link: {}\nThe link works one time until {}.\nScan it as a QR code or paste it in the ASB app on the phone.",
-            shown(value.get("uri")),
-            times().time(time_of(value.get("expiresAtMs")))
+            shown(&value["uri"]),
+            times().time(time_of(&value["expiresAtMs"]))
         ));
         return Ok(());
     }
     let current = get(runtime, "/api/phone").await?;
-    let devices = items(current.get("devices"));
-    let (matches, none): (Vec<&Lossless>, String) = match command {
+    let devices = items(&current["devices"]);
+    let (matches, none): (Vec<&Value>, String) = match command {
         Command::Status { json } => {
-            print(&if *json { js::stringify_lossless(&current) } else { phone_text(&current, &times()) });
+            print(&if *json { js::stringify(&current) } else { phone_text(&current, &times()) });
             return Ok(());
         }
         Command::RemoveById { id } => (
-            devices.iter().filter(|device| device.get("id") == Some(&text(id))).collect(),
+            devices.iter().filter(|device| device["id"] == *id).collect(),
             format!("No phone with the ID {id} is paired."),
         ),
         Command::Remove { name } => (
@@ -490,65 +474,58 @@ async fn phone(
     };
     let Some(device) = matches.first() else { return Err(failure(none)) };
     if let (Command::Remove { name }, [_, _, ..]) = (command, &matches[..]) {
-        let ids: Vec<String> = matches.iter().map(|device| shown(device.get("id"))).collect();
+        let ids: Vec<String> = matches.iter().map(|device| shown(&device["id"])).collect();
         let message =
             format!("More than one phone is named {name}: {}. Use asb phone remove --id <id>.", ids.join(", "));
         return Err(failure(message));
     }
-    post(runtime, &format!("/api/phone/devices/{}/revoke", shown(device.get("id"))), [], REQUEST_LIMIT).await?;
-    print(&format!("{} was removed.", shown(device.get("name"))));
+    post(runtime, &format!("/api/phone/devices/{}/revoke", shown(&device["id"])), json!({}), REQUEST_LIMIT).await?;
+    print(&format!("{} was removed.", shown(&device["name"])));
     Ok(())
 }
 
 async fn network(runtime: &ServiceRuntime, command: &Command<'_>, print: &dyn Fn(&str)) -> Result<(), Failure> {
     let current = get(runtime, "/api/phone").await?;
-    let listed: Vec<&Lossless> =
-        items(current.get("addresses")).iter().filter_map(|item| item.get("address")).collect();
-    let chosen: Vec<Lossless> = match command {
+    let listed: Vec<&Value> = items(&current["addresses"]).iter().filter_map(|item| item.get("address")).collect();
+    let chosen: Vec<&Value> = match command {
         Command::Status { json } => {
-            print(&if *json { js::stringify_lossless(&current) } else { network_text(&current) });
+            print(&if *json { js::stringify(&current) } else { network_text(&current) });
             return Ok(());
         }
         Command::Enable { addresses } => {
-            let chosen: Vec<Lossless> = addresses.iter().map(|address| text(address)).collect();
+            let chosen: Vec<&Value> =
+                addresses.iter().filter_map(|name| listed.iter().copied().find(|address| *address == name)).collect();
             let repeats = addresses.iter().enumerate().any(|(index, address)| addresses[..index].contains(address));
-            if repeats || chosen.iter().any(|address| !listed.contains(&address)) {
-                let listed: Vec<String> = listed.iter().map(|address| shown(Some(address))).collect();
+            if repeats || chosen.len() < addresses.len() {
+                let listed: Vec<String> = listed.iter().map(|address| shown(address)).collect();
                 let listed = if listed.is_empty() { "none found".to_owned() } else { listed.join(", ") };
                 return Err(failure(format!("Choose network addresses on this PC: {listed}.")));
             }
             chosen
         }
         // The server accepts only addresses that are on this PC now.
-        _ => items(current.get("bindAddresses")).iter().filter(|address| listed.contains(address)).cloned().collect(),
+        _ => items(&current["bindAddresses"]).iter().filter(|address| listed.contains(address)).collect(),
     };
-    let mut body = vec![
-        ("enabled", Lossless::Bool(matches!(command, Command::Enable { .. }))),
-        ("bindAddresses", Lossless::Array(chosen)),
-    ];
-    body.extend(current.get("port").map(|port| ("port", port.clone())));
-    let options = RequestOptions {
-        method: "POST",
-        body: Some(object(body)),
-        timeout: REQUEST_LIMIT,
-        ..RequestOptions::default()
-    };
-    print(&network_text(&api(runtime, "/api/phone/settings", options).await?));
+    let mut body = json!({ "enabled": matches!(command, Command::Enable { .. }), "bindAddresses": chosen });
+    if let Some(port) = current.get("port") {
+        body["port"] = port.clone();
+    }
+    print(&network_text(&post(runtime, "/api/phone/settings", body, REQUEST_LIMIT).await?));
     Ok(())
 }
 
 /// `item.name.toLowerCase() === name.toLowerCase()`
-fn has_name(item: &Lossless, name: &str) -> bool {
-    matches!(item.get("name"), Some(Lossless::String(own)) if own.to_lower_case() == Units::from(name).to_lower_case())
+fn has_name(item: &Value, name: &str) -> bool {
+    item["name"].as_str().is_some_and(|own| own.to_lowercase() == name.to_lowercase())
 }
 
-fn member_named<'a>(value: &'a Lossless, name: &str) -> Result<&'a Lossless, Failure> {
-    let member = items(value.get("members")).iter().find(|member| has_name(member, name));
+fn member_named<'a>(value: &'a Value, name: &str) -> Result<&'a Value, Failure> {
+    let member = items(&value["members"]).iter().find(|member| has_name(member, name));
     member.ok_or_else(|| failure(format!("No machine named {name} is in the group.")))
 }
 
-fn machine_body(machine: &Lossless) -> [(&'static str, Lossless); 1] {
-    [("machineId", machine.get("machineId").cloned().unwrap_or(Lossless::Null))]
+fn machine_body(machine: &Value) -> Value {
+    json!({ "machineId": machine["machineId"] })
 }
 
 async fn group(
@@ -562,37 +539,33 @@ async fn group(
     match command {
         Command::Status { json } => {
             let value = get(runtime, "/api/group").await?;
-            print(&if *json { js::stringify_lossless(&value) } else { group_text(&value, &times()) });
+            print(&if *json { js::stringify(&value) } else { group_text(&value, &times()) });
         }
         Command::Sync { on } => {
-            let body = [("boardSync", Lossless::Bool(*on))];
+            let body = json!({ "boardSync": on });
             print(&board_sync_text(&post(runtime, "/api/group/settings", body, REQUEST_LIMIT).await?));
         }
         Command::AutoUpdate { on } => {
-            let body = [("autoUpdate", Lossless::Bool(*on))];
+            let body = json!({ "autoUpdate": on });
             print(&auto_update_text(&post(runtime, "/api/group/settings", body, REQUEST_LIMIT).await?));
         }
         Command::Update { name } => {
             let value = get(runtime, "/api/group").await?;
-            let machine = if name.is_empty() {
-                value.get("self").unwrap_or(&Lossless::Null)
-            } else {
-                member_named(&value, name)?
-            };
+            let machine = if name.is_empty() { &value["self"] } else { member_named(&value, name)? };
             // The reply comes after the download of the new version.
             post(runtime, "/api/group/update", machine_body(machine), Duration::from_secs(120)).await?;
-            let name = shown(machine.get("name"));
+            let name = shown(&machine["name"]);
             print(&format!("{name} installs the new version now. To see the result, run: asb group status"));
         }
         Command::Invite => {
-            let value = post(runtime, "/api/group/invite", [], REQUEST_LIMIT).await?;
+            let value = post(runtime, "/api/group/invite", json!({}), REQUEST_LIMIT).await?;
             print(&format!(
                 "Join link: {}\nFingerprint: {}\nThe link works one time until {}.\n\
                  On the other machine, run: asb group join '<link>'\n\
                  On Windows, run asb group join and paste the link when it asks.",
-                shown(value.get("link")),
-                grouped(&shown(value.get("fingerprint"))),
-                times().time(time_of(value.get("expiresAtMs")))
+                shown(&value["link"]),
+                grouped(&shown(&value["fingerprint"])),
+                times().time(time_of(&value["expiresAtMs"]))
             ));
         }
         Command::Join { link, name, yes } => join(runtime, (link, name, *yes), options, input).await?,
@@ -600,10 +573,10 @@ async fn group(
             let value = get(runtime, "/api/group").await?;
             let member = member_named(&value, name)?;
             post(runtime, "/api/group/remove", machine_body(member), REQUEST_LIMIT).await?;
-            print(&format!("{} was removed from the group.", shown(member.get("name"))));
+            print(&format!("{} was removed from the group.", shown(&member["name"])));
         }
         _ => {
-            post(runtime, "/api/group/leave", [], Duration::from_secs(30)).await?;
+            post(runtime, "/api/group/leave", json!({}), Duration::from_secs(30)).await?;
             print("This machine left the group.");
         }
     }
@@ -630,7 +603,7 @@ async fn join(
             return Err(failure("ASB did not join the group."));
         }
     }
-    let body = [("link", text(&link)), ("name", text(name))];
+    let body = json!({ "link": link, "name": name });
     post(runtime, "/api/group/join", body, Duration::from_secs(60)).await.map_err(|error| {
         match error.suggestion.as_deref().filter(|suggestion| !suggestion.is_empty()) {
             Some(name) => failure(format!("{} Use another name, for example: --name {name}", error.message)),

@@ -6,11 +6,11 @@ use std::net::Ipv4Addr;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless};
-use asb_core::machine_group::object;
+use asb_core::js;
 use asb_core::platform::Platform;
 use asb_engine::instance::{RequestOptions, ServiceRuntime};
 use regex::Regex;
+use serde_json::{Value, json};
 
 use super::FeatureContext;
 use crate::doctor::{firewall_state, linux_firewall_lines, root_command};
@@ -45,10 +45,10 @@ pub(crate) fn answer_parts(answer: &str) -> Vec<&str> {
     GAP.split(answer).collect()
 }
 
-fn choose_addresses(current: &Lossless, phone: &PhoneSetup, print: &dyn Fn(&str)) -> io::Result<Vec<String>> {
+fn choose_addresses(current: &Value, phone: &PhoneSetup, print: &dyn Fn(&str)) -> io::Result<Vec<String>> {
     let failure = |message: String| Err(io::Error::other(message));
-    let rows = items(current.get("addresses"));
-    let listed: Vec<String> = rows.iter().map(|row| shown(row.get("address"))).collect();
+    let rows = items(&current["addresses"]);
+    let listed: Vec<String> = rows.iter().map(|row| shown(&row["address"])).collect();
     if listed.is_empty() {
         return failure(
             "No private network address is on this PC. Connect to a network, then run asb setup again.".to_owned(),
@@ -61,27 +61,27 @@ fn choose_addresses(current: &Lossless, phone: &PhoneSetup, print: &dyn Fn(&str)
         }
         return Ok(phone.addresses.iter().map(|address| (*address).to_owned()).collect());
     }
-    let is_enabled = current.get("enabled").is_some_and(|value| js::truthy(&value.to_value()));
+    let is_enabled = js::truthy(&current["enabled"]);
     let mut fallback: Vec<String> = Vec::new();
     if is_enabled || !phone.is_board_only {
-        let saved = items(current.get("bindAddresses")).iter().map(|address| shown(Some(address)));
+        let saved = items(&current["bindAddresses"]).iter().map(shown);
         fallback.extend(saved.filter(|address| listed.contains(address)));
     }
     if fallback.is_empty() {
-        let is_lan = |row: &Lossless| shown(row.get("kind")) == "lan";
+        let is_lan = |row: &Value| shown(&row["kind"]) == "lan";
         fallback.push(listed[rows.iter().position(is_lan).unwrap_or(0)].clone());
     }
     let Some(ask) = phone.ask else { return Ok(fallback) };
     print("Network addresses on this PC:");
     for (index, (row, address)) in rows.iter().zip(&listed).enumerate() {
-        let kind = shown(row.get("kind"));
+        let kind = shown(&row["kind"]);
         let kind = match kind.as_str() {
             "lan" => "home network",
             "zerotier" => "ZeroTier",
             "tailscale" => "Tailscale",
             kind => kind,
         };
-        print(&format!("  {}. {address} ({kind}, {})", index + 1, shown(row.get("interface"))));
+        print(&format!("  {}. {address} ({kind}, {})", index + 1, shown(&row["interface"])));
     }
     let number = |address| listed.iter().position(|item| item == address).map_or(0, |index| index + 1).to_string();
     let defaults = fallback.iter().map(number).collect::<Vec<_>>().join(" ");
@@ -118,22 +118,23 @@ pub async fn enable_phone(
     };
     let current = request("/api/phone", RequestOptions::default()).await?;
     let addresses = choose_addresses(&current, phone, print)?;
-    let list = addresses.iter().map(|address| Lossless::String(address.as_str().into())).collect();
-    let mut body = vec![("enabled", Lossless::Bool(true)), ("bindAddresses", Lossless::Array(list))];
-    body.extend(current.get("port").map(|port| ("port", port.clone())));
-    let options = RequestOptions { method: "POST", body: Some(object(body)), ..RequestOptions::default() };
+    let mut body = json!({ "enabled": true, "bindAddresses": addresses });
+    if let Some(port) = current.get("port") {
+        body["port"] = port.clone();
+    }
+    let options = RequestOptions { method: "POST", body: Some(body.into()), ..RequestOptions::default() };
     let saved = request("/api/phone/settings", options).await?;
     print(&network_text(&saved));
     if platform.is_windows() {
         print("Run this command in an administrator PowerShell to let other machines and phones reach ASB:");
-        print(&format!("  {}", firewall_command(&addresses, &shown(saved.get("port")), context.program)));
+        print(&format!("  {}", firewall_command(&addresses, &shown(&saved["port"]), context.program)));
         print("Windows can already allow asb.exe on private networks; then this rule is not needed.");
     } else if platform == Platform::Linux {
-        let rows = items(current.get("addresses"));
-        let row = |address: &String| rows.iter().find(|row| shown(row.get("address")) == *address);
-        let chosen: Vec<&Lossless> = addresses.iter().filter_map(row).collect();
+        let rows = items(&current["addresses"]);
+        let row = |address: &String| rows.iter().find(|row| shown(&row["address"]) == *address);
+        let chosen: Vec<&Value> = addresses.iter().filter_map(row).collect();
         let state = firewall_state(env, run, read);
-        let rules = linux_firewall_lines(state, &chosen, saved.get("port"), root_command(env, platform)?, env, run);
+        let rules = linux_firewall_lines(state, &chosen, &saved["port"], root_command(env, platform)?, env, run);
         rules.lines.iter().for_each(|line| print(line));
     }
     Ok(())

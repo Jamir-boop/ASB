@@ -413,8 +413,7 @@ fn agent_peers_lists_live_claude_registry_agents_by_app_instance_without_other_e
     assert_eq!(shown, expected);
     let peer = json!({ "instance": "codex", "name": "codex-task", "address": "codex/codex-task", "sessionId": format!("id-{codex_default}"),
         "pid": codex_default, "status": "idle", "cwd": home.path("work"), "kind": "interactive", "entrypoint": "codex-asb-bridge", "duplicate": false });
-    // The order of the fields counts.
-    assert_eq!(peers[3].to_string(), peer.to_string());
+    assert_eq!(peers[3], peer);
     let other = home.path(".codex-other");
     let not_in_asb = [
         json!({ "provider": "claude-desktop-code", "home": elsewhere }),

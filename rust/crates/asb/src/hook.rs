@@ -7,13 +7,14 @@ use std::sync::{Mutex, PoisonError, TryLockError, mpsc};
 use std::time::Duration;
 
 use asb_core::focus::read_proc;
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js::{self, Lossless};
 use asb_core::platform::{Env, Platform};
 use asb_core::process::{Runner, parent_pid, pid_alive, random_uuid, run_command};
 pub(crate) use asb_core::requests::MAX_DISPLAY_TEXT as MAX_SHOWN;
 use asb_core::requests::is_hidden;
 use asb_core::safe_file::TemporaryFile;
 use asb_engine::instance::{RequestOptions, read_service_runtime, request_instance};
+use serde_json::{Value, json};
 
 /// The largest input of a hook, in bytes.
 pub(crate) const MAX_INPUT: usize = 256 * 1024;
@@ -79,53 +80,38 @@ pub(crate) fn wait_for_input() -> io::Result<()> {
 }
 
 /// The JSON object of the agent.
-pub(crate) fn object_of(text: &str) -> io::Result<Option<Lossless>> {
-    let value = js::parse_lossless(text).map_err(io::Error::other)?;
-    Ok(Some(value).filter(|value| matches!(value, Lossless::Object(_))))
+pub(crate) fn object_of(text: &str) -> io::Result<Option<Value>> {
+    Ok(Some(js::parse(text).map_err(io::Error::other)?).filter(Value::is_object))
 }
 
-/// The text of a field; `None` for another type.
-pub(crate) fn text_in<'a>(value: &'a Lossless, key: &str) -> Option<&'a Units> {
-    if let Some(Lossless::String(text)) = value.get(key) { Some(text) } else { None }
-}
-
-pub(crate) fn is_text(value: Option<&Lossless>, wanted: &str) -> bool {
-    matches!(value, Some(Lossless::String(text)) if *text == Units::from(wanted))
-}
-
-pub(crate) fn is_hidden_unit(unit: u16) -> bool {
-    char::from_u32(unit.into()).is_some_and(is_hidden)
-}
-
-pub(crate) fn cut(text: Units, max: usize) -> Units {
-    if text.len() > max { text.slice(0, Some(max as isize - 1)).between("", "…") } else { text }
+pub(crate) fn cut(text: &str, max: usize) -> String {
+    if js::utf16_len(text) <= max {
+        return text.to_owned();
+    }
+    format!("{}…", js::utf16_slice(text, 0, Some(max as isize - 1)))
 }
 
 /// A display text that the phone may see in part: the hidden characters removed, then cut to its limit.
-pub(crate) fn shown(text: &Units, max: usize) -> Units {
-    cut(text.as_slice().iter().copied().filter(|unit| !is_hidden_unit(*unit)).collect::<Vec<_>>().into(), max)
+pub(crate) fn shown(text: &str, max: usize) -> String {
+    cut(&text.replace(is_hidden, ""), max)
 }
 
-/// `{ label, text, mono }`
-pub(crate) fn item(label: &str, text: Units, is_mono: bool) -> Lossless {
-    object([("label", text_of(label)), ("text", text.into()), ("mono", Lossless::Bool(is_mono))])
+pub(crate) fn item(label: &str, text: &str, is_mono: bool) -> Value {
+    json!({ "label": label, "text": text, "mono": is_mono })
 }
 
-pub(crate) fn object<'a>(entries: impl IntoIterator<Item = (&'a str, Lossless)>) -> Lossless {
-    asb_core::machine_group::object(entries)
-}
-
-pub(crate) fn text_of(text: &str) -> Lossless {
-    asb_core::machine_group::text(text)
+/// An object with the fields that have a value.
+pub(crate) fn present<const COUNT: usize>(fields: [(&str, Option<Value>); COUNT]) -> Value {
+    fields.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))).collect()
 }
 
 /// Opens a question or an approval in the engine, if one runs. The agent shows its own dialog in each case, so no answer counts.
-pub(crate) fn open_request(env: &Env, platform: Platform, home: &str, body: Lossless) {
+pub(crate) fn open_request(env: &Env, platform: Platform, home: &str, body: Value) {
     let Some(runtime) = read_service_runtime(env, platform, home) else { return };
     let Ok(program) = asb_engine::runtime() else { return };
     let options = RequestOptions {
         method: "POST",
-        body: Some(body),
+        body: Some(Lossless::from(body)),
         timeout: Duration::from_millis(1500),
         max_bytes: 4096,
         headers: Vec::new(),
@@ -218,8 +204,8 @@ impl<'a> RecordTools<'a> {
         self.home.ok_or_else(|| ErrorKind::NotFound.into())
     }
 
-    pub(crate) fn now_ms(&self) -> Lossless {
-        Lossless::Number(self.now_ms.unwrap_or_else(js::now_ms) as f64)
+    pub(crate) fn now_ms(&self) -> i64 {
+        self.now_ms.unwrap_or_else(js::now_ms)
     }
 
     pub(crate) fn parent_pid(&self) -> u32 {
@@ -237,14 +223,4 @@ pub(crate) fn write_record(file: &str, bytes: &[u8]) -> io::Result<()> {
 /// The file is a regular one and has at most `max` bytes.
 pub(crate) fn is_small_file(info: &fs::Metadata, max: u64) -> bool {
     info.is_file() && info.len() <= max
-}
-
-pub(crate) fn is_truthy(value: &Lossless) -> bool {
-    match value {
-        Lossless::Null => false,
-        Lossless::Bool(value) => *value,
-        Lossless::Number(value) => *value != 0.0 && !value.is_nan(),
-        Lossless::String(text) => !text.is_empty(),
-        Lossless::Array(_) | Lossless::Object(_) => true,
-    }
 }

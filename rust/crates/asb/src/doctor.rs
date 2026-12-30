@@ -11,12 +11,11 @@ use asb_core::hook_install::{
     HookResult, INSTALLED, INVALID_SETTINGS, NOT_FOUND, NOT_INSTALLED, OTHER_LAUNCHER, PermissionRequestHook,
     QUESTIONS_ONLY, claude, codex, home_form, phone_hook_launcher, read_hook_targets,
 };
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::linux_system::{
     ADW_FLOOR, BoardCheck, BoardProbe, BoardVersions, GTK_FLOOR, MSYS2_FOLDER, at_least, board_check, library_folders,
     package_program, shell_text, short_version,
 };
-use asb_core::machine_group::{object, text};
 use asb_core::path::posix;
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::platform_paths::{find_executable, runtime_dir};
@@ -26,6 +25,7 @@ use asb_core::runtime_text::{read_text, uninterrupted};
 use asb_core::sources::AppSource;
 use asb_engine::instance::{RequestOptions, find_running_service};
 use asb_engine::sounds::PLAYERS;
+use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
 use crate::distros::{Family, Mode, Need, detect_family, install_command, parse_os_release};
@@ -116,7 +116,7 @@ pub struct DoctorOptions<'a> {
     /// The program of the board check.
     pub tray_program: &'a str,
     /// The reply of `/api/phone` of the running engine. `None` leaves out the firewall part and the phone switches (`asb setup` step 0).
-    pub phone: Option<&'a dyn Fn() -> Option<Lossless>>,
+    pub phone: Option<&'a dyn Fn() -> Option<Value>>,
     pub user_name: &'a dyn Fn() -> io::Result<String>,
     /// `os.version()` and `os.release()`, only for Windows.
     pub windows_version: &'a dyn Fn() -> (String, String),
@@ -196,8 +196,8 @@ fn is_plain_name(value: &str, limit: usize, others: &str) -> bool {
 /// The rules for the addresses of `/api/phone` (`{ address, interface }`) and its port. The lines go into a root shell, so only a plain name gets one.
 pub fn linux_firewall_lines(
     state: Firewall,
-    addresses: &[&Lossless],
-    port: Option<&Lossless>,
+    addresses: &[&Value],
+    port: &Value,
     root: &str,
     env: &Env,
     run: Runner<'_>,
@@ -207,19 +207,13 @@ pub fn linux_firewall_lines(
         Firewall::Ufw => "ufw",
         Firewall::None => return FirewallLines::default(),
     };
-    let port = match port {
-        Some(Lossless::Number(port)) if port.fract() == 0.0 && (1.0..=65535.0).contains(port) => Some(*port as u16),
-        _ => None,
-    };
+    let port = port.as_u64().and_then(|port| u16::try_from(port).ok()).filter(|port| *port > 0);
     let mut commands: Vec<Vec<String>> = Vec::new();
     let mut notes = Vec::new();
     for item in addresses {
-        let address = shown(item.get("address"));
-        let interface = match item.get("interface") {
-            Some(Lossless::String(name)) => name.to_string_lossy(),
-            _ => String::new(),
-        };
-        let is_usual = address.parse::<Ipv4Addr>().is_ok() && is_plain_name(&interface, 15, "._@-");
+        let address = shown(&item["address"]);
+        let interface = item["interface"].as_str().unwrap_or_default();
+        let is_usual = address.parse::<Ipv4Addr>().is_ok() && is_plain_name(interface, 15, "._@-");
         // A failed zone query (no zone) gives the rule without --zone.
         let zone = match port {
             Some(_) if is_usual && state == Firewall::Firewalld => {
@@ -237,7 +231,7 @@ pub fn linux_firewall_lines(
         let mut words = vec![root.to_owned()];
         if state == Firewall::Ufw {
             let port = port.to_string();
-            let rule = ["ufw", "allow", "in", "on", &interface, "to", &address, "port", &port, "proto", "tcp"];
+            let rule = ["ufw", "allow", "in", "on", interface, "to", &address, "port", &port, "proto", "tcp"];
             words.extend(rule.map(str::to_owned));
         } else {
             words.extend(["firewall-cmd", "--permanent"].map(str::to_owned));
@@ -279,8 +273,8 @@ impl Findings {
 
     /// The hook of each profile (read only). Not installed is a warning only while phones may answer; the questions-only entry only while phones may
     /// approve.
-    fn hook_checks(&mut self, options: &DoctorOptions<'_>, phone: Option<&Lossless>) {
-        let is_on = |switch| phone.and_then(|phone| phone.get(switch)) == Some(&Lossless::Bool(true));
+    fn hook_checks(&mut self, options: &DoctorOptions<'_>, phone: Option<&Value>) {
+        let is_on = |switch: &str| phone.is_some_and(|phone| phone[switch] == true);
         let warn_if = |is_warning| if is_warning { "warn" } else { "info" };
         let targets = (options.claude_hook)().unwrap_or_default();
         for HookResult { dir, state } in &targets {
@@ -556,13 +550,13 @@ pub fn collect(options: &DoctorOptions<'_>) -> io::Result<Report> {
     package_advice(&mut findings, &board.versions, family, mode, is_old, [&required, &optional], &commands);
     // The firewall lines for the selected addresses of the running engine. A failed request gives no lines.
     let phone = options.phone.and_then(|phone| phone());
-    if let Some(phone) = phone.as_ref().filter(|phone| phone.get("enabled") == Some(&Lossless::Bool(true))) {
-        let listed = items(phone.get("addresses"));
+    if let Some(phone) = phone.as_ref().filter(|phone| phone["enabled"] == true) {
+        let listed = items(&phone["addresses"]);
         let entry = |address| listed.iter().find(|item| item.get("address") == Some(address));
-        let entries: Vec<&Lossless> = items(phone.get("bindAddresses")).iter().filter_map(entry).collect();
+        let entries: Vec<&Value> = items(&phone["bindAddresses"]).iter().filter_map(entry).collect();
         if !entries.is_empty() {
             let state = firewall_state(env, options.run, options.read);
-            let rules = linux_firewall_lines(state, &entries, phone.get("port"), root, env, options.run);
+            let rules = linux_firewall_lines(state, &entries, &phone["port"], root, env, options.run);
             commands.firewall = rules.commands;
             findings.advise(rules.lines);
         }
@@ -646,44 +640,22 @@ pub fn format(report: &Report) -> Vec<String> {
 }
 
 /// The object of `--json`. The advice is not in it.
-fn json(report: &Report) -> Lossless {
-    let or_null = |value: Option<&str>| value.map_or(Lossless::Null, text);
-    let words = |words: &Vec<String>| Lossless::Array(words.iter().map(|word| text(word)).collect());
-    let command = |command: &Option<Vec<String>>| command.as_ref().map_or(Lossless::Null, words);
+fn to_json(report: &Report) -> Value {
     let System { name, id, version_id, family, mode } = &report.system;
-    let check = |check: &Check| {
-        object([
-            ("id", text(check.id)),
-            ("group", text(check.group)),
-            ("status", text(check.status)),
-            ("detail", text(&check.detail)),
-        ])
-    };
+    let check =
+        |check: &Check| json!({ "id": check.id, "group": check.group, "status": check.status, "detail": check.detail });
     let Commands { required, optional, firewall, msys2 } = &report.commands;
-    let mut commands = vec![
-        ("required", command(required)),
-        ("optional", command(optional)),
-        ("firewall", Lossless::Array(firewall.iter().map(words).collect())),
-    ];
+    let mut commands = json!({ "required": required, "optional": optional, "firewall": firewall });
     if *family == Some("windows") {
-        commands.push(("msys2", command(msys2)));
+        commands["msys2"] = json!(msys2);
     }
-    object([
-        ("schema", Lossless::Number(1.0)),
-        (
-            "system",
-            object([
-                ("name", text(name)),
-                ("id", or_null(id.as_deref())),
-                ("versionId", or_null(version_id.as_deref())),
-                ("family", or_null(*family)),
-                ("mode", text(mode.as_str())),
-            ]),
-        ),
-        ("checks", Lossless::Array(report.checks.iter().map(check).collect())),
-        ("board", object([("ok", Lossless::Bool(report.board.ok)), ("reason", text(&report.board.reason))])),
-        ("commands", object(commands)),
-    ])
+    json!({
+        "schema": 1,
+        "system": { "name": name, "id": id, "versionId": version_id, "family": family, "mode": mode.as_str() },
+        "checks": report.checks.iter().map(check).collect::<Vec<_>>(),
+        "board": { "ok": report.board.ok, "reason": report.board.reason },
+        "commands": commands
+    })
 }
 
 pub fn main_with(
@@ -702,7 +674,7 @@ pub fn main_with(
     };
     let report = collect(options)?;
     if is_json {
-        log(&js::stringify_pretty_lossless(&json(&report)));
+        log(&js::stringify_pretty(&to_json(&report)));
     } else {
         format(&report).iter().for_each(|line| log(line));
     }
@@ -721,7 +693,7 @@ fn hook_status(
 }
 
 /// It starts a runtime of its own, so it must not run in async code.
-fn running_phone(env: &Env, home: &str, platform: Platform) -> Option<Lossless> {
+fn running_phone(env: &Env, home: &str, platform: Platform) -> Option<Value> {
     let request = async {
         let runtime = find_running_service(env, platform, home).await?;
         let options = RequestOptions { timeout: Duration::from_secs(2), ..RequestOptions::default() };

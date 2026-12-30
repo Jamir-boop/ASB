@@ -39,12 +39,11 @@ fn a_write_between_the_read_and_the_rename_changes_nothing_and_asks_for_a_new_ru
     assert_eq!(names(&config), ["settings.json"]);
 }
 
-/// No baseline test: the settings that ASB does not change keep the bytes of Node.js, also a lone surrogate.
 #[test]
 fn the_other_settings_of_the_file_keep_their_bytes() {
     let config = tempfile::tempdir().unwrap();
     let file = at(&config, "settings.json");
-    let text = "{\n  \"env\": \"\\ud83d \u{fdd0} é\",\n  \"n\": 1.5\n}\n";
+    let text = "{\n  \"env\": \"\u{fdd0} é\",\n  \"n\": 1.5\n}\n";
     fs::write(&file, text).unwrap();
     let value = asb_core::js::parse_lossless(text).unwrap();
     write_target(&file, Some(&info(&file)), &value, |_| Ok(())).unwrap();

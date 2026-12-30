@@ -162,11 +162,11 @@ fn export_and_import_cover_commas_surrogates_modes_a_large_file_a_pipe_and_basel
         let out_file = Path::new(&engine.home).join("usage-out.json");
         let out_str = out_file.to_str().unwrap();
 
-        // Export writes compact JSON with mode 0600, keeping lone surrogate intact.
+        // Export writes compact JSON with mode 0600, with half an emoji as U+FFFD.
         let (code, out, err) = engine.run(&["export", out_str], None, None).await;
         assert_eq!(code, 0, "{err:?}");
         assert_eq!(out, vec![format!("Saved the usage of 2 machines (3 hours) to {out_str}.")]);
-        assert_eq!(fs::read_to_string(&out_file).unwrap(), export_json);
+        assert_eq!(fs::read_to_string(&out_file).unwrap(), export_json.replace(r"\ud83d", "\u{fffd}"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -188,7 +188,7 @@ fn export_and_import_cover_commas_surrogates_modes_a_large_file_a_pipe_and_basel
             assert_eq!(err, vec![format!("asb usage: {not_dir_target} exists. Choose a new file name.")]);
         }
 
-        // Import posts JSON and prints en-US commas + lone surrogate as U+FFFD.
+        // Import posts JSON and prints en-US commas.
         let (code, out, err) = engine.run(&["import", out_str], None, None).await;
         assert_eq!(code, 0, "{err:?}");
         assert_eq!(out, vec!["Imported the usage of 2 machines: pc-\u{fffd} (1,201 hours), b (1 hour)."]);
@@ -313,10 +313,10 @@ fn backup_commands_status_formatting_options_errors_and_null_made_bug() {
         assert_eq!(out[1], "Folder: /work/custom");
         assert_eq!(out[2], "Next backup: in a few minutes.");
         assert_eq!(out[3], "Backups: none yet.");
-        let posted = js::parse_lossless(&engine.seen.lock().unwrap()[2].1).unwrap();
-        assert_eq!(posted.get("keep"), Some(&asb_core::js::Lossless::Number(7.0)));
+        let posted = js::parse(&engine.seen.lock().unwrap()[2].1).unwrap();
+        assert_eq!(posted["keep"], 7);
         let folder = asb_core::path::join(&[work, "rel", "dir"]);
-        assert_eq!(posted.get("folder"), Some(&asb_core::js::Lossless::String(folder.as_str().into())));
+        assert_eq!(posted["folder"], folder);
 
         // 3. `backup now` prints saved summary.
         let (code, out, err) = engine.run(&["backup", "now"], Some(now_ms), None).await;

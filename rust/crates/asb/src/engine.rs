@@ -8,7 +8,7 @@ use std::process::Stdio;
 use std::rc::Rc;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::linux_system::{BoardProbe, MSYS2_FOLDER, VERSION, board_check, library_folders, package_program};
 use asb_core::machine_group::AsbVersion;
 use asb_core::memory_trim::{MALLOC_ENV, forget_malloc_env};
@@ -29,6 +29,7 @@ use asb_engine::instance::{
 };
 use asb_engine::sounds::{SoundPlayer, SoundPlayerOptions, start_player};
 use asb_engine::wiring::{Engine, EngineOptions};
+use serde_json::json;
 use tokio::process::Command;
 use tokio::sync::{Mutex, OnceCell};
 use tokio::task::{spawn_blocking, spawn_local};
@@ -525,15 +526,15 @@ pub async fn stop_running(runtime: Option<ServiceRuntime>, log: &dyn Fn(&str), f
     if follow {
         end_process(runtime.pid)?;
     } else {
-        let options =
-            RequestOptions { method: "POST", body: Some(Lossless::Object(Default::default())), ..Default::default() };
+        let options = RequestOptions { method: "POST", body: Some(json!({}).into()), ..Default::default() };
         let reply = request_instance(&runtime, "/api/engine/stop", options).await.map_err(io::Error::other)?;
         if reply.status_code != 200 {
-            let error = reply.body.get("error").map(Lossless::to_value).filter(js::truthy);
-            return Err(io::Error::other(error.map_or_else(
-                || format!("The ASB engine refused the stop (HTTP {}).", reply.status_code),
-                |error| js::string_of(&error).into_owned(),
-            )));
+            let error = &reply.body.to_value()["error"];
+            return Err(io::Error::other(if js::truthy(error) {
+                js::string_of(error).into_owned()
+            } else {
+                format!("The ASB engine refused the stop (HTTP {}).", reply.status_code)
+            }));
         }
     }
     let deadline = Instant::now() + Duration::from_secs(10);

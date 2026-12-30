@@ -281,7 +281,7 @@ fn agy_the_launcher_is_the_real_path_of_the_installed_one() {
 #[test]
 fn agy_a_file_that_is_too_big_no_object_no_json_or_a_dangling_link_is_refused_with_no_write() {
     let big = format!("{{\"made\":\"{}\"}}", "x".repeat(MAX_SETTINGS_BYTES as usize));
-    for text in [&*big, "[]", "\"text\"", "null", "not json {"] {
+    for text in [&*big, "[]", "\"text\"", "null", "not json {", "{\"made\":\"\\ud83d\"}"] {
         let home = Home::with_hooks(text);
         let folder = Path::new(&home.hooks).parent().unwrap();
         let before = tree(folder);

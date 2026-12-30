@@ -9,12 +9,11 @@ use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use asb::hook::RecordTools;
 use asb::hook_mcode::{mcode_hook, write_mcode_record};
 use asb_core::folder::read_dir_sorted;
-use asb_core::js::Lossless;
 use asb_core::platform::{Env, Platform};
 use asb_core::process::RunOptions;
 use serde_json::{Value, json};
 
-use super::{Walk, lossless, no_process, slow_lookup, stat_line, tools};
+use super::{Walk, no_process, slow_lookup, stat_line, tools};
 
 const NEUTRAL: &str = "{}";
 /// An absolute folder of each system.
@@ -68,7 +67,7 @@ impl Fixture {
     fn run(&self, event: &str, fields: Value, now_ms: i64) -> (String, Vec<Value>) {
         let read = tree(400, "4377321", MCODE);
         let mut posted = Vec::new();
-        let post = |body: Lossless| posted.push(body.to_value());
+        let post = |body: Value| posted.push(body);
         let input = hook(event, fields).to_string();
         let reply = mcode_hook(Some(event), |_| Ok(Some(input)), &self.tools(&read, now_ms), write_mcode_record, post);
         (reply.unwrap(), posted)
@@ -91,11 +90,11 @@ fn posted_of(event: &str, fields: Value) -> (String, Vec<Value>) {
     let no_read = |_: u32, _: &str| Err(no_process());
     let input = hook(event, fields).to_string();
     let written = RefCell::new(0);
-    let write = |_: &Lossless, _: &RecordTools| {
+    let write = |_: &Value, _: &RecordTools| {
         *written.borrow_mut() += 1;
         Ok(None)
     };
-    let post = |body: Lossless| posted.borrow_mut().push(body.to_value());
+    let post = |body: Value| posted.borrow_mut().push(body);
     let tools = tools(&env, "/home/made-up", Platform::Linux, &no_read);
     let reply = mcode_hook(Some(event), |_| Ok(Some(input)), &tools, write, post);
     assert_eq!(written.take(), 1);
@@ -131,8 +130,8 @@ fn a_resumed_session_replaces_the_dead_mcode_process_of_an_earlier_run() {
         "agyPid": 999, "agyStartTicks": "11", "kittyWindowId": "7" });
     fs::write(fixture.file(".json"), old.to_string()).unwrap();
     let read = tree(401, "5000000", MCODE);
-    let input = lossless(&hook("SessionStart", json!({})));
-    let record = write_mcode_record(&input, &fixture.tools(&read, 2000)).unwrap().unwrap().to_value();
+    let input = hook("SessionStart", json!({}));
+    let record = write_mcode_record(&input, &fixture.tools(&read, 2000)).unwrap().unwrap();
     assert_eq!(json!([record["agyPid"], record["agyStartTicks"], record["createdAtMs"]]), json!([401, "5000000", 1]));
     assert_eq!(fixture.json(".json"), record);
 }
@@ -141,8 +140,8 @@ fn a_resumed_session_replaces_the_dead_mcode_process_of_an_earlier_run() {
 fn the_live_mcode_renames_its_process_to_minimax_code_and_the_hook_still_finds_it() {
     let fixture = Fixture::new();
     let read = tree(402, "6000000", "minimax-code\0");
-    let input = lossless(&hook("SessionStart", json!({})));
-    let record = write_mcode_record(&input, &fixture.tools(&read, 3000)).unwrap().unwrap().to_value();
+    let input = hook("SessionStart", json!({}));
+    let record = write_mcode_record(&input, &fixture.tools(&read, 3000)).unwrap().unwrap();
     assert_eq!(
         json!([record["agyPid"], record["agyStartTicks"], record["kittyWindowId"]]),
         json!([402, "6000000", "7"])
@@ -337,7 +336,7 @@ fn a_windows_hook_record_has_the_process_of_mcode_no_kitty_fields_and_walks_agai
             is_alive,
             ..fixture.tools(&no_read, now_ms)
         };
-        write_mcode_record(&lossless(&hook(event, json!({}))), &tools).unwrap().unwrap().to_value()
+        write_mcode_record(&hook(event, json!({})), &tools).unwrap().unwrap()
     };
     let first = Walk::new("4100 134085888000000001\r\n");
     let start = json!({ "conversationId": id(), "workspace": WORK, "state": "idle", "stateAtMs": 1000, "event": "SessionStart",
@@ -367,7 +366,7 @@ fn a_windows_record_has_the_time_of_the_event_and_not_of_its_process_lookup() {
     let run = |_: &str, _: &[&str], _: &RunOptions| slow_lookup(&started_ms);
     let no_read = |_: u32, _: &str| Err(no_process());
     let tools = RecordTools { platform: Platform::Windows, run: &run, now_ms: None, ..fixture.tools(&no_read, 0) };
-    let record = write_mcode_record(&lossless(&hook("SessionStart", json!({}))), &tools).unwrap().unwrap().to_value();
+    let record = write_mcode_record(&hook("SessionStart", json!({})), &tools).unwrap().unwrap();
     assert!(record["stateAtMs"].as_i64().unwrap() <= started_ms.load(Relaxed), "{record}");
     assert_eq!(record["createdAtMs"], record["stateAtMs"]);
 }

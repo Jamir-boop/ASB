@@ -11,7 +11,6 @@ use std::sync::Mutex;
 use asb::doctor::{BridgeState, DoctorOptions, Report, collect, format, main_with, with_system};
 use asb_core::hook_install::HookResult;
 use asb_core::hook_install::agy::DoctorRow;
-use asb_core::js::Lossless;
 use asb_core::platform::{Env, Platform};
 use asb_core::process::{RunEnd, RunError, RunOptions, RunOutput};
 use serde_json::{Value, json};
@@ -109,7 +108,7 @@ impl Fake {
         with_system((&self.env, home, self.platform), "/opt/asb", bridge, |own| {
             let phone = || {
                 self.phone_requests.set(self.phone_requests.get() + 1);
-                self.phone.clone().map(Lossless::from)
+                self.phone.clone()
             };
             let (claude, codex) = (|| hooks(&self.claude), || hooks(&self.codex));
             work(&DoctorOptions {

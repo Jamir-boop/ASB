@@ -11,8 +11,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use asb_core::folder::{is_file, read_dir_entries, read_dir_sorted};
-use asb_core::js::{self, Lossless};
-use asb_core::machine_group::{object, text, text_of};
+use asb_core::js;
 use asb_core::machine_update::write_update_state;
 use asb_core::path::{self, join, posix, win32};
 use asb_core::platform::{Env, Platform};
@@ -25,6 +24,7 @@ use asb_core::safe_file::{create_dir, remove_all};
 use asb_engine::instance::{RequestOptions, find_running_service, request_instance};
 use asb_engine::update::InstallKind;
 use regex::Regex;
+use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
 use crate::package::{copy_folder, is_hex, tree_files, unpack_programs, version};
@@ -113,14 +113,13 @@ pub struct UpdatePlan {
 
 impl UpdatePlan {
     /// `None` for a value that no engine writes. The build names a folder that the updater deletes.
-    pub fn read(value: &Lossless) -> Option<Self> {
-        let field = |name: &str| text_of(value.get(name));
+    pub fn read(value: &Value) -> Option<Self> {
+        let field = |name: &str| value[name].as_str().map(str::to_owned);
         let kind = match &*field("kind")? {
             "user" => InstallKind::User,
             "npm" => InstallKind::Npm,
             _ => return None,
         };
-        let Some(Lossless::Number(pid)) = value.get("pid") else { return None };
         Some(Self {
             kind,
             root: field("root")?,
@@ -128,7 +127,7 @@ impl UpdatePlan {
             directory: field("directory")?,
             build: field("build").filter(|build| is_hex(build, 40))?,
             from: field("from")?,
-            pid: *pid,
+            pid: value["pid"].as_f64()?,
         })
     }
 }
@@ -524,14 +523,14 @@ pub fn run_update(plan: &UpdatePlan, tools: UpdaterTools<'_>) -> io::Result<bool
         let is_replaced = old_launcher.map_or(Ok(false), |launcher| updater.is_replaced(&launcher))?;
         error = if is_replaced { updater.go_back() } else { sentence_of(&cause) };
     }
-    let state = object([
-        ("state", text(if error.is_empty() { "done" } else { "failed" })),
-        ("build", text(&plan.build)),
-        ("from", text(&plan.from)),
-        ("startedAtMs", Lossless::Number(started_at_ms as f64)),
-        ("error", text(error)),
-    ]);
-    write_update_state(&plan.directory, &state)?;
+    let state = json!({
+        "state": if error.is_empty() { "done" } else { "failed" },
+        "build": plan.build,
+        "from": plan.from,
+        "startedAtMs": started_at_ms,
+        "error": error
+    });
+    write_update_state(&plan.directory, &state.into())?;
     if let Err(cause) = updater.finish(&boards, !error.is_empty()) {
         updater.log_error(&cause);
     }
@@ -562,7 +561,7 @@ fn kill(_id: i32, _is_forced: bool) {}
 
 /// `asb asb-update <JSON>`. The result is the exit code.
 pub fn main(args: &[&str], (env, home, platform): (&Env, &str, Platform), system: &str) -> io::Result<i32> {
-    let plan = args.first().and_then(|json| js::parse_lossless(json).ok()).and_then(|value| UpdatePlan::read(&value));
+    let plan = args.first().and_then(|json| js::parse(json).ok()).and_then(|value| UpdatePlan::read(&value));
     let plan = plan.ok_or_else(|| io::Error::other("ASB cannot read this update."))?;
     // A damaged package ends the update before its first step. The engine then says that the update did not finish.
     version(&join(&[&plan.directory, &plan.build, "package"]))?;
@@ -574,7 +573,7 @@ pub fn main(args: &[&str], (env, home, platform): (&Env, &str, Platform), system
             let service = find_running_service(env, platform, home).await?;
             let options = RequestOptions { timeout: Duration::from_secs(5), ..RequestOptions::default() };
             let reply = request_instance(&service, "/api/group", options).await.ok()?;
-            text_of(reply.body.get("self")?.get("asbBuild"))
+            reply.body.to_value()["self"]["asbBuild"].as_str().map(str::to_owned)
         };
         LocalSet::new().block_on(&runtime, build)
     };
