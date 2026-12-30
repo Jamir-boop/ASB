@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use asb_core::claude::desktop::ClaudeReader;
-use asb_core::js::Lossless;
+use asb_core::js::{Lossless, Units};
 use asb_core::machine_group::{object, text};
 use asb_core::opener::OpenError;
 use asb_core::platform::{Env, Platform};
@@ -280,6 +280,11 @@ impl AsbServer {
             self.0.lists.borrow_mut().drop_texts();
         }
         self.0.snapshot.invalidate(reason, change);
+    }
+
+    /// The relay says that an agent dropped a phone message.
+    pub fn message_dropped(&self, message_id: &str, reason: &Units) {
+        self.0.message_dropped(message_id, reason);
     }
 
     /// A board window reported in the last 45 s, or its event stream is open.

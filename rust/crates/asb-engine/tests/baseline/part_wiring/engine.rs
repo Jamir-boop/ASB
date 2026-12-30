@@ -86,8 +86,7 @@ impl Whole {
         home.put("<home>/bin/cat", "#!/bin/sh\n", NOW, 0o755);
         let home = Rc::new(home);
         let submitted = json!({ "outcome": "submitted" });
-        let relay =
-            FakeRelay::new(&[("*", 200, json!({ "peers": [] })), ("POST /deliver-bound", 200, submitted)]).await;
+        let relay = FakeRelay::new(&[("*", 200, json!({ "peers": [] })), ("/deliver-bound", 200, submitted)]);
         let timers = Rc::<TestTimers>::default();
         let (relay_starts, sounds, logs) = (Rc::<Cell<usize>>::default(), Rc::default(), Rc::default());
         // Something else can take a free port.

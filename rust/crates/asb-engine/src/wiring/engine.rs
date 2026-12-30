@@ -8,10 +8,12 @@ use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
+use asb_bridge::relay::receipts::ForwardError;
+use asb_bridge::relay::server::EngineCall;
 use asb_core::activity::messages::Machine;
 use asb_core::claude::registry::ClaudeRegistry;
 use asb_core::claude::remote::ClaudeSources;
-use asb_core::js;
+use asb_core::js::{self, Lossless};
 use asb_core::machine_group::{AsbVersion, group_path};
 use asb_core::memory_trim::{MemoryTrim, forget_malloc_env, resident_bytes, system_trim};
 use asb_core::path;
@@ -33,7 +35,7 @@ use crate::gateway::{Device, Gateway, GatewayOptions, PhoneEvents, ReferenceScop
 use crate::group::{GroupOptions, MachineGroup, MemberClient, NetworkClient, Reply};
 use crate::http::tls::web_client;
 use crate::questions::{RequestStore, SOCKET_GRACE};
-use crate::relay::{BindRequest, MemberRelay, RelayEngine, RelayOptions, RelaySupervisor, TargetBinder};
+use crate::relay::{BindRequest, MemberRelay, RelayOptions, RelaySupervisor, TargetBinder};
 use crate::snapshot::Invalidation;
 use crate::sounds::Sound;
 use crate::targets::Binding;
@@ -50,7 +52,7 @@ pub struct EngineOptions {
     pub env: Env,
     pub home: String,
     pub platform: Platform,
-    /// 0 takes a free one, for tests: the relay and the gateway then have no port of this server.
+    /// 0 takes a free one, for tests: the gateway then has no port of this server.
     pub port: u16,
     /// The folder of the ASB package.
     pub root: String,
@@ -175,6 +177,34 @@ impl TargetBinder for LateBinder {
     }
 }
 
+/// The engine for the relay: the homes and the remote peers, the messages for a member, and the receipts. A reply that is not 2xx is an error.
+fn relay_engine(late: Rc<Late>) -> EngineCall {
+    Rc::new(move |path, body| {
+        let late = late.clone();
+        Box::pin(async move {
+            let (board, relay) = late.board.get().zip(late.relay.get()).ok_or(ForwardError::Other)?;
+            let body = body.unwrap_or(Lossless::Null);
+            let reply = match path {
+                "/api/relay/homes" => {
+                    let sources = board.sources().await.map_err(|_| ForwardError::Other)?;
+                    return relay.homes(sources).await.map_err(|_| ForwardError::Other);
+                }
+                "/api/relay/remote-peers" => return Ok(relay.remote_peers()),
+                "/api/relay/send" => relay.send(body).await,
+                _ => {
+                    let server = board.server().clone();
+                    relay.send_receipt(body, move |id, reason| server.message_dropped(id, reason)).await
+                }
+            };
+            if (200..300).contains(&reply.status) {
+                Ok(reply.body)
+            } else {
+                Err(ForwardError::HttpStatus(reply.status))
+            }
+        })
+    })
+}
+
 /// Gives memory back to the system some seconds after a scan.
 fn memory_trim() -> Box<dyn Fn()> {
     let Some(trim) = system_trim() else { return Box::new(|| {}) };
@@ -274,14 +304,13 @@ impl Engine {
                 }
             })
         });
-        let relay_engine =
-            RelayEngine { port, source_token: source_token.clone(), root: root.clone(), home: home.clone() };
         let binder = Rc::new(LateBinder(late.clone()));
         let mut relay = RelayOptions {
             env: env.clone(),
             platform,
             ..RelayOptions::new(
-                relay_engine,
+                &home,
+                relay_engine(late.clone()),
                 Rc::new(group.clone()),
                 client.clone(),
                 binder,

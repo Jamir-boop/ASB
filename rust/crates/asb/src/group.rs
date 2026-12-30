@@ -15,7 +15,6 @@ use asb_engine::gateway::{phone_tls_dir, tls_files};
 use asb_engine::instance::{
     RequestOptions, ServiceRuntime, find_running_service, read_service_runtime, request_instance,
 };
-use asb_engine::relay::RELAY_LIMIT;
 use tokio::task::LocalSet;
 
 use crate::hook::wait_for_input;
@@ -203,7 +202,6 @@ fn relay_text(relay: &Lossless) -> String {
     let state = shown(relay.get("state"));
     match state.as_str() {
         "running" => "Message relay: running.".to_owned(),
-        "stopped" => format!("Message relay: stopped after {RELAY_LIMIT}."),
         _ => "Message relay: not running.".to_owned(),
     }
 }

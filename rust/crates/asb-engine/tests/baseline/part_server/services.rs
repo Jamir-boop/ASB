@@ -108,7 +108,7 @@ impl From<Fault> for io::Error {
 
 impl From<Fault> for RelayError {
     fn from(fault: Fault) -> Self {
-        Self { code: "relay-unavailable".to_owned(), message: fault.message, status: fault.status }
+        Self { message: fault.message, status: fault.status }
     }
 }
 

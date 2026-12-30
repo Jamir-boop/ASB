@@ -1,15 +1,18 @@
-//! The message relay and the machine update (part 2H): the ported tests, and one run with the real relay
-//! program (`real_relay.rs`). All data is made up: the group, the members, the relay process, the binder, and the clock.
+//! The message relay and the machine update (part 2H): the ported tests, and the runs with the real relay
+//! (`real_relay.rs`). All data is made up: the group, the members, the relay, the binder, and the clock.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fs;
+use std::future::pending;
 use std::io;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
+use asb_bridge::relay::receipts::ForwardError;
+use asb_bridge::relay::server::{EngineCall, RelayConfig};
 use asb_core::js::{self, Lossless, Units};
 use asb_core::path::join;
 use asb_core::platform::{Env, Platform};
@@ -24,9 +27,7 @@ use asb_engine::targets::{Binding, Identity, ReturnTarget};
 use asb_engine::usage::LocalFuture;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
-use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::Notify;
 use tokio::task::spawn_local;
 
 use crate::support::{at, env, short_folder};
@@ -48,14 +49,6 @@ const SCOPE_TAG: &str = "cccccccccccccccccccccccccccccccc";
 /// The certificate of a member.
 fn pin(machine_id: &str) -> String {
     machine_id.to_owned() + &"f".repeat(48)
-}
-
-fn token() -> String {
-    "e".repeat(64)
-}
-
-fn first_line(port: u16) -> String {
-    json!({ "port": port, "token": token() }).to_string()
 }
 
 fn run<T>(test: impl Future<Output = T>) -> T {
@@ -259,100 +252,12 @@ fn binding(message_id: &str, expires_at_ms: i64) -> Binding {
     }
 }
 
-/// How a made-up relay process acts.
-#[derive(Clone)]
-struct ChildPlan {
-    line: Option<String>,
-    /// It ends by itself after its line.
-    exit_code: Option<i32>,
-    ignores_term: bool,
-    ends_with_input: bool,
-}
-
-impl ChildPlan {
-    fn line(line: impl Into<String>) -> Self {
-        Self { line: Some(line.into()), exit_code: None, ignores_term: false, ends_with_input: false }
-    }
-
-    fn port(port: u16) -> Self {
-        Self::line(first_line(port))
-    }
-
-    fn silent() -> Self {
-        Self { line: None, ..Self::line("") }
-    }
-}
-
-struct TestChild {
-    plan: ChildPlan,
-    program: String,
-    args: Vec<String>,
+/// A start of a made-up relay.
+struct Start {
+    relay_dir: String,
     env: Env,
-    signals: RefCell<Vec<EndSignal>>,
-    has_input_ended: Cell<bool>,
-    output: RefCell<Option<DuplexStream>>,
-    exit: RefCell<Option<oneshot::Sender<Option<i32>>>>,
-}
-
-impl TestChild {
-    fn finish(&self, code: Option<i32>) {
-        self.output.take();
-        if let Some(exit) = self.exit.take() {
-            let _ = exit.send(code);
-        }
-    }
-}
-
-struct TestInput(Rc<TestChild>);
-
-impl Drop for TestInput {
-    fn drop(&mut self) {
-        self.0.has_input_ended.set(true);
-        if self.0.plan.ends_with_input {
-            self.0.finish(Some(0));
-        }
-    }
-}
-
-fn start_child(command: &RelayCommand, plan: ChildPlan) -> (Rc<TestChild>, RelayProcess) {
-    let (mut writer, output) = tokio::io::duplex(64 * 1024);
-    let (exit, ended) = oneshot::channel();
-    let child = Rc::new(TestChild {
-        plan: plan.clone(),
-        program: command.program.clone(),
-        args: command.args.clone(),
-        env: command.env.clone(),
-        signals: RefCell::default(),
-        has_input_ended: Cell::default(),
-        output: RefCell::default(),
-        exit: RefCell::new(Some(exit)),
-    });
-    let own = child.clone();
-    spawn_local(async move {
-        if let Some(line) = &plan.line {
-            writer.write_all(format!("{line}\n").as_bytes()).await.unwrap();
-        }
-        own.output.replace(Some(writer));
-        if plan.exit_code.is_some() {
-            settle().await;
-            own.finish(plan.exit_code);
-        }
-    });
-    let own = child.clone();
-    let signal = move |signal| {
-        own.signals.borrow_mut().push(signal);
-        if !(signal == EndSignal::Term && own.plan.ignores_term) {
-            let own = own.clone();
-            spawn_local(async move { own.finish(None) });
-        }
-    };
-    let process = RelayProcess {
-        input: Box::new(TestInput(child.clone())),
-        output: Box::new(output),
-        exit: Box::pin(async { ended.await.unwrap_or_default() }),
-        signal: Box::new(signal),
-    };
-    (child, process)
+    is_stopped: Cell<bool>,
+    end: Notify,
 }
 
 type Write = (Option<String>, String, String);
@@ -360,34 +265,29 @@ type Write = (Option<String>, String, String);
 /// The machine `a` with a made-up group around its relay.
 struct World {
     folder: TempDir,
-    root: String,
     group: Rc<TestGroup>,
     client: Rc<TestClient>,
     binder: Rc<TestBinder>,
     clock: Arc<AtomicI64>,
     logs: Rc<RefCell<Vec<String>>>,
-    children: Rc<RefCell<Vec<Rc<TestChild>>>>,
+    starts: Rc<RefCell<Vec<Rc<Start>>>>,
     for_answers: Rc<Cell<bool>>,
 }
 
 impl World {
-    /// A root with the relay file, a PATH with `cat`, and a runtime folder.
+    /// A folder with a PATH that has `cat`, and a runtime folder.
     fn new(ids: &[&str]) -> Self {
         let folder = short_folder();
-        let root = folder.path().to_str().unwrap().to_owned();
-        fs::create_dir_all(at(&folder, "bridge/dist")).unwrap();
         fs::create_dir(at(&folder, "bin")).unwrap();
-        fs::write(at(&folder, "bridge/dist/relay.js"), "").unwrap();
         make_program(&at(&folder, "bin/cat"));
         Self {
             folder,
-            root,
             group: Rc::new(TestGroup { own_id: A.into(), members: members(ids).into() }),
             client: Rc::default(),
             binder: Rc::default(),
             clock: Arc::new(AtomicI64::new(1_000_000)),
             logs: Rc::default(),
-            children: Rc::default(),
+            starts: Rc::default(),
             for_answers: Rc::default(),
         }
     }
@@ -396,14 +296,19 @@ impl World {
         at(&self.folder, part)
     }
 
-    fn options(&self, plan: impl Fn(usize) -> ChildPlan + 'static) -> RelayOptions {
-        let (clock, logs, children) = (self.clock.clone(), self.logs.clone(), self.children.clone());
-        let engine =
-            RelayEngine { port: 4659, source_token: "d".repeat(64), root: self.root.clone(), home: self.at("home") };
+    /// In front of a made-up relay that refuses each call.
+    fn options(&self) -> RelayOptions {
+        self.options_with(&FakeRelay::new(&[]))
+    }
+
+    fn options_with(&self, server: &FakeRelay) -> RelayOptions {
+        let (clock, logs, starts, server) =
+            (self.clock.clone(), self.logs.clone(), self.starts.clone(), server.clone());
         let for_answers = self.for_answers.clone();
         let for_answers = Box::new(move || ready(for_answers.get()));
         let base = RelayOptions::new(
-            engine,
+            &self.at("home"),
+            Rc::new(|_, _| Box::pin(async { Err(ForwardError::Other) })),
             self.group.clone(),
             self.client.clone(),
             self.binder.clone(),
@@ -416,26 +321,28 @@ impl World {
             cat_path: String::new(),
             now: Arc::new(move || clock.load(Ordering::Relaxed)),
             log: Box::new(move |line| logs.borrow_mut().push(line.to_owned())),
-            first_line_ms: 200,
             stop_ms: 50,
-            start: Box::new(move |command| {
-                let index = children.borrow().len();
-                let (child, process) = start_child(command, plan(index));
-                children.borrow_mut().push(child);
-                Ok(process)
+            start: Box::new(move |config| {
+                let start = Rc::new(Start {
+                    relay_dir: config.relay_dir,
+                    env: config.env,
+                    is_stopped: Cell::default(),
+                    end: Notify::new(),
+                });
+                starts.borrow_mut().push(start.clone());
+                ready(Ok(server.running(start)))
             }),
             ..base
         }
     }
 
-    fn relay(&self, plan: impl Fn(usize) -> ChildPlan + 'static) -> RelaySupervisor {
-        RelaySupervisor::new(self.options(plan))
+    fn relay(&self) -> RelaySupervisor {
+        RelaySupervisor::new(self.options())
     }
 
-    /// A relay that runs in front of this made-up relay program.
+    /// The supervisor while this made-up relay runs.
     async fn started(&self, server: &FakeRelay) -> RelaySupervisor {
-        let port = server.port;
-        let relay = self.relay(move |_| ChildPlan::port(port));
+        let relay = RelaySupervisor::new(self.options_with(server));
         relay.start().await;
         assert!(relay.is_running());
         relay
@@ -449,12 +356,12 @@ impl World {
         self.clock.load(Ordering::Relaxed)
     }
 
-    fn starts(&self) -> usize {
-        self.children.borrow().len()
+    fn count(&self) -> usize {
+        self.starts.borrow().len()
     }
 
-    fn child(&self, index: usize) -> Rc<TestChild> {
-        self.children.borrow()[index].clone()
+    fn start(&self, index: usize) -> Rc<Start> {
+        self.starts.borrow()[index].clone()
     }
 
     fn logs(&self) -> Vec<String> {
@@ -469,95 +376,64 @@ fn make_program(file: &str) {
 
 #[derive(Clone, Debug)]
 pub(crate) struct RelayCall {
-    method: String,
-    pub(crate) path: String,
-    authorization: String,
-    host: String,
+    pub(crate) path: &'static str,
     pub(crate) body: String,
 }
 
-/// The HTTP routes of a made-up relay program.
-#[derive(Clone)]
+/// The status of a call that gets no answer.
+const NO_ANSWER: u16 = 0;
+
+/// A made-up relay: 200 is an answer, 400, 401, and 404 are a refusal before any write, and another status is an error.
+#[derive(Clone, Default)]
 pub(crate) struct FakeRelay {
-    port: u16,
     pub(crate) calls: Rc<RefCell<Vec<RelayCall>>>,
-    routes: Rc<RefCell<HashMap<String, (u16, String)>>>,
+    routes: Rc<RefCell<HashMap<String, (u16, Value)>>>,
 }
 
 impl FakeRelay {
-    pub(crate) async fn new(routes: &[(&str, u16, Value)]) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let relay = Self { port: listener.local_addr().unwrap().port(), calls: Rc::default(), routes: Rc::default() };
+    pub(crate) fn new(routes: &[(&str, u16, Value)]) -> Self {
+        let relay = Self::default();
         for (route, status, body) in routes {
             relay.set(route, *status, body);
         }
-        let server = relay.clone();
-        spawn_local(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                let server = server.clone();
-                spawn_local(async move { server.serve(stream).await.unwrap() });
-            }
-        });
         relay
     }
 
-    /// Each start is a made-up relay process in front of this server.
     pub(crate) fn starter(&self, starts: &Rc<Cell<usize>>) -> StartRelay {
-        let (port, starts) = (self.port, starts.clone());
-        Box::new(move |command| {
+        let (relay, starts) = (self.clone(), starts.clone());
+        Box::new(move |RelayConfig { relay_dir, env, .. }| {
             starts.set(starts.get() + 1);
-            Ok(start_child(command, ChildPlan::port(port)).1)
+            let start = Start { relay_dir, env, is_stopped: Cell::default(), end: Notify::new() };
+            ready(Ok(relay.running(Rc::new(start))))
         })
     }
 
-    fn set(&self, route: &str, status: u16, body: &Value) {
-        self.set_text(route, status, &js::stringify(body));
+    fn running(&self, start: Rc<Start>) -> RunningRelay {
+        let (relay, own) = (self.clone(), start.clone());
+        RunningRelay {
+            call: Box::new(move |path, body| relay.answer(path, body)),
+            stop: Box::new(move || {
+                own.is_stopped.set(true);
+                own.end.notify_one();
+            }),
+            ended: Box::pin(async move { start.end.notified().await }),
+        }
     }
 
     /// The route `*` is each route without an own answer.
-    fn set_text(&self, route: &str, status: u16, body: &str) {
-        self.routes.borrow_mut().insert(route.into(), (status, body.into()));
+    fn set(&self, route: &str, status: u16, body: &Value) {
+        self.routes.borrow_mut().insert(route.into(), (status, body.clone()));
     }
 
-    async fn serve(&self, mut stream: tokio::net::TcpStream) -> io::Result<()> {
-        let mut bytes = Vec::new();
-        let end = loop {
-            if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
-                break end;
-            }
-            if stream.read_buf(&mut bytes).await? == 0 {
-                return Ok(());
-            }
-        };
-        let head = String::from_utf8(bytes[..end].to_vec()).unwrap();
-        let header = |name: &str| {
-            let lines = head.lines().skip(1).filter_map(|line| line.split_once(": "));
-            lines.filter(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.to_owned()).next()
-        };
-        let length: usize = header("content-length").map_or(0, |length| length.parse().unwrap());
-        while bytes.len() < end + 4 + length {
-            stream.read_buf(&mut bytes).await?;
+    fn answer(&self, path: &'static str, body: Option<Lossless>) -> LocalFuture<io::Result<Option<Lossless>>> {
+        self.calls.borrow_mut().push(RelayCall { path, body: body.as_ref().map(text_of).unwrap_or_default() });
+        let routes = self.routes.borrow();
+        match routes.get(path).or_else(|| routes.get("*")) {
+            Some((200, body)) => ready(Ok(Some(body.clone().into()))),
+            None | Some((400 | 401 | 404, _)) => ready(Ok(None)),
+            Some((NO_ANSWER, _)) => Box::pin(pending()),
+            Some(_) => ready(Err(io::Error::other("Made up."))),
         }
-        let (method, rest) = head.split_once(' ').unwrap();
-        let path = rest.split_once(' ').unwrap().0;
-        self.calls.borrow_mut().push(RelayCall {
-            method: method.into(),
-            path: path.into(),
-            authorization: header("authorization").unwrap_or_default(),
-            host: header("host").unwrap_or_default(),
-            body: String::from_utf8(bytes[end + 4..].to_vec()).unwrap(),
-        });
-        let answer = {
-            let routes = self.routes.borrow();
-            routes.get(&format!("{method} {path}")).or_else(|| routes.get("*")).cloned()
-        };
-        let (status, body) = answer.unwrap_or((404, r#"{"error":"Not found."}"#.into()));
-        let head = format!(
-            "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n",
-            body.len()
-        );
-        stream.write_all((head + &body).as_bytes()).await?;
-        stream.shutdown().await
     }
 
     fn last(&self) -> RelayCall {
@@ -644,7 +520,7 @@ fn joined(parts: &[&str]) -> String {
     join(parts)
 }
 
-/// The relay of a machine in a group with one other, in front of a made-up relay program, for the tests of the whole switchboard.
+/// The relay of a machine in a group with one other, in front of a made-up relay, for the tests of the whole switchboard.
 #[cfg(target_os = "linux")]
 pub(crate) struct StandIn {
     world: World,
@@ -675,12 +551,9 @@ impl StandIn {
             })
         }));
         let submitted = json!({ "outcome": "submitted" });
-        let server =
-            FakeRelay::new(&[("*", 200, json!({ "peers": [] })), ("POST /deliver-bound", 200, submitted)]).await;
-        let port = server.port;
-        let mut options = world.options(move |_| ChildPlan::port(port));
+        let server = FakeRelay::new(&[("*", 200, json!({ "peers": [] })), ("/deliver-bound", 200, submitted)]);
+        let mut options = world.options_with(&server);
         options.now = clock;
-        options.first_line_ms = 2_000;
         if let Some(binder) = binder {
             options.binder = binder;
         }

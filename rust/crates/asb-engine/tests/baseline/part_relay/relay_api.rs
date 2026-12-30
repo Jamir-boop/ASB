@@ -10,6 +10,7 @@ use asb_engine::relay::checks::*;
 use asb_engine::relay::homes::{RelayHome, relay_homes};
 use asb_engine::relay::outbox::{OutboxError, write_outbox};
 use asb_engine::targets::not_sent_message;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::UnixListener;
 
 use super::*;
@@ -208,7 +209,7 @@ fn the_homes_list_uses_a_sessions_folder_once_when_a_profile_links_it_to_the_def
         fs::create_dir(world.at("profile")).unwrap();
         std::os::unix::fs::symlink(world.at("home/.claude/sessions"), world.at("profile/sessions")).unwrap();
         let sources = [claude(world.at("profile/projects"), json!({ "remoteClaude": "bridge" }))];
-        let relay = world.relay(|_| ChildPlan::port(1));
+        let relay = world.relay();
         let homes = relay.homes(sources.to_vec()).await.unwrap();
         let wanted = json!({ "machineId": A, "machineName": "alpha",
             "homes": [{ "path": world.at("profile"), "remoteClaude": "bridge", "hasRemoteControl": false }] });
@@ -228,7 +229,7 @@ fn wrong_machine() -> Value {
 fn the_member_routes_use_the_relay_check_the_sender_machine_and_answer_without_a_relay() {
     run(async {
         let world = World::new(&[]);
-        let relay = world.relay(|_| ChildPlan::port(1));
+        let relay = world.relay();
         let caller = pin(B);
         let deliver = async |relay: &RelaySupervisor, value: &Value| {
             both(relay.peer_deliver(value.clone().into(), &caller).await)
@@ -239,59 +240,25 @@ fn the_member_routes_use_the_relay_check_the_sender_machine_and_answer_without_a
         let from_b = edited(&message(), "/sender/machineId", json!(B));
         let unavailable = json!([200, { "ok": false, "reason": "target-unavailable" }]);
         assert_eq!(deliver(&relay, &from_b).await, unavailable);
-        assert_eq!(relay.relay_request("/peers", None, None).await.unwrap_err().code, "relay-unavailable");
+        assert_eq!(relay.relay_request("/peers", None, None).await.unwrap_err().status, None);
 
         let peer =
             json!({ "sessionId": ID, "name": "task", "agent": "claude", "status": "idle", "remoteControl": true });
         let limited = json!({ "ok": false, "reason": "rate-limited" });
         let server = FakeRelay::new(&[
-            ("GET /peers", 200, json!({ "peers": [peer, with(&peer, "name", "")] })),
-            ("POST /deliver", 200, limited.clone()),
-        ])
-        .await;
+            ("/peers", 200, json!({ "peers": [peer, with(&peer, "name", "")] })),
+            ("/deliver", 200, limited.clone()),
+        ]);
         let world = World::new(&[B]);
         let relay = world.started(&server).await;
         assert_eq!(both(relay.peer_peers().await), json!([200, { "peers": [peer] }]));
         assert_eq!(deliver(&relay, &from_b).await, json!([200, limited]));
         let calls = server.calls.borrow().clone();
-        for (call, (method, path)) in calls.iter().zip([("GET", "/peers"), ("POST", "/deliver")]) {
-            assert_eq!((&*call.method, &*call.path), (method, path));
-            assert_eq!(call.authorization, format!("Bearer {}", token()));
-            assert_eq!(call.host, format!("127.0.0.1:{}", server.port));
-        }
-        assert_eq!((calls.len(), &*calls[0].body, &calls[1].body), (2, "", &js::stringify(&from_b)));
+        let calls: Vec<_> = calls.iter().map(|call| (call.path, &*call.body)).collect();
+        assert_eq!(calls, [("/peers", ""), ("/deliver", &*js::stringify(&from_b))]);
         // A reply of another shape is not passed on.
-        server.set("POST /deliver", 200, &json!({ "ok": true }));
+        server.set("/deliver", 200, &json!({ "ok": true }));
         assert_eq!(deliver(&relay, &from_b).await, unavailable);
-    });
-}
-
-/// A server that keeps each connection open after this text.
-async fn hanging_server(text: &'static str) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    spawn_local(async move {
-        let mut streams = Vec::new();
-        while let Ok((mut stream, _)) = listener.accept().await {
-            stream.write_all(text.as_bytes()).await.unwrap();
-            streams.push(stream);
-        }
-    });
-    port
-}
-
-#[test]
-fn the_call_to_the_relay_has_one_total_deadline_also_after_the_reply_headers() {
-    run(async {
-        // Headers, part of the body, and then nothing.
-        let port = hanging_server("HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\n{\"ok\":").await;
-        let world = World::new(&[B]);
-        let relay = world.relay(move |_| ChildPlan::port(port));
-        relay.start().await;
-        let started = Instant::now();
-        let error = relay.relay_request("/deliver", Some(&message().into()), Some(150)).await.unwrap_err();
-        assert_eq!((&*error.code, &*error.message), ("relay-unavailable", "The message relay did not answer."));
-        assert!(started.elapsed() < Duration::from_secs(1));
     });
 }
 
@@ -302,7 +269,7 @@ fn peers(relay: &RelaySupervisor) -> Value {
 #[test]
 fn send_and_remote_peers_use_the_member_lists_offline_at_once_and_errors_map_to_the_plan_2_3_reasons() {
     run(async {
-        let server = FakeRelay::new(&[]).await;
+        let server = FakeRelay::new(&[]);
         let world = World::new(&[B, C]);
         let listed = json!({ "sessionId": ID, "name": "codex-task", "agent": "codex", "status": "busy", "remoteControl": false });
         let written = json!({ "ok": true, "outcome": "socket-written" });
@@ -431,7 +398,7 @@ fn send_exact_resolves_first_then_makes_at_most_one_deliver_to_the_reference_mac
         member_answers(&world, &resolve, &deliver, &Rc::default());
         world.group.change(0, |state| state.last_address = "10.0.0.2".into());
         world.group.change(1, |state| state.is_online = false);
-        let relay = world.relay(|_| ChildPlan::port(1));
+        let relay = world.relay();
         // Each send has a new message ID: one that already has an attempt is refused.
         let send = || exact_send(&new_id());
         let not_sent = Outcome::NotSent;
@@ -556,7 +523,7 @@ fn the_member_routes_of_an_exact_send_bind_first_clamp_the_deadline_and_never_an
         // No relay.
         let world = World::new(&[]);
         binds(&world);
-        let relay = world.relay(|_| ChildPlan::port(1));
+        let relay = world.relay();
         for value in [
             with(&request, "extra", 1),
             with(&request, "api", 1),
@@ -621,14 +588,14 @@ fn the_member_routes_of_an_exact_send_bind_first_clamp_the_deadline_and_never_an
 
         // With a relay.
         let submitted = exact_reply(ID, "submitted", "");
-        let server = FakeRelay::new(&[("POST /deliver-bound", 200, json!({ "outcome": "submitted" }))]).await;
+        let server = FakeRelay::new(&[("/deliver-bound", 200, json!({ "outcome": "submitted" }))]);
         let world = World::new(&[B]);
         binds(&world);
         let relay = world.started(&server).await;
         assert_eq!(resolve(&relay, &request).await, json!([200, { "api": 2, "outcome": "ready" }]));
         assert_eq!(deliver(&relay, &deliver_body()).await, submitted);
         let call = server.last();
-        assert_eq!((&*call.method, &*call.path), ("POST", "/deliver-bound"));
+        assert_eq!(call.path, "/deliver-bound");
         let bound = json!({ "registryHome": "/synthetic/sessions", "runtimeSessionId": ID, "pid": 5, "procStart": "50",
             "messagingSocketPath": "/synthetic/5.sock", "msgId": ID, "expiresAtMs": world.now() + 2500 });
         let body = json!({ "binding": bound, "sender": deliver_body()["sender"], "message": exact_message(ID) });
@@ -643,7 +610,6 @@ fn the_member_routes_of_an_exact_send_bind_first_clamp_the_deadline_and_never_an
         let error = json!({ "error": "x" });
         let unknown = exact_reply(ID, "unknown", "");
         let changed = json!({ "outcome": "not-sent", "reason": "target-changed" });
-        // An older relay.js has no /deliver-bound route (404); 400 and 401 are its checks before any write.
         for (status, body, wanted) in [
             (404, &error, not_sent("relay-unavailable")),
             (400, &error, not_sent("relay-unavailable")),
@@ -656,21 +622,20 @@ fn the_member_routes_of_an_exact_send_bind_first_clamp_the_deadline_and_never_an
             (200, &json!({ "ok": true }), unknown.clone()),
             (200, &Value::Null, unknown.clone()),
         ] {
-            server.set("POST /deliver-bound", status, body);
+            server.set("/deliver-bound", status, body);
             assert_eq!(deliver(&relay, &deliver_body()).await, wanted, "{status} {body}");
         }
 
         // A relay that does not answer: unknown when the member deadline ends. The clock jumps forward after the binding check, so the relay call has
         // 100 ms left.
-        let port = hanging_server("").await;
+        server.set("/deliver-bound", NO_ANSWER, &Value::Null);
         let world = World::new(&[B]);
         binds(&world);
         let reads = Arc::new(AtomicUsize::new(usize::MAX / 2));
         let (count, clock) = (reads.clone(), world.clock.clone());
         let now =
             move || clock.load(Ordering::Relaxed) + if count.fetch_add(1, Ordering::Relaxed) == 2 { 7900 } else { 0 };
-        let relay =
-            RelaySupervisor::new(RelayOptions { now: Arc::new(now), ..world.options(move |_| ChildPlan::port(port)) });
+        let relay = RelaySupervisor::new(RelayOptions { now: Arc::new(now), ..world.options_with(&server) });
         relay.start().await;
         settle().await;
         reads.store(0, Ordering::Relaxed);
@@ -704,7 +669,7 @@ impl Sender {
                 kept.borrow_mut().push((inbox, text_of(&request), config_dir));
                 ready(result.borrow().clone())
             })),
-            ..world.options(|_| ChildPlan::port(1))
+            ..world.options()
         };
         Self { world, relay: RelaySupervisor::new(options), deliver, writes, write }
     }
@@ -886,26 +851,25 @@ fn a_receipt_checks_the_shape_then_the_attempt_the_caller_the_time_and_the_count
 }
 
 /// A relay on Windows with no other way to write a receipt.
-async fn windows_relay(plan: ChildPlan) -> (World, RelaySupervisor) {
+async fn windows_relay(server: &FakeRelay) -> (World, RelaySupervisor) {
     let world = World::new(&[B, C]);
     member_answers(&world, &answers(|_| ready_reply()), &answers(submits), &Rc::default());
     fs::write(world.at("findstr.exe"), "").unwrap();
     let options = RelayOptions {
         platform: Platform::Windows,
-        env: env(&[("PATH", &world.at("bin")), ("LOCALAPPDATA", &world.root)]),
+        env: env(&[("PATH", &world.at("bin")), ("LOCALAPPDATA", &world.at(""))]),
         cat_path: world.at("findstr.exe"),
-        ..world.options(move |_| plan.clone())
+        ..world.options_with(server)
     };
-    let relay = RelaySupervisor::new(options);
-    relay.start().await;
-    (world, relay)
+    (world, RelaySupervisor::new(options))
 }
 
 #[test]
 fn a_windows_engine_gives_each_receipt_to_its_relay_with_post_outbox_and_a_linux_engine_does_not() {
     run(async {
-        let server = FakeRelay::new(&[]).await;
-        let (_world, relay) = windows_relay(ChildPlan::port(server.port)).await;
+        let server = FakeRelay::new(&[]);
+        let (_world, relay) = windows_relay(&server).await;
+        relay.start().await;
         assert!(relay.is_running());
         let receipt = async |relay: &RelaySupervisor| {
             let id = new_id();
@@ -914,12 +878,11 @@ fn a_windows_engine_gives_each_receipt_to_its_relay_with_post_outbox_and_a_linux
             assert_eq!((&reply[0], &reply[1]["msgId"]), (&json!(200), &json!(id)));
             (id, json!([reply[1]["outcome"], reply[1]["reason"]]))
         };
-        server.set("POST /outbox", 200, &json!({ "applied": 1 }));
+        server.set("/outbox", 200, &json!({ "applied": 1 }));
         let (id, outcome) = receipt(&relay).await;
         assert_eq!(outcome, json!(["submitted", null]));
         let call = server.last();
-        assert_eq!((server.count(), &*call.method, &*call.path), (1, "POST", "/outbox"));
-        assert_eq!(call.authorization, format!("Bearer {}", token()));
+        assert_eq!((server.count(), call.path), (1, "/outbox"));
         let request = json!({ "configDir": "/synthetic/codex", "messagingSocketPath": "/synthetic/run/4242.sock", "request": { "exactReceipt": {
             "runtimeSessionId": ID2, "pid": 4242, "procStart": "4242000", "reference": identity_of(B, &target()).reference, "msgIds": [id], "status": "delivered" } } });
         assert_eq!(call.body, js::stringify(&request));
@@ -935,11 +898,11 @@ fn a_windows_engine_gives_each_receipt_to_its_relay_with_post_outbox_and_a_linux
             (200, json!({ "applied": -1 }), &unknown),
             (200, json!({ "applied": 1, "extra": true }), &unknown),
         ] {
-            server.set("POST /outbox", status, &body);
+            server.set("/outbox", status, &body);
             assert_eq!(receipt(&relay).await.1, *wanted, "{status} {body}");
         }
-        // No relay process: nothing goes out.
-        let (_world, none) = windows_relay(ChildPlan::line("not json")).await;
+        // No relay: nothing goes out.
+        let (_world, none) = windows_relay(&server).await;
         assert!(!none.is_running());
         assert_eq!(receipt(&none).await.1, unavailable);
         // Linux: the outbox socket. The made-up outbox is missing, so the result is not-sent, and the relay gets no request.
@@ -960,7 +923,7 @@ fn send_receipt_makes_one_control_post_to_the_sending_member_only_and_none_for_a
         world.client.answers(move |_| next.borrow().clone());
         world.group.change(0, |state| state.last_address = "10.0.0.2".into());
         world.group.change(1, |state| state.is_online = false);
-        let relay = world.relay(|_| ChildPlan::port(1));
+        let relay = world.relay();
         let drops: Rc<RefCell<Vec<(String, String)>>> = Rc::default();
         let send = async |body: Value| {
             let drops = drops.clone();
@@ -1073,7 +1036,7 @@ fn write_outbox_writes_one_line_to_the_private_outbox_next_to_the_inbox_and_read
 #[test]
 fn the_list_poll_skips_an_offline_member_so_its_timeouts_cannot_delay_the_lists_of_online_members() {
     run(async {
-        let server = FakeRelay::new(&[]).await;
+        let server = FakeRelay::new(&[]);
         let world = World::new(&[B, C]);
         world.group.change(1, |state| state.is_online = false);
         world.client.answers(|_| reply(200, json!({ "peers": [] })));
@@ -1103,7 +1066,7 @@ struct OnDemand {
 impl OnDemand {
     async fn new() -> Self {
         let written = json!({ "ok": true, "outcome": "socket-written" });
-        let server = FakeRelay::new(&[("POST /deliver", 200, written)]).await;
+        let server = FakeRelay::new(&[("/deliver", 200, written)]);
         let world = World::new(&[B]);
         let (resolve, deliver) = (answers(|_| ready_reply()), answers(submits));
         let list = Rc::new(RefCell::new(json!([])));
@@ -1317,7 +1280,7 @@ fn a_send_to_an_on_demand_row_tries_once_more_after_1_s_on_binding_expired_only_
 #[test]
 fn open_session_and_a_send_to_a_member_whose_wake_is_too_slow_for_the_first_write_deliver_the_text_once() {
     run(async {
-        let server = FakeRelay::new(&[("POST /deliver-bound", 200, json!({ "outcome": "submitted" }))]).await;
+        let server = FakeRelay::new(&[("/deliver-bound", 200, json!({ "outcome": "submitted" }))]);
         // This machine (`b`) can wake the session, and the machine `a` sends.
         let member = World::new(&[A]);
         let binds = Rc::new(Cell::new(0));
@@ -1348,7 +1311,7 @@ fn open_session_and_a_send_to_a_member_whose_wake_is_too_slow_for_the_first_writ
                 Ok(ClientReply { status: reply.status, etag: String::new(), body: reply.body, address: String::new() })
             })
         }));
-        let relay = sender.started(&FakeRelay::new(&[]).await).await;
+        let relay = sender.started(&FakeRelay::new(&[])).await;
         let session_id = new_id();
         let session = OnDemandSession {
             identity: identity_of(B, &desktop_target(&session_id)),

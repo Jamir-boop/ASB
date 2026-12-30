@@ -1,7 +1,6 @@
-//! Plan 16.1, 17.6: runs the relay program while this Linux or Windows machine shares a group with another active member, and keeps the peer lists of the
+//! Plan 16.1, 17.6: runs the relay while this Linux or Windows machine shares a group with another active member, and keeps the peer lists of the
 //! members.
 
-use std::any::Any;
 use std::cell::{Ref, RefCell, RefMut};
 use std::collections::HashMap;
 use std::fmt;
@@ -10,6 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use asb_bridge::relay::server::{EngineCall, RelayConfig};
 use asb_core::claude::registry::ClaudeRegistry;
 use asb_core::folder::is_file;
 use asb_core::js::{self, Lossless};
@@ -18,38 +18,30 @@ use asb_core::path::{join, win32};
 use asb_core::platform::{Env, Platform, current_env, env_text};
 use asb_core::platform_paths::{find_executable, runtime_dir};
 use asb_core::program::log_error;
-use hyper::body::Bytes;
 use tokio::sync::Mutex;
-use tokio::task::{AbortHandle, spawn_blocking, spawn_local};
-use tokio::time::sleep;
+use tokio::task::{AbortHandle, JoinHandle, spawn_blocking, spawn_local};
+use tokio::time::{sleep, timeout};
 
 use super::checks::{Peer, peer_list};
 use super::outbox::OutboxError;
-use super::process::{
-    EndSignal, RelayCommand, RelayProcess, RelayProgram, RelayServer, first_line, parse_line, relay_program,
-    start_relay,
-};
+use super::process::{RelayCall, RunningRelay, as_engine_task, start_relay};
 use super::routes::{Attempts, OnDemandRow};
 use crate::HttpError;
 use crate::group::{GroupTls, MachineGroup, MemberClient, PollerState};
-use crate::http::{Call, Limits, Target, send};
 use crate::load::join_all;
 use crate::targets::Binding;
 use crate::tasks::{run_from_now, run_to_end};
-use crate::usage::{Clock, LocalFuture, Shared};
+use crate::usage::{Clock, LocalFuture};
 
 const LIST_MS: u64 = 5_000;
 const LIST_STALE_MS: i64 = 15_000;
 const CHECK_MS: u64 = 30_000;
+/// The relay reads its homes and the peers of the members again after this time.
+const REFRESH_MS: u64 = 5_000;
 const RELAY_LIST_MS: u64 = 3_000;
 /// The limits nest (`bridge/PROTOCOL-COVERAGE.md`): the relay writes to the target in at most 5 s plus a 150 ms flush, the receiver waits this
 /// time for its relay, and the sender waits `MEMBER_POST_MS` for the member.
 pub(super) const RELAY_DELIVER_MS: i64 = 8_000;
-const RESTARTS: usize = 5;
-const RESTART_WINDOW_MS: i64 = 600_000;
-/// Why the relay does not start again.
-pub const RELAY_LIMIT: &str = "5 restarts in 10 minutes";
-pub const RELAY_STOPPED: &str = "ASB: the message relay stopped after 5 restarts in 10 minutes.";
 const CHECK_FAILED: &str = "ASB cannot check the message relay.";
 const NOT_RUNNING: &str = "The message relay is not running.";
 
@@ -109,20 +101,13 @@ pub trait TargetBinder {
 pub type WriteReceipt = Box<dyn Fn(Option<String>, Lossless, String) -> LocalFuture<Result<(), OutboxError>>>;
 
 /// Starts the relay: `start_relay` outside tests.
-pub type StartRelay = Box<dyn Fn(&RelayCommand) -> io::Result<RelayProcess>>;
-
-/// This engine for the relay. It has the source token, so it has no `Debug`.
-pub struct RelayEngine {
-    pub port: u16,
-    pub source_token: String,
-    /// The folder of the ASB package.
-    pub root: String,
-    pub home: String,
-}
+pub type StartRelay = Box<dyn Fn(RelayConfig) -> LocalFuture<io::Result<RunningRelay>>>;
 
 /// The settings of the relay. `new` has the values of the engine; tests change single members.
 pub struct RelayOptions {
-    pub engine: RelayEngine,
+    pub home: String,
+    /// The relay asks this engine for the homes and the remote peers, and gives it the messages for a member and the receipts.
+    pub engine: EngineCall,
     pub group: Rc<dyn RelayGroup>,
     /// The client of the group: its kept connections serve the peer lists too.
     pub client: Rc<dyn MemberClient>,
@@ -140,13 +125,13 @@ pub struct RelayOptions {
     pub cat_path: String,
     pub now: Clock,
     pub log: Box<dyn Fn(&str)>,
-    pub first_line_ms: u64,
     pub stop_ms: u64,
 }
 
 impl RelayOptions {
     pub fn new(
-        engine: RelayEngine,
+        home: &str,
+        engine: EngineCall,
         group: Rc<dyn RelayGroup>,
         client: Rc<dyn MemberClient>,
         binder: Rc<dyn TargetBinder>,
@@ -156,6 +141,7 @@ impl RelayOptions {
         let (env, platform) = (current_env(), Platform::CURRENT);
         let cat_path = if platform.is_windows() { findstr(&env) } else { String::new() };
         Self {
+            home: home.to_owned(),
             engine,
             group,
             client,
@@ -169,7 +155,6 @@ impl RelayOptions {
             cat_path,
             now: Arc::new(js::now_ms),
             log: Box::new(log_error),
-            first_line_ms: 10_000,
             stop_ms: 2_000,
         }
     }
@@ -185,8 +170,6 @@ pub fn findstr(env: &Env) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RelayStatus {
     Running,
-    /// After too many restarts.
-    Stopped,
     NotRunning,
 }
 
@@ -194,31 +177,28 @@ impl RelayStatus {
     pub fn to_json(&self) -> Lossless {
         let state = match self {
             Self::Running => "running",
-            Self::Stopped => "stopped",
             Self::NotRunning => "not-running",
         };
         object([("state", text(state))])
     }
 }
 
-/// A request to the relay that gave no answer.
+/// A call to the relay that gave no answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelayError {
-    /// `relay-unavailable`, or the code of a system error.
-    pub code: String,
     pub message: String,
-    /// The HTTP status when it is not 200.
+    /// 400 for a call that the relay refused before any write.
     pub status: Option<u16>,
 }
 
 impl RelayError {
     pub(super) fn new(message: impl Into<String>) -> Self {
-        Self { code: "relay-unavailable".into(), message: message.into(), status: None }
+        Self { message: message.into(), status: None }
     }
 
-    /// The relay refused the request before any write, or it is an older relay without the route.
+    /// The relay refused the call before any write.
     pub(super) fn is_refusal(&self) -> bool {
-        matches!(self.status, Some(400 | 401 | 404))
+        self.status == Some(400)
     }
 }
 
@@ -230,12 +210,13 @@ impl fmt::Display for RelayError {
 
 impl std::error::Error for RelayError {}
 
-/// The relay process of now.
+/// The relay of now.
 struct RelayChild {
     id: u64,
-    input: Box<dyn Any>,
-    signal: Box<dyn Fn(EndSignal)>,
-    exit: Shared<()>,
+    call: RelayCall,
+    stop: Box<dyn Fn()>,
+    /// Its work to its end.
+    run: JoinHandle<()>,
 }
 
 pub(super) struct PeerList {
@@ -247,11 +228,11 @@ pub(super) struct PeerList {
 pub(super) struct State {
     child: Option<RelayChild>,
     last_id: u64,
-    pub server: Option<RelayServer>,
+    /// The start that runs now.
+    starting: Option<AbortHandle>,
     is_stopped: bool,
-    is_blocked: bool,
-    /// The times of the last restarts.
-    restarts: Vec<i64>,
+    /// The log has the failure of the checks since the last good start.
+    has_failed: bool,
     checks: Option<AbortHandle>,
     /// By machine ID.
     pub lists: HashMap<String, PeerList>,
@@ -310,18 +291,11 @@ impl RelaySupervisor {
     }
 
     pub fn is_running(&self) -> bool {
-        self.state().server.is_some()
+        self.state().child.is_some()
     }
 
     pub fn status(&self) -> RelayStatus {
-        let state = self.state();
-        if state.server.is_some() {
-            RelayStatus::Running
-        } else if state.is_blocked {
-            RelayStatus::Stopped
-        } else {
-            RelayStatus::NotRunning
-        }
+        if self.is_running() { RelayStatus::Running } else { RelayStatus::NotRunning }
     }
 
     /// The first check, and one each 30 s.
@@ -346,8 +320,10 @@ impl RelaySupervisor {
         let relay = self.clone();
         run_from_now(async move {
             let _turn = relay.0.checking.lock().await;
-            if relay.check_now().await.is_err() {
-                (relay.options().log)(CHECK_FAILED);
+            if let Err(error) = relay.check_now().await
+                && !std::mem::replace(&mut relay.state_mut().has_failed, true)
+            {
+                (relay.options().log)(&format!("{CHECK_FAILED} {error}"));
             }
         })
     }
@@ -356,165 +332,98 @@ impl RelaySupervisor {
         if self.state().is_stopped {
             return Ok(());
         }
-        let program = self.wanted().await?;
-        let Some((program, args)) = program else {
-            {
-                let mut state = self.state_mut();
-                state.is_blocked = false;
-                state.restarts.clear();
-            }
+        if !self.wanted().await? {
             self.end().await;
             return Ok(());
-        };
+        }
         let can_start = {
-            let now = self.now();
-            let mut state = self.state_mut();
-            if state.is_blocked {
-                state.restarts.retain(|time| now - time < RESTART_WINDOW_MS);
-                if state.restarts.len() < RESTARTS {
-                    state.is_blocked = false;
-                }
-            }
-            state.child.is_none() && !state.is_blocked && !state.is_stopped
+            let state = self.state();
+            state.child.is_none() && !state.is_stopped
         };
-        if can_start { self.launch(program, args).await } else { Ok(()) }
+        if can_start { self.launch().await } else { Ok(()) }
     }
 
-    /// The program and its arguments when each condition holds.
-    async fn wanted(&self) -> io::Result<Option<(String, Vec<String>)>> {
+    /// Each condition holds.
+    async fn wanted(&self) -> io::Result<bool> {
         let options = self.options();
         // A phone answer or message needs the relay with no other member: it writes into a local Desktop session.
         let for_phone = self.others().is_empty() && (options.for_answers)().await;
         let is_known = matches!(options.platform, Platform::Linux | Platform::Windows);
-        let is_ready = is_known && (!self.others().is_empty() || for_phone);
-        let program = if is_ready { self.find_program().await? } else { RelayProgram::Missing };
-        match program {
-            RelayProgram::Found { program, args } => Ok(Some((program, args))),
-            RelayProgram::Missing => Ok(None),
+        if !is_known || (self.others().is_empty() && !for_phone) {
+            return Ok(false);
         }
-    }
-
-    async fn find_program(&self) -> io::Result<RelayProgram> {
-        let options = self.options();
         let (env, platform) = (options.env.clone(), options.platform);
         let cat_path = options.cat_path.clone();
         let search = spawn_blocking(move || {
-            let has_placeholder = || {
-                let cat = if cat_path.is_empty() { find_executable("cat", platform, &env)? } else { Some(cat_path) };
-                Ok(cat.is_some_and(|cat| is_file(&cat)))
-            };
-            relay_program(has_placeholder)
+            let cat = if cat_path.is_empty() { find_executable("cat", platform, &env)? } else { Some(cat_path) };
+            Ok(cat.is_some_and(|cat| is_file(&cat)))
         });
         search.await?
     }
 
-    async fn launch(&self, program: String, args: Vec<String>) -> io::Result<()> {
+    async fn launch(&self) -> io::Result<()> {
         let options = self.options();
-        let RelayEngine { port, source_token, home, .. } = &options.engine;
-        let relay_dir = join(&[&runtime_dir(&options.env, options.platform, home), "relay"]);
-        let mut env = options.env.clone();
-        env.insert("ASB_ENGINE_URL".into(), format!("http://127.0.0.1:{port}"));
-        env.insert("ASB_SOURCE_TOKEN".into(), source_token.clone());
-        env.insert("ASB_RELAY_DIR".into(), relay_dir);
-        let process = match (options.start)(&RelayCommand { program, args, env }) {
-            Ok(process) => process,
-            // It counts as an exit.
-            Err(_) => {
-                (options.log)(CHECK_FAILED);
-                self.restart();
-                return Ok(());
-            }
-        };
-        let RelayProcess { input, mut output, exit, signal } = process;
-        let id = {
-            let mut state = self.state_mut();
-            state.last_id += 1;
-            state.last_id
-        };
-        let relay = self.clone();
-        let exit = Shared::spawn(async move {
-            let code = exit.await;
-            relay.exited(id, code);
+        let start = (options.start)(RelayConfig {
+            relay_dir: join(&[&runtime_dir(&options.env, options.platform, &options.home), "relay"]),
+            env: options.env.clone(),
+            platform: options.platform,
+            refresh_ms: REFRESH_MS,
+            engine: as_engine_task(options.engine.clone()),
         });
-        self.state_mut().child = Some(RelayChild { id, input, signal, exit });
-        let line = first_line(&mut output, Duration::from_millis(options.first_line_ms)).await;
-        // Later output is read and thrown away, so the pipe never fills.
-        spawn_local(async move { tokio::io::copy(&mut output, &mut tokio::io::sink()).await });
+        // A task of its own: a stop ends the start, which can wait 30 s for the homes.
+        let start = spawn_local(start);
+        self.state_mut().starting = Some(start.abort_handle());
+        let started = start.await;
         let mut state = self.state_mut();
-        let Some(child) = state.child.as_ref().filter(|child| child.id == id) else { return Ok(()) };
-        let Some(server) = parse_line(&line) else {
-            (child.signal)(EndSignal::Kill);
+        state.starting = None;
+        // The rows come later, so a relay that nobody runs leaves nothing.
+        if state.is_stopped {
             return Ok(());
-        };
-        state.server = Some(server);
+        }
+        let RunningRelay { call, stop, ended } = started??;
+        state.last_id += 1;
+        let id = state.last_id;
+        let relay = self.clone();
+        let run = spawn_local(async move {
+            ended.await;
+            relay.ended(id);
+        });
+        state.child = Some(RelayChild { id, call, stop, run });
+        state.has_failed = false;
         drop(state);
         let relay = self.clone();
         spawn_local(async move { relay.keep_lists(id).await });
         Ok(())
     }
 
-    /// The exit of the relay with this number. An end that the supervisor wants took the child away before.
-    fn exited(&self, id: u64, code: Option<i32>) {
+    /// The end of the relay with this number. An end that the supervisor wants took the child away before. This one is a fault, with its text in the
+    /// log, and a later check starts the next relay.
+    fn ended(&self, id: u64) {
         let ended = self.state_mut().child.take_if(|child| child.id == id);
-        if ended.is_none() {
-            return;
-        }
-        self.forget_relay();
-        if code != Some(0) {
-            self.restart();
+        if ended.is_some() {
+            self.state_mut().lists.clear();
         }
     }
 
-    fn forget_relay(&self) {
-        let mut state = self.state_mut();
-        state.server = None;
-        state.lists.clear();
-    }
-
-    fn restart(&self) {
-        let now = self.now();
-        let mut state = self.state_mut();
-        if state.is_stopped {
-            return;
-        }
-        state.restarts.retain(|time| now - time < RESTART_WINDOW_MS);
-        if state.restarts.len() >= RESTARTS {
-            if !std::mem::replace(&mut state.is_blocked, true) {
-                drop(state);
-                (self.options().log)(RELAY_STOPPED);
-            }
-            return;
-        }
-        state.restarts.push(now);
-        drop(state);
-        drop(self.check());
-    }
-
-    /// Ends the relay of now and waits for its exit.
+    /// Ends the relay of now and waits until its rows are gone.
     async fn end(&self) {
         let child = self.state_mut().child.take();
-        let Some(RelayChild { input, signal, exit, .. }) = child else { return };
-        self.forget_relay();
-        let mut input = Some(input);
-        // Windows has no SIGTERM: the end of stdin stops the relay, which removes its rows (plan 17.6).
-        if self.options().platform.is_windows() {
-            input = None;
-        } else {
-            signal(EndSignal::Term);
+        let Some(RelayChild { call, stop, mut run, .. }) = child else { return };
+        self.state_mut().lists.clear();
+        stop();
+        if timeout(Duration::from_millis(self.options().stop_ms), &mut run).await.is_err() {
+            run.abort();
+            let _ = run.await;
         }
-        let mut exit = std::pin::pin!(exit.wait());
-        if tokio::time::timeout(Duration::from_millis(self.options().stop_ms), &mut exit).await.is_err() {
-            signal(EndSignal::Kill);
-            exit.await;
-        }
-        drop(input);
+        // The last holders of the relay: its other tasks end here.
+        drop((call, stop));
     }
 
     pub fn stop(&self) -> LocalFuture<()> {
         let mut state = self.state_mut();
         state.is_stopped = true;
-        if let Some(checks) = state.checks.take() {
-            checks.abort();
+        for task in [state.checks.take(), state.starting.take()].into_iter().flatten() {
+            task.abort();
         }
         drop(state);
         let relay = self.clone();
@@ -552,41 +461,24 @@ impl RelaySupervisor {
         .await;
     }
 
-    /// One request to the relay: a POST with a body, else a GET. One total deadline: a relay that sends headers and then stalls fails too.
+    /// One call to the relay. The time limit ends only the wait: the relay goes on, because a session must not get half a message.
     pub async fn relay_request(
         &self,
-        path: &str,
+        path: &'static str,
         body: Option<&Lossless>,
         timeout_ms: Option<i64>,
     ) -> Result<Lossless, RelayError> {
-        let server = self.state().server.clone().ok_or_else(|| RelayError::new(NOT_RUNNING))?;
-        let mut headers = vec![("authorization", format!("Bearer {}", server.token))];
-        if body.is_some() {
-            headers.push(("content-type", "application/json".into()));
-        }
+        let reply = self.state().child.as_ref().map(|child| (child.call)(path, body.cloned()));
+        let reply = reply.ok_or_else(|| RelayError::new(NOT_RUNNING))?;
         let usual = if body.is_some() { RELAY_DELIVER_MS.unsigned_abs() } else { RELAY_LIST_MS };
         let total = Duration::from_millis(timeout_ms.map_or(usual, |ms| ms.max(1).unsigned_abs()));
-        let call = Call {
-            method: if body.is_some() { "POST" } else { "GET" },
-            path: path.to_owned(),
-            headers,
-            body: body.map(|body| Bytes::from(js::stringify_lossless(body))),
-            limits: Limits { total: Some(total), ..Limits::default() },
-        };
-        let reply = async {
-            let mut reply = send(&Target::loopback(server.port), call).await?;
-            let bytes = reply.bytes(usize::MAX).await?;
-            Ok((reply.status, bytes))
-        };
-        let (status, bytes) = reply.await.map_err(|error: crate::http::ClientError| match &*error.code {
-            "timeout" => RelayError::new("The message relay did not answer."),
-            _ => RelayError { code: error.code, message: error.message, status: None },
-        })?;
-        if status != 200 {
-            let message = format!("The message relay answered HTTP {status}.");
-            return Err(RelayError { status: Some(status), ..RelayError::new(message) });
+        match timeout(total, reply).await {
+            Ok(Ok(Some(reply))) => Ok(reply),
+            Ok(Ok(None)) => {
+                Err(RelayError { status: Some(400), ..RelayError::new("The message relay refused the request.") })
+            }
+            Ok(Err(error)) => Err(RelayError::new(format!("The message relay failed: {error}"))),
+            Err(_) => Err(RelayError::new("The message relay did not answer.")),
         }
-        js::read_lossless(&String::from_utf8_lossy(&bytes))
-            .map_err(|_| RelayError::new("The message relay sent invalid JSON."))
     }
 }

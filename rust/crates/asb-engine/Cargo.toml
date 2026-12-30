@@ -10,6 +10,7 @@ description = "The ASB engine: HTTP server, switchboard, phone gateway, machine 
 workspace = true
 
 [dependencies]
+asb-bridge.workspace = true
 asb-core.workspace = true
 base64.workspace = true
 flate2.workspace = true

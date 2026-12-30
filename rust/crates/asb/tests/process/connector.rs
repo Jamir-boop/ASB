@@ -3,17 +3,19 @@
 
 use std::cell::Cell;
 use std::fs;
-use std::io::{Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
+use std::future::{pending, ready};
+use std::io::Write as _;
+use std::net::TcpStream;
 
 use asb_core::connector::connector_path;
+use asb_core::js::{self, Lossless};
 use asb_core::machine_group::AsbVersion;
 use asb_core::platform::{Platform, Runtime, current_env};
 use asb_core::process::process_start;
 use asb_core::program;
 use asb_engine::connector::{Gateway, GatewayCall, gateway_request};
 use asb_engine::gateway::{AddressKind, PhoneAddress};
-use asb_engine::relay::RelayProcess;
+use asb_engine::relay::RunningRelay;
 use asb_engine::wiring::{Engine, EngineOptions};
 use serde_json::{Value, json};
 
@@ -32,11 +34,7 @@ fn engine_with_a_made_up_relay() {
     let env = current_env();
     let Some(deliveries) = env.get("ASB_TEST_DELIVERIES") else { return };
     program::start(Runtime::Node);
-    let relay = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let first_line = json!({ "port": relay.local_addr().unwrap().port(), "token": "e".repeat(64) }).to_string() + "\n";
     let file = deliveries.clone();
-    std::thread::spawn(move || relay.incoming().for_each(|stream| serve_relay(stream.unwrap(), &file)));
-
     let (port, token) = (env["PORT"].parse().unwrap(), "c".repeat(64));
     let version = AsbVersion { version: env!("CARGO_PKG_VERSION").into(), ..AsbVersion::default() };
     let options = EngineOptions {
@@ -48,12 +46,12 @@ fn engine_with_a_made_up_relay() {
         }),
         change_relay: Box::new(move |options| {
             options.start = Box::new(move |_| {
-                Ok(RelayProcess {
-                    input: Box::new(()),
-                    output: Box::new(std::io::Cursor::new(first_line.clone())),
-                    exit: Box::pin(std::future::pending()),
-                    signal: Box::new(|_| {}),
-                })
+                let file = file.clone();
+                Box::pin(ready(Ok(RunningRelay {
+                    call: Box::new(move |path, body| Box::pin(ready(Ok(Some(answer(path, body, &file)))))),
+                    stop: Box::new(|| {}),
+                    ended: Box::pin(pending()),
+                })))
             });
         }),
         ..EngineOptions::new(&env, &env["HOME"], port, &env["ASB_TEST_ROOT"], version)
@@ -70,32 +68,13 @@ fn engine_with_a_made_up_relay() {
     });
 }
 
-fn serve_relay(mut stream: TcpStream, deliveries: &str) {
-    let mut request = Vec::new();
-    let mut part = [0; 4096];
-    let text = loop {
-        let count = stream.read(&mut part).unwrap();
-        request.extend_from_slice(&part[..count]);
-        let text = String::from_utf8_lossy(&request).into_owned();
-        let is_whole = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
-            let head = head.to_ascii_lowercase();
-            let length = head.lines().find_map(|line| line.strip_prefix("content-length: "));
-            body.len() >= length.map_or(0, |length| length.parse().unwrap())
-        });
-        if is_whole || count == 0 {
-            break text;
-        }
-    };
-    let answer = if text.starts_with("POST /deliver-bound ") {
-        let mut file = fs::File::options().create(true).append(true).open(deliveries).unwrap();
-        writeln!(file, "{}", text.split_once("\r\n\r\n").unwrap().1).unwrap();
-        r#"{"outcome":"submitted"}"#
-    } else {
-        r#"{"peers":[]}"#
-    };
-    let length = answer.len();
-    let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close";
-    let _ = write!(stream, "{head}\r\ncontent-length: {length}\r\n\r\n{answer}");
+fn answer(path: &str, body: Option<Lossless>, deliveries: &str) -> Lossless {
+    if path != "/deliver-bound" {
+        return json!({ "peers": [] }).into();
+    }
+    let mut file = fs::File::options().create(true).append(true).open(deliveries).unwrap();
+    writeln!(file, "{}", js::stringify_lossless(&body.unwrap())).unwrap();
+    json!({ "outcome": "submitted" }).into()
 }
 
 /// A PC with one live session of the Claude app, phone access, and the service of the AI accounts.

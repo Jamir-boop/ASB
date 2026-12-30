@@ -247,11 +247,7 @@ fn group_status_prints_one_message_relay_line_when_the_engine_sends_the_relay_st
     let engine = engine();
     let plain = run(&engine, &["group", "status"]).out;
     assert!(!plain.contains("relay"));
-    for (state, line) in [
-        ("running", "Message relay: running."),
-        ("stopped", "Message relay: stopped after 5 restarts in 10 minutes."),
-        ("not-running", "Message relay: not running."),
-    ] {
+    for (state, line) in [("running", "Message relay: running."), ("not-running", "Message relay: not running.")] {
         let relay = json!({ "state": state });
         let value = with(group_status(), "relay", relay);
         engine.reply("GET /api/group", 200, value.clone());

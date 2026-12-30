@@ -110,15 +110,14 @@ impl Machine {
     }
 }
 
-/// The supervisor of this machine with a made-up relay program.
+/// The supervisor of this machine with a made-up relay.
 async fn relay_of(
     world: &World,
     machine: &Machine,
-    port: u16,
+    server: &FakeRelay,
     change: impl FnOnce(&mut RelayOptions),
 ) -> RelaySupervisor {
-    let mut options =
-        RelayOptions { group: Rc::new(machine.group.clone()), ..world.options(move |_| ChildPlan::port(port)) };
+    let mut options = RelayOptions { group: Rc::new(machine.group.clone()), ..world.options_with(server) };
     change(&mut options);
     let relay = RelaySupervisor::new(options);
     let bridge = || -> asb_engine::group::Reply { ready(Ok(PeerReply::new(200, json!({ "bridge": "made-up" })))) };
@@ -131,8 +130,8 @@ async fn receiver(machine: &Machine) -> (World, FakeRelay) {
     let world = World::new(&[]);
     let now = world.now();
     world.binder.answers(move |request| Ok(binding(&request.message_id, now + 10_000)));
-    let server = FakeRelay::new(&[("POST /deliver-bound", 200, json!({ "outcome": "submitted" }))]).await;
-    relay_of(&world, machine, server.port, |_| {}).await.start().await;
+    let server = FakeRelay::new(&[("/deliver-bound", 200, json!({ "outcome": "submitted" }))]);
+    relay_of(&world, machine, &server, |_| {}).await.start().await;
     (world, server)
 }
 
@@ -147,7 +146,7 @@ fn an_exact_member_send_asks_a_member_with_no_relay_once_and_sends_another_one_a
         let world = World::new(&[]);
         let network = Rc::new(NetworkClient::default());
         world.client.answer.replace(Rc::new(move |call| network.request(call)));
-        let relay = relay_of(&world, &a, 1, |_| {}).await;
+        let relay = relay_of(&world, &a, &FakeRelay::new(&[]), |_| {}).await;
         let send = |machine: &Machine| ExactSend { identity: identity_of(&machine.id, &target()), ..exact_send(ID) };
         assert_eq!(relay.send_exact(send(&bare)).await, Outcome::NotSent("relay-unavailable"));
         let [call] = &world.client.take()[..] else { panic!("one request") };
@@ -180,7 +179,7 @@ fn a_receipt_control_from_the_target_member_reaches_the_outbox_of_the_sending_ta
         world.client.answer.replace(Rc::new(move |call| network.request(call)));
         let writes: Rc<RefCell<Vec<Write>>> = Rc::default();
         let kept = writes.clone();
-        let relay = relay_of(&world, &a, 1, move |options| {
+        let relay = relay_of(&world, &a, &FakeRelay::new(&[]), move |options| {
             options.write_receipt = Some(Box::new(move |inbox, request, config_dir| {
                 kept.borrow_mut().push((inbox, text_of(&request), config_dir));
                 ready(Ok(()))

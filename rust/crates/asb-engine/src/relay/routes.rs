@@ -345,9 +345,12 @@ impl RelaySupervisor {
                     ("sender", sender),
                     ("control", object(start.into_iter().chain(fields).chain(dropped))),
                 ]);
+                if !self.is_running() {
+                    return Outcome::NotSent("target-unavailable");
+                }
                 match self.relay_request("/deliver", Some(&body), None).await {
                     Ok(reply) if reply.get("ok") == Some(&Lossless::Bool(true)) => Outcome::Submitted,
-                    Err(error) if error.status.is_none() && self.is_running() => Outcome::Unknown,
+                    Err(error) if !error.is_refusal() => Outcome::Unknown,
                     _ => Outcome::NotSent("target-unavailable"),
                 }
             }
@@ -453,7 +456,7 @@ impl RelaySupervisor {
     /// The Claude config homes of these sources.
     pub async fn homes_of(&self, sources: Vec<AppSource>) -> Result<Vec<RelayHome>, HttpError> {
         let options = self.options();
-        let (env, home, registry) = (options.env.clone(), options.engine.home.clone(), options.registry.clone());
+        let (env, home, registry) = (options.env.clone(), options.home.clone(), options.registry.clone());
         let homes = blocking(move || relay_homes(&sources, &env, &home, &registry)).await;
         homes.map_err(|error| HttpError::new(500, error.to_string()))
     }

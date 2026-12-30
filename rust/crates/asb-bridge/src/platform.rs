@@ -183,7 +183,7 @@ pub(crate) async fn exec_file(
         };
         run_command(&program, &args, &options).map(|output| output.stdout).map_err(io::Error::other)
     };
-    tokio::task::spawn_blocking(run).await?
+    tokio::task::spawn_blocking(asb_core::program::for_thread(run)).await?
 }
 
 /// `peerAddress` gives a pipe that a proof can open: the inbox or the outbox of a receiver.

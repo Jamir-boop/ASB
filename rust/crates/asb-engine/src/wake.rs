@@ -5,6 +5,7 @@
 //! The key goes only into the environment of the process that ASB starts: never into an argument, a log line, an error, or a reply. So no type here
 //! that has it has `Debug`.
 
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -34,7 +35,6 @@ use tokio::task::{AbortHandle, spawn_local};
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use url::Url;
 
-use crate::relay::{EndSignal, RelayProcess};
 use crate::tasks::{run_to_end, spawn_blocking};
 use crate::usage::{Clock, LocalFuture, Timer};
 
@@ -250,7 +250,12 @@ pub struct WakeCommand {
 /// A process that ASB started.
 pub struct WakeProcess {
     pub pid: u32,
-    pub process: RelayProcess,
+    /// The input. It closes when this goes away.
+    pub input: Box<dyn Any>,
+    pub output: Box<dyn AsyncRead + Unpin>,
+    pub exit: LocalFuture<()>,
+    /// Asks the process to end.
+    pub signal: Box<dyn Fn()>,
 }
 
 /// Starts the process: `start_claude` outside tests.
@@ -278,9 +283,9 @@ pub fn start_claude(claude: &WakeCommand) -> io::Result<WakeProcess> {
     let mut child = start_with(&mut command, Command::as_std_mut, Command::spawn)?;
     let pid = child.id().ok_or_else(|| io::Error::other("The process has no ID."))?;
     // `Hidden::end` asks for the signal only before the exit is known, so the ID is still the one of this process.
-    let signal = Box::new(move |_| end_process(pid));
-    let exit = Box::pin(async move { child.wait().await.ok().and_then(|status| status.code()) });
-    Ok(WakeProcess { pid, process: RelayProcess { input: Box::new(input), output: Box::new(output), exit, signal } })
+    let signal = Box::new(move || end_process(pid));
+    let exit = Box::pin(async move { drop(child.wait().await) });
+    Ok(WakeProcess { pid, input: Box::new(input), output: Box::new(output), exit, signal })
 }
 
 /// The wake runs only on Linux.
@@ -600,7 +605,7 @@ impl DesktopWake {
             cwd: session.cwd,
             env: child_env(&options.env, &options.home, &place.config_dir, &config.base_url, wake_key),
         };
-        let WakeProcess { pid, process } = match (options.start)(&command) {
+        let process = match (options.start)(&command) {
             Ok(started) => started,
             Err(error) => {
                 self.log(key, &format!("did not start: {error}"));
@@ -608,10 +613,11 @@ impl DesktopWake {
             }
         };
         drop(command);
+        let pid = process.pid;
         let now = self.now();
         self.0.starts.borrow_mut().entry(key.to_owned()).or_default().push(now);
         self.0.all_starts.borrow_mut().push(now);
-        Hidden::watch(self, key, ids, pid, process);
+        Hidden::watch(self, key, ids, process);
         self.log(key, &format!("started, PID {pid}"));
         Ok(ResumeReply::Opened)
     }
@@ -628,8 +634,8 @@ struct Hidden {
     key: String,
     ids: SessionIds,
     pid: u32,
-    input: Cell<Option<Box<dyn std::any::Any>>>,
-    signal: Box<dyn Fn(EndSignal)>,
+    input: Cell<Option<Box<dyn Any>>>,
+    signal: Box<dyn Fn()>,
     started_at_ms: i64,
     /// Zero for not yet.
     ready_at_ms: Cell<i64>,
@@ -650,9 +656,9 @@ struct Hidden {
 }
 
 impl Hidden {
-    fn watch(wake: &DesktopWake, key: &str, ids: SessionIds, pid: u32, process: RelayProcess) {
+    fn watch(wake: &DesktopWake, key: &str, ids: SessionIds, process: WakeProcess) {
         let now = wake.now();
-        let RelayProcess { input, output, exit, signal } = process;
+        let WakeProcess { pid, input, output, exit, signal } = process;
         let child = Rc::new(Self {
             wake: wake.clone(),
             key: key.to_owned(),
@@ -716,7 +722,7 @@ impl Hidden {
         self.wake.log(&self.key, &format!("ends: {reason}"));
         self.input.take();
         let child = self.clone();
-        self.end_timer.replace(Some(Timer::new(END_TIME, move || (child.signal)(EndSignal::Term))));
+        self.end_timer.replace(Some(Timer::new(END_TIME, move || (child.signal)())));
     }
 
     fn hold(self: &Rc<Self>) {

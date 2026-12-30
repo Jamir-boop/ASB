@@ -157,6 +157,7 @@ dependencies = [
 name = "asb-engine"
 version = "2.0.0"
 dependencies = [
+ "asb-bridge",
  "asb-core",
  "base64",
  "flate2",

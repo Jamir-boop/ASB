@@ -67,17 +67,6 @@ fn environ(pid: u32) -> Vec<String> {
     String::from_utf8(bytes).unwrap().split_terminator('\0').map(str::to_owned).collect()
 }
 
-/// The programs that run below this one.
-pub fn children(pid: u32) -> Vec<(u32, String)> {
-    let mut children = Vec::new();
-    for thread in read_dir_sorted(format!("/proc/{pid}/task")).unwrap_or_default() {
-        let list = fs::read_to_string(format!("/proc/{pid}/task/{thread}/children")).unwrap_or_default();
-        children.extend(list.split_whitespace().map(|child| child.parse::<u32>().unwrap()));
-    }
-    let command = |pid: u32| fs::read_to_string(format!("/proc/{pid}/cmdline")).unwrap_or_default().replace('\0', " ");
-    children.into_iter().map(|pid| (pid, command(pid))).collect()
-}
-
 /// A CLI chat with a prompt, and with more records.
 fn write_chat(world: &World, id: &str, more: &[Value]) {
     fs::create_dir_all(world.path("h/config/Claude")).unwrap();
@@ -374,13 +363,11 @@ fn the_engine_exits_0_at_once_after_the_stop_request_while_a_peer_request_to_an_
     write(&world.path("h/config/asb/group.json"), &group.to_string());
     let engine = world.engine();
     wait_for("the request to the member", || seen.load(Ordering::Relaxed).then_some(()));
-    // A group with another member has a relay. It does not get the glibc settings of the engine.
-    let relay = wait_for("the relay", || {
-        children(engine.pid).into_iter().find(|(_, command)| command.contains("bridge-process relay"))
+    // A group with another member has a relay.
+    wait_for("the relay", || {
+        let group = world.request("/api/group", None)?.body.to_value();
+        (group["relay"]["state"] == "running").then_some(())
     });
-    let names = environ(relay.0);
-    assert!(names.iter().any(|value| value.starts_with("HOME=")), "{names:?}");
-    assert!(!names.iter().any(|value| value.starts_with("MALLOC_")), "{names:?}");
     assert_eq!(world.request("/api/engine/stop", Some("{}")).unwrap().status_code, 200);
     let stopped = Instant::now();
     let end = engine.end();

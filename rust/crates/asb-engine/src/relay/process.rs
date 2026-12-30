@@ -1,137 +1,215 @@
-//! The relay program: where it is, its start, and its first line.
+//! The relay of `asb-bridge` as tasks of this engine.
 
-use std::any::Any;
 use std::io;
-use std::process::Stdio;
-use std::time::Duration;
+use std::rc::Rc;
 
-use asb_core::js::{self, Lossless, utf16_len};
-use asb_core::machine_group::text_of;
-use asb_core::platform::Env;
-use asb_core::process::start_with;
-use asb_core::program::own_program;
-use tokio::io::{AsyncRead, AsyncReadExt as _};
-use tokio::process::{Child, Command};
-use tokio::sync::mpsc::unbounded_channel;
+use asb_bridge::relay::receipts::ForwardError;
+use asb_bridge::relay::server::{EngineCall, Relay, RelayConfig};
+use asb_core::js::Lossless;
+use asb_core::program::caught;
+use tokio::sync::{mpsc::unbounded_channel, oneshot};
+use tokio::task::{LocalSet, spawn_local};
 
-use super::checks::has_keys;
+use crate::tasks::catch_panic;
 use crate::usage::LocalFuture;
 
-const MAX_FIRST_LINE: usize = 4_096;
+/// One call to the relay. It goes on when its caller goes away: a session must not get half a message. `None`: refused before any write. An error is
+/// no proof that nothing went out.
+pub type RelayCall = Box<dyn Fn(&'static str, Option<Lossless>) -> LocalFuture<io::Result<Option<Lossless>>>>;
 
-/// The relay program of an install.
-pub(super) enum RelayProgram {
-    Missing,
-    Found { program: String, args: Vec<String> },
+/// A relay that started. Its end is the end of `ended`, or the drop of all three.
+pub struct RunningRelay {
+    pub call: RelayCall,
+    pub stop: Box<dyn Fn()>,
+    /// The work of the relay: nothing runs, also no call, while nobody waits for it.
+    pub ended: LocalFuture<()>,
 }
 
-/// The program, its arguments, and if it is there. Runs the own `asb` binary with `bridge-process relay`.
-pub(super) fn relay_program(has_placeholder: impl FnOnce() -> io::Result<bool>) -> io::Result<RelayProgram> {
-    if !has_placeholder()? {
-        return Ok(RelayProgram::Missing);
-    }
-    let program = own_program()?
-        .to_str()
-        .ok_or_else(|| io::Error::other("The path of this program is not valid UTF-8."))?
-        .to_owned();
-    Ok(RelayProgram::Found { program, args: vec!["bridge-process".into(), "relay".into()] })
+/// The tasks of the relay have their own `LocalSet`: its end ends them, and a panic in one of them does not end the engine.
+pub fn start_relay(config: RelayConfig) -> LocalFuture<io::Result<RunningRelay>> {
+    Box::pin(async move {
+        let set = Rc::new(LocalSet::new());
+        let relay = catch_panic(set.run_until(Relay::start(config))).await;
+        let relay = Rc::new(relay.unwrap_or_else(|| Err(io::Error::other("The start of the relay failed.")))?);
+        let (own_set, own) = (set.clone(), relay.clone());
+        let ended = Box::pin(async move { catch_panic(own_set.run_until(own.run())).await.unwrap_or(()) });
+        let (own_set, own) = (set.clone(), relay.clone());
+        let stop = Box::new(move || {
+            let _set = own_set.enter();
+            let _ = caught(|| own.stop());
+        });
+        let call: RelayCall = Box::new(move |path, body| {
+            let relay = relay.clone();
+            let task = set.spawn_local(async move {
+                #[cfg(all(test, target_os = "linux"))]
+                tests::panic_when_planted(body.as_ref());
+                relay.call(path, body.as_ref()).await
+            });
+            Box::pin(async { task.await? })
+        });
+        Ok(RunningRelay { call, stop, ended })
+    })
 }
 
-/// What the supervisor starts. The environment has the source token of the engine, so it has no `Debug`.
-pub struct RelayCommand {
-    pub program: String,
-    pub args: Vec<String>,
-    pub env: Env,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EndSignal {
-    Term,
-    Kill,
-}
-
-/// A relay that runs.
-pub struct RelayProcess {
-    /// The input. It closes when this goes away.
-    pub input: Box<dyn Any>,
-    pub output: Box<dyn AsyncRead + Unpin>,
-    /// The exit code; `None` when a signal ended the process.
-    pub exit: LocalFuture<Option<i32>>,
-    /// Nothing happens after the exit.
-    pub signal: Box<dyn Fn(EndSignal)>,
-}
-
-/// `spawn` with `stdio: ['pipe', 'pipe', 'inherit']`
-pub fn start_relay(relay: &RelayCommand) -> io::Result<RelayProcess> {
-    let mut command = Command::new(&relay.program);
-    command.args(&relay.args).env_clear().envs(&relay.env);
-    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
-    let mut child = start_with(&mut command, Command::as_std_mut, Command::spawn)?;
-    let pipes = child.stdin.take().zip(child.stdout.take());
-    let (input, output) = pipes.ok_or_else(|| io::Error::other("The relay has no pipes."))?;
-    let (sender, mut signals) = unbounded_channel();
-    let exit = Box::pin(async move {
-        loop {
-            tokio::select! {
-                status = child.wait() => return status.ok().and_then(|status| status.code()),
-                Some(signal) = signals.recv() => send_signal(&mut child, signal),
-            }
+/// The calls to the engine run as tasks of the engine, not of the relay: the end of the relay must not cut a message on its way to a member, and other
+/// parts of the engine can wait for the same work.
+pub(super) fn as_engine_task(engine: EngineCall) -> EngineCall {
+    let (sender, mut calls) = unbounded_channel::<LocalFuture<()>>();
+    spawn_local(async move {
+        while let Some(call) = calls.recv().await {
+            spawn_local(call);
         }
     });
-    // The task of the exit is gone only after the exit.
-    let signal = Box::new(move |signal| sender.send(signal).unwrap_or_default());
-    Ok(RelayProcess { input: Box::new(input), output: Box::new(output), exit, signal })
+    Rc::new(move |path, body| {
+        let (engine, (answer, reply)) = (engine.clone(), oneshot::channel());
+        let _ = sender.send(Box::pin(async move {
+            let result = catch_panic(async { engine(path, body).await }).await;
+            let _ = answer.send(result.unwrap_or(Err(ForwardError::Other)));
+        }));
+        Box::pin(async { reply.await.unwrap_or(Err(ForwardError::Other)) })
+    })
 }
 
-/// The process still has its ID, because nobody took its exit status yet.
-fn send_signal(child: &mut Child, signal: EndSignal) {
-    #[cfg(unix)]
-    if signal == EndSignal::Term {
-        let pid = child.id().and_then(|pid| rustix::process::Pid::from_raw(pid.cast_signed()));
-        if let Some(pid) = pid {
-            let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-        }
-        return;
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::cell::Cell;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use asb_core::js;
+    use asb_core::platform::Runtime;
+    use asb_core::program;
+    use serde_json::json;
+
+    use super::*;
+    use crate::HttpError;
+    use crate::group::{GroupTls, NetworkClient, PollerState};
+    use crate::relay::{BindRequest, RelayGroup, RelayOptions, RelaySupervisor, TargetBinder};
+    use crate::targets::Binding;
+
+    const MACHINE: &str = "aaaaaaaaaaaaaaaa";
+    const SESSION: &str = "11111111-1111-4111-8111-111111111111";
+
+    pub(super) fn panic_when_planted(body: Option<&Lossless>) {
+        let is_planted = body.is_some_and(|body| js::stringify_lossless(body).contains("made-up panic"));
+        assert!(!is_planted, "planted in a call");
     }
-    // Windows has only this way to end a process.
-    let _ = (signal, child.start_kill());
-}
 
-/// The first line of the output, or empty after the time limit or the end of the output.
-pub(super) async fn first_line(output: &mut (impl AsyncRead + Unpin), limit: Duration) -> String {
-    let line = async {
-        let (mut text, mut part) = (Vec::new(), vec![0; 64 * 1024]);
-        loop {
-            match output.read(&mut part).await {
-                Ok(count @ 1..) => text.extend_from_slice(&part[..count]),
-                _ => return String::new(),
-            }
-            if let Some(end) = text.iter().position(|byte| *byte == b'\n') {
-                return String::from_utf8_lossy(&text[..end]).into_owned();
-            }
-            if utf16_len(&String::from_utf8_lossy(&text)) > MAX_FIRST_LINE {
-                return String::new();
-            }
+    struct Group;
+
+    impl RelayGroup for Group {
+        fn self_id(&self) -> String {
+            MACHINE.into()
         }
-    };
-    tokio::time::timeout(limit, line).await.unwrap_or_default()
-}
 
-/// Where the relay listens. The token never goes into a log or an error, so it has no `Debug`.
-#[derive(Clone)]
-pub(super) struct RelayServer {
-    pub port: u16,
-    pub token: String,
-}
+        fn self_name(&self) -> String {
+            "made-up".into()
+        }
 
-/// `{ port, token }` of the first line.
-pub(super) fn parse_line(line: &str) -> Option<RelayServer> {
-    let value = js::read_lossless(line).ok().filter(|value| has_keys(value, &["port", "token"], &[]))?;
-    let port = match value.get("port") {
-        Some(Lossless::Number(port)) if port.fract() == 0.0 && (1.0..=65_535.0).contains(port) => *port as u16,
-        _ => return None,
-    };
-    let is_token =
-        |token: &String| token.len() == 64 && token.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
-    Some(RelayServer { port, token: text_of(value.get("token")).filter(is_token)? })
+        fn members(&self) -> Vec<PollerState> {
+            Vec::new()
+        }
+
+        fn tls(&self) -> LocalFuture<Result<GroupTls, HttpError>> {
+            Box::pin(async { Err(HttpError::new(500, "Made up.")) })
+        }
+    }
+
+    struct Binder;
+
+    impl TargetBinder for Binder {
+        fn bind(&self, request: BindRequest) -> LocalFuture<Result<Binding, &'static str>> {
+            let binding = Binding {
+                registry_home: "/made-up/sessions".into(),
+                runtime_session_id: SESSION.into(),
+                pid: 5,
+                proc_start: "50".into(),
+                messaging_socket_path: "/made-up/5.sock".into(),
+                msg_id: Some(request.message_id),
+                host_session_id: None,
+                expires_at_ms: js::now_ms() as f64 + 10_000.0,
+            };
+            Box::pin(async { Ok(binding) })
+        }
+    }
+
+    async fn until(what: &str, is_there: impl Fn() -> bool) {
+        for _ in 0..1_000 {
+            if is_there() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("{what}");
+    }
+
+    async fn check_panics(home: &str) {
+        let (is_planted, starts) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
+        let engine: EngineCall = Rc::new(|path, _| {
+            let answer = match path {
+                "/api/relay/homes" => json!({ "machineId": MACHINE, "machineName": "made-up", "homes": [] }),
+                _ => json!({ "peers": [] }),
+            };
+            Box::pin(async { Ok(answer.into()) })
+        });
+        let for_answers = Box::new(|| -> LocalFuture<bool> { Box::pin(async { true }) });
+        let (client, registry) = (Rc::new(NetworkClient::default()), Arc::default());
+        let mut options =
+            RelayOptions::new(home, engine, Rc::new(Group), client, Rc::new(Binder), registry, for_answers);
+        options.env.insert("XDG_RUNTIME_DIR".into(), home.into());
+        let (planted, count) = (is_planted.clone(), starts.clone());
+        options.start = Box::new(move |config| {
+            count.set(count.get() + 1);
+            let (planted, engine) = (planted.clone(), config.engine);
+            // Not a task of the engine: this panic is one of the tick.
+            let engine: EngineCall = Rc::new(move |path, body| {
+                assert!(!planted.get(), "planted in a tick");
+                engine(path, body)
+            });
+            start_relay(RelayConfig { engine, refresh_ms: 20, ..config })
+        });
+        let relay = RelaySupervisor::new(options);
+        relay.start().await;
+        assert!(relay.is_running());
+
+        let deliver = async |text: &str| {
+            let sender = json!({ "machineId": MACHINE, "sessionId": SESSION, "name": "made-up", "mode": "prompting", "agent": "claude" });
+            let target = json!({ "sourceId": "codex", "scopeTag": "c".repeat(32), "type": "codex", "appId": SESSION });
+            let body = json!({ "api": 2, "target": target, "sender": sender, "remainingMs": 9000,
+                "message": { "msgId": SESSION, "text": text, "hopChain": [] } });
+            relay.peer_deliver_exact(body.into(), &MACHINE.repeat(4)).await.body.to_value()["outcome"].clone()
+        };
+        assert_eq!(deliver("a made-up panic").await, "unknown");
+        // The relay goes on: this binding has no home.
+        assert_eq!((deliver("made-up").await, relay.is_running()), (json!("not-sent"), true));
+
+        is_planted.set(true);
+        until("the end of the relay", || !relay.is_running()).await;
+        is_planted.set(false);
+        relay.check().await;
+        assert_eq!((relay.is_running(), starts.get()), (true, 2));
+        assert_eq!(deliver("made-up").await, "not-sent");
+        relay.stop().await;
+    }
+
+    /// The hook of `program::start` is for the whole process, so the work is in a program of its own.
+    #[test]
+    fn a_panic_in_a_call_or_a_tick_does_not_end_the_engine_and_a_later_check_starts_the_relay_again() {
+        const HOME: &str = "ASB_TEST_RELAY_PANIC_HOME";
+        if let Ok(home) = std::env::var(HOME) {
+            program::start(Runtime::Node);
+            crate::runtime().unwrap().block_on(LocalSet::new().run_until(check_panics(&home)));
+            println!("goes on");
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child.env_clear().env("PATH", std::env::var_os("PATH").unwrap()).env(HOME, home.path());
+        child.args(["a_panic_in_a_call_or_a_tick_does_not_end_the_engine", "--nocapture"]);
+        let output = child.output().unwrap();
+        let text = |data: &[u8]| String::from_utf8_lossy(data).into_owned();
+        let seen = (output.status.code(), text(&output.stderr), text(&output.stdout).contains("goes on"));
+        let log = "Error: planted in a call\nError: planted in a tick\n".to_owned();
+        assert_eq!(seen, (Some(0), log, true));
+    }
 }
