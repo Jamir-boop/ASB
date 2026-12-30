@@ -355,7 +355,7 @@ fn only_a_list_of_features_with_all_fields_is_valid() {
         feature.extend(row(changes));
         Value::from(feature)
     };
-    let valid = |reply: Value| features_valid(&reply);
+    let valid = |reply: Value| features_valid(&row(reply));
     let phone = feature(json!({ "id": "phone", "state": "partial", "page": "phone", "switch": false }));
     assert!(valid(json!({ "features": [feature(json!({})), phone] })));
     assert!(valid(json!({ "features": [], "more": 1 })));
@@ -376,9 +376,7 @@ fn only_a_list_of_features_with_all_fields_is_valid() {
     ] {
         assert!(!valid(json!({ "features": features })), "{features}");
     }
-    for reply in [json!(null), json!([]), json!({})] {
-        assert!(!valid(reply));
-    }
+    assert!(!valid(json!({})));
 }
 
 fn phone_status(changes: Value) -> Row {

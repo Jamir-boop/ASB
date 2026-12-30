@@ -650,7 +650,7 @@ mod commands {
         }
 
         fn connector(&self) -> Result<Value, String> {
-            cli::connector_command(&self.prefix, &["list"])
+            cli::connector_command(&self.prefix, &["list"]).map(Value::from)
         }
 
         fn file(&self, name: &str) -> String {
@@ -669,7 +669,7 @@ mod commands {
         let program =
             Program::new(r#"cd "$(dirname "$0")"; printf '%s\n' "$@" > args; cat > input; printf '{"accounts": []}'"#);
         let result = cli::connector_command(&program.prefix, &["check", "--name", "work"]);
-        assert_eq!(result, Ok(json!({ "accounts": [] })));
+        assert_eq!(result.map(Value::from), Ok(json!({ "accounts": [] })));
         assert_eq!((&*program.file("args"), &*program.file("input")), ("connector\ncheck\n--name\nwork\n--json\n", ""));
         for (arguments, seconds) in [
             (["check", "--name"], 15),
@@ -743,11 +743,12 @@ mod commands {
             let limit = Duration::from_secs(60);
             let arguments = ["add", "panel"];
             cli::cli_json_command(&program.prefix, "features", &arguments, limit, "features", json_on_error)
+                .map(Value::from)
         };
         assert_eq!(run(true), Ok(failed.clone()));
         assert_eq!(run(false).unwrap_err(), "asb features: panel failed");
         let result = cli::features_command(&program.prefix, &["add", "panel"]);
-        assert_eq!(result, Ok(failed));
+        assert_eq!(result.map(Value::from), Ok(failed));
         let list = printing(b"[]", 1, "asb features: panel failed\\n");
         assert_eq!(cli::features_command(&list.prefix, &["add"]).unwrap_err(), "asb features: panel failed");
     }

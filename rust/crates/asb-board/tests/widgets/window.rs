@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use crate::engine::Engine;
 use crate::harness::{
     Activity, Settings, TOKEN, accessible_text, account, application, board_start, dashboard, is_idle, run_for, settle,
-    wait_until, without_new_threads,
+    wait_until,
 };
 use crate::real_input::Pointer;
 
@@ -56,7 +56,7 @@ impl Board {
         let activity = Rc::new(Activity::default());
         start.activity = activity.clone();
         change(&mut start);
-        let window = SwitchboardWindow::new(&application(), start).unwrap();
+        let window = SwitchboardWindow::new(&application(), start);
         Self { window, engine, activity, folder, _settings: settings }
     }
 
@@ -501,11 +501,11 @@ pub fn a_lost_stream_follows_a_moved_engine_and_closes_the_board_on_a_quit() {
         follow: Box::new(move |program, request| {
             assert_eq!(program, "/opt/asb");
             requests.lock().unwrap().push(serde_json::from_str(request).unwrap());
-            Ok(given.lock().unwrap().pop().unwrap().into_bytes())
+            Ok(given.lock().unwrap().pop().unwrap())
         }),
         follow_wait: Duration::ZERO,
     };
-    let start: Launcher = Arc::new(LauncherStart::start(Cursor::new(format!("{line}\n")), hooks).unwrap());
+    let start: Launcher = Arc::new(LauncherStart::start(Cursor::new(format!("{line}\n")), hooks));
     assert_eq!(start.address().unwrap(), first.base);
     let board = Board::new(false, |options| {
         options.base = first.base.clone();
@@ -550,7 +550,7 @@ pub fn a_failed_early_request_gives_a_normal_refresh() {
         follow: Box::new(|_, _| Err("no program".into())),
         follow_wait: Duration::ZERO,
     };
-    let start: Launcher = Arc::new(LauncherStart::start(Cursor::new(format!("{line}\n")), hooks).unwrap());
+    let start: Launcher = Arc::new(LauncherStart::start(Cursor::new(format!("{line}\n")), hooks));
     let board = Board::new(false, |options| options.first_load = Some(start));
     assert_eq!(board.engine.count(DASHBOARD), 0);
     wait_until(|| board.window.state().refresh.dashboard.borrow().is_some());
@@ -585,23 +585,6 @@ pub fn reconnect_keeps_the_board_and_preferences_and_uses_the_new_engine() {
     assert_eq!(*window.state().base.borrow(), second.base);
 }
 
-pub fn a_reconnect_with_no_free_thread_reads_the_new_engine_at_the_next_tick() {
-    let board = Board::shown();
-    let (window, state) = (&board.window, board.window.state());
-    let second = Engine::new();
-    second.say(DASHBOARD, &dashboard(json!({ "sourcesRevision": "second" })));
-    if without_new_threads(|| window.reconnect(&second.base)).is_none() {
-        return;
-    }
-    assert!(!state.refresh.queue.is_loading.get() && state.refresh.timer.is_set());
-    let _ = window.tick();
-    wait_until(|| second.count(DASHBOARD) > 0 && is_idle(window));
-    // A report that gets no thread ends the tick before its read.
-    state.report.last.take();
-    let _ = without_new_threads(|| window.tick());
-    assert!(!state.refresh.queue.is_loading.get());
-}
-
 pub fn a_tick_that_fails_does_not_run_again_until_the_next_event() {
     let board = Board::shown();
     let (window, refresh) = (&board.window, &board.window.state().refresh);
@@ -619,19 +602,6 @@ pub fn a_tick_that_fails_does_not_run_again_until_the_next_event() {
     assert_eq!(board.engine.count(DASHBOARD), count);
     window.sync_tick();
     wait_until(|| board.engine.count(DASHBOARD) > count);
-}
-
-pub fn a_window_that_gets_no_thread_is_not_made() {
-    // The first window of a program can start threads of GTK.
-    let board = Board::shown();
-    let start = board_start(&board.engine.base, board.folder.path());
-    let windows = application().windows().len();
-    board.engine.take_requests();
-    let Some(made) = without_new_threads(|| SwitchboardWindow::new(&application(), start)) else { return };
-    assert!(made.is_none());
-    assert_eq!(application().windows().len(), windows);
-    run_for(100);
-    assert_eq!(board.engine.requests(), [""; 0]);
 }
 
 pub fn board_opens_a_tray_window_only_for_its_own_client_id() {

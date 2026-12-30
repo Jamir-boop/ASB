@@ -13,7 +13,7 @@ use super::features::FeaturesEditor;
 use super::machines::MachinesEditor;
 use super::phone::PhoneEditor;
 use super::sources::AppSourcesEditor;
-use super::{Editor, EditorOwner, Preferences, call, run};
+use super::{Editor, EditorOwner, Preferences, call};
 use crate::board::window::SwitchboardWindow;
 use crate::ui::callback::guard;
 use crate::ui::helpers::{SHORTCUT_MASK, label, remove_children, set_accessible_label, set_css_class};
@@ -197,7 +197,6 @@ impl PreferencesWindow {
         let on = |work: fn(&Self)| {
             call(weak, move |preferences| {
                 work(preferences);
-                Ok(())
             })
         };
         preferences.window.connect_close_request({
@@ -224,13 +223,12 @@ impl PreferencesWindow {
         preferences.section_list.connect_row_activated({
             let weak = weak.clone();
             move |_, row| {
-                run(|| {
+                guard((), || {
                     if let Some(preferences) = weak.upgrade()
                         && let Some(row) = row.downcast_ref::<adw::ActionRow>()
                     {
                         preferences.show_section(&section_name(&row.title()));
                     }
-                    Ok(())
                 });
             }
         });
@@ -280,7 +278,7 @@ impl PreferencesWindow {
     /// The revision of the profiles in the engine, for the Profiles editor.
     pub fn observe_revision(&self, revision: Option<&str>) {
         if let Some(editor) = self.editor::<AppSourcesEditor>() {
-            let _ = editor.observe_revision(revision);
+            editor.observe_revision(revision);
         }
     }
 
@@ -429,7 +427,7 @@ impl PreferencesWindow {
 
     pub fn cancel_dialogs(&self) {
         if let Some(editor) = self.editor::<AppSourcesEditor>() {
-            let _ = editor.cancel_dialogs();
+            editor.cancel_dialogs();
         }
         for toplevel in gtk::Window::list_toplevels() {
             let Ok(window) = toplevel.downcast::<gtk::Window>() else { continue };

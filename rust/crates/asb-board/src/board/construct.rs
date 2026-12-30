@@ -24,8 +24,7 @@ use crate::ui::program_file;
 use crate::ui::strip::SessionStrip;
 
 impl SwitchboardWindow {
-    /// `false` when the system gives no thread, as for `request`: the window is not complete then.
-    pub(super) fn construct(&self, start: BoardStart) -> bool {
+    pub(super) fn construct(&self, start: BoardStart) {
         let host = Rc::new(WindowHost { window: self.downgrade() });
         let _ = self.imp().host.set(host);
         set_host(self, self.owner());
@@ -71,15 +70,11 @@ impl SwitchboardWindow {
         let refresh_button = self.build_refresh_button();
         self.build_widgets(refresh_button, &layout_error);
         self.apply_saved_theme();
-        if !self.publish_palette() {
-            return false;
-        }
+        self.publish_palette();
         self.follow_style_manager();
         self.connect_realize(|window| guard((), || window.watch_layout()));
         self.start_tick();
-        if !self.start_events() {
-            return false;
-        }
+        self.start_events();
         if let Some(dashboard) = start.dashboard {
             self.apply_dashboard(Some(dashboard), None, None, false);
         } else if let Some(launcher) = start.first_load {
@@ -87,12 +82,11 @@ impl SwitchboardWindow {
             state.refresh.queue.is_loading.set(true);
             if !self.take_first_dashboard(&launcher) {
                 state.refresh.queue.is_loading.set(false);
-                return self.refresh(false, false);
+                self.refresh(false, false);
             }
         } else {
-            return self.refresh(false, false);
+            self.refresh(false, false);
         }
-        true
     }
 
     fn add_row_actions(&self) {
@@ -152,9 +146,7 @@ impl SwitchboardWindow {
 
     fn build_refresh_button(&self) -> gtk::Button {
         let button = gtk::Button::builder().icon_name("view-refresh-symbolic").tooltip_text("Refresh sessions").build();
-        let clicked = self.call(|window| {
-            window.refresh(true, false);
-        });
+        let clicked = self.call(|window| window.refresh(true, false));
         button.connect_clicked(move |_| clicked());
         button
     }

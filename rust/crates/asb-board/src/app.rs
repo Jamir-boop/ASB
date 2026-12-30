@@ -98,7 +98,6 @@ pub struct SwitchboardApplication {
     open_window: Cell<String>,
     windows: RefCell<Vec<(&'static str, Rc<dyn Activity>)>>,
     heap_trim: Source,
-    no_window: Cell<Option<gio::ApplicationHoldGuard>>,
 }
 
 impl SwitchboardApplication {
@@ -113,7 +112,6 @@ impl SwitchboardApplication {
             open_window: Cell::new(std::mem::take(&mut start.open_window)),
             windows: RefCell::default(),
             heap_trim: Source::default(),
-            no_window: Cell::default(),
             start,
         });
         this.connect();
@@ -244,12 +242,7 @@ impl SwitchboardApplication {
                     activity: self.link(),
                     hooks: (self.start.board_hooks)(),
                 };
-                let Some(window) = SwitchboardWindow::new(&self.application, start) else {
-                    // As in 1.26.0, the program stays without a window until a signal or the engine ends it.
-                    self.no_window.set(Some(self.application.hold()));
-                    return;
-                };
-                window.upcast()
+                SwitchboardWindow::new(&self.application, start).upcast()
             }
         };
         window.present();

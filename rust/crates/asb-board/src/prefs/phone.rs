@@ -9,7 +9,7 @@ use adw::prelude::*;
 use gtk::{cairo, glib, pango};
 use serde_json::{Value, json};
 
-use super::{Editor, EditorOwner, EditorRequest, Preferences, Step, boxed_list, call, clear_list, run, set_row_label};
+use super::{Editor, EditorOwner, EditorRequest, Preferences, boxed_list, call, clear_list, set_row_label};
 use crate::logic::cards::QR_HELP;
 use crate::logic::cards::times::{age_text, now_ms};
 use crate::logic::phone_text::{
@@ -343,21 +343,18 @@ impl PhoneEditor {
     }
 
     fn connect_signals(&self) {
-        let on = |work: fn(&Rc<Self>) -> Step| call(&self.this, work);
+        let on = |work: fn(&Rc<Self>)| call(&self.this, work);
         let clicked = on(|editor| {
             editor.confirm_delete_files();
-            Ok(())
         });
         self.files_delete.connect_clicked(move |_| clicked());
         let changed = on(|editor| {
             editor.send_text_changed();
-            Ok(())
         });
         self.send_text.connect_active_notify(move |_| changed());
         let changed = on(|editor| {
             editor.update_hook_status();
             editor.answer_changed();
-            Ok(())
         });
         self.answer.connect_active_notify(move |_| changed());
         let clicked = on(|editor| editor.apply_settings());
@@ -368,7 +365,6 @@ impl PhoneEditor {
         self.pair.connect_clicked(move |_| clicked());
         let clicked = on(|editor| {
             editor.copy_pairing();
-            Ok(())
         });
         self.copy.connect_clicked(move |_| clicked());
         let editor = self.this.clone();
@@ -452,9 +448,9 @@ impl PhoneEditor {
     }
 
     /// Reads the count and the size of the phone files, or deletes them all.
-    fn request_phone_files(&self, is_delete: bool) -> Step {
+    fn request_phone_files(&self, is_delete: bool) {
         if self.is_done() || !self.is_active.get() || self.is_files_loading.get() {
-            return Ok(());
+            return;
         }
         let generation = self.files_generation.get() + 1;
         self.files_generation.set(generation);
@@ -469,7 +465,7 @@ impl PhoneEditor {
         };
         request.send(&self.this, move |editor, reply| {
             if editor.is_done() || !editor.is_active.get() || generation != editor.files_generation.get() {
-                return Ok(());
+                return;
             }
             editor.is_files_loading.set(false);
             match reply {
@@ -482,7 +478,6 @@ impl PhoneEditor {
                 reply => editor.render_files(&reply.map_or(Value::Null, Value::Object)),
             }
             editor.update_controls();
-            Ok(())
         })
     }
 
@@ -502,13 +497,11 @@ impl PhoneEditor {
         dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
-        let delete =
-            call(
-                &self.this,
-                |editor| {
-                    if editor.can_delete_files() { editor.request_phone_files(true) } else { Ok(()) }
-                },
-            );
+        let delete = call(&self.this, |editor| {
+            if editor.can_delete_files() {
+                editor.request_phone_files(true);
+            }
+        });
         dialog.connect_response(Some("delete"), move |_, _| delete());
         let editor = self.this.clone();
         dialog.connect_closed(move |closed| {
@@ -543,7 +536,7 @@ impl PhoneEditor {
     }
 
     /// Shows a status. `sync_form` also writes the form, unless it has edits that are not saved.
-    fn render_status(&self, status: Row, sync_form: bool) -> Step {
+    fn render_status(&self, status: Row, sync_form: bool) {
         self.status.replace(status.clone());
         self.is_loaded.set(true);
         self.has_message.set(status.contains_key("message"));
@@ -559,7 +552,9 @@ impl PhoneEditor {
             self.render_form(&status);
         }
         self.update_devices();
-        if sync_form && self.is_active.get() { self.request_phone_files(false) } else { Ok(()) }
+        if sync_form && self.is_active.get() {
+            self.request_phone_files(false);
+        }
     }
 
     fn render_form(&self, status: &Row) {
@@ -655,7 +650,7 @@ impl PhoneEditor {
             let (editor, identity) = (self.this.clone(), identity.clone());
             switch.connect_active_notify(move |switch| {
                 if let Some(editor) = editor.upgrade() {
-                    run(|| editor.device_permission_changed(switch, &identity, key));
+                    guard((), || editor.device_permission_changed(switch, &identity, key));
                 }
             });
             self.devices.append(&switch);
@@ -664,31 +659,31 @@ impl PhoneEditor {
         DeviceRow { identity, remove, switches }
     }
 
-    fn device_permission_changed(&self, switch: &adw::SwitchRow, identity: &str, key: &str) -> Step {
+    fn device_permission_changed(&self, switch: &adw::SwitchRow, identity: &str, key: &str) {
         if !self.is_loaded.get() || self.is_loading.get() || !self.is_active.get() || !switch.get_sensitive() {
-            return Ok(());
+            return;
         }
         let status = self.status.borrow().clone();
         let mut devices = list(&status, "devices").iter().filter_map(Value::as_object);
-        let Some(device) = devices.find(|device| device.text("id") == identity) else { return Ok(()) };
+        let Some(device) = devices.find(|device| device.text("id") == identity) else { return };
         if switch.is_active() == is_allowed(device, key) {
-            return Ok(());
+            return;
         }
         let flag = |(name, _): (&str, &str)| {
             let is_on = if name == key { switch.is_active() } else { is_allowed(device, name) };
             (name.to_owned(), is_on.into())
         };
         let flags = DEVICE_SWITCHES.map(flag).into_iter().collect();
-        self.request_phone(&PhoneRequest::Permissions(identity.into()), Some(Value::Object(flags)))
+        self.request_phone(&PhoneRequest::Permissions(identity.into()), Some(Value::Object(flags)));
     }
 
     // The requests
 
-    fn request_phone(&self, request: &PhoneRequest, body: Option<Value>) -> Step {
+    fn request_phone(&self, request: &PhoneRequest, body: Option<Value>) {
         let is_poll = *request == PhoneRequest::Poll;
         let is_busy = self.is_loading.get() || is_poll && self.is_poll_loading.get();
         if self.is_done() || !self.is_active.get() || is_busy {
-            return Ok(());
+            return;
         }
         if is_poll {
             self.is_poll_loading.set(true);
@@ -717,23 +712,22 @@ impl PhoneEditor {
         let base = self.base.borrow().clone();
         EditorRequest { base, route, method, body, revision: None }.send(&self.this, move |editor, reply| {
             if editor.is_done() || !editor.is_active.get() || generation != editor.generation.get() {
-                return Ok(());
+                return;
             }
             if is_poll {
                 editor.is_poll_loading.set(false);
                 if editor.expire_pairing() {
-                    return Ok(());
+                    return;
                 }
             } else {
                 editor.is_loading.set(false);
             }
-            editor.take_reply(&request, reply, sync_form)?;
+            editor.take_reply(&request, reply, sync_form);
             editor.update_controls();
-            Ok(())
         })
     }
 
-    fn take_reply(&self, request: &PhoneRequest, reply: Result<Row, String>, sync_form: bool) -> Step {
+    fn take_reply(&self, request: &PhoneRequest, reply: Result<Row, String>, sync_form: bool) {
         let is_pairing = *request == PhoneRequest::Pairing;
         let is_valid = |reply: &Row| if is_pairing { pairing_of(reply, now_ms()).is_some() } else { is_status(reply) };
         let reply =
@@ -742,20 +736,20 @@ impl PhoneEditor {
                 Err(error) => {
                     self.message.set_label(c_text(&error));
                     self.retry.set_visible(!self.is_loaded.get());
-                    return Ok(());
+                    return;
                 }
             };
         if is_pairing {
             self.show_pairing(&reply);
             self.message.set_label("");
-            return Ok(());
+            return;
         }
         if *request == PhoneRequest::Settings {
             // The saved values replace the edits.
             self.form_loaded.take();
         }
         let warning = reply.text("warning").to_owned();
-        self.render_status(reply, sync_form)?;
+        self.render_status(reply, sync_form);
         let feedback = match request {
             PhoneRequest::Read | PhoneRequest::Poll | PhoneRequest::Pairing => "",
             PhoneRequest::Settings | PhoneRequest::Permissions(_) => "Saved.",
@@ -766,7 +760,6 @@ impl PhoneEditor {
         if *request == PhoneRequest::Poll {
             self.check_pairing();
         }
-        Ok(())
     }
 
     /// Ends the pairing when a new phone is there, or when the engine has no such code any more.
@@ -796,9 +789,9 @@ impl PhoneEditor {
         self.is_loaded.get() && !self.is_loading.get() && self.is_active.get()
     }
 
-    fn apply_settings(&self) -> Step {
+    fn apply_settings(&self) {
         if !self.is_ready() {
-            return Ok(());
+            return;
         }
         let form = self.form();
         let mut body = json!({
@@ -813,23 +806,23 @@ impl PhoneEditor {
             body["message"] = form.message.into();
         }
         self.stop_pairing();
-        self.request_phone(&PhoneRequest::Settings, Some(body))
+        self.request_phone(&PhoneRequest::Settings, Some(body));
     }
 
-    fn pair_phone(&self) -> Step {
+    fn pair_phone(&self) {
         if !self.is_ready() || !self.status.borrow().truthy("running") {
-            return Ok(());
+            return;
         }
         self.stop_pairing();
-        self.request_phone(&PhoneRequest::Pairing, Some(json!({})))
+        self.request_phone(&PhoneRequest::Pairing, Some(json!({})));
     }
 
-    fn revoke_device(&self, identity: &str) -> Step {
+    fn revoke_device(&self, identity: &str) {
         if !self.is_ready() {
-            return Ok(());
+            return;
         }
         self.stop_pairing();
-        self.request_phone(&PhoneRequest::Revoke(identity.into()), Some(json!({})))
+        self.request_phone(&PhoneRequest::Revoke(identity.into()), Some(json!({})));
     }
 
     // The pairing
@@ -884,11 +877,7 @@ impl PhoneEditor {
         if self.expire_pairing() {
             return glib::ControlFlow::Break;
         }
-        if self.request_phone(&PhoneRequest::Poll, None).is_err() {
-            // An error ends the timer, as in Python.
-            self.poll_timer.end();
-            return glib::ControlFlow::Break;
-        }
+        self.request_phone(&PhoneRequest::Poll, None);
         glib::ControlFlow::Continue
     }
 
@@ -920,7 +909,7 @@ impl Editor for PhoneEditor {
         if is_active {
             // The addresses can change while the pane is hidden, so each open reads them again; `render_status` keeps form edits.
             self.is_loaded.set(false);
-            let _ = self.request_phone(&PhoneRequest::Read, None);
+            self.request_phone(&PhoneRequest::Read, None);
             return;
         }
         self.is_loading.set(false);

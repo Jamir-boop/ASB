@@ -255,7 +255,7 @@ pub fn external_add_reuses_selection_and_keeps_every_raw_dirty_field() {
     let row = editor.row("Main").row.clone();
     let raw = editor.edit_all_fields();
     assert!(editor.is_dirty());
-    editor.observe_revision(Some(&revision("b"))).unwrap();
+    editor.observe_revision(Some(&revision("b")));
     assert!(editor.table.get_sensitive() && editor.dialog().form.get_sensitive());
     let updated = [
         main_source(json!({ "sessionCount": 3 })),
@@ -268,7 +268,7 @@ pub fn external_add_reuses_selection_and_keeps_every_raw_dirty_field() {
     assert_eq!(editor.values(), raw);
     assert!(editor.is_dirty());
     editor.page.requests();
-    editor.observe_revision(Some(&revision("b"))).unwrap();
+    editor.observe_revision(Some(&revision("b")));
     assert_eq!(editor.page.requests(), [""; 0]);
     // The form starts from the new revision, so its save is no conflict.
     editor.dialog().name.set_text("Draft");
@@ -281,7 +281,7 @@ pub fn remote_claude_choice_loads_clean_makes_the_form_dirty_and_is_saved() {
     let editor = Profiles::open();
     let claude =
         json!({ "id": "claude", "provider": "claude-desktop-code", "label": "Claude", "remoteClaude": "bridge" });
-    editor.open_source(&object(main_source(claude))).unwrap();
+    editor.open_source(&object(main_source(claude)));
     assert_eq!(editor.dialog().remote_claude.selected(), 1);
     assert!(!editor.is_dirty());
     editor.dialog().remote_claude.set_selected(2);
@@ -364,7 +364,7 @@ pub fn revision_changes_during_a_mutation_coalesce_and_are_not_lost() {
     editor.dialog().name.set_text("My edit");
     editor.save();
     for letter in ["b", "c"] {
-        editor.observe_revision(Some(&revision(letter))).unwrap();
+        editor.observe_revision(Some(&revision(letter)));
     }
     editor.reload();
     assert_eq!(editor.page.requests(), ["POST /api/sources"]);
@@ -376,7 +376,7 @@ pub fn revision_changes_during_a_mutation_coalesce_and_are_not_lost() {
     assert_eq!((editor.report().revision, editor.rows().len()), (Some(revision("c")), 3));
     assert!(!editor.is_loading.get());
     editor.reload();
-    editor.observe_revision(Some(&revision("a"))).unwrap();
+    editor.observe_revision(Some(&revision("a")));
     editor.page.requests();
     // The reply of the first read starts the second one.
     editor.reply(&sources, &json!(revision("c")));
@@ -390,7 +390,7 @@ pub fn failed_revision_refresh_retries_once_on_the_next_304() {
     let editor = Profiles::open();
     let mut sources = editor.sources();
     let raw = editor.edit_all_fields();
-    editor.observe_revision(Some(&revision("b"))).unwrap();
+    editor.observe_revision(Some(&revision("b")));
     editor.reload();
     editor.fail(SOURCES, "Cannot load app sources.");
     assert_eq!(editor.page.requests(), ["GET /api/sources"]);
@@ -398,7 +398,7 @@ pub fn failed_revision_refresh_retries_once_on_the_next_304() {
     assert_eq!(editor.values(), raw);
     assert_eq!(editor.message(), "Cannot load app sources.");
     // The board names the revision again with each reply of the list.
-    editor.observe_revision(Some(&revision("b"))).unwrap();
+    editor.observe_revision(Some(&revision("b")));
     assert_eq!(editor.page.requests(), ["GET /api/sources"]);
     assert!(editor.is_loading.get());
     sources.push(main_source(json!({ "id": "added-later" })));
@@ -406,7 +406,7 @@ pub fn failed_revision_refresh_retries_once_on_the_next_304() {
     assert_eq!((editor.report().revision, editor.rows().len()), (Some(revision("b")), 3));
     assert_eq!(editor.values(), raw);
     editor.page.requests();
-    editor.observe_revision(Some(&revision("b"))).unwrap();
+    editor.observe_revision(Some(&revision("b")));
     assert_eq!(editor.page.requests(), [""; 0]);
 }
 
@@ -1367,7 +1367,8 @@ pub fn connector_refresh_runs_every_10_seconds_only_while_the_page_shows_and_one
 pub fn connector_runner_calls_the_command_in_a_worker_thread_and_replies_in_the_main_loop() {
     use std::os::unix::fs::PermissionsExt;
 
-    use asb_board::prefs::connector::run_in_thread;
+    use asb_board::net::cli::connector_command;
+    use asb_board::prefs::run_in_thread;
 
     let folder = tempfile::tempdir().unwrap();
     let program = folder.path().join("asb");
@@ -1380,6 +1381,7 @@ pub fn connector_runner_calls_the_command_in_a_worker_thread_and_replies_in_the_
         let reply = replies.clone();
         let arguments = arguments.iter().map(|argument| argument.to_string()).collect();
         run_in_thread(
+            connector_command,
             program,
             arguments,
             Box::new(move |result| {
@@ -2229,7 +2231,7 @@ pub fn usage_backup_loads_applies_backs_up_handles_errors_and_runs_file_jobs() {
     assert_eq!(backup.message.label(), "Importing…");
     // BPM-311: refresh timer firing during a file job does nothing.
     let waiting_before = backup.page.engine.waiting();
-    backup.refresh_now().unwrap();
+    backup.refresh_now();
     assert_eq!(backup.page.engine.waiting(), waiting_before);
     backup.page.owner.finish_file_job(Err("This file is not an ASB usage export.".into()));
     assert_eq!(backup.message.label(), "This file is not an ASB usage export.");
@@ -2787,7 +2789,7 @@ pub fn preferences_window_sections_navigation_escape_and_lazy_editors() {
     assert!(preferences.editor::<AppSourcesEditor>().is_some());
     wait_until(|| preferences.profiles_report().is_some_and(|r| r.revision.as_deref() == Some(revision("a").as_str())));
     let profiles_editor = preferences.editor::<AppSourcesEditor>().unwrap();
-    profiles_editor.open_source(&object(main_source(json!({})))).unwrap();
+    profiles_editor.open_source(&object(main_source(json!({}))));
     settle(preferences.window());
     // Escape while profile dialog is mapped returns Proceed (leaves Preferences open).
     assert_eq!(preferences.window_key(gdk::Key::Escape, gdk::ModifierType::empty()), glib::Propagation::Proceed);
@@ -2991,7 +2993,7 @@ pub fn only_the_shown_page_of_preferences_is_active() {
     show("profiles");
     let profiles = preferences.editor::<AppSourcesEditor>().unwrap();
     wait_until(|| !profiles.rows().is_empty());
-    profiles.open_source(&object(main_source(json!({})))).unwrap();
+    profiles.open_source(&object(main_source(json!({}))));
     settle(preferences.window());
     let name = profiles.dialog().unwrap().name.clone();
     name.set_text("Draft");

@@ -67,7 +67,7 @@ impl Calls {
 
 /// A start with a full line, after its first request, and what it sends to the application.
 fn follow(hooks: LauncherHooks<&'static str>, line: &[u8]) -> (LauncherStart<&'static str>, Receiver<LauncherEvent>) {
-    let start = LauncherStart::start(input(line), hooks).unwrap();
+    let start = LauncherStart::start(input(line), hooks);
     outcome(&start).unwrap();
     let (send, events) = channel();
     start.reconnect(move |event| send.send(event).unwrap());
@@ -102,7 +102,7 @@ fn reconnect_lines_are_delivered_in_order_and_eof_ends_the_reader() {
     let cut = line(&json!({ "url": "http://127.0.0.1:4632", "token": "incomplete" }));
     let data = [&line(&json!({}))[..], b"invalid\n", &[b'x'; 5000], b"\n\xff\n", &second, &third, cut.trim_ascii_end()];
     let calls = Calls::default();
-    let start = LauncherStart::start(input(&data.concat()), calls.hooks(&["{}"])).unwrap();
+    let start = LauncherStart::start(input(&data.concat()), calls.hooks(&["{}"]));
     assert_eq!(start.address().unwrap(), BASE);
     let (send, events) = channel();
     start.reconnect(move |event| send.send(event).unwrap());
@@ -131,11 +131,11 @@ fn the_rest_of_a_line_that_is_too_long_is_no_line() {
         Parts([first, &long].concat().into_iter())
     };
     let third = line(&json!({ "url": "http://127.0.0.1:4633", "token": "third" }));
-    let start = LauncherStart::start(parts(&[full_line()], third.clone()), Calls::default().hooks(&["{}"])).unwrap();
+    let start = LauncherStart::start(parts(&[full_line()], third.clone()), Calls::default().hooks(&["{}"]));
     let (send, events) = channel();
     start.reconnect(move |event| send.send(event).unwrap());
     assert_eq!(events.recv_timeout(Duration::from_secs(5)).unwrap(), moved("http://127.0.0.1:4633", "third"));
-    let start = LauncherStart::start(parts(&[], third), Calls::default().hooks(&["{}"])).unwrap();
+    let start = LauncherStart::start(parts(&[], third), Calls::default().hooks(&["{}"]));
     assert!(start.address().is_err());
 }
 
@@ -144,7 +144,7 @@ fn address_changes_before_the_application_is_ready_wait_in_order() {
     let second = line(&json!({ "url": "http://127.0.0.1:4631", "token": "b" }));
     let (reader, mut writer) = pipe().unwrap();
     writer.write_all(&[full_line(), second].concat()).unwrap();
-    let start = LauncherStart::start(reader, Calls::default().hooks(&["{}"])).unwrap();
+    let start = LauncherStart::start(reader, Calls::default().hooks(&["{}"]));
     outcome(&start).unwrap();
     std::thread::sleep(SHORT);
     let (send, events) = channel();
@@ -341,7 +341,7 @@ fn a_line_of_an_older_launcher_runs_no_follow_helper() {
 #[test]
 fn the_address_line_gives_the_local_url_and_the_token_and_starts_the_first_request() {
     let calls = Calls::default();
-    let start = LauncherStart::start(input(&line(&json!({}))), calls.hooks(&["{}"])).unwrap();
+    let start = LauncherStart::start(input(&line(&json!({}))), calls.hooks(&["{}"]));
     assert_eq!(start.address().unwrap(), BASE);
     assert_eq!(*calls.tokens.lock().unwrap(), [token()]);
     assert_eq!(outcome(&start), Ok("threads"));
@@ -356,7 +356,7 @@ fn the_address_line_gives_the_local_url_and_the_token_and_starts_the_first_reque
 #[test]
 fn the_address_line_gives_the_program_of_the_commands() {
     let program = |line: &[u8]| {
-        let start = LauncherStart::start(input(line), Calls::default().hooks(&["{}"])).unwrap();
+        let start = LauncherStart::start(input(line), Calls::default().hooks(&["{}"]));
         start.address().unwrap();
         start.program()
     };
@@ -375,7 +375,7 @@ fn the_first_result_waits_for_its_window_and_an_error_has_its_text() {
         Err("Cannot load sessions. Check that ASB is running, then refresh.".into())
     };
     let hooks = LauncherHooks { fetch: Box::new(fetch), ..calls.hooks(&["{}"]) };
-    let start = LauncherStart::start(input(&line(&json!({}))), hooks).unwrap();
+    let start = LauncherStart::start(input(&line(&json!({}))), hooks);
     let (send, result) = channel();
     assert!(start.deliver(move |dashboard| send.send(dashboard).unwrap()));
     assert!(!start.deliver(|_| {}));
@@ -385,7 +385,7 @@ fn the_first_result_waits_for_its_window_and_an_error_has_its_text() {
     assert_eq!(error, "Cannot load sessions. Check that ASB is running, then refresh.");
     // An error of the program itself
     let hooks = LauncherHooks { fetch: Box::new(|_, _| panic!("made up")), ..calls.hooks(&["{}"]) };
-    let start = LauncherStart::start(input(&line(&json!({}))), hooks).unwrap();
+    let start = LauncherStart::start(input(&line(&json!({}))), hooks);
     assert_eq!(outcome(&start), Err("Cannot load sessions.".into()));
 }
 
@@ -410,7 +410,7 @@ fn a_line_that_is_not_an_address_stops_the_start_and_sends_no_request() {
     ];
     for (data, problem) in cases {
         let calls = Calls::default();
-        let start = LauncherStart::start(input(data), calls.hooks(&["{}"])).unwrap();
+        let start = LauncherStart::start(input(data), calls.hooks(&["{}"]));
         assert_eq!(start.address().unwrap_err(), problem, "{}", String::from_utf8_lossy(data));
         std::thread::sleep(Duration::from_millis(5));
         assert!(calls.tokens.lock().unwrap().is_empty() && calls.fetches.lock().unwrap().is_empty());
@@ -423,7 +423,7 @@ fn the_first_line_can_end_with_the_input_and_has_a_limit() {
         let empty = line(&json!({ "more": "" })).len() - 1;
         line(&json!({ "more": "x".repeat(size - empty) }))
     };
-    let address = |data: &[u8]| LauncherStart::start(input(data), Calls::default().hooks(&["{}"])).unwrap().address();
+    let address = |data: &[u8]| LauncherStart::start(input(data), Calls::default().hooks(&["{}"])).address();
     assert_eq!(address(line(&json!({})).trim_ascii_end()).unwrap(), BASE);
     assert_eq!(address(&long(LINE_LIMIT)).unwrap(), BASE);
     assert_eq!(address(long(LINE_LIMIT).trim_ascii_end()).unwrap(), BASE);

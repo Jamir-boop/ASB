@@ -9,7 +9,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 
-use super::{Done, Editor, EditorOwner, EditorRequest, Preferences, Step, Stopped, boxed_list, call, clear_list, run};
+use super::{Done, Editor, EditorOwner, EditorRequest, Preferences, boxed_list, call, clear_list};
 use crate::logic::backup::{
     BackupStatus, backup_error_text, backup_made_text, backup_next_text, backup_refresh_delay, backup_settings_body,
     backup_size, backup_when, export_usage_file, import_usage_file, usage_export_name,
@@ -19,7 +19,7 @@ use crate::logic::phone_text::home_folder;
 use crate::logic::row::Row;
 use crate::logic::tooltip::short_home_path;
 use crate::net::request::{Body, Method, Reply, Request};
-use crate::ui::callback::{Source, guard, in_thread, print_error};
+use crate::ui::callback::{Source, guard, in_thread};
 use crate::ui::helpers::{c_text, label, set_accessible_label};
 
 const INVALID_BACKUP: &str = "The usage backup response is not valid. Try again.";
@@ -61,12 +61,7 @@ impl BackupRequest {
 }
 
 /// Runs `export_usage_file` or `import_usage_file` in a background thread.
-pub fn run_file_job_in_thread(
-    is_export: bool,
-    base: String,
-    path: PathBuf,
-    done: Done<Result<String, String>>,
-) -> Step {
+pub fn run_file_job_in_thread(is_export: bool, base: String, path: PathBuf, done: Done<Result<String, String>>) {
     let work = move || {
         let to_value = |reply: Result<Reply, crate::net::request::RequestError>| match reply {
             Ok(Reply::Data(row)) => Ok(Value::Object(row)),
@@ -94,14 +89,7 @@ pub fn run_file_job_in_thread(
             )
         }
     };
-    in_thread(glib::Priority::DEFAULT_IDLE, work, move |result| {
-        done(result);
-    })
-    .map(drop)
-    .map_err(|error| {
-        print_error(error);
-        Stopped
-    })
+    in_thread(glib::Priority::DEFAULT_IDLE, work, done);
 }
 
 fn is_dismissed(error: &glib::Error) -> bool {
@@ -310,21 +298,18 @@ impl UsageBackupEditor {
         editor.open_folder.connect_clicked({
             let action = call(weak, |editor| {
                 editor.open_backup_folder();
-                Ok(())
             });
             move |_| action()
         });
         editor.choose_folder.connect_clicked({
             let action = call(weak, |editor| {
                 editor.choose_backup_folder();
-                Ok(())
             });
             move |_| action()
         });
         editor.use_default.connect_clicked({
             let action = call(weak, |editor| {
                 editor.set_folder("");
-                Ok(())
             });
             move |_| action()
         });
@@ -343,14 +328,12 @@ impl UsageBackupEditor {
         editor.export_button.connect_clicked({
             let action = call(weak, |editor| {
                 editor.export_usage();
-                Ok(())
             });
             move |_| action()
         });
         editor.import_button.connect_clicked({
             let action = call(weak, |editor| {
                 editor.import_usage();
-                Ok(())
             });
             move |_| action()
         });
@@ -441,20 +424,20 @@ impl UsageBackupEditor {
         let editor = self.this.clone();
         self.refresh_timer.set(glib::timeout_add_local_once(delay, move || {
             if let Some(editor) = editor.upgrade() {
-                run(|| editor.refresh_now());
+                guard((), || editor.refresh_now());
             }
         }));
     }
 
-    pub fn refresh_now(&self) -> Step {
+    pub fn refresh_now(&self) {
         self.refresh_timer.end();
-        self.request_backup(BackupRequest::Read, None)
+        self.request_backup(BackupRequest::Read, None);
     }
 
-    fn request_backup(&self, kind: BackupRequest, body: Option<Value>) -> Step {
+    fn request_backup(&self, kind: BackupRequest, body: Option<Value>) {
         if self.is_done() || !self.is_active.get() || self.is_loading.get() || (kind.is_post() && !self.is_loaded.get())
         {
-            return Ok(());
+            return;
         }
         self.is_loading.set(true);
         self.retry.set_visible(false);
@@ -471,7 +454,7 @@ impl UsageBackupEditor {
         };
         request.send(&self.this, move |editor, reply| {
             if editor.is_done() || !editor.is_active.get() || generation != editor.generation.get() {
-                return Ok(());
+                return;
             }
             editor.is_loading.set(false);
             match reply {
@@ -504,13 +487,12 @@ impl UsageBackupEditor {
                 }
             }
             editor.update_controls();
-            Ok(())
         })
     }
 
-    fn apply_settings(&self) -> Step {
+    fn apply_settings(&self) {
         if !self.is_loaded.get() || self.is_loading.get() || !self.is_active.get() {
-            return Ok(());
+            return;
         }
         self.hour.update();
         self.minute.update();
@@ -522,7 +504,7 @@ impl UsageBackupEditor {
             (self.keep.value() as i32).clamp(1, 30) as u32,
             &self.folder.borrow(),
         );
-        self.request_backup(BackupRequest::Apply, Some(body))
+        self.request_backup(BackupRequest::Apply, Some(body));
     }
 
     fn new_cancellable(&self) -> gio::Cancellable {
@@ -545,7 +527,7 @@ impl UsageBackupEditor {
         is_save: bool,
         chooser: &gtk::FileDialog,
         local_error: &'static str,
-        on_path: impl FnOnce(&Rc<Self>, PathBuf) -> Step + 'static,
+        on_path: impl FnOnce(&Rc<Self>, PathBuf) + 'static,
     ) {
         if !self.is_active.get() || self.is_loading.get() || self.is_done() {
             return;
@@ -558,15 +540,15 @@ impl UsageBackupEditor {
         let editor = self.this.clone();
         let done: Done<super::FileReply> = Box::new(move |result| {
             let Some(editor) = editor.upgrade() else { return };
-            run(|| {
+            guard((), || {
                 if editor.is_done() || !editor.is_active.get() || generation != editor.generation.get() {
-                    return Ok(());
+                    return;
                 }
                 editor.is_loading.set(false);
                 editor.update_controls();
                 match result {
                     Ok(file) => match file.path() {
-                        Some(path) => return on_path(&editor, path),
+                        Some(path) => on_path(&editor, path),
                         None => editor.message.set_label(local_error),
                     },
                     Err(error) if !is_dismissed(&error) => {
@@ -574,7 +556,6 @@ impl UsageBackupEditor {
                     }
                     Err(_) => {}
                 }
-                Ok(())
             });
         });
         if is_save {
@@ -595,7 +576,6 @@ impl UsageBackupEditor {
         }
         self.choose(true, false, &chooser, "Choose a local folder.", |editor, path| {
             editor.set_folder(&path.to_string_lossy());
-            Ok(())
         });
     }
 
@@ -621,9 +601,9 @@ impl UsageBackupEditor {
             &cancellable,
             Box::new(move |result| {
                 let Some(editor) = editor.upgrade() else { return };
-                run(|| {
+                guard((), || {
                     if editor.is_done() || !editor.is_active.get() || generation != editor.generation.get() {
-                        return Ok(());
+                        return;
                     }
                     editor.is_loading.set(false);
                     editor.update_controls();
@@ -632,15 +612,14 @@ impl UsageBackupEditor {
                     {
                         editor.message.set_label("Cannot open the folder.");
                     }
-                    Ok(())
                 });
             }),
         );
     }
 
-    fn run_file_job(&self, is_export: bool, path: PathBuf, pending_text: &str) -> Step {
+    fn run_file_job(&self, is_export: bool, path: PathBuf, pending_text: &str) {
         if !self.is_active.get() || self.is_loading.get() || self.is_done() {
-            return Ok(());
+            return;
         }
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
@@ -655,9 +634,9 @@ impl UsageBackupEditor {
             path,
             Box::new(move |result| {
                 let Some(editor) = editor.upgrade() else { return };
-                run(|| {
+                guard((), || {
                     if editor.is_done() || !editor.is_active.get() || generation != editor.generation.get() {
-                        return Ok(());
+                        return;
                     }
                     editor.is_loading.set(false);
                     let text = match result {
@@ -665,7 +644,6 @@ impl UsageBackupEditor {
                     };
                     editor.message.set_label(c_text(&text));
                     editor.update_controls();
-                    Ok(())
                 });
             }),
         )
@@ -729,7 +707,7 @@ impl Editor for UsageBackupEditor {
         }
         self.is_loaded.set(false);
         self.update_controls();
-        let _ = self.request_backup(BackupRequest::Read, None);
+        self.request_backup(BackupRequest::Read, None);
     }
 
     fn close(&self) {

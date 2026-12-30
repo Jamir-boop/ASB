@@ -15,7 +15,7 @@ use gtk::{gdk, gio, glib, pango};
 use serde_json::{Value, json};
 
 use super::window::ProfilesReport;
-use super::{Editor, EditorOwner, EditorRequest, FileReply, Preferences, Step, call, run, set_row_label};
+use super::{Editor, EditorOwner, EditorRequest, FileReply, Preferences, call, set_row_label};
 use crate::logic::cards::bridge::{
     BRIDGE_INSTALL_FAILED, bridge_action, bridge_detail, bridge_self_apps, bridge_state, bridge_state_line,
     bridge_valid, profile_subtitle,
@@ -265,7 +265,7 @@ impl ProfileDialog {
         let header = adw::HeaderBar::new();
         header.set_show_start_title_buttons(false);
         header.set_show_end_title_buttons(false);
-        let button = |text: &str, work: fn(&Rc<AppSourcesEditor>) -> Step| {
+        let button = |text: &str, work: fn(&Rc<AppSourcesEditor>)| {
             let button = gtk::Button::with_label(text);
             let work = call(editor, work);
             button.connect_clicked(move |_| work());
@@ -365,7 +365,6 @@ impl ProfileDialog {
                 if let Some(dialog) = editor.dialog() {
                     dialog.source_color.set_rgba(&rgba(color));
                 }
-                Ok(())
             });
             button.connect_clicked(move |_| choose());
             presets.append(&button);
@@ -461,7 +460,6 @@ impl ProfileDialog {
         set_accessible_label(&button, field.chooser_title);
         let choose = call(editor, move |editor| {
             editor.choose_path(field);
-            Ok(())
         });
         button.connect_clicked(move |_| choose());
         entry.add_suffix(&button);
@@ -714,7 +712,6 @@ impl AppSourcesEditor {
     fn connect_signals(&self) {
         let mapped = call(&self.this, |editor| {
             editor.queue_align();
-            Ok(())
         });
         self.bridge_header.connect_map(move |_| mapped());
         let editor = self.this.clone();
@@ -724,7 +721,7 @@ impl AppSourcesEditor {
                     let known =
                         editor.rows().into_iter().find(|known| known.row.upcast_ref::<gtk::ListBoxRow>() == row);
                     if let Some(known) = known {
-                        let _ = editor.open_source(&known.source());
+                        editor.open_source(&known.source());
                     }
                 });
             }
@@ -812,14 +809,14 @@ impl AppSourcesEditor {
         }
         // A running save or remove keeps the dialog open for its reply.
         if !self.is_saving.get() {
-            let _ = self.cancel_form();
+            self.cancel_form();
         }
         glib::Propagation::Stop
     }
 
-    fn end_edit(&self) -> Step {
+    fn end_edit(&self) {
         if !self.is_editing.get() {
-            return Ok(());
+            return;
         }
         self.is_editing.set(false);
         self.editing_id.take();
@@ -827,26 +824,26 @@ impl AppSourcesEditor {
         self.baseline_source.take();
         self.edit_revision.take();
         self.has_conflict.set(false);
-        self.cancel_dialogs()?;
+        self.cancel_dialogs();
         self.update_controls();
-        self.form_changed()
+        self.form_changed();
     }
 
-    fn color_changed(&self) -> Step {
+    fn color_changed(&self) {
         if let Some(dialog) = self.dialog() {
             dialog.color_row.set_subtitle(&hex_color(&dialog.source_color.rgba()));
         }
-        self.form_changed()
+        self.form_changed();
     }
 
-    fn remote_claude_changed(&self) -> Step {
+    fn remote_claude_changed(&self) {
         if let Some(dialog) = self.dialog()
             && let Some(choice) = REMOTE_CLAUDE.get(dialog.remote_claude.selected() as usize)
         {
             dialog.remote_claude_note.set_label(choice.note);
             describe(&dialog.remote_claude, choice.note);
         }
-        self.form_changed()
+        self.form_changed();
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -855,28 +852,29 @@ impl AppSourcesEditor {
         self.is_editing.get() && baseline.is_some() && *baseline != values
     }
 
-    fn form_changed(&self) -> Step {
-        if self.is_setting_form.get() { Ok(()) } else { self.owner.report_ui() }
+    fn form_changed(&self) {
+        if !self.is_setting_form.get() {
+            self.owner.report_ui();
+        }
     }
 
     /// The engine has profiles with this revision.
-    pub fn observe_revision(&self, revision: Option<&str>) -> Step {
-        let Some(revision) = revision.filter(|revision| !revision.is_empty()) else { return Ok(()) };
+    pub fn observe_revision(&self, revision: Option<&str>) {
+        let Some(revision) = revision.filter(|revision| !revision.is_empty()) else { return };
         if self.observed_revision.borrow().as_deref() == Some(revision) {
-            return Ok(());
+            return;
         }
         self.observed_revision.replace(Some(revision.into()));
         self.is_refresh_queued.set(true);
-        self.flush_refresh()
+        self.flush_refresh();
     }
 
-    fn flush_refresh(&self) -> Step {
+    fn flush_refresh(&self) {
         let is_busy = self.is_loading.get() || self.is_choosing.get();
         if self.is_refresh_queued.get() && self.is_active.get() && !is_busy {
             self.is_refresh_queued.set(false);
-            return self.request_sources(SourceRequest::Read);
+            self.request_sources(SourceRequest::Read);
         }
-        Ok(())
     }
 
     pub fn update_marker_colors(&self) {
@@ -915,8 +913,8 @@ impl AppSourcesEditor {
         (self.sources.borrow().len() as u64) < self.max_sources.get()
     }
 
-    fn provider_changed(&self) -> Step {
-        let Some(dialog) = self.dialog() else { return Ok(()) };
+    fn provider_changed(&self) {
+        let Some(dialog) = self.dialog() else { return };
         let is_fixed = !self.fixed_provider.borrow().is_empty();
         let is_claude = dialog.provider.selected() == CLAUDE && !is_fixed;
         dialog.projects_dir.set_visible(is_claude);
@@ -938,12 +936,12 @@ impl AppSourcesEditor {
         });
         dialog.files_group.set_description(description.as_deref());
         self.update_bridge_row();
-        self.form_changed()
+        self.form_changed();
     }
 
     /// Fills the dialog. An empty profile is a new one.
-    fn set_form(&self, source: &Row) -> Step {
-        let Some(dialog) = self.ensure_dialog() else { return Ok(()) };
+    fn set_form(&self, source: &Row) {
+        let Some(dialog) = self.ensure_dialog() else { return };
         self.is_setting_form.set(true);
         self.is_editing.set(true);
         let identity = source.text("id").to_owned();
@@ -1003,34 +1001,33 @@ impl AppSourcesEditor {
         if let Some(button) = dialog.source_color.first_child() {
             set_accessible_label(&button, &accessible);
         }
-        self.color_changed()?;
+        self.color_changed();
         dialog.set_source_status(source);
-        self.provider_changed()?;
+        self.provider_changed();
         self.form_baseline.replace(Some(dialog.values()));
         self.baseline_source.replace((!is_new).then(|| source.clone()));
         self.edit_revision.replace(self.revision.borrow().clone());
         self.has_conflict.set(false);
         self.is_setting_form.set(false);
         self.update_controls();
-        self.form_changed()
+        self.form_changed();
     }
 
-    pub fn open_source(&self, source: &Row) -> Step {
+    pub fn open_source(&self, source: &Row) {
         let is_first_load = self.is_loading.get() && !self.is_loaded.get();
         if self.is_closed.get() || self.is_saving.get() || self.is_choosing.get() || is_first_load {
-            return Ok(());
+            return;
         }
         self.show_feedback("");
-        self.set_form(source)?;
+        self.set_form(source);
         self.present_dialog();
-        Ok(())
     }
 
     // The list
 
     /// Shows the profiles. `keep_open` keeps the form of the profile in the dialog, when it has edits or the profile did not change.
-    fn render_sources(&self, keep_open: bool) -> Step {
-        let Some(preferences) = self.preferences.upgrade() else { return Ok(()) };
+    fn render_sources(&self, keep_open: bool) {
+        let Some(preferences) = self.preferences.upgrade() else { return };
         let focus = preferences.focus();
         let current = self.current();
         let is_new = self.editing_id.borrow().is_empty();
@@ -1059,7 +1056,7 @@ impl AppSourcesEditor {
         let count = format!("{} of {} profiles", self.sources.borrow().len(), self.max_sources.get());
         self.count.set_label(if self.is_loaded.get() { &count } else { "" });
         if !(keep_open && self.is_editing.get()) {
-            return Ok(());
+            return;
         }
         match current {
             current if keeps_form => {
@@ -1068,7 +1065,6 @@ impl AppSourcesEditor {
                     dialog.set_source_status(&current);
                 }
                 self.update_bridge_row();
-                Ok(())
             }
             Some(current) => self.set_form(&current),
             None => self.cancel_form(),
@@ -1134,11 +1130,11 @@ impl AppSourcesEditor {
         glib::ControlFlow::Break
     }
 
-    fn dialog_closed(self: &Rc<Self>) -> Step {
+    fn dialog_closed(self: &Rc<Self>) {
         if self.is_saving.get() {
-            return Ok(());
+            return;
         }
-        self.end_edit()?;
+        self.end_edit();
         if let Some(index) = self.focus_after_close.take() {
             let last = self.sources.borrow().len().checked_sub(1);
             match last.and_then(|last| self.table.row_at_index(index.min(last) as i32)) {
@@ -1146,7 +1142,6 @@ impl AppSourcesEditor {
                 None => self.add_button.grab_focus(),
             };
         }
-        Ok(())
     }
 
     // ASB Bridge
@@ -1184,20 +1179,20 @@ impl AppSourcesEditor {
     }
 
     /// Reads the Bridge states. One request runs at a time.
-    fn request_bridge(&self, is_refresh: bool) -> Step {
+    fn request_bridge(&self, is_refresh: bool) {
         if !self.is_active.get() || self.is_done() {
-            return Ok(());
+            return;
         }
         if self.is_bridge_loading.get() {
             self.bridge_queued.set(Some(self.bridge_queued.get() == Some(true) || is_refresh));
-            return Ok(());
+            return;
         }
         self.is_bridge_loading.set(true);
         let generation = self.bridge_generation.get();
         let route = if is_refresh { "/api/bridge?refresh=1" } else { "/api/bridge" };
         EditorRequest::read(self.base.borrow().clone(), route).send(&self.this, move |editor, reply| {
             if editor.is_done() || !editor.is_active.get() || generation != editor.bridge_generation.get() {
-                return Ok(());
+                return;
             }
             editor.is_bridge_loading.set(false);
             let reply = reply.map(Value::Object);
@@ -1206,24 +1201,23 @@ impl AppSourcesEditor {
                     let apps = bridge_self_apps(&reply);
                     let apps = apps.into_iter().map(|(identity, app)| (identity.into(), app.clone())).collect();
                     editor.bridge_apps.replace(Some(apps));
-                    editor.render_sources(true)?;
+                    editor.render_sources(true);
                 }
                 Err(error) if is_refresh => editor.show_message(&error),
                 Err(_) => {}
             }
-            match editor.bridge_queued.take() {
-                Some(is_refresh) => editor.request_bridge(is_refresh),
-                None => Ok(()),
+            if let Some(is_refresh) = editor.bridge_queued.take() {
+                editor.request_bridge(is_refresh);
             }
         })
     }
 
-    fn install_bridge(&self) -> Step {
+    fn install_bridge(&self) {
         let identity = self.editing_id.borrow().clone();
         let action = self.bridge_app(&identity).as_ref().and_then(bridge_action);
-        let (Some(action), Some(dialog)) = (action, self.dialog()) else { return Ok(()) };
+        let (Some(action), Some(dialog)) = (action, self.dialog()) else { return };
         if self.is_closed.get() || !self.installing.borrow().is_empty() || !self.is_editing.get() {
-            return Ok(());
+            return;
         }
         self.installing.replace(identity.clone());
         dialog.install_result.set_visible(false);
@@ -1234,12 +1228,12 @@ impl AppSourcesEditor {
             body: Some(json!({ "sourceId": identity })),
             ..EditorRequest::read(self.base.borrow().clone(), "/api/bridge/install")
         };
-        request.send(&self.this, move |editor, reply| editor.installed(&identity, action, reply))
+        request.send(&self.this, move |editor, reply| editor.installed(&identity, action, reply));
     }
 
-    fn installed(&self, identity: &str, action: &str, reply: Result<Row, String>) -> Step {
+    fn installed(&self, identity: &str, action: &str, reply: Result<Row, String>) {
         if self.is_done() {
-            return Ok(());
+            return;
         }
         self.installing.take();
         let is_ok = reply.as_ref().ok().and_then(|reply| reply.get("ok")?.as_bool());
@@ -1261,21 +1255,21 @@ impl AppSourcesEditor {
             }
             _ => self.show_feedback(&text),
         }
-        self.request_bridge(false)
+        self.request_bridge(false);
     }
 
     // The requests
 
-    fn request_sources(&self, request: SourceRequest) -> Step {
+    fn request_sources(&self, request: SourceRequest) {
         if self.is_done() {
-            return Ok(());
+            return;
         }
         let is_read = matches!(request, SourceRequest::Read);
         if self.is_loading.get() || self.is_choosing.get() {
             if is_read {
                 self.is_refresh_queued.set(true);
             }
-            return Ok(());
+            return;
         }
         self.is_refresh_queued.set(false);
         self.is_loading.set(true);
@@ -1306,7 +1300,7 @@ impl AppSourcesEditor {
         };
         request.send(&self.this, move |editor, reply| {
             if editor.is_done() {
-                return Ok(());
+                return;
             }
             editor.is_loading.set(false);
             editor.is_saving.set(false);
@@ -1339,65 +1333,63 @@ impl AppSourcesEditor {
                         editor.max_sources.set(max_sources);
                     }
                     if is_read {
-                        editor.render_sources(true)?;
+                        editor.render_sources(true);
                         if !editor.is_feedback.get() {
                             editor.show_message("");
                         }
-                        editor.request_bridge(refresh_bridge)?;
+                        editor.request_bridge(refresh_bridge);
                     } else {
                         // The same row object gets the focus back when the dialog closes.
-                        editor.render_sources(false)?;
-                        editor.cancel_form()?;
+                        editor.render_sources(false);
+                        editor.cancel_form();
                         editor.show_feedback(if is_save { "Saved." } else { "Removed." });
-                        editor.owner.refresh()?;
+                        editor.owner.refresh();
                     }
                 }
             }
             editor.update_controls();
-            editor.form_changed()?;
-            editor.flush_refresh()
+            editor.form_changed();
+            editor.flush_refresh();
         })
     }
 
-    fn refresh_sources(&self) -> Step {
+    fn refresh_sources(&self) {
         self.show_feedback("");
         self.is_bridge_refresh.set(true);
-        self.request_sources(SourceRequest::Read)
+        self.request_sources(SourceRequest::Read);
     }
 
-    pub fn add_source(&self) -> Step {
+    pub fn add_source(&self) {
         if self.is_loading.get() || self.is_choosing.get() || !self.is_loaded.get() || !self.has_room() {
-            return Ok(());
+            return;
         }
         self.show_feedback("");
-        self.set_form(&Row::new())?;
+        self.set_form(&Row::new());
         self.present_dialog();
         if let Some(dialog) = self.dialog() {
             dialog.name.grab_focus();
         }
-        Ok(())
     }
 
-    fn cancel_form(&self) -> Step {
+    fn cancel_form(&self) {
         if self.is_saving.get() {
-            return Ok(());
+            return;
         }
-        self.end_edit()?;
+        self.end_edit();
         if let Some(dialog) = self.dialog() {
             dialog.dialog.close();
         }
-        Ok(())
     }
 
-    fn save_source(&self) -> Step {
+    fn save_source(&self) {
         let is_busy = self.is_loading.get() || self.is_choosing.get();
-        let Some(dialog) = self.dialog() else { return Ok(()) };
+        let Some(dialog) = self.dialog() else { return };
         if self.is_closed.get() || is_busy || !self.is_loaded.get() || !self.is_editing.get() {
-            return Ok(());
+            return;
         }
         if self.has_conflict.get() {
             self.show_dialog_message(PROFILE_CONFLICT);
-            return Ok(());
+            return;
         }
         let values = dialog.values();
         let fixed_provider = self.fixed_provider.borrow().clone();
@@ -1418,23 +1410,22 @@ impl AppSourcesEditor {
             Ok(body) => self.request_sources(SourceRequest::Save(body)),
             Err(error) => {
                 self.show_dialog_message(&error);
-                Ok(())
             }
         }
     }
 
-    fn remove_source(&self) -> Step {
+    fn remove_source(&self) {
         if self.has_conflict.get() {
             self.show_dialog_message(
                 "This profile changed outside this dialog. Select Cancel and open the profile again before you remove it.",
             );
-            return Ok(());
+            return;
         }
         match self.current() {
             Some(current) if !is_builtin(Some(&current)) => {
-                self.request_sources(SourceRequest::Remove(current.text("id").into()))
+                self.request_sources(SourceRequest::Remove(current.text("id").into()));
             }
-            _ => Ok(()),
+            _ => {}
         }
     }
 
@@ -1463,15 +1454,15 @@ impl AppSourcesEditor {
             if let Some(editor) = editor.upgrade()
                 && !known.is_cancelled()
             {
-                run(|| editor.path_chosen(field, reply));
+                guard((), || editor.path_chosen(field, reply));
             }
         };
         self.owner.choose_path(&chooser, field.is_folder, &preferences.window(), &cancellable, Box::new(done));
     }
 
-    fn path_chosen(&self, field: &PathField, reply: FileReply) -> Step {
+    fn path_chosen(&self, field: &PathField, reply: FileReply) {
         if self.is_done() {
-            return Ok(());
+            return;
         }
         self.is_choosing.set(false);
         match reply.map(|file| file.path()) {
@@ -1488,17 +1479,17 @@ impl AppSourcesEditor {
             Err(_) => self.show_dialog_message("Cannot select this path. Enter its local path, then try again."),
         }
         self.update_controls();
-        self.form_changed()?;
-        self.flush_refresh()
+        self.form_changed();
+        self.flush_refresh();
     }
 
     /// Closes the file chooser. Its reply does nothing.
-    pub fn cancel_dialogs(&self) -> Step {
+    pub fn cancel_dialogs(&self) {
         let cancellable = self.cancellable.borrow().clone();
         cancellable.cancel();
         self.is_choosing.set(false);
         self.update_controls();
-        self.flush_refresh()
+        self.flush_refresh();
     }
 }
 
@@ -1520,14 +1511,14 @@ impl Editor for AppSourcesEditor {
             self.bridge_queued.set(None);
         }
         if is_active && !was_active {
-            let _ = self.request_sources(SourceRequest::Read);
+            self.request_sources(SourceRequest::Read);
         }
     }
 
     fn close(&self) {
         self.is_closed.set(true);
         // A closed editor sends no request, so this cannot fail.
-        let _ = self.cancel_dialogs();
+        self.cancel_dialogs();
         if let Some(dialog) = self.dialog() {
             dialog.dialog.force_close();
         }

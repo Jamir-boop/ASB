@@ -214,37 +214,6 @@ pub fn run_for(milliseconds: u64) {
     wait_until(|| Instant::now() >= end);
 }
 
-/// The work needs a limit that only Linux has.
-#[cfg(not(target_os = "linux"))]
-pub fn without_new_threads<T>(_work: impl FnOnce() -> T) -> Option<T> {
-    None
-}
-
-/// Runs the work while the system gives this user no new thread. `None`, and no work, when the limit does not count (for root).
-#[cfg(target_os = "linux")]
-pub fn without_new_threads<T>(work: impl FnOnce() -> T) -> Option<T> {
-    let mut before = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-    let set = |limit: &libc::rlimit| {
-        // The call only reads `limit`.
-        #[allow(unsafe_code)]
-        let result = unsafe { libc::setrlimit(libc::RLIMIT_NPROC, limit) };
-        assert_eq!(result, 0);
-    };
-    // The call only writes `before`.
-    #[allow(unsafe_code)]
-    unsafe {
-        libc::getrlimit(libc::RLIMIT_NPROC, &mut before)
-    };
-    set(&libc::rlimit { rlim_cur: 1, ..before });
-    let has_threads = std::thread::Builder::new().spawn(|| ()).is_ok();
-    let result = (!has_threads).then(|| catch_unwind(AssertUnwindSafe(work)));
-    set(&before);
-    if has_threads {
-        println!("skipped: the limit of threads does not count for this user");
-    }
-    result.map(|result| result.unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
-}
-
 /// Draws some frames, so all layout and idle work ends.
 #[track_caller]
 pub fn settle(window: &impl IsA<gtk::Widget>) {

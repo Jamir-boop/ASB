@@ -15,7 +15,7 @@ use asb_board::ui::callback::{guard, in_thread, to_main_thread};
 use asb_board::ui::requests::request_async;
 use gtk::glib;
 
-use crate::harness::{wait_until, without_new_threads};
+use crate::harness::wait_until;
 
 pub fn a_panic_in_a_callback_gives_the_default() {
     assert_eq!(guard(5, || 6), 6);
@@ -27,7 +27,7 @@ pub fn a_thread_gives_its_result_to_the_main_loop() {
     let seen = Rc::new(RefCell::new(Vec::new()));
     let (main, results) = (thread::current().id(), seen.clone());
     let done = move |worker| results.borrow_mut().push((worker, thread::current().id()));
-    let worker = in_thread(glib::Priority::DEFAULT, || thread::current().id(), done).unwrap();
+    let worker = in_thread(glib::Priority::DEFAULT, || thread::current().id(), done);
     worker.join().unwrap();
     assert!(seen.borrow().is_empty(), "the result waits for the main loop");
     wait_until(|| !seen.borrow().is_empty());
@@ -39,7 +39,7 @@ pub fn a_thread_gives_its_result_to_the_main_loop() {
     let seen = Rc::new(());
     let weak = Rc::downgrade(&seen);
     let done = move |_: ()| panic!("{seen:?} has no result");
-    in_thread(glib::Priority::DEFAULT, || panic!("made up"), done).unwrap().join().unwrap();
+    in_thread(glib::Priority::DEFAULT, || panic!("made up"), done).join().unwrap();
     assert!(weak.upgrade().is_some());
     wait_until(|| weak.upgrade().is_none());
 }
@@ -83,7 +83,7 @@ pub fn a_request_gives_its_reply_and_its_tag_to_the_main_loop() {
         let done = move |reply, tag| *result.borrow_mut() = Some((reply, tag));
         let route = "/api/dashboard".into();
         let tag = tag.map(String::from);
-        request_async(base.clone(), route, Method::GET, None, tag, glib::Priority::DEFAULT_IDLE, done).unwrap();
+        request_async(base.clone(), route, Method::GET, None, tag, glib::Priority::DEFAULT_IDLE, done);
         wait_until(|| seen.borrow().is_some());
         seen.take().unwrap()
     };

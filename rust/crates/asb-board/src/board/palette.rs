@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{gdk, glib, pango};
+use gtk::{gdk, pango};
 use serde_json::Value;
 
 use super::events::PRIORITY;
@@ -169,10 +169,10 @@ impl SwitchboardWindow {
         self.publish_palette();
     }
 
-    /// Gives the colors to the engine for the phone, when it does not have them. `false` when the system gives no thread, as for `request`.
-    pub fn publish_palette(&self) -> bool {
+    /// Gives the colors to the engine for the phone, when it does not have them.
+    pub fn publish_palette(&self) {
         if self.state().is_closed.get() {
-            return true;
+            return;
         }
         let wanted = match self.hover_colors() {
             Some(colors) => palette_payload(&SentPalette::Custom(&colors)),
@@ -186,7 +186,7 @@ impl SwitchboardWindow {
                 })
             }
         };
-        let Some(sent) = self.state().palette.share.begin(wanted) else { return true };
+        let Some(sent) = self.state().palette.share.begin(wanted) else { return };
         let (base, body, window) = (self.state().base.borrow().clone(), Some(sent.clone()), self.downgrade());
         // Not `request`: the line of an error also comes when the window is gone.
         let done = move |reply: Result<Reply, RequestError>, _| {
@@ -201,8 +201,7 @@ impl SwitchboardWindow {
                 window.publish_palette();
             }
         };
-        Self::print_failure(request_async(base, "/api/palette".into(), Method::POST, body, None, PRIORITY, done))
-            .is_some()
+        request_async(base, "/api/palette".into(), Method::POST, body, None, PRIORITY, done);
     }
 
     pub fn set_theme_pickers(&self, colors: &ThemeColors) {
@@ -245,9 +244,7 @@ impl SwitchboardWindow {
             Ok(colors) => {
                 let is_custom = colors.is_some();
                 self.set_palette(colors);
-                if !self.publish_palette() {
-                    return;
-                }
+                self.publish_palette();
                 pages.theme_error.remove_css_class("warning");
                 pages.theme_error.set_label(if is_custom { "Custom theme saved." } else { "GNOME colors applied." });
             }
@@ -266,9 +263,7 @@ impl SwitchboardWindow {
             return;
         }
         self.set_palette(None);
-        if !self.publish_palette() {
-            return;
-        }
+        self.publish_palette();
         pages.theme_mode.set_selected(0);
         self.set_theme_pickers(&native_colors(self));
         pages.theme_error.remove_css_class("warning");

@@ -18,15 +18,11 @@ use serde_json::Value;
 
 use crate::board::window::SwitchboardWindow;
 use crate::logic::row::Row;
+use crate::net::cli::{connector_command, features_command};
 use crate::net::request::{Body, Method, Reply, Request};
-use crate::ui::callback::{guard, in_thread, print_error};
+use crate::ui::callback::{guard, in_thread};
 use crate::ui::helpers;
 use crate::ui::host::Owner;
-
-/// The callback ends here, as after an error that the baseline does not catch. Its line is printed already.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Stopped;
-pub type Step = Result<(), Stopped>;
 
 pub type ConnectorReply = Result<Row, String>;
 pub type FileReply = Result<gio::File, glib::Error>;
@@ -41,9 +37,9 @@ pub trait EditorOwner {
     /// The board for the widgets
     fn host(&self) -> Owner;
     /// Reads the sessions again, also with no change.
-    fn refresh(&self) -> Step;
+    fn refresh(&self);
     /// Tells the engine what the Profiles editor has.
-    fn report_ui(&self) -> Step;
+    fn report_ui(&self);
     /// The AI accounts with waiting messages
     fn inbox_accounts(&self) -> Vec<Row>;
     /// The program for `asb connector`, with its first arguments. Empty for a board without a launcher.
@@ -51,12 +47,12 @@ pub trait EditorOwner {
 
     /// Runs `asb connector <arguments> --json`, so that the main loop never waits. `done` runs in the main loop.
     fn run_connector(&self, arguments: Vec<String>, done: Done<ConnectorReply>) {
-        connector::run_in_thread(self.program(), arguments, done);
+        run_in_thread(connector_command, self.program(), arguments, done);
     }
 
     /// Runs `asb features <arguments> --json`, so that the main loop never waits. `done` runs in the main loop.
     fn run_features(&self, arguments: Vec<String>, done: Done<ConnectorReply>) {
-        features::run_in_thread(self.program(), arguments, done);
+        run_in_thread(features_command, self.program(), arguments, done);
     }
 
     fn open_uri(&self, parent: &gtk::Window, url: &str) {
@@ -99,8 +95,8 @@ pub trait EditorOwner {
     }
 
     /// Exports or imports a usage file in a background thread. `done` runs in the main loop.
-    fn run_file_job(&self, is_export: bool, base: String, path: PathBuf, done: Done<Result<String, String>>) -> Step {
-        backup::run_file_job_in_thread(is_export, base, path, done)
+    fn run_file_job(&self, is_export: bool, base: String, path: PathBuf, done: Done<Result<String, String>>) {
+        backup::run_file_job_in_thread(is_export, base, path, done);
     }
 }
 
@@ -118,12 +114,16 @@ impl EditorOwner for glib::WeakRef<SwitchboardWindow> {
         self.upgrade().map_or_else(|| Weak::<crate::board::window::WindowHost>::new() as Owner, |window| window.owner())
     }
 
-    fn refresh(&self) -> Step {
-        self.upgrade().is_none_or(|window| window.refresh(true, false)).then_some(()).ok_or(Stopped)
+    fn refresh(&self) {
+        if let Some(window) = self.upgrade() {
+            window.refresh(true, false);
+        }
     }
 
-    fn report_ui(&self) -> Step {
-        self.upgrade().is_none_or(|window| window.report_ui()).then_some(()).ok_or(Stopped)
+    fn report_ui(&self) {
+        if let Some(window) = self.upgrade() {
+            window.report_ui();
+        }
     }
 
     fn inbox_accounts(&self) -> Vec<Row> {
@@ -187,20 +187,24 @@ fn clear_list(list: &gtk::ListBox) {
 }
 
 /// A callback of a widget or a timer. It holds the editor only as a weak reference.
-fn call<E: 'static>(editor: &Weak<E>, work: impl Fn(&Rc<E>) -> Step + 'static) -> impl Fn() + 'static {
+fn call<E: 'static>(editor: &Weak<E>, work: impl Fn(&Rc<E>) + 'static) -> impl Fn() + 'static {
     let editor = editor.clone();
     move || {
         if let Some(editor) = editor.upgrade() {
-            run(|| work(&editor));
+            guard((), || work(&editor));
         }
     }
 }
 
-/// Runs the work of a callback. The line of its error is printed already.
-fn run(work: impl FnOnce() -> Step) {
-    guard((), || {
-        let _ = work();
-    });
+/// Runs an `asb` command in a background thread. `done` runs in the main loop.
+pub fn run_in_thread(
+    command: fn(&[String], &[&str]) -> ConnectorReply,
+    program: Vec<String>,
+    arguments: Vec<String>,
+    done: Done<ConnectorReply>,
+) {
+    let work = move || command(&program, &arguments.iter().map(String::as_str).collect::<Vec<_>>());
+    in_thread(glib::Priority::DEFAULT_IDLE, work, done);
 }
 
 /// A request of an editor
@@ -219,11 +223,7 @@ impl EditorRequest {
     }
 
     /// `done` gets the reply or the text of the error, unless the editor is gone by then.
-    fn send<E: 'static>(
-        self,
-        editor: &Weak<E>,
-        done: impl FnOnce(&Rc<E>, Result<Row, String>) -> Step + 'static,
-    ) -> Step {
+    fn send<E: 'static>(self, editor: &Weak<E>, done: impl FnOnce(&Rc<E>, Result<Row, String>) + 'static) {
         let Self { base, route, method, body, revision } = self;
         let work = move || {
             let tag = revision.map(|revision| format!("\"{revision}\""));
@@ -233,7 +233,7 @@ impl EditorRequest {
             request.send(None)
         };
         let editor = editor.clone();
-        let started = in_thread(glib::Priority::DEFAULT_IDLE, work, move |reply| {
+        in_thread(glib::Priority::DEFAULT_IDLE, work, move |reply| {
             let reply = match reply {
                 Ok(Reply::Data(reply)) => Ok(reply),
                 // Only a request with a tag gets this.
@@ -241,12 +241,8 @@ impl EditorRequest {
                 Err(error) => Err(error.text),
             };
             if let Some(editor) = editor.upgrade() {
-                let _ = done(&editor, reply);
+                done(&editor, reply);
             }
         });
-        started.map(drop).map_err(|error| {
-            print_error(error);
-            Stopped
-        })
     }
 }

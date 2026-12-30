@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::request::object_of;
 use crate::logic::cards::address::local_base_url;
 use crate::logic::py;
-use crate::logic::row::RowRead;
+use crate::logic::row::{Row, RowRead};
 
 const FOLLOW_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -121,9 +121,9 @@ pub fn cli_json_command(
     timeout: Duration,
     noun: &str,
     json_on_error: bool,
-) -> Result<Value, String> {
+) -> Result<Row, String> {
     let arguments: Vec<&str> = [area].iter().chain(arguments).chain(&["--json"]).copied().collect();
-    let object = |output: &str| py::json_loads(output).ok().and_then(object_of).map(Value::from);
+    let object = |output: &str| py::json_loads(output).ok().and_then(object_of);
     match run(program, &arguments, Input::Empty, timeout, noun) {
         Ok(output) => object(&output).ok_or_else(|| format!("The {noun} response is not valid.")),
         Err((text, output)) => object(&output).filter(|_| json_on_error).ok_or(text),
@@ -142,13 +142,13 @@ pub fn connector_timeout(arguments: &[&str]) -> Duration {
 }
 
 /// Runs `asb connector <arguments> --json`.
-pub fn connector_command(program: &[String], arguments: &[&str]) -> Result<Value, String> {
+pub fn connector_command(program: &[String], arguments: &[&str]) -> Result<Row, String> {
     cli_json_command(program, "connector", arguments, connector_timeout(arguments), "connector", false)
 }
 
 /// Runs `asb features <arguments> --json`. A command that fails still gives its object when it has one: the result of add or remove holds the
 /// detail of the failure.
-pub fn features_command(program: &[String], arguments: &[&str]) -> Result<Value, String> {
+pub fn features_command(program: &[String], arguments: &[&str]) -> Result<Row, String> {
     cli_json_command(program, "features", arguments, Duration::from_secs(60), "features", true)
 }
 
@@ -156,7 +156,7 @@ pub const FEATURE_STATES: [(&str, &str); 4] =
     [("on", "On"), ("partial", "Partly on"), ("off", "Off"), ("unavailable", "Not available")];
 
 /// True only for the reply of `asb features list --json`: the id, name, state, detail, page, and switch of each feature.
-pub fn features_valid(reply: &Value) -> bool {
+pub fn features_valid(reply: &Row) -> bool {
     let is_feature = |item: &Value| {
         let Some(item) = item.as_object() else { return false };
         ["id", "name", "detail"].iter().all(|key| item.get(*key).is_some_and(Value::is_string))

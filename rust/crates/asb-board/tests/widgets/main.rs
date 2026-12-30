@@ -40,7 +40,6 @@ fn main() -> ExitCode {
         program_start::the_board_has_its_own_id_on_windows_before_it_has_a_window,
     ];
     let with_display = tests![
-        application::program_start_without_a_free_thread_waits_for_shutdown,
         program_start::the_board_gets_its_address_on_stdin_and_asks_for_the_first_dashboard_once,
         program_start::the_board_ends_with_exit_code_1_and_a_message_when_the_launcher_sends_no_address,
         program_start::the_board_ends_with_exit_code_1_when_the_line_is_not_a_local_address,
@@ -89,8 +88,6 @@ fn main() -> ExitCode {
         window::a_lost_stream_follows_a_moved_engine_and_closes_the_board_on_a_quit,
         window::a_failed_early_request_gives_a_normal_refresh,
         window::reconnect_keeps_the_board_and_preferences_and_uses_the_new_engine,
-        window::a_reconnect_with_no_free_thread_reads_the_new_engine_at_the_next_tick,
-        window::a_window_that_gets_no_thread_is_not_made,
         window::a_tick_that_fails_does_not_run_again_until_the_next_event,
         window::board_opens_a_tray_window_only_for_its_own_client_id,
         window::tray_event_opens_the_window_only_on_the_board_that_reported_last,
@@ -187,7 +184,6 @@ fn main() -> ExitCode {
         chat::remote_chat,
         chat::a_closed_pane_goes_during_its_work,
         chat::a_closed_pane_reads_nothing_more,
-        chat::a_read_that_gets_no_thread_leaves_the_pane_and_the_cards_work,
         chat::a_hundred_opens_and_closes_keep_no_memory,
         usage_parts::chart_period_and_metric,
         usage_parts::a_chip_changes_every_number_and_the_last_stays_on,

@@ -1,17 +1,15 @@
 //! Work that GTK, GLib, or another thread calls.
 
 use std::cell::RefCell;
+use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::thread::JoinHandle;
-use std::{fmt, io};
+use std::thread::{self, JoinHandle};
 
 use asb_core::program;
 use gtk::glib;
 use gtk::glib::thread_guard::ThreadGuard;
 use gtk::prelude::*;
-
-use crate::net::start_thread;
 
 /// Runs the work of a callback. A panic prints its text, and the board goes on, as Python does after an error in a callback. Without this, a
 /// panic in a callback of GTK or GLib ends the process, because it cannot go through C code.
@@ -105,15 +103,15 @@ impl<F> Drop for MainSender<F> {
     }
 }
 
-/// Runs `work` in a new thread and then `done` with its result in the GTK thread. An error when the system gives no thread. When `work` panics,
+/// Runs `work` in a new thread and then `done` with its result in the GTK thread. When `work` panics,
 /// `done` does not run, as in Python.
 pub fn in_thread<T: Send + 'static>(
     priority: glib::Priority,
     work: impl FnOnce() -> T + Send + 'static,
     done: impl FnOnce(T) + 'static,
-) -> io::Result<JoinHandle<()>> {
+) -> JoinHandle<()> {
     let done = ThreadGuard::new(done);
-    start_thread(move || {
+    thread::spawn(move || {
         let mut result = catch_unwind(AssertUnwindSafe(work)).ok();
         let mut done = Some(done);
         glib::idle_add_full(priority, move || {

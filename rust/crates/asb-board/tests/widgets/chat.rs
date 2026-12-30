@@ -16,7 +16,7 @@ use gtk::{gdk, glib, graphene};
 use serde_json::{Value, json};
 
 use crate::cards::{board_of, session};
-use crate::harness::{accessible_text, dashboard, focus, run_for, settle, wait_until, without_new_threads};
+use crate::harness::{accessible_text, dashboard, focus, run_for, settle, wait_until};
 use crate::panels::say_list;
 use crate::window::{Board, NOW};
 
@@ -893,32 +893,6 @@ pub fn a_closed_pane_goes_during_its_work() {
         chat.parts.older.emit_clicked();
         wait_until(|| chat.anchor.get().is_some());
     });
-}
-
-/// D-98: the pane keeps its state of 1.26.0, and the board draws the cards of the list.
-pub fn a_read_that_gets_no_thread_leaves_the_pane_and_the_cards_work() {
-    let rows = |stamp: i64, title: &str| {
-        [remote("a", json!({ "updatedAtMs": stamp, "title": title })), remote("b", json!({ "title": title }))]
-    };
-    let board = board_of(&rows(NOW, "Old"), 1, (900, 700));
-    say(&board, "a", "chat", 200, &page(&long_turns(3)));
-    let (window, chat) = (&board.window, open(&board, "a"));
-    let Value::Object(list) = dashboard(json!({ "threads": rows(NOW + 1, "New") })) else { unreachable!() };
-    say_list(&board, &rows(NOW + 1, "New"));
-    requests(&board);
-    if without_new_threads(|| window.apply_dashboard(Some(list), None, None, false)).is_none() {
-        return;
-    }
-    assert!(chat.is_loading.get() && !chat.is_queued.get() && chat.poll_period.get().is_none());
-    assert_eq!((chat.parts.title.text().as_str(), chat.entries.borrow().len()), ("New", 3));
-    let names = ["a", "b"].map(|id| label_of(&window.card_for(id).unwrap()));
-    assert!(names.iter().all(|name| name.contains("New")), "{names:?}");
-    // The pane reads again only after a new open.
-    chat.fetch(None);
-    assert!(chat.is_queued.get() && requests(&board).is_empty());
-    window.close_chat();
-    assert!(!open(&board, "a").is_loading.get());
-    assert_eq!(requests(&board).len(), 1);
 }
 
 /// The memory of this program in MB

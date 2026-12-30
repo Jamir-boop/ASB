@@ -4,14 +4,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
-use gtk::glib;
 use serde_json::Value;
 
-use super::{ConnectorReply, Done, Editor, EditorOwner, Preferences, boxed_list, clear_list, run};
+use super::{Editor, EditorOwner, Preferences, boxed_list, clear_list};
 use crate::logic::row::RowRead;
-use crate::net::NO_THREAD;
-use crate::net::cli::{FEATURE_STATES, features_command, features_valid};
-use crate::ui::callback::{guard, in_thread};
+use crate::net::cli::{FEATURE_STATES, features_valid};
+use crate::ui::callback::guard;
 use crate::ui::helpers::{c_text, label, set_accessible_label, set_css_class};
 
 const INVALID_RESPONSE: &str = "The features response is not valid.";
@@ -33,32 +31,6 @@ struct FeatureRow {
     row: adw::ActionRow,
     state_label: gtk::Label,
     switch: Option<gtk::Switch>,
-}
-
-/// Runs `asb features <arguments> --json` in a background thread.
-pub fn run_in_thread(program: Vec<String>, arguments: Vec<String>, done: Done<ConnectorReply>) {
-    let done = Rc::new(Cell::new(Some(done)));
-    let finish = done.clone();
-    let work = move || {
-        let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
-        features_command(&program, &arguments)
-    };
-    let started = in_thread(glib::Priority::DEFAULT_IDLE, work, move |reply| {
-        let reply = reply.and_then(|reply| match reply {
-            Value::Object(reply) => Ok(reply),
-            _ => Err(INVALID_RESPONSE.into()),
-        });
-        if let Some(done) = finish.take() {
-            done(reply);
-        }
-    });
-    if started.is_err() {
-        glib::idle_add_local_once(move || {
-            if let Some(done) = done.take() {
-                guard((), || done(Err(NO_THREAD.into())));
-            }
-        });
-    }
 }
 
 /// The Features page. The Preferences window keeps it.
@@ -143,13 +115,13 @@ impl FeaturesEditor {
             vec!["list".into()],
             Box::new(move |reply| {
                 let Some(editor) = editor.upgrade() else { return };
-                run(|| {
+                guard((), || {
                     if editor.is_done() || generation != editor.generation.get() {
-                        return Ok(());
+                        return;
                     }
                     editor.is_working.set(false);
                     match reply {
-                        Ok(reply) if features_valid(&Value::Object(reply.clone())) => {
+                        Ok(reply) if features_valid(&reply) => {
                             let items = reply["features"]
                                 .as_array()
                                 .expect("checked by features_valid")
@@ -172,7 +144,6 @@ impl FeaturesEditor {
                         Ok(_) => editor.list_failed(INVALID_RESPONSE),
                         Err(error) => editor.list_failed(&error),
                     }
-                    Ok(())
                 });
             }),
         );
@@ -210,9 +181,8 @@ impl FeaturesEditor {
                 let id = item.id.clone();
                 switch.connect_active_notify(move |switch| {
                     if let Some(editor) = editor.upgrade() {
-                        run(|| {
+                        guard((), || {
                             editor.toggle_feature(&id, switch);
-                            Ok(())
                         });
                     }
                 });
@@ -226,11 +196,10 @@ impl FeaturesEditor {
                     let preferences = self.preferences.clone();
                     let page = page.clone();
                     open.connect_clicked(move |_| {
-                        run(|| {
+                        guard((), || {
                             if let Some(preferences) = preferences.upgrade() {
                                 preferences.show_section(&page);
                             }
-                            Ok(())
                         });
                     });
                     row.add_suffix(&open);
@@ -295,9 +264,9 @@ impl FeaturesEditor {
             vec![action.into(), target_id.clone()],
             Box::new(move |reply| {
                 let Some(editor) = editor.upgrade() else { return };
-                run(|| {
+                guard((), || {
                     if editor.is_done() || generation != editor.generation.get() {
-                        return Ok(());
+                        return;
                     }
                     match reply {
                         Err(error) => editor.show_status(&error, true),
@@ -321,7 +290,6 @@ impl FeaturesEditor {
                         }
                     }
                     editor.request_list();
-                    Ok(())
                 });
             }),
         );

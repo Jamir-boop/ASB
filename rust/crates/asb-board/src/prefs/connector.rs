@@ -10,14 +10,12 @@ use adw::prelude::*;
 use gtk::{glib, pango};
 use serde_json::Value;
 
-use super::{ConnectorReply, Done, Editor, EditorOwner, EditorRequest, Preferences, Step, call, set_row_label};
+use super::{ConnectorReply, Editor, EditorOwner, EditorRequest, Preferences, call, set_row_label};
 use crate::logic::cards::times::{now_ms, short_age};
 use crate::logic::phone_text::{connector_address, connector_subtitle};
 use crate::logic::py;
 use crate::logic::row::{Row, RowRead};
-use crate::net::NO_THREAD;
-use crate::net::cli::connector_command;
-use crate::ui::callback::{Source, guard, in_thread};
+use crate::ui::callback::{Source, guard};
 use crate::ui::helpers::{c_text, copy_prompt_button, label, set_accessible_label, set_css_class, theme_color};
 use crate::ui::popover::non_autohide_choice;
 
@@ -158,33 +156,6 @@ fn checked_account(account: &Row) -> Checked<Row> {
 
 // The page
 
-/// Runs the command in a thread. Without a thread, `done` gets the text of that error.
-pub fn run_in_thread(program: Vec<String>, arguments: Vec<String>, done: Done<ConnectorReply>) {
-    // `done` runs one time: from the thread, or from here when there is no thread.
-    let done = Rc::new(Cell::new(Some(done)));
-    let finish = done.clone();
-    let work = move || {
-        let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
-        connector_command(&program, &arguments)
-    };
-    let started = in_thread(glib::Priority::DEFAULT_IDLE, work, move |reply| {
-        let reply = reply.and_then(|reply| match reply {
-            Value::Object(reply) => Ok(reply),
-            _ => Err(INVALID_RESPONSE.into()),
-        });
-        if let Some(done) = finish.take() {
-            done(reply);
-        }
-    });
-    if started.is_err() {
-        glib::idle_add_local_once(move || {
-            if let Some(done) = done.take() {
-                guard((), || done(Err(NO_THREAD.into())));
-            }
-        });
-    }
-}
-
 /// What an action does with its reply: the text of the status line, or `Continue` when the next action runs.
 type Handled = Checked<ControlFlow<String>>;
 
@@ -298,10 +269,7 @@ impl ConnectorAccounts {
                 .build();
             let button = |text: &str, name: &str, work: fn(&Self)| {
                 let button = make_button(text, name, None);
-                let work = call(this, move |accounts| {
-                    work(accounts);
-                    Ok(())
-                });
+                let work = call(this, move |accounts| work(accounts));
                 button.connect_clicked(move |_| work());
                 button
             };
@@ -368,7 +336,6 @@ impl ConnectorAccounts {
                 if weak_save.upgrade().is_some_and(|save| save.get_sensitive()) {
                     accounts.save_public_address();
                 }
-                Ok(())
             });
             public_address_entry.connect_entry_activated(move |_| activated());
             group.add(&public_address_entry);
@@ -724,7 +691,6 @@ impl ConnectorAccounts {
         let work = call(&self.this, move |accounts| {
             let handle = handle.clone();
             accounts.action(&[command, "--name", &label_name], move |accounts, reply| handle(accounts, reply));
-            Ok(())
         });
         button.connect_clicked(move |_| work());
         buttons.append(&button);
@@ -860,7 +826,6 @@ impl TitleForm<'_> {
                     submit(accounts, &title, (apps.selected() as usize).min(APPS.len() - 1));
                 }
             }
-            Ok(())
         }));
         let button = make_button(button_text, name, None);
         let clicked = send.clone();
@@ -926,16 +891,16 @@ impl AIAccountsEditor {
         self.is_closed.get() || self.owner.is_closed()
     }
 
-    fn request_phone(&self) -> Step {
+    fn request_phone(&self) {
         if self.is_done() || !self.is_active.get() || self.is_loading.get() {
-            return Ok(());
+            return;
         }
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
         self.is_loading.set(true);
         EditorRequest::read(self.base.borrow().clone(), "/api/phone").send(&self.this, move |editor, reply| {
             if editor.is_done() || !editor.is_active.get() || generation != editor.generation.get() {
-                return Ok(());
+                return;
             }
             editor.is_loading.set(false);
             let has_devices = |reply: &Row| reply.get("devices").is_some_and(Value::is_array);
@@ -949,7 +914,6 @@ impl AIAccountsEditor {
             }
             let status = editor.status.borrow().clone();
             editor.connectors.update_message_hint(editor.is_loaded.get().then_some(&status));
-            Ok(())
         })
     }
 }
@@ -973,7 +937,7 @@ impl Editor for AIAccountsEditor {
         if is_active {
             // The switch can change while the page is hidden, so each open reads it again.
             self.is_loaded.set(false);
-            let _ = self.request_phone();
+            self.request_phone();
             return;
         }
         // A reply that comes after the page was hidden is dropped.

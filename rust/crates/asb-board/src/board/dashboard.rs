@@ -61,18 +61,17 @@ impl SwitchboardWindow {
         dashboard.as_ref().is_some_and(|dashboard| dashboard.get("stale") == Some(&Value::Bool(true)))
     }
 
-    /// Reads the session list. While a read runs, a forced or a queued one waits for its end. `false` when the system gives no thread, as for
-    /// `request`.
-    pub fn refresh(&self, is_forced: bool, is_queued: bool) -> bool {
+    /// Reads the session list. While a read runs, a forced or a queued one waits for its end.
+    pub fn refresh(&self, is_forced: bool, is_queued: bool) {
         let state = self.state();
         if state.is_closed.get() {
-            return true;
+            return;
         }
         if is_forced {
             self.pages().refresh_button.set_sensitive(false);
         }
         if !state.refresh.queue.begin(is_forced, is_queued) {
-            return true;
+            return;
         }
         // Until the first fresh list arrives, every read also asks for the engine's saved list; an older engine ignores the query.
         let is_stale = state.refresh.dashboard.borrow().is_none() || self.has_saved_dashboard();
@@ -91,7 +90,7 @@ impl SwitchboardWindow {
                 Ok(Reply::NotModified) => window.apply_dashboard(None, None, etag, is_forced),
                 Err(error) => window.apply_dashboard(None, Some(&error.text), etag, is_forced),
             }
-        })
+        });
     }
 
     /// The end of a read: a new list, an error, or no list when the engine has no change.
@@ -106,9 +105,7 @@ impl SwitchboardWindow {
             self.pages().refresh_button.set_sensitive(true);
         }
         if let Some(is_forced) = queue.take() {
-            when_idle(self, move |window| {
-                window.refresh(is_forced, false);
-            });
+            when_idle(self, move |window| window.refresh(is_forced, false));
         }
         if let Some(error) = error {
             // A later 304 changes no widget, so it must not keep this notice.
@@ -131,9 +128,7 @@ impl SwitchboardWindow {
             preferences.observe_revision(revision.as_deref());
         }
         // The report also goes for a saved list: it registers the window, so the launcher focuses it instead of opening a second.
-        if !self.report_ui() {
-            return;
-        }
+        self.report_ui();
         let Some(dashboard) = dashboard else { return };
         self.trim_heap_later();
         let interval = refresh_interval(&dashboard);

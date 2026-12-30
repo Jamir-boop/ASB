@@ -1,7 +1,6 @@
 //! The event stream of the engine (server-sent events), in its own thread.
 
 use std::fmt::Write;
-use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
@@ -13,7 +12,6 @@ use serde_json::Value;
 use tokio::sync::Notify;
 
 use super::request::Connection;
-use super::start_thread;
 use crate::logic::cards::start::BOARD_SOUND_FILES;
 use crate::logic::py;
 use crate::logic::row::{Row, RowRead};
@@ -78,8 +76,8 @@ pub struct EventStream {
 
 impl EventStream {
     /// The engine keeps the UI client as open while the stream lives; the Messages and Usage windows have none. `send` is called in the thread of the
-    /// stream. An error when the system gives no thread.
-    pub fn start(base: &str, ui_client: Option<&str>, send: impl Fn(BoardEvent) + Send + 'static) -> io::Result<Self> {
+    /// stream.
+    pub fn start(base: &str, ui_client: Option<&str>, send: impl Fn(BoardEvent) + Send + 'static) -> Self {
         Self::start_with(base, ui_client, EventTimes::default(), send)
     }
 
@@ -88,13 +86,13 @@ impl EventStream {
         ui_client: Option<&str>,
         times: EventTimes,
         send: impl Fn(BoardEvent) + Send + 'static,
-    ) -> io::Result<Self> {
+    ) -> Self {
         let status = Arc::new(Status::default());
         let ui_client = ui_client.filter(|client| !client.is_empty());
         let route = ui_client.map_or("/api/events".into(), |client| format!("/api/events?ui={}", quote(client)));
         let reader =
             Reader { host: base.trim_start_matches("http://").into(), route, times, send, status: status.clone() };
-        Ok(Self { status, worker: start_thread(move || reader.run())? })
+        Self { status, worker: thread::spawn(move || reader.run()) }
     }
 
     /// From the `connected` event of the engine to the end of the stream: each list change then comes as an event.

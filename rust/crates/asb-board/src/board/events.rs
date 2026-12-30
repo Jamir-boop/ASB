@@ -1,7 +1,7 @@
 //! The engine of the board: requests, the event stream, a change of the address, the tick, the report of the open windows, and the notice.
 
-use std::io;
-use std::thread::JoinHandle;
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use gtk::glib;
@@ -10,8 +10,7 @@ use serde_json::{Value, json};
 
 use super::window::{Launcher, SwitchboardWindow};
 use crate::net::events::{BoardEvent, EventStream};
-use crate::net::request::{Method, Reply, RequestError, source_token};
-use crate::net::start_thread;
+use crate::net::request::{Body, Method, Reply, Request, RequestError, source_token};
 use crate::ui::callback::{guard, to_main_thread};
 use crate::ui::helpers::c_text;
 use crate::ui::requests::request_async;
@@ -25,8 +24,7 @@ pub(super) const PRIORITY: glib::Priority = glib::Priority::DEFAULT_IDLE;
 const CLOSE_WAIT: Duration = Duration::from_millis(750);
 
 impl SwitchboardWindow {
-    /// Sends a request. `done` gets the reply and its tag, unless the window is gone by then. `false` when the system gives no thread: its line is
-    /// printed, `done` never runs, and what the caller set before the call stays. The baseline has an exception there, so the callers end too.
+    /// Sends a request. `done` gets the reply and its tag, unless the window is gone by then.
     pub fn request(
         &self,
         route: String,
@@ -34,18 +32,17 @@ impl SwitchboardWindow {
         body: Option<Value>,
         etag: Option<String>,
         done: impl FnOnce(&Self, Result<Reply, RequestError>, Option<String>) + 'static,
-    ) -> bool {
+    ) {
         let (base, window) = (self.state().base.borrow().clone(), self.downgrade());
         let done = move |reply, etag| {
             if let Some(window) = window.upgrade() {
                 done(&window, reply, etag);
             }
         };
-        Self::print_failure(request_async(base, route, method, body, etag, PRIORITY, done)).is_some()
+        request_async(base, route, method, body, etag, PRIORITY, done);
     }
 
-    /// `false` when the system gives no thread, as for `request`.
-    pub(super) fn start_events(&self) -> bool {
+    pub(super) fn start_events(&self) {
         let state = self.state();
         let window = self.downgrade();
         let deliver = to_main_thread(PRIORITY, move |event| {
@@ -65,17 +62,13 @@ impl SwitchboardWindow {
         };
         let client = Some(self.fixed().ui_client_id.as_str());
         let stream = EventStream::start_with(&state.base.borrow(), client, self.fixed().hooks.events, send);
-        let Some(stream) = Self::print_failure(stream) else { return false };
         state.events.replace(Some(stream));
-        true
     }
 
     pub fn take_event(&self, event: BoardEvent) {
         match event {
             BoardEvent::Connected => self.stream_connected(),
-            BoardEvent::Dashboard => {
-                self.refresh(false, true);
-            }
+            BoardEvent::Dashboard => self.refresh(false, true),
             BoardEvent::ShowWindow { window, client_id } => self.show_window_event(&window, &client_id),
             BoardEvent::Sound { file, client_id } => self.sound_event(&file, &client_id),
             BoardEvent::Inbox => self.refresh_inbox(),
@@ -116,17 +109,13 @@ impl SwitchboardWindow {
             preferences.set_base(base);
         }
         state.stop_events();
-        // Without a stream nothing asks the new engine here: a read that cannot start would hold the queue, and the next tick reads the list.
-        if !self.start_events() {
-            return;
-        }
+        self.start_events();
         self.sync_tick();
         state.refresh.etag.take();
         state.report.last.take();
         state.report.is_sending.set(false);
-        if self.report_ui() {
-            self.refresh(false, true);
-        }
+        self.report_ui();
+        self.refresh(false, true);
     }
 
     fn show_window_event(&self, name: &str, client_id: &str) {
@@ -160,9 +149,8 @@ impl SwitchboardWindow {
             state.refresh.etag.take();
             state.messages.seen.take();
         }
-        if self.refresh(false, true) {
-            self.sync_tick();
-        }
+        self.refresh(false, true);
+        self.sync_tick();
     }
 
     // The tick
@@ -203,10 +191,10 @@ impl SwitchboardWindow {
 
     pub fn tick(&self) -> glib::ControlFlow {
         if !self.state().is_closed.get() {
-            let has_threads = self.report_ui();
+            self.report_ui();
             // Only a service engine that advertises list events sends each change, also after its timer scans.
             let [is_connected, has_list_events, _] = self.stream_flags();
-            if has_threads && !(is_connected && has_list_events) {
+            if !(is_connected && has_list_events) {
                 self.refresh(false, false);
             }
         }
@@ -237,11 +225,11 @@ impl SwitchboardWindow {
 
     // The report
 
-    /// Tells the engine which window is open, and what the Profiles editor has. `false` when the system gives no thread, as for `request`.
-    pub fn report_ui(&self) -> bool {
+    /// Tells the engine which window is open, and what the Profiles editor has.
+    pub fn report_ui(&self) {
         let state = self.state();
         if state.is_closed.get() || source_token().is_empty() {
-            return true;
+            return;
         }
         let preferences = self.preferences();
         let profiles = preferences.as_ref().and_then(|preferences| preferences.profiles_report());
@@ -259,7 +247,7 @@ impl SwitchboardWindow {
             (events.is_connected().then(|| (generation, events.connections())), events.holds_ui())
         });
         if !state.report.begin(&payload, stream, holds_ui, Instant::now()) {
-            return true;
+            return;
         }
         self.request("/api/agent/ui".into(), Method::POST, Some(payload), None, move |window, reply, _| {
             let state = window.state();
@@ -272,7 +260,7 @@ impl SwitchboardWindow {
             } else {
                 window.report_ui();
             }
-        })
+        });
     }
 
     /// The last report of a window that closes. A slow engine must not keep the window process alive.
@@ -282,8 +270,14 @@ impl SwitchboardWindow {
         }
         let body = json!({ "clientId": self.fixed().ui_client_id, "closed": true });
         let base = self.state().base.borrow().clone();
-        let worker = request_async(base, "/api/agent/ui".into(), Method::POST, Some(body), None, PRIORITY, |_, _| {});
-        Self::print_failure(worker.and_then(|worker| join_for(worker, CLOSE_WAIT)));
+        // std has no join with a time limit, so the thread drops the sender at its end.
+        let (sender, receiver) = mpsc::channel::<()>();
+        thread::spawn(move || {
+            let _ = Request { body: Body::Json(Some(&body)), ..Request::new(&base, "/api/agent/ui", Method::POST) }
+                .send(None);
+            drop(sender);
+        });
+        let _ = receiver.recv_timeout(CLOSE_WAIT);
     }
 
     // The notice
@@ -318,15 +312,4 @@ impl SwitchboardWindow {
         });
         notice.timer.set(timer);
     }
-}
-
-/// `Thread.join(timeout)`: std has no join with a time limit, so another thread waits.
-fn join_for(worker: JoinHandle<()>, limit: Duration) -> io::Result<()> {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    start_thread(move || {
-        let _ = worker.join();
-        let _ = sender.send(());
-    })?;
-    let _ = receiver.recv_timeout(limit);
-    Ok(())
 }

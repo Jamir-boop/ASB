@@ -58,7 +58,7 @@ fn listen(engine: &Engine, ui_client: Option<&str>, times: EventTimes) -> (Event
     let stream = EventStream::start_with(&engine.base, ui_client, times, move |event| {
         let _ = send.send(event);
     });
-    (stream.unwrap(), events)
+    (stream, events)
 }
 
 fn next(events: &Receiver<BoardEvent>) -> BoardEvent {

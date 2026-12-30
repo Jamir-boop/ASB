@@ -28,7 +28,6 @@ use crate::logic::messages::{
 };
 use crate::logic::row::{BadReply, Row, RowRead};
 use crate::logic::{messages::status_colors::status_text_on, py};
-use crate::net::NO_THREAD;
 use crate::net::request::{Method, Reply, RequestError};
 use crate::ui::callback::{guard, print_error};
 use crate::ui::helpers::{c_text, set_accessible_label, set_css_class};
@@ -471,9 +470,7 @@ impl MessagesWindow {
             }
         };
         // The default priority, as the reply of the window.
-        if request_async(self.base.base(), route, Method::GET, None, None, glib::Priority::DEFAULT, finish).is_err() {
-            print_error(format!("RuntimeError: {NO_THREAD}"));
-        }
+        request_async(self.base.base(), route, Method::GET, None, None, glib::Priority::DEFAULT, finish);
     }
 
     // The thread.

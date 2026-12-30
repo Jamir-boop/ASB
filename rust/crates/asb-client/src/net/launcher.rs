@@ -1,8 +1,9 @@
 //! The start of the board before the engine is ready (the address argument is `-`), and the search for an engine that has moved.
 
-use std::io::{self, Read, Write, stderr};
+use std::io::{Read, Write, stderr};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use asb_core::program;
@@ -10,7 +11,6 @@ use serde_json::json;
 
 pub use super::cli::{EngineAddress, FollowReply};
 use super::cli::{follow_reply, launcher_address};
-use super::start_thread;
 use crate::logic::py;
 
 /// The start asks for the engine's saved list too: a restarted engine answers at once, and an older engine ignores the query.
@@ -96,12 +96,11 @@ pub struct LauncherStart<D> {
 }
 
 impl<D: Send + 'static> LauncherStart<D> {
-    /// An error when the system gives no thread, as for `start`.
-    pub fn from_stdin(hooks: LauncherHooks<D>) -> io::Result<Self> {
+    pub fn from_stdin(hooks: LauncherHooks<D>) -> Self {
         Self::start(std::io::stdin(), hooks)
     }
 
-    pub fn start(input: impl Read + Send + 'static, hooks: LauncherHooks<D>) -> io::Result<Self> {
+    pub fn start(input: impl Read + Send + 'static, hooks: LauncherHooks<D>) -> Self {
         let LauncherHooks { set_token, fetch, follow, follow_wait } = hooks;
         let state = State {
             dashboard: None,
@@ -118,8 +117,8 @@ impl<D: Send + 'static> LauncherStart<D> {
         };
         let shared = Arc::new(Shared { address: OnceLock::new(), state: Mutex::new(state), follow, follow_wait });
         let reader = shared.clone();
-        start_thread(move || reader.run(Lines::new(input), &set_token, fetch))?;
-        Ok(Self { shared })
+        thread::spawn(move || reader.run(Lines::new(input), &set_token, fetch));
+        Self { shared }
     }
 
     /// The engine URL, as soon as the launcher has written it. An error when it never does.
@@ -237,8 +236,7 @@ impl<D: Send + 'static> Shared<D> {
         let (program, shared) = (program.clone(), self.clone());
         state.is_following = true;
         state.connected_during_follow = false;
-        // As in the baseline, without a thread the board follows its engine no more.
-        let _ = start_thread(move || shared.follow(&program, &request, is_recheck));
+        thread::spawn(move || shared.follow(&program, &request, is_recheck));
     }
 
     fn follow(self: &Arc<Self>, program: &str, request: &str, is_recheck: bool) {

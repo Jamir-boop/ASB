@@ -416,22 +416,3 @@ pub fn the_heap_is_trimmed_some_time_after_the_last_close() {
     wait_until(|| !program.has_heap_trim());
     assert_eq!(TRIMS.get(), 1);
 }
-
-pub fn program_start_without_a_free_thread_waits_for_shutdown() {
-    // The first window can start threads of GTK.
-    drop(Program::with_board(|_| ()));
-    let program = Program::new(|_| ());
-    let shutdown = Rc::new(Cell::new(false));
-    let called = shutdown.clone();
-    let application = program.application.clone();
-    gtk::glib::timeout_add_local_once(Duration::from_millis(150), move || {
-        called.set(true);
-        application.close_windows();
-    });
-    let run = || program.application().run_with_args(&["asb-board"]);
-    if let Some(code) = crate::harness::without_new_threads(run) {
-        assert!(shutdown.get());
-        assert_eq!(code, gtk::glib::ExitCode::SUCCESS);
-        assert!(program.engine.requests().is_empty());
-    }
-}

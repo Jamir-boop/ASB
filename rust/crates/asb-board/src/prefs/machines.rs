@@ -12,7 +12,7 @@ use gtk::{glib, pango};
 use serde_json::{Value, json};
 
 use super::phone::draw_qr;
-use super::{Editor, EditorOwner, EditorRequest, Preferences, Step, Stopped, boxed_list, call, clear_list};
+use super::{Editor, EditorOwner, EditorRequest, Preferences, boxed_list, call, clear_list};
 use crate::logic::cards::QR_HELP;
 use crate::logic::cards::bridge::{bridge_valid, machine_bridge_line};
 use crate::logic::cards::times::now_ms;
@@ -25,7 +25,7 @@ use crate::logic::phone_text::{group_fingerprint, qr_matrix};
 use crate::logic::py;
 use crate::logic::row::{Row, RowRead};
 use crate::net::request::Method;
-use crate::ui::callback::{Source, guard, print_error};
+use crate::ui::callback::{Source, guard};
 use crate::ui::helpers::{c_text, label, set_accessible_label};
 
 const INVALID_GROUP: &str = "The machine group response is not valid. Try again.";
@@ -376,7 +376,6 @@ impl MachinesEditor {
                 if let Some(preferences) = editor.preferences.upgrade() {
                     preferences.show_section("phone");
                 }
-                Ok(())
             });
             move |_| action()
         });
@@ -416,14 +415,12 @@ impl MachinesEditor {
         editor.leave_button.connect_clicked({
             let action = call(weak, |editor| {
                 editor.confirm_leave();
-                Ok(())
             });
             move |_| action()
         });
         editor.join_open.connect_clicked({
             let action = call(weak, |editor| {
                 editor.open_join();
-                Ok(())
             });
             move |_| action()
         });
@@ -438,35 +435,30 @@ impl MachinesEditor {
         editor.copy_button.connect_clicked({
             let action = call(weak, |editor| {
                 editor.copy_link();
-                Ok(())
             });
             move |_| action()
         });
         editor.invite_cancel.connect_clicked({
             let action = call(weak, |editor| {
                 editor.close_invite();
-                Ok(())
             });
             move |_| action()
         });
         editor.join_link.connect_changed({
             let action = call(weak, |editor| {
                 editor.join_link_changed();
-                Ok(())
             });
             move |_| action()
         });
         editor.same.connect_toggled({
             let action = call(weak, |editor| {
                 editor.update_controls();
-                Ok(())
             });
             move |_| action()
         });
         editor.join_name.connect_changed({
             let action = call(weak, |editor| {
                 editor.update_controls();
-                Ok(())
             });
             move |_| action()
         });
@@ -477,7 +469,6 @@ impl MachinesEditor {
         editor.join_cancel.connect_clicked({
             let action = call(weak, |editor| {
                 editor.close_join();
-                Ok(())
             });
             move |_| action()
         });
@@ -573,7 +564,6 @@ impl MachinesEditor {
             let item = member.clone();
             let action = call(&self.this, move |editor| {
                 editor.confirm_remove(&item);
-                Ok(())
             });
             remove.connect_clicked(move |_| action());
             row.add_suffix(&remove);
@@ -658,15 +648,15 @@ impl MachinesEditor {
         self.body.set_visible(true);
     }
 
-    fn request_bridge(&self) -> Step {
+    fn request_bridge(&self) {
         if !self.is_active.get() || self.is_done() || self.is_bridge_loading.get() {
-            return Ok(());
+            return;
         }
         self.is_bridge_loading.set(true);
         let generation = self.generation.get();
         EditorRequest::read(self.base.borrow().clone(), "/api/bridge").send(&self.this, move |editor, reply| {
             if editor.is_done() || !editor.is_active.get() || generation != editor.generation.get() {
-                return Ok(());
+                return;
             }
             editor.is_bridge_loading.set(false);
             if let Ok(reply) = reply
@@ -678,21 +668,15 @@ impl MachinesEditor {
                     editor.render(group);
                 }
             }
-            Ok(())
         })
     }
 
-    fn request_group_read(&self, is_poll: bool, feedback: String) -> Step {
-        self.request_group("/api/group", Method::GET, None, is_poll, feedback, None)
+    fn request_group_read(&self, is_poll: bool, feedback: String) {
+        self.request_group("/api/group", Method::GET, None, is_poll, feedback, None);
     }
 
-    fn request_group_post(
-        &self,
-        route: &str,
-        body: Value,
-        done: impl FnOnce(&Rc<Self>, Row) -> Step + 'static,
-    ) -> Step {
-        self.request_group(route, Method::POST, Some(body), false, String::new(), Some(Box::new(done)))
+    fn request_group_post(&self, route: &str, body: Value, done: impl FnOnce(&Rc<Self>, Row) + 'static) {
+        self.request_group(route, Method::POST, Some(body), false, String::new(), Some(Box::new(done)));
     }
 
     #[allow(clippy::type_complexity)]
@@ -703,10 +687,10 @@ impl MachinesEditor {
         body: Option<Value>,
         is_poll: bool,
         feedback: String,
-        done: Option<Box<dyn FnOnce(&Rc<Self>, Row) -> Step>>,
-    ) -> Step {
+        done: Option<Box<dyn FnOnce(&Rc<Self>, Row)>>,
+    ) {
         if self.is_done() || !self.is_active.get() || self.is_loading.get() || (is_poll && self.is_poll_loading.get()) {
-            return Ok(());
+            return;
         }
         if is_poll {
             self.is_poll_loading.set(true);
@@ -728,7 +712,7 @@ impl MachinesEditor {
             EditorRequest { base: self.base.borrow().clone(), route: route.into(), method, body, revision: None };
         request.send(&self.this, move |editor, reply| {
             if editor.is_done() || !editor.is_active.get() || generation != editor.generation.get() {
-                return Ok(());
+                return;
             }
             if is_poll {
                 editor.is_poll_loading.set(false);
@@ -804,22 +788,21 @@ impl MachinesEditor {
                 }
                 Ok(reply) => {
                     if let Some(done) = done {
-                        done(editor, reply)?;
+                        done(editor, reply);
                     }
                 }
             }
             editor.update_controls();
-            Ok(())
         })
     }
 
-    fn setting_changed(&self, enabled: bool, key: &'static str, on: &'static str, off: &'static str) -> Step {
+    fn setting_changed(&self, enabled: bool, key: &'static str, on: &'static str, off: &'static str) {
         if self.syncing_settings.get() || !self.is_loaded.get() || self.is_loading.get() || !self.is_active.get() {
-            return Ok(());
+            return;
         }
         let feedback = if enabled { on } else { off }.to_owned();
         self.request_group_post("/api/group/settings", json!({ key: enabled }), move |editor, _| {
-            editor.request_group_read(false, feedback)
+            editor.request_group_read(false, feedback);
         })
     }
 
@@ -829,9 +812,9 @@ impl MachinesEditor {
         self.show_message(&message);
     }
 
-    fn update_machine(&self, member: &Row) -> Step {
+    fn update_machine(&self, member: &Row) {
         if !self.is_loaded.get() || self.is_loading.get() || !self.is_active.get() {
-            return Ok(());
+            return;
         }
         let id = member.text("machineId").to_owned();
         if id == self.own.borrow().text("machineId") {
@@ -840,7 +823,7 @@ impl MachinesEditor {
         self.show_updating(member);
         self.request_group_post("/api/group/update", json!({ "machineId": id }), move |editor, _| {
             let message = editor.updating.borrow().1.clone();
-            editor.request_group_read(false, message)
+            editor.request_group_read(false, message);
         })
     }
 
@@ -849,20 +832,16 @@ impl MachinesEditor {
             self.poll_timer.end();
             return glib::ControlFlow::Break;
         }
-        if !self.expire_invite() && self.request_group_read(true, String::new()).is_err() {
-            self.poll_timer.end();
-            return glib::ControlFlow::Break;
+        if !self.expire_invite() {
+            self.request_group_read(true, String::new());
         }
-        if self.request_bridge().is_err() {
-            self.poll_timer.end();
-            return glib::ControlFlow::Break;
-        }
+        self.request_bridge();
         glib::ControlFlow::Continue
     }
 
-    fn invite(&self) -> Step {
+    fn invite(&self) {
         if !self.is_loaded.get() || self.is_loading.get() || !self.is_active.get() || !self.view.borrow().add {
-            return Ok(());
+            return;
         }
         self.close_join();
         self.request_group_post("/api/group/invite", json!({}), move |editor, reply| {
@@ -883,7 +862,6 @@ impl MachinesEditor {
             editor.actions.set_visible(false);
             editor.invite_box.set_visible(true);
             editor.show_message("");
-            Ok(())
         })
     }
 
@@ -959,18 +937,18 @@ impl MachinesEditor {
         self.update_controls();
     }
 
-    fn join_group(&self) -> Step {
+    fn join_group(&self) {
         if !self.join_button.get_sensitive() || !self.is_active.get() {
-            return Ok(());
+            return;
         }
         let Some(inviter) = self.summary.borrow().as_ref().map(|summary| summary.name.clone()) else {
-            return Ok(());
+            return;
         };
         let link = py::strip(&self.join_link.text()).to_owned();
         let name = py::strip(&self.join_name.text()).to_owned();
         self.request_group_post("/api/group/join", json!({ "link": link, "name": name }), move |editor, _| {
             editor.close_join();
-            editor.request_group_read(false, format!("Joined the group of {inviter}."))
+            editor.request_group_read(false, format!("Joined the group of {inviter}."));
         })
     }
 
@@ -980,7 +958,7 @@ impl MachinesEditor {
         body: &str,
         response: &'static str,
         action_label: &str,
-        on_confirm: impl Fn(&Rc<Self>) -> Step + 'static,
+        on_confirm: impl Fn(&Rc<Self>) + 'static,
     ) {
         let Some(preferences) = self.preferences.upgrade() else { return };
         let dialog = adw::AlertDialog::new(Some(c_text(heading)), Some(c_text(body)));
@@ -991,9 +969,7 @@ impl MachinesEditor {
         dialog.set_close_response("cancel");
         let confirmed = call(&self.this, move |editor| {
             if editor.is_active.get() && editor.is_loaded.get() && !editor.is_loading.get() {
-                on_confirm(editor)
-            } else {
-                Ok(())
+                on_confirm(editor);
             }
         });
         dialog.connect_response(None, move |_, choice| {
@@ -1035,7 +1011,7 @@ impl MachinesEditor {
         self.alert(&format!("Remove {name}?"), &body, "remove", "Remove", move |editor| {
             let feedback = format!("{feedback_name} was removed from the group.");
             editor.request_group_post("/api/group/remove", json!({ "machineId": id }), move |editor, _| {
-                editor.request_group_read(false, feedback)
+                editor.request_group_read(false, feedback);
             })
         });
     }
@@ -1048,7 +1024,7 @@ impl MachinesEditor {
         let body = machine_confirm_body(&others, "");
         self.alert("Leave the group?", &body, "leave", "Leave", move |editor| {
             editor.request_group_post("/api/group/leave", json!({}), move |editor, _| {
-                editor.request_group_read(false, "This machine left the group.".into())
+                editor.request_group_read(false, "This machine left the group.".into());
             })
         });
     }
@@ -1082,8 +1058,8 @@ impl Editor for MachinesEditor {
             self.close_invite();
             return;
         }
-        let _ = self.request_group_read(false, String::new());
-        let _ = self.request_bridge();
+        self.request_group_read(false, String::new());
+        self.request_bridge();
         let editor = self.this.clone();
         self.poll_timer.set(glib::timeout_add_seconds_local(POLL_SECONDS, move || {
             let Some(editor) = editor.upgrade() else { return glib::ControlFlow::Break };

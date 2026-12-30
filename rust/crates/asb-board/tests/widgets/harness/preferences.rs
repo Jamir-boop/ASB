@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use adw::prelude::*;
 use asb_board::logic::row::Row;
-use asb_board::prefs::{ConnectorReply, Done, EditorOwner, FileReply, Preferences, Step};
+use asb_board::prefs::{ConnectorReply, Done, EditorOwner, FileReply, Preferences};
 use asb_board::ui::host::Owner;
 use gtk::{gdk, gio, glib};
 use serde_json::{Value, json};
@@ -239,14 +239,12 @@ impl EditorOwner for FakeOwner {
         self.host.owner()
     }
 
-    fn refresh(&self) -> Step {
+    fn refresh(&self) {
         self.write("refresh True".into());
-        Ok(())
     }
 
-    fn report_ui(&self) -> Step {
+    fn report_ui(&self) {
         self.write("report".into());
-        Ok(())
     }
 
     fn inbox_accounts(&self) -> Vec<Row> {
@@ -326,11 +324,10 @@ impl EditorOwner for FakeOwner {
         self.launches.borrow_mut().push((path, done));
     }
 
-    fn run_file_job(&self, is_export: bool, base: String, path: PathBuf, done: Done<Result<String, String>>) -> Step {
+    fn run_file_job(&self, is_export: bool, base: String, path: PathBuf, done: Done<Result<String, String>>) {
         let kind = if is_export { "export" } else { "import" };
         self.write(format!("file_job {kind} {}", path.display()));
         self.file_jobs.borrow_mut().push((is_export, base, path, done));
-        Ok(())
     }
 }
 

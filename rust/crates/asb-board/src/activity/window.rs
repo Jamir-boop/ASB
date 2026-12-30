@@ -21,7 +21,6 @@ use crate::logic::colors::{ThemeColors, luminance};
 use crate::logic::layout_file::{WINDOW_SIZES_FILE, WindowSize, read_theme, read_window_sizes, write_window_size};
 use crate::logic::py;
 use crate::logic::row::{BadReply, Row};
-use crate::net::NO_THREAD;
 use crate::net::events::{BoardEvent, EventStream, EventTimes};
 use crate::net::request::{ACTIVITY_ENGINE_COMMAND, ACTIVITY_NO_ENGINE, Method, Reply, RequestError};
 use crate::ui::callback::{Source, guard, print_error, to_main_thread};
@@ -896,16 +895,11 @@ impl ActivityWindow {
         let period_done = period.clone();
         let base_done = base.clone();
         let route_done = route.clone();
-        let started =
-            request_async(base, route, Method::GET, None, etag, glib::Priority::DEFAULT, move |outcome, new_etag| {
-                if let Some(this) = weak.upgrade() {
-                    this.finish_refresh(&period_done, &base_done, &route_done, outcome, new_etag, false);
-                }
-            });
-        if started.is_err() {
-            self.loading.set(false);
-            print_error(format!("RuntimeError: {NO_THREAD}"));
-        }
+        request_async(base, route, Method::GET, None, etag, glib::Priority::DEFAULT, move |outcome, new_etag| {
+            if let Some(this) = weak.upgrade() {
+                this.finish_refresh(&period_done, &base_done, &route_done, outcome, new_etag, false);
+            }
+        });
     }
 
     fn finish_refresh(
@@ -1004,12 +998,7 @@ impl ActivityWindow {
             }
         });
         let base = self.base.borrow().clone();
-        match EventStream::start_with(&base, None, self.event_times, deliver) {
-            Ok(stream) => {
-                self.events.replace(Some(stream));
-            }
-            Err(_) => print_error(format!("RuntimeError: {NO_THREAD}")),
-        }
+        self.events.replace(Some(EventStream::start_with(&base, None, self.event_times, deliver)));
     }
 
     fn start_poll_timer(self: &Rc<Self>) {

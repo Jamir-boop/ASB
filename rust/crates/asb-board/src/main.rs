@@ -40,7 +40,7 @@ fn run() -> Result<u8, String> {
     // The wait for the engine and the first request run during the start of GTK, which takes most of the time on Windows.
     let arguments: Vec<_> =
         std::env::args_os().skip(1).map(|argument| argument.to_string_lossy().into_owned()).collect();
-    let launcher = (arguments == ["-"]).then(start_launcher).transpose()?;
+    let launcher = (arguments == ["-"]).then(start_launcher);
     let has_display = gtk::init().is_ok();
     ui::start(program::package_root().map_err(|error| error.to_string())?)?;
     let base = match &launcher {
@@ -109,7 +109,7 @@ fn change_environment() -> String {
 }
 
 /// The launcher starts the board before the engine is ready, and writes the address of the engine to stdin later.
-fn start_launcher() -> Result<Launcher, String> {
+fn start_launcher() -> Launcher {
     let hooks = LauncherHooks {
         set_token: Box::new(set_source_token),
         fetch: Box::new(|base, route| {
@@ -120,5 +120,5 @@ fn start_launcher() -> Result<Launcher, String> {
         follow: Box::new(|program, request| follow_engine(&[program.to_owned()], request)),
         follow_wait: FOLLOW_WAIT,
     };
-    LauncherStart::from_stdin(hooks).map(Arc::new).map_err(|error| error.to_string())
+    Arc::new(LauncherStart::from_stdin(hooks))
 }

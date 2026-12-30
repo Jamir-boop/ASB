@@ -4,11 +4,11 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 use std::time::Duration;
 
 use asb_client::logic::py;
 use asb_client::net::request::{Method, open_json};
-use asb_client::net::start_thread;
 use asb_core::{process, program};
 use gio::prelude::*;
 use gio::{Cancellable, DBusCallFlags, DBusConnection, DBusMethodInvocation, DBusNodeInfo};
@@ -278,8 +278,8 @@ impl Tray {
 
     fn in_background(self: &Arc<Self>, work: impl FnOnce(Arc<Self>) + Send + 'static) {
         let tray = self.clone();
-        if let Err(error) = start_thread(move || work(tray)) {
-            program::log_error(&error.to_string());
+        if thread::Builder::new().spawn(move || work(tray)).is_err() {
+            program::log_error("RuntimeError: can't start new thread");
         }
     }
 

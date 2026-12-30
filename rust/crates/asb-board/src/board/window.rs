@@ -39,7 +39,7 @@ use crate::logic::row::Row;
 use crate::net::events::{EventStream, EventTimes};
 use crate::net::launcher::LauncherStart;
 use crate::prefs::window::PreferencesWindow;
-use crate::ui::callback::{guard, print_error};
+use crate::ui::callback::guard;
 use crate::ui::columns::{ColumnScroll, SessionColumn};
 use crate::ui::host::{BoardHost, Owner};
 use crate::ui::icons::set_windows_icon;
@@ -291,22 +291,15 @@ fn built<T>(part: &OnceCell<T>) -> &T {
 }
 
 impl SwitchboardWindow {
-    /// `None` when the system gives no thread for a request of the start: its line is printed, and no window stays. Without the request the board
-    /// would show no session until its end.
-    pub fn new(application: &impl IsA<gtk::Application>, start: BoardStart) -> Option<Self> {
+    pub fn new(application: &impl IsA<gtk::Application>, start: BoardStart) -> Self {
         let window: Self = glib::Object::builder()
             .property("application", application)
             .property("title", "ASB · Agent Switch Board")
             .property("default-width", 420)
             .property("default-height", 900)
             .build();
-        if window.construct(start) {
-            return Some(window);
-        }
-        window.state().is_closed.set(true);
-        window.end_work();
-        window.destroy();
-        None
+        window.construct(start);
+        window
     }
 
     pub fn state(&self) -> &BoardState {
@@ -401,11 +394,6 @@ impl SwitchboardWindow {
 
     pub fn hover_colors(&self) -> Option<Rc<ThemeColors>> {
         self.state().palette.hover_colors.borrow().clone()
-    }
-
-    /// Prints the line of an error that the baseline does not catch. The caller goes on where the baseline ends its callback.
-    pub(super) fn print_failure<T, E: fmt::Display>(result: Result<T, E>) -> Option<T> {
-        result.map_err(print_error).ok()
     }
 }
 
