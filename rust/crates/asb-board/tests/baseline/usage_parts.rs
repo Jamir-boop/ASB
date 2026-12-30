@@ -4,6 +4,7 @@ use std::collections::HashMap;
 #[cfg(unix)]
 use std::path::Path;
 
+#[cfg(unix)]
 use asb_board::logic::activity_text::Buckets;
 #[cfg(unix)]
 use asb_board::logic::py;

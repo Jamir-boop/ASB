@@ -133,9 +133,9 @@ fn a_system_with_old_libraries_runs_without_the_window_and_gets_no_board_package
         lines[5..8],
         ["Window", "  old      GTK 4.6.9, needs 4.14 or later", "  old      Libadwaita 1.1.7, needs 1.5 or later",]
     );
-    assert_eq!(lines[11], "  info     Tray host: none found. On GNOME, add the AppIndicator extension.");
+    assert_eq!(lines[10], "  info     Tray host: none found. On GNOME, add the AppIndicator extension.");
     assert_eq!(
-        lines[15..],
+        lines[14..],
         [
             "",
             "This system has GTK 4.6 and Libadwaita 1.1. The ASB window needs GTK 4.14 and Libadwaita 1.5, so ASB runs without its window. \
@@ -444,7 +444,7 @@ fn firewalld_without_a_zone_ufw_ufw_turned_off_and_no_firewall() {
     };
     let lines = system(None, Some(Some("running\n"))).lines();
     let title = "Phone access and machine links through firewalld:";
-    assert_eq!(lines[15..], ["", title, &rule("192.168.1.20"), &rule("10.147.0.1"), "  sudo firewall-cmd --reload"]);
+    assert_eq!(lines[14..], ["", title, &rule("192.168.1.20"), &rule("10.147.0.1"), "  sudo firewall-cmd --reload"]);
     let ufw = system(Some("# comment\nENABLED=yes\nLOGLEVEL=low\n"), Some(None));
     let report = ufw.collect();
     let expected = [

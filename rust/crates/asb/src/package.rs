@@ -16,7 +16,9 @@ use asb_core::machine_update::{
 use asb_core::package_files::{
     RUNTIME_FILES, bridge_program, executable, panel_files, program_names, safe_relative_file,
 };
-use asb_core::path::posix::{self, basename, dirname, join};
+#[cfg(unix)]
+use asb_core::path::posix;
+use asb_core::path::posix::{basename, dirname, join};
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::process::{RunError, RunOptions, Runner, error_code, random_hex, random_uuid, run_command};
 use asb_core::program::{log, log_error};

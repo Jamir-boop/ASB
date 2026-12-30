@@ -312,14 +312,15 @@ fn an_error_that_ends_the_updater_has_its_name() {
         return;
     }
     let package = format!("update/{NEW}/package");
+    let new = format!("update/{NEW}");
     for (folder, call, file, is_saved) in
-        [("update", "open", "state.json.tmp", false), (&*package, "rmdir", "bin", true)]
+        [("update", "open", "update/state.json.tmp", false), (&*package, "rm", &*new, true)]
     {
         let set_mode =
             |home: &Path, mode| fs::set_permissions(home.join(folder), fs::Permissions::from_mode(mode)).unwrap();
         let update = NpmUpdate::with("{\"version\":\"2.0.0\"}", |home| set_mode(home, 0o555));
         set_mode(update.home.path(), 0o755);
-        let file = text(update.home.path().join(folder).join(file));
+        let file = text(update.home.path().join(file));
         let wanted = format!("Error: EACCES: permission denied, {call} '{file}'\n");
         assert_eq!(
             (update.output.status.code(), String::from_utf8_lossy(&update.output.stderr)),
