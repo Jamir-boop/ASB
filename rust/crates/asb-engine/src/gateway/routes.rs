@@ -66,12 +66,8 @@ pub(super) fn is_time(value: &str) -> bool {
             && value.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// The one query name for which the baseline has no check and throws: `a,b`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BadQueryName;
-
 /// The query of the PC thread route, rebuilt from checked values only; `None` for any other query.
-pub fn thread_query(query: &Query) -> Result<Option<String>, BadQueryName> {
+pub fn thread_query(query: &Query) -> Option<String> {
     let mut selector: Vec<&str> = query
         .iter()
         .map(|(name, _)| name.as_str())
@@ -79,7 +75,7 @@ pub fn thread_query(query: &Query) -> Result<Option<String>, BadQueryName> {
         .collect();
     selector.sort_unstable();
     if has_double_name(query) || !["a,b", "seat", "status", "all"].contains(&&*selector.join(",")) {
-        return Ok(None);
+        return None;
     }
     for (name, value) in query {
         let is_valid = match name.as_str() {
@@ -92,13 +88,13 @@ pub fn thread_query(query: &Query) -> Result<Option<String>, BadQueryName> {
             "all" => value == "1",
             "from" | "to" => is_time(value),
             "limit" => is_count(value, 200),
-            _ => return Err(BadQueryName),
+            _ => false,
         };
         if !is_valid {
-            return Ok(None);
+            return None;
         }
     }
-    Ok(Some(Serializer::new(String::new()).extend_pairs(query).finish()))
+    Some(Serializer::new(String::new()).extend_pairs(query).finish())
 }
 
 /// The chat query with its question mark, rebuilt from its checked keys only; empty for no query, and `None` for a bad one.
@@ -299,28 +295,9 @@ fn token_hash(token: &str) -> String {
 }
 
 /// The name of a new phone: trimmed, with no control characters, and at most 64 characters.
-fn device_name(name: &Units) -> Units {
-    let name = name.trim();
-    let text = name.to_string_lossy();
-    let mut at = 0;
-    let points = text.chars().filter_map(|char| {
-        let start = at;
-        at += char.len_utf16();
-        (!char.is_control()).then_some((start, char))
-    });
-    // Two halves of an emoji with only control characters between them become one character, so the last cut comes after this.
-    let units = points.take(2 * MAX_NAME_POINTS).flat_map(|(start, char)| {
-        // Each lone surrogate shows as this character, so its unit comes from a compare.
-        let is_lone = |unit: &u16| {
-            char == char::REPLACEMENT_CHARACTER
-                && name.slice(start as isize, Some(start as isize + 1)) == Units::from(vec![*unit])
-        };
-        let lone = (0xd800..=0xdfff).find(is_lone);
-        lone.map_or_else(|| char.encode_utf16(&mut [0; 2]).to_vec(), |unit| vec![unit])
-    });
-    let name = Units::from(units.collect::<Vec<u16>>());
-    let length: usize = name.to_string_lossy().chars().take(MAX_NAME_POINTS).map(char::len_utf16).sum();
-    if name.is_empty() { Units::from("Phone") } else { name.slice(0, Some(length as isize)) }
+fn device_name(name: &str) -> Units {
+    let name: String = name.trim().chars().filter(|char| !char.is_control()).take(MAX_NAME_POINTS).collect();
+    Units::from(if name.is_empty() { "Phone" } else { &name })
 }
 
 impl Gateway {
@@ -489,7 +466,8 @@ impl Gateway {
             while next.device(&id).is_some() {
                 id = random_hex(6);
             }
-            let device = Rc::new(Device::new(id, device_name(&name), token_hash(&token), gateway.now()));
+            let device =
+                Rc::new(Device::new(id, device_name(&name.to_string_lossy()), token_hash(&token), gateway.now()));
             next.devices.push(device.clone());
             if gateway.save(next).await.is_err() {
                 exchange.refuse_if_open(500, CANNOT_SAVE);
@@ -607,7 +585,7 @@ impl Gateway {
                 if !send_text {
                     return Err(CLOSED);
                 }
-                let own = thread_query(query).map_err(|_| (500, CANNOT_SAVE))?.ok_or(INVALID_QUERY)?;
+                let own = thread_query(query).ok_or(INVALID_QUERY)?;
                 Step::Forward(format!("/api/activity/thread?{own}"), None, ReplyForm::AtMost(TEXT_REPLY_LIMIT))
             }
             // Only a valid period goes on; every other query value stays here.

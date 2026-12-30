@@ -76,16 +76,8 @@ pub fn phone_addresses(interfaces: &[InterfaceAddress]) -> Vec<PhoneAddress> {
 /// `listPhoneAddresses()`: the addresses of this PC now.
 pub fn list_phone_addresses() -> io::Result<Vec<PhoneAddress>> {
     system::interfaces().map(|interfaces| phone_addresses(&interfaces)).map_err(|error| {
-        let text = interface_error_text(error.raw_os_error().unwrap_or_default());
-        io::Error::new(error.kind(), text)
+        io::Error::new(error.kind(), format!("ASB cannot read the network addresses of this PC: {error}"))
     })
-}
-
-/// The text of Node.js for a failed `os.networkInterfaces()`. It gives the C `errno` to libuv, not the negative result of the call, and libuv has names
-/// only for negative numbers. On Windows no C function sets that `errno`, so the number there means nothing; the port shows the one of Windows.
-pub fn interface_error_text(number: i32) -> String {
-    let code = format!("Unknown system error {number}");
-    format!("A system error occurred: uv_interface_addresses returned {code} ({code})")
 }
 
 /// `os.hostname()`

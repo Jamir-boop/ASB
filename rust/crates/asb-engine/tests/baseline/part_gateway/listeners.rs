@@ -135,45 +135,6 @@ fn a_send_text_change_keeps_the_listener_and_its_open_connections_a_port_or_addr
     });
 }
 
-/// A damaged `phone.json`: 1.26.0 compares the joined texts of the two lists, so an address with a comma is the same as two addresses.
-#[test]
-fn an_address_with_a_comma_in_the_file_does_not_restart_the_listener_at_a_switch_change() {
-    local(async {
-        for (saved_list, list, stays) in [
-            (json!([LOOPBACK, "10.7.0.1,x"]), json!([LOOPBACK, "10.7.0.1", "x"]), true),
-            (json!([LOOPBACK, "10.7.0.1,x"]), json!([LOOPBACK, "x", "10.7.0.1"]), false),
-        ] {
-            let store = store();
-            let port = free_port().await;
-            store.write_settings(&saved(json!({ "enabled": true, "bindAddresses": saved_list, "port": port })));
-            let addresses =
-                || vec![address(LOOPBACK, "lo", LAN), address("10.7.0.1", "eth0", LAN), address("x", "x", LAN)];
-            // Only the first address is on this PC until the listener runs.
-            let count = Rc::new(Cell::new(1));
-            let own = count.clone();
-            let options = GatewayOptions {
-                list_addresses: Box::new(move || Ok(addresses().into_iter().take(own.get()).collect())),
-                ..store.options()
-            };
-            store.give_certificate();
-            let gateway = Gateway::new(options).unwrap();
-            assert!(gateway.start().await.unwrap().running);
-            count.set(3);
-            let mut socket = Socket::open(port).await;
-            gateway.create_pairing().await.unwrap();
-            let value = json!({ "enabled": true, "bindAddresses": list, "port": port, "sendText": false });
-            let status = gateway.update_settings(value.into()).await.unwrap();
-            assert_eq!(read_json(&store.settings)["bindAddresses"], list);
-            assert_eq!(status.pairing_expires_at_ms > 0, stays, "the pairing code");
-            if stays {
-                socket.write("GET /phone/v1/hello HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").await;
-            }
-            assert_eq!(socket.rest().await.starts_with("HTTP/1.1 401 "), stays);
-            gateway.stop().await.unwrap();
-        }
-    });
-}
-
 #[test]
 fn several_listeners_share_one_certificate_skip_a_missing_address_and_check_callers_per_kind() {
     local(async {

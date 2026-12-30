@@ -2,7 +2,6 @@
 //! folders where the receivers register, and the installed bridges.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
 
 use crate::tasks::scan_work;
 use asb_core::claude::registry::{ClaudeRegistry, LiveRecords};
@@ -17,7 +16,6 @@ use asb_core::reader::FileScan;
 use asb_core::row::{BridgeCoverage, Row, key, phone_message_source};
 use asb_core::runtime_text::{read_text, uninterrupted};
 use asb_core::sources::AppSource;
-use regex::Regex;
 
 use super::{Switchboard, claude_home_of};
 use crate::status::CLAUDE;
@@ -79,25 +77,11 @@ pub(crate) fn open_code_bridge_home(env: &Env, home: &str) -> String {
 /// The section `[plugins."asb-bridge@asb"]` of the `config.toml` of a Codex home has `enabled = true`: the record that `asb bridge status` reads. A
 /// table key with dots starts with the same text, so the name must end at `]`.
 fn is_codex_bridge_on(config: &str) -> bool {
-    static HEADER: LazyLock<Regex> = LazyLock::new(|| {
-        // The baseline takes no comment before a CRLF: its `.` stops at the carriage return.
-        Regex::new(r#"^[\s\u{feff}--\u{85}]*\[plugins\.(?:'asb-bridge@asb'|"asb-bridge@asb")\][\s\u{feff}--\u{85}]*(?:#[^\r\u{2028}\u{2029}]*)?$"#)
-            .expect("a constant pattern")
-    });
-    static ENABLED: LazyLock<Regex> = LazyLock::new(|| {
-        // `^` and `$` with the flag `m` of JavaScript: a line also ends at a lone carriage return, U+2028, and U+2029.
-        const START: &str = r"(?:^|[\n\r\u{2028}\u{2029}])";
-        const END: &str = r"(?:$|[\n\r\u{2028}\u{2029}])";
-        const SPACE: &str = r"[\s\u{feff}--\u{85}]*";
-        const COMMENT: &str = r"(?:#[^\n\r\u{2028}\u{2029}]*)?";
-        let pattern = format!("{START}{SPACE}enabled{SPACE}={SPACE}true{SPACE}{COMMENT}{END}");
-        Regex::new(&pattern).expect("a constant pattern")
-    });
-    let is_header = |line: &&str| HEADER.is_match(line);
-    let is_section = |line: &&str| js::trim(line).starts_with('[');
-    let mut lines = config.split('\n').skip_while(|line| !is_header(line));
-    lines.next().is_some()
-        && ENABLED.is_match(&lines.take_while(|line| !is_section(line)).collect::<Vec<_>>().join("\n"))
+    let mut lines = config.lines().map(|line| line.split('#').next().unwrap_or_default().trim());
+    lines.any(|line| matches!(line, "[plugins.'asb-bridge@asb']" | "[plugins.\"asb-bridge@asb\"]"))
+        && lines
+            .take_while(|line| !line.starts_with('['))
+            .any(|line| line.replace(char::is_whitespace, "") == "enabled=true")
 }
 
 /// Which bridges are installed. It reads files.
@@ -295,13 +279,9 @@ mod tests {
     #[test]
     fn only_the_own_section_of_the_bridge_plugin_turns_it_on() {
         for (config, is_on) in [
-            ("\u{feff}[plugins.'asb-bridge@asb']\n\u{feff}enabled=true", true),
-            ("[plugins.'asb-bridge@asb'] # x\u{2028}y\nenabled=true", false),
-            ("[plugins.'asb-bridge@asb'] # x\u{2029}y\nenabled=true", false),
             ("[plugins.\"asb-bridge@asb\"]\nenabled = true\n", true),
             ("  [plugins.'asb-bridge@asb'] # own\nname = 1\n enabled=true # yes\n", true),
             ("  [plugins.'asb-bridge@asb'] \r\nname = 1\r\n enabled=true # yes\r\n", true),
-            ("[plugins.'asb-bridge@asb'] # own\r\nenabled=true\r\n", false),
             ("[plugins.\"asb-bridge@asb\"]\nenabled = false\n", false),
             ("[plugins.\"asb-bridge@asb\"]\n[other]\nenabled = true\n", false),
             ("[plugins.\"asb-bridge@asb\".settings]\nenabled = true\n", false),
@@ -309,13 +289,6 @@ mod tests {
             ("[plugins.\"asb-bridge@asb'\"]\nenabled = true\n", false),
             ("enabled = true\n", false),
             ("", false),
-            ("[plugins.\"asb-bridge@asb\"]\n# on\u{2028}enabled = true", true),
-            ("[plugins.\"asb-bridge@asb\"]\n# on\u{2029}enabled = true", true),
-            ("[plugins.\"asb-bridge@asb\"]\nx = 1\renabled = true", true),
-            ("[plugins.\"asb-bridge@asb\"]\nenabled = true # a\rb", true),
-            ("[plugins.\"asb-bridge@asb\"]\nenabled = true # a\u{2028}b", true),
-            ("[plugins.\"asb-bridge@asb\"]\nx = 1 enabled = true", false),
-            ("[plugins.\"asb-bridge@asb\"]\n# on\u{85}enabled = true", false),
         ] {
             assert_eq!(is_codex_bridge_on(config), is_on, "{config:?}");
         }

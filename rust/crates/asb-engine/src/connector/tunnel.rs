@@ -383,23 +383,19 @@ fn object_entries(value: Option<&Lossless>) -> Vec<(String, Lossless)> {
 struct Plan {
     commands: Vec<Vec<String>>,
     text: String,
-    /// The baseline writes `text` before `commands` for a new repository.
-    is_text_first: bool,
 }
 
 impl Plan {
     fn new(commands: Vec<Vec<String>>, text: &str) -> Self {
-        Self { commands, text: text.into(), is_text_first: false }
+        Self { commands, text: text.into() }
     }
 
     fn value(&self, next: &str) -> Lossless {
-        let commands = Lossless::Array(self.commands.iter().map(|command| string_array(command)).collect());
-        let mut entries = [("commands", commands), ("text", Lossless::String(Units::from(self.text.as_str())))];
-        if self.is_text_first {
-            entries.reverse();
-        }
-        let [first, second] = entries;
-        object(&[("next", Lossless::String(Units::from(next))), first, second])
+        object(&[
+            ("next", Lossless::String(Units::from(next))),
+            ("commands", Lossless::Array(self.commands.iter().map(|command| string_array(command)).collect())),
+            ("text", Lossless::String(Units::from(self.text.as_str()))),
+        ])
     }
 }
 
@@ -459,10 +455,8 @@ fn install_plan(exec: Exec<'_>, release: &Release) -> Plan {
         return Plan::new(vec![command], "Install Tailscale from the system package repository.");
     }
     let repo = "https://pkgs.tailscale.com/stable";
-    let add = |commands| Plan {
-        is_text_first: true,
-        ..Plan::new(commands, "Add the signed repository from pkgs.tailscale.com and install Tailscale.")
-    };
+    let add =
+        |commands| Plan::new(commands, "Add the signed repository from pkgs.tailscale.com and install Tailscale.");
     if release.id == "fedora" {
         let from = format!("--from-repofile={repo}/fedora/tailscale.repo");
         return add(vec![
@@ -485,21 +479,16 @@ fn install_plan(exec: Exec<'_>, release: &Release) -> Plan {
     Plan::new(Vec::new(), "Install Tailscale from tailscale.com/download.")
 }
 
-/// `/^\s*Candidate:\s*[^\s(]/m`: the value can stand on a later line.
+/// `apt-cache policy` names a version: `Candidate: (none)` is none.
 fn apt_candidate(stdout: &str) -> bool {
-    static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-        let space = r"[\s\u{feff}--\u{85}]";
-        let pattern = format!(r"(?:^|[\n\r\u{{2028}}\u{{2029}}]){space}*Candidate:{space}*[^{space}(]");
-        Regex::new(&pattern).expect("a constant pattern")
-    });
-    PATTERN.is_match(stdout)
+    let version = stdout.lines().find_map(|line| line.trim().strip_prefix("Candidate:"));
+    version.is_some_and(|version| !version.trim().is_empty() && !version.trim().starts_with('('))
 }
 
 /// The first link with a path: the text can name the page alone before it.
 fn login_url(text: &str) -> Option<&str> {
-    static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"https://login\.tailscale\.com/[^[\s\u{feff}--\u{85}]<>"']+"#).expect("a constant pattern")
-    });
+    static PATTERN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"https://login\.tailscale\.com/[^\s<>"']+"#).expect("a constant pattern"));
     PATTERN.find(text).map(|found| found.as_str())
 }
 

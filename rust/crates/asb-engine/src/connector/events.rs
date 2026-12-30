@@ -584,25 +584,22 @@ impl Inner {
         }
         self.last_round.borrow_mut().insert(label.to_owned(), now_ms);
         let data = object(&[("from", Lossless::String(newest.from)), ("waiting", Lossless::Number(waiting as f64))]);
-        // `Promise.all`: the first fault ends the round, and the other deliveries go on.
-        let (sender, mut results) = tokio::sync::mpsc::unbounded_channel();
-        let mut left = live.len();
+        let mut deliveries = tokio::task::JoinSet::new();
         for id in live {
-            let (inner, label, data, sender) = (self.clone(), label.to_owned(), data.clone(), sender.clone());
-            tokio::task::spawn_local(async move {
+            let (inner, label, data) = (self.clone(), label.to_owned(), data.clone());
+            deliveries.spawn_local(async move {
                 let mut open = Some(inner.work.begin());
-                let result = inner.deliver(&id, &label, data, &mut open).await;
-                let _ = sender.send((result, open));
+                (inner.deliver(&id, &label, data, &mut open).await, open)
             });
         }
-        drop((sender, open));
-        // The last delivery hands its open work over to the save below.
-        let mut _open = None;
-        while let Some((result, open)) = results.recv().await {
-            result?;
-            left -= 1;
-            _open = open.filter(|_| left == 0);
+        drop(open);
+        let (mut results, mut _open) = (Ok(()), None);
+        while let Some(Ok((result, open))) = deliveries.join_next().await {
+            results = results.and(result);
+            // The last delivery hands its open work over to the save below.
+            _open = open.filter(|_| deliveries.is_empty());
         }
+        results?;
         self.update(|store| {
             let next = number_child(store, "notified", label).unwrap_or(0.0).max(newest.id);
             insert_child(store, "notified", label, Lossless::Number(next));

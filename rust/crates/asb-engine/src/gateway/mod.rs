@@ -46,7 +46,7 @@ pub use identity::{
     Credentials, ReferenceScopes, RunProgram, WINDOWS_CERTIFICATE_SCRIPT, reader_positions_key, tls_files,
 };
 pub use peer::{ChatRequest, GroupEngine, GroupPhone, PeerReply, PeerRoutes, TextReply};
-pub use routes::{BadQueryName, OpenRoutes, PhoneRoute, chat_query, is_valid_answer, phone_route, thread_query};
+pub use routes::{OpenRoutes, PhoneRoute, chat_query, is_valid_answer, phone_route, thread_query};
 pub use settings::{DEFAULT_PHONE_PORT, Device, Right, Rights, phone_settings_path, phone_tls_dir, port_of};
 pub use upload::{UploadedFile, read_file_body};
 
@@ -894,7 +894,7 @@ impl Gateway {
         // Only a switch changed: the routes read them per request, so the listeners and their sockets stay.
         let is_switch_only = (switches(&next) != switches(&before) || message != message_before)
             && (next.enabled, next.port) == (before.enabled, before.port)
-            && joined(&next.bind_addresses) == joined(&before.bind_addresses);
+            && next.bind_addresses == before.bind_addresses;
         self.save(next).await?;
         if message != message_before {
             let file = self.message_path();
@@ -1014,12 +1014,6 @@ impl Gateway {
             record.blocked_until = now + FAILURE_WINDOW_MS;
         }
     }
-}
-
-/// `addresses.join()`, as the inside of a JSON text. A damaged file can have an address with a comma.
-fn joined(addresses: &[Units]) -> String {
-    let texts = addresses.iter().map(|address| js::stringify_lossless(&Lossless::String(address.clone())));
-    texts.map(|text| text[1..text.len() - 1].to_owned()).collect::<Vec<_>>().join(",")
 }
 
 fn random_bytes<const N: usize>() -> [u8; N] {

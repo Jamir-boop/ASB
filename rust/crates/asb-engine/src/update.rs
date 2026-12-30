@@ -88,30 +88,6 @@ pub fn install_kind(root: &str, env: &Env) -> Result<InstallKind, &'static str> 
     }
 }
 
-/// `Buffer.from(text, 'base64')`: both alphabets, a bad character is skipped, and `=` is the end. Node.js reads only the low byte of each unit.
-fn decode_base64(text: &Units) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(text.len() / 4 * 3);
-    let (mut bits, mut count) = (0_u32, 0);
-    for unit in text.as_slice() {
-        let digit = match *unit as u8 {
-            letter @ b'A'..=b'Z' => letter - b'A',
-            letter @ b'a'..=b'z' => letter - b'a' + 26,
-            letter @ b'0'..=b'9' => letter - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            b'=' => break,
-            _ => continue,
-        };
-        bits = bits << 6 | u32::from(digit);
-        count += 6;
-        if count >= 8 {
-            count -= 8;
-            bytes.push((bits >> count) as u8);
-        }
-    }
-    bytes
-}
-
 fn write_file(file: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
     create_dir(dirname(file), 0o777)?;
     asb_core::safe_file::write_file(file, bytes, mode)?;
@@ -160,7 +136,7 @@ impl Package {
         let file = |item: &Lossless| {
             let path = text_of(item.get("path")).filter(|path| safe_relative_file(path))?;
             let Some(Lossless::String(data)) = item.get("data") else { return None };
-            Some((path, decode_base64(data)))
+            Some((path, BASE64_STANDARD.decode(data.to_string_lossy()).ok()?))
         };
         items.iter().map(file).collect()
     }
@@ -377,13 +353,7 @@ impl MachineUpdate {
             error.message
         };
         if message != NEWEST.into() {
-            let state = self.state_value(
-                ["state", "build", "from", "startedAtMs", "error"],
-                "failed",
-                &build,
-                started_at_ms,
-                &message,
-            );
+            let state = self.state_value("failed", &build, started_at_ms, &message);
             self.write_state(state).await.map_err(|error| failed(&error))?;
         }
         if !build.is_empty() {
@@ -398,18 +368,14 @@ impl MachineUpdate {
         Err(GroupError { message, ..refuse("") })
     }
 
-    /// A saved state with its keys in this order.
-    fn state_value(&self, keys: [&str; 5], state: &str, build: &str, started_at_ms: i64, error: &Units) -> Lossless {
-        object(keys.map(|key| {
-            let value = match key {
-                "state" => text(state),
-                "build" => text(build),
-                "from" => text(&self.0.options.asb.build),
-                "startedAtMs" => Lossless::Number(started_at_ms as f64),
-                _ => error.clone().into(),
-            };
-            (key, value)
-        }))
+    fn state_value(&self, state: &str, build: &str, started_at_ms: i64, error: &Units) -> Lossless {
+        object([
+            ("state", text(state)),
+            ("build", text(build)),
+            ("from", text(&self.0.options.asb.build)),
+            ("startedAtMs", Lossless::Number(started_at_ms as f64)),
+            ("error", error.clone().into()),
+        ])
     }
 
     async fn save_and_start(
@@ -444,8 +410,7 @@ impl MachineUpdate {
             Ok::<_, GroupError>(program)
         });
         let program = updater.await?;
-        let keys = ["state", "build", "from", "startedAtMs", "error"];
-        let state = self.state_value(keys, "running", saved_build, started_at_ms, &"".into());
+        let state = self.state_value("running", saved_build, started_at_ms, &"".into());
         self.write_state(state).await.map_err(|error| failed(&error))?;
         self.launch(program, saved_build, started_at_ms)
     }
@@ -472,9 +437,8 @@ impl MachineUpdate {
             if exit.await == Some(0) || update.read_state().await.get("state") != Some(&text("running")) {
                 return;
             }
-            let keys = ["state", "error", "build", "from", "startedAtMs"];
             let error = UpdateStatus::not_finished().error;
-            let _ = update.write_state(update.state_value(keys, "failed", &build, started_at_ms, &error)).await;
+            let _ = update.write_state(update.state_value("failed", &build, started_at_ms, &error)).await;
         });
         Ok(())
     }

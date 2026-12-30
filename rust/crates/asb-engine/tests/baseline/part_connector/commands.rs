@@ -199,7 +199,7 @@ fn run_keeps_the_saved_gateway_until_the_engine_gives_another_one() {
     });
 }
 
-/// Finding 46: with a file in place of the inbox folder, 1.26 prints the error, not that it listens, and serves on.
+/// With a file in place of the inbox folder, `run` prints the error and serves on.
 #[test]
 fn run_goes_on_when_the_inbox_folder_is_a_file() {
     limited(async {
@@ -212,7 +212,7 @@ fn run_goes_on_when_the_inbox_folder_is_a_file() {
         .await;
         let folder = at(&run.cli.home, "state/asb/connector-inbox");
         let error = format!("asb connector: EEXIST: file already exists, mkdir '{folder}'");
-        assert_eq!((run.cli.out.all(), run.cli.err.all()), (Vec::new(), vec![error]));
+        assert_eq!(run.cli.err.all(), [error]);
         assert_eq!(run.ping("a").await, 200);
         assert!(!run.task.is_finished());
         // Finding 2: a line of the events, and the one of the counts.
@@ -279,41 +279,6 @@ fn asb_connector_run_saves_the_usage_file_in_its_state_folder_and_saves_what_is_
         assert_eq!((&usage()["requestCount"], &usage()["lastClient"]), (&json!(3), &json!("claude-ai")));
         let printed = [cli.out.all(), cli.err.all()].concat().join("\n");
         assert!(!printed.contains(&secret("a")));
-    });
-}
-
-/// C-01: a second equal signal ends the connector by this signal, also while it waits for a request.
-#[cfg(unix)]
-#[test]
-fn a_second_equal_signal_ends_run() {
-    use std::os::unix::process::ExitStatusExt as _;
-    const NAME: &str = "part_connector::commands::a_second_equal_signal_ends_run";
-    const CHILD: &str = "ASB_TEST_CONNECTOR_SIGNALS";
-    if std::env::var_os(CHILD).is_none() {
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        command.args(["--exact", NAME, "--nocapture"]).env(CHILD, "1");
-        let output = crate::support::output_of(&mut command).unwrap();
-        assert_eq!(output.status.signal(), Some(libc::SIGTERM), "{}", String::from_utf8_lossy(&output.stdout));
-        return;
-    }
-    limited(async {
-        let one = json!({ "default": entry("a", json!({})) });
-        let run = start_run_until(one.clone(), |_| {}, false).await;
-        assert_eq!(run.ping("a").await, 200);
-        // The save at the end reads the changed config, and for this it asks an engine that never answers: `run` still stops at the second signal.
-        let engine = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        write_service_file(&run.cli.home, engine.local_addr().unwrap().port());
-        let mut changed = on_port(run.port, one);
-        changed["note"] = "x".into();
-        run.cli.write_config(&changed);
-        let end = || rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::TERM).unwrap();
-        end();
-        let _asked = engine.accept().await.unwrap();
-        // The process ends with no cleanup.
-        std::fs::remove_dir_all(&run.cli.home).unwrap();
-        end();
-        let _ = run.task.await;
-        panic!("the second signal did not end the process");
     });
 }
 

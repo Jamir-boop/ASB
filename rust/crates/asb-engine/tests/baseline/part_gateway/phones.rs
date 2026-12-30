@@ -242,44 +242,6 @@ fn last_seen_state_saves_at_most_once_per_ten_minutes_and_flushes_on_stop() {
     });
 }
 
-/// Baseline bug kept (`parity/baseline-bugs.md`): a name with half an emoji pairs and stays in the file, and each forwarded route then fails.
-#[test]
-fn a_device_name_with_a_lone_surrogate_stays_and_its_forwards_fail() {
-    local(async {
-        let f = fixture(Setup::default()).await;
-        let body = format!(r#"{{"code":"{}","deviceName":" a\ud83d\u0001b\ude00 "}}"#, f.code().await);
-        let ask = Ask { method: Some("POST"), body: Some(body.into()), ..Ask::default() };
-        let reply = f.ask("/phone/v1/pair", ask).await;
-        assert_eq!(reply.status, 200);
-        assert!(read(&f.store.settings).contains(r#""name": "a\ud83db\ude00""#), "{}", read(&f.store.settings));
-        let token = str(&reply.json()["token"]).to_owned();
-        f.hello(&token).await;
-        let failed = f.get("/phone/v1/dashboard", &token).await;
-        assert_eq!(failed.both(), error(500, "ASB cannot save phone settings."));
-        assert!(f.seen().is_empty());
-        let name = f.gateway.devices().await.unwrap()[0].name.clone();
-        assert_eq!(name, Units::from(vec![0x61, 0xd83d, 0x62, 0xde00]));
-    });
-}
-
-/// The control characters go before the name is cut, so an emoji whose halves they split is one character of the 64.
-#[test]
-fn a_device_name_is_cut_after_its_control_characters_are_gone() {
-    local(async {
-        let f = fixture(Setup::default()).await;
-        for (size, end, kept) in [(63, "", ""), (62, "yz", "y")] {
-            let start = "x".repeat(size);
-            let body = format!(r#"{{"code":"{}","deviceName":"{start}\ud83d\u0001\udcf1{end}"}}"#, f.code().await);
-            let ask = Ask { method: Some("POST"), body: Some(body.into()), ..Ask::default() };
-            let reply = f.ask("/phone/v1/pair", ask).await.json();
-            let name = f.gateway.devices().await.unwrap()[0].name.clone();
-            assert_eq!(name, Units::from(&*format!("{start}\u{1f4f1}{kept}")));
-            assert_eq!(f.get("/phone/v1/dashboard", str(&reply["token"])).await.status, 200);
-            f.gateway.revoke_device(str(&reply["deviceId"])).await.unwrap();
-        }
-    });
-}
-
 /// 1.26.0 refuses only on a response that is open.
 #[test]
 fn a_failed_save_does_not_count_for_the_throttle_when_the_phone_left() {

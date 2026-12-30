@@ -285,8 +285,7 @@ async fn read_accounts(config: &Lossless, labels: &[String], io: &MainIo<'_>) ->
     let accounts = labels.iter().filter_map(|label| {
         let entry = entry_of(config, label)?;
         let device_id = entry.get("deviceId").cloned().unwrap_or(Lossless::Null);
-        // The baseline makes a `Map` of the devices, so the last one with this ID counts.
-        let device = devices.iter().flatten().rev().find(|device| is_same(device.get("id"), Some(&device_id)));
+        let device = devices.iter().flatten().find(|device| device.get("id") == Some(&device_id));
         let (last_request_at_ms, request_count, last_client) = connector::usage_of(&used, label);
         Some(SeenAccount {
             account: account(label, entry),
@@ -300,11 +299,6 @@ async fn read_accounts(config: &Lossless, labels: &[String], io: &MainIo<'_>) ->
         })
     });
     (devices.is_some(), accounts.collect())
-}
-
-/// `===`: two lists or objects from two readings are never the same.
-fn is_same(left: Option<&Lossless>, right: Option<&Lossless>) -> bool {
-    left == right && !matches!(left, Some(Lossless::Array(_) | Lossless::Object(_)))
 }
 
 /// For each label: does the service answer with the tools on this PC and at the public address, does the device exist, and can it send
@@ -508,10 +502,9 @@ impl ConnectorUrl {
 /// What the one-time pairing link of the engine says, as a phone reads it.
 struct PairingLink {
     addresses: Vec<String>,
-    /// `Number(p)`: NaN for a text that is no number.
-    port: f64,
+    port: u16,
     fingerprint: String,
-    code: Lossless,
+    code: String,
 }
 
 impl PairingLink {
@@ -522,23 +515,9 @@ impl PairingLink {
         let address = |item: &str| item.split_once(':').map_or(item, |(_, address)| address).to_owned();
         Some(Self {
             addresses: addresses.split(',').map(address).filter(|address| !address.is_empty()).collect(),
-            port: js::parse_number(&get("p").unwrap_or_default()),
-            fingerprint: get("f").unwrap_or_default(),
-            code: get("c").map_or(Lossless::Null, |code| text(&code)),
-        })
-    }
-
-    /// The gateway to ask. `https.request` takes its usual port for NaN and 0.
-    fn gateway(&self) -> Result<Gateway, String> {
-        let port = if self.port.is_nan() || self.port == 0.0 { 443.0 } else { self.port };
-        if (port.fract() != 0.0 || !(0.0..=65535.0).contains(&port)) && !self.addresses.is_empty() {
-            return Err(format!("Port should be >= 0 and < 65536. Received type number ({}).", js::number_text(port)));
-        }
-        Ok(Gateway {
-            addresses: self.addresses.clone(),
-            port: port as u32,
-            fingerprint: self.fingerprint.clone(),
-            token: String::new(),
+            port: get("p")?.parse().ok()?,
+            fingerprint: get("f")?,
+            code: get("c")?,
         })
     }
 }
@@ -567,7 +546,7 @@ async fn pair(parsed: &Parsed, io: &mut MainIo<'_>, exec: tunnel::Exec<'_>) -> R
     let runtime = &engine(io.env, io.platform, io.home)?;
     // The same one-time link that a phone scans: the addresses, the port, the certificate fingerprint, and the code.
     let pairing = api(runtime, "/api/phone/pairing", Some(object(&[]))).await?;
-    let link = PairingLink::read(&text_of(&pairing, "uri")).ok_or_else(|| fail("Invalid URL"))?;
+    let link = PairingLink::read(&text_of(&pairing, "uri")).ok_or_else(|| fail("ASB sent an invalid pairing link."))?;
     let before = device_ids(runtime, name).await?;
     let written = match pair_device(parsed, io, runtime, &link, label, name, port).await {
         Ok(written) => written,
@@ -612,10 +591,15 @@ async fn pair_device(
     let unreachable = |error: String| fail(format!("Cannot reach the ASB phone gateway: {error}"));
     let call = GatewayCall {
         method: "POST",
-        body: Some(object(&[("code", link.code.clone()), ("deviceName", text(name))])),
+        body: Some(object(&[("code", text(&link.code)), ("deviceName", text(name))])),
         ..GatewayCall::default()
     };
-    let gateway = link.gateway().map_err(unreachable)?;
+    let gateway = Gateway {
+        addresses: link.addresses.clone(),
+        port: link.port.into(),
+        fingerprint: link.fingerprint.clone(),
+        token: String::new(),
+    };
     let reply = gateway_request(&gateway, "/phone/v1/pair", &call).await.map_err(|error| unreachable(error.message))?;
     let body = reply.body.unwrap_or(Lossless::Null);
     if reply.status != 200 {
@@ -632,7 +616,7 @@ async fn pair_device(
         ("secret", text(&random_secret()?)),
         ("message", Lossless::Bool(true)),
         ("addresses", Lossless::Array(link.addresses.iter().map(|address| text(address)).collect())),
-        ("gatewayPort", Lossless::Number(link.port)),
+        ("gatewayPort", Lossless::Number(link.port.into())),
         ("fingerprint", text(&link.fingerprint)),
     ]);
     if !valid_entry(&entry).map_err(fail)? {
@@ -703,7 +687,7 @@ async fn unpair(parsed: &Parsed, io: &mut MainIo<'_>) -> Result<(), Failure> {
     let mut failed = None;
     for label in &labels {
         let id = entry_of(&config, label).and_then(|entry| entry.get("deviceId"));
-        if paired.iter().any(|device| is_same(device.get("id"), id)) {
+        if paired.iter().any(|device| device.get("id") == id) {
             let route = format!("/api/phone/devices/{}/revoke", tested_text(id).unwrap_or_default());
             if let Err(error) = api(&runtime, &route, Some(object(&[]))).await {
                 failed.get_or_insert(error);
@@ -717,9 +701,8 @@ async fn unpair(parsed: &Parsed, io: &mut MainIo<'_>) -> Result<(), Failure> {
     if let Lossless::Object(config) = &mut latest
         && let Some(Lossless::Object(connectors)) = config.get_mut(&Units::from("connectors"))
     {
-        connectors.retain(|label, entry| {
-            removed.get(&label.to_string_lossy()).is_none_or(|id| !is_same(*id, entry.get("deviceId")))
-        });
+        connectors
+            .retain(|label, entry| removed.get(&label.to_string_lossy()).is_none_or(|id| *id != entry.get("deviceId")));
     }
     save_config(io.env, io.platform, io.home, &latest).map_err(fail)?;
     let inbox = connector::connector_inbox_dir(io.env, io.platform, io.home);
@@ -861,13 +844,8 @@ async fn run(io: &mut MainIo<'_>) -> Result<(), Failure> {
         })
     })?;
     if let Some(Err(error)) = connector.events.as_ref().map(|events| events.start()) {
-        // The baseline prints this error and serves on: its open server keeps the process, until a signal ends it.
+        // The tools work without the events.
         print_error(error_line(&error.to_string()));
-        match io.stop.take() {
-            Some(stop) => drop(stop.await),
-            None => std::future::pending().await,
-        }
-        return Err(Failure(None));
     }
     (io.print)(format!(
         "ASB connector: listening on http://127.0.0.1:{port} for {} label(s). Stop it with Ctrl+C.",
@@ -1013,52 +991,19 @@ fn https_post(env: &Env) -> Post {
     })
 }
 
-/// Waits for the first SIGINT or SIGTERM. As with `process.once` for each of the two, a second equal signal then ends the process by itself, also
-/// while the service still stops.
-#[cfg(unix)]
+/// Waits for Ctrl+C, or SIGTERM.
 async fn stop_signal() -> io::Result<()> {
-    use tokio::signal::unix::{SignalKind, signal};
-    let (mut interrupt, mut terminate) = (signal(SignalKind::interrupt())?, signal(SignalKind::terminate())?);
-    let (first, stopped) = tokio::sync::oneshot::channel();
-    tokio::task::spawn_local(async move {
-        let (mut first, mut seen) = (Some(first), Vec::new());
-        loop {
-            let number = tokio::select! {
-                _ = interrupt.recv() => libc::SIGINT,
-                _ = terminate.recv() => libc::SIGTERM,
-            };
-            if seen.contains(&number) {
-                end_by(number);
-            }
-            seen.push(number);
-            first.take().map(|first| first.send(()));
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut terminate = signal(SignalKind::terminate())?;
+        tokio::select! {
+            pressed = tokio::signal::ctrl_c() => pressed,
+            _ = terminate.recv() => Ok(()),
         }
-    });
-    let _ = stopped.await;
-    Ok(())
-}
-
-/// Ends this process by a signal, as its default action does.
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn end_by(signal: libc::c_int) {
-    // It installs no handler, and no used crate has a safe form of these two calls.
-    unsafe {
-        libc::signal(signal, libc::SIG_DFL);
-        libc::raise(signal);
     }
-}
-
-#[cfg(windows)]
-async fn stop_signal() -> io::Result<()> {
-    const STATUS_CONTROL_C_EXIT: i32 = 0xC000_013A_u32 as i32;
-    let mut interrupt = tokio::signal::windows::ctrl_c()?;
-    interrupt.recv().await;
-    tokio::task::spawn_local(async move {
-        interrupt.recv().await;
-        asb_core::program::exit(STATUS_CONTROL_C_EXIT);
-    });
-    Ok(())
+    #[cfg(windows)]
+    tokio::signal::ctrl_c().await
 }
 
 fn engine(env: &Env, platform: Platform, home: &str) -> Result<ServiceRuntime, Failure> {
@@ -1375,15 +1320,6 @@ fn set_entry_field(config: &mut Lossless, label: &str, key: &str, value: Lossles
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// `Number(p) || 443` is what `https.request` does. An oracle row would ask port 443 of this PC.
-    #[test]
-    fn a_link_whose_port_is_no_number_goes_to_port_443() {
-        for query in ["a=lo:127.0.0.1&p=x", "a=lo:127.0.0.1", "a=lo:127.0.0.1&p=0"] {
-            let link = PairingLink::read(&format!("asb://pair?v=1&{query}&f=00&c=A")).unwrap();
-            assert_eq!(link.gateway().unwrap().port, 443, "{query}");
-        }
-    }
 
     /// The POST reads its URL, and only https goes out. Nothing answers here, so no request is sent.
     #[test]
