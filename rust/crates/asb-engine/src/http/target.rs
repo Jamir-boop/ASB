@@ -1,24 +1,23 @@
-//! The target of a request, as `new URL(request.url, base)` reads it.
+//! The target of a request, as a browser reads a link.
 
-use asb_core::node_url::NodeUrl;
 use url::Url;
 
-/// The path and the query of `new URL(target, base)`. ASB routes on nothing else.
+/// The path and the query of a target. ASB routes on nothing else, and the gateway forwards only what it read here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequestUrl {
-    /// `url.pathname`, with its percent escapes.
+    /// With its percent escapes, but with no `.` or `..` part, also not as `%2e`, and with `/` for each `\`.
     pub path: String,
-    /// `[...url.searchParams]`, decoded.
+    /// Decoded.
     pub query: Vec<(String, String)>,
 }
 
 impl RequestUrl {
-    /// `None` where `new URL` throws.
+    /// `None` for a target that is no web address. The path of another scheme can have a `\`, which the next server would read as a `/`.
     pub fn parse(target: &str, base: &str) -> Option<Self> {
-        let found = NodeUrl::parse(target, Some(&Url::parse(base).ok()?))?;
+        let url = Url::parse(base).ok()?.join(target).ok().filter(|url| matches!(url.scheme(), "http" | "https"))?;
         Some(Self {
-            path: found.text(found.url.path()),
-            query: found.url.query_pairs().map(|(name, value)| (name.into(), value.into())).collect(),
+            path: url.path().into(),
+            query: url.query_pairs().map(|(name, value)| (name.into(), value.into())).collect(),
         })
     }
 

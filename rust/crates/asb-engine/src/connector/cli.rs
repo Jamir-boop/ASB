@@ -16,7 +16,6 @@ use asb_core::connector_accounts::{
     CONNECTOR_APPS, ConnectorAccount, account_of, check_connector_title, valid_connector_app,
 };
 use asb_core::js::{self, Lossless, Units};
-use asb_core::node_url::NodeUrl;
 use asb_core::path::{posix, win32};
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::state_dir;
@@ -25,6 +24,7 @@ use asb_core::resume::detach;
 use asb_core::runtime_text;
 use asb_core::safe_file;
 use regex::Regex;
+use url::Url;
 
 use crate::http::{Call, ClientError, Limits, Target, tls};
 use crate::load::join_all;
@@ -519,7 +519,7 @@ struct PairingLink {
 
 impl PairingLink {
     fn read(uri: &str) -> Option<Self> {
-        let link = NodeUrl::parse(uri, None)?.url;
+        let link = Url::parse(uri).ok()?;
         let get = |key: &str| link.query_pairs().find(|(name, _)| name == key).map(|(_, value)| value.into_owned());
         let addresses = get("a").unwrap_or_default();
         let address = |item: &str| item.split_once(':').map_or(item, |(_, address)| address).to_owned();
@@ -1006,7 +1006,7 @@ fn https_post(env: &Env) -> Post {
         Box::pin(async move {
             const FAILED: &str = "network error";
             let reason = |error: ClientError| if error.code == "timeout" { "timeout" } else { FAILED };
-            NodeUrl::parse(&url, None).filter(|target| target.url.scheme() == "https").ok_or(FAILED)?;
+            Url::parse(&url).ok().filter(|url| url.scheme() == "https").ok_or(FAILED)?;
             let web = tls::web_client(&env).map_err(|_| FAILED)?;
             let (target, path) = Target::of_url(&url, &web).ok_or(FAILED)?;
             let limits = Limits { total: Some(Duration::from_secs(10)), ..Limits::default() };
@@ -1397,7 +1397,7 @@ mod tests {
         }
     }
 
-    /// The POST reads its URL as `new URL` does, and only https goes out. Nothing answers here, so no request is sent.
+    /// The POST reads its URL, and only https goes out. Nothing answers here, so no request is sent.
     #[test]
     fn a_callback_post_goes_to_the_host_of_new_url() {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();

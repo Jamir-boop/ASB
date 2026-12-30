@@ -13,7 +13,6 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use asb_core::js::{self, Lossless};
-use asb_core::node_url::NodeUrl;
 use asb_core::process;
 use asb_core::runtime_text::{call_message, connect_at_once_message, connect_message, connect_without_socket_message};
 use asb_core::uri::decode_component;
@@ -93,16 +92,16 @@ impl Target {
 
     /// `https.request(url)` for an `http:` or `https:` URL, with the path of its request.
     pub fn of_url(url: &str, web: &Arc<WebClient>) -> Option<(Self, String)> {
-        let found = NodeUrl::parse(url, None).filter(|found| !found.is_file)?;
+        let url = Url::parse(url).ok()?;
         // Node.js decodes the user and the password, and throws for a wrong escape.
-        decode_component(found.url.username())?;
-        decode_component(found.url.password().unwrap_or_default())?;
-        let (target, mut path) = Self::of(&found.url, web)?;
+        decode_component(url.username())?;
+        decode_component(url.password().unwrap_or_default())?;
+        let (target, mut path) = Self::of(&url, web)?;
         // `url.search` has no question mark for an empty query.
-        if found.url.query() == Some("") {
+        if url.query() == Some("") {
             path.pop();
         }
-        Some((Self { host: found.text(&target.host), ..target }, found.text(&path)))
+        Some((target, path))
     }
 
     fn of(url: &Url, web: &Arc<WebClient>) -> Option<(Self, String)> {

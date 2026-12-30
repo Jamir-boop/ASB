@@ -12,6 +12,7 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use indexmap::IndexMap;
 use regex::Regex;
+use url::Url;
 
 pub use body::{
     BodyKind, BodyOptions, RemoteResponse, RemoteSession, claude_remote_deep_link, parse_claude_remote_body,
@@ -24,7 +25,6 @@ use crate::concurrency::map_with_concurrency;
 use crate::data_cache::{StatSignature, file_signature, path_signature};
 use crate::folder::read_dir_sorted;
 use crate::js;
-use crate::node_url::NodeUrl;
 use crate::path;
 use crate::platform::Platform;
 use crate::positions_api::PositionSource;
@@ -457,13 +457,12 @@ fn read_key(file: &mut File) -> io::Result<EntryKey> {
 /// The kind of reply and the cursor in the key of a cache entry.
 fn source_key(key: &str) -> Option<(BodyKind, String)> {
     let url = key.strip_prefix("1/0/").filter(|url| url.starts_with("https://claude.ai/"))?;
-    let found = NodeUrl::parse(url, None)?;
-    let url = &found.url;
+    let url = Url::parse(url).ok()?;
     if url.fragment().is_some_and(|fragment| !fragment.is_empty()) {
         return None;
     }
     // Any query parameters: the app adds new ones (keepalive_tolerance_seconds since 2026-10).
-    let kind = match &*found.text(url.path()) {
+    let kind = match url.path() {
         "/v1/code/sessions" => BodyKind::List,
         "/v1/code/sessions/watch" => BodyKind::Watch,
         _ => return None,

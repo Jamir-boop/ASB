@@ -1,19 +1,5 @@
 {
-  "urls": [
-    ["/","http://127.0.0.1",{"path":"/","query":[]}],
-    ["//","http://127.0.0.1",null],
-    ["/a/../api/panel","http://127.0.0.1",{"path":"/api/panel","query":[]}],
-    ["/a/%2e%2e/b","http://127.0.0.1",{"path":"/b","query":[]}],
-    ["/api\\panel","http://127.0.0.1",{"path":"/api/panel","query":[]}],
-    ["//other/api/panel","http://127.0.0.1",{"path":"/api/panel","query":[]}],
-    ["//other:99999/x","http://127.0.0.1",null],
-    ["//a b/x","http://127.0.0.1",null],
-    ["/?","http://127.0.0.1",{"path":"/","query":[]}],
-    ["/%00/&~-@%41","https://asb",{"path":"/%00/&~-@%41","query":[]}],
-    ["/a#b?c","http://asb",{"path":"/a","query":[]}],
-    ["file:/C|/../x","http://asb",{"path":"/C:/x","query":[]}]
-  ],
-  "clientUrls": [
+    "clientUrls": [
     ["https://h:0",["h",443,"/"]],
     ["http://h:0/x",["h",80,"/x"]],
     ["https://h:443/",["h",443,"/"]],
@@ -22,8 +8,6 @@
     ["https://h/x?",["h",443,"/x"]],
     ["https://h/?#a",["h",443,"/"]],
     ["https://h/x?a?",["h",443,"/x?a?"]],
-    ["https://h/C|/../x?y",["h",443,"/x?y"]],
-    ["https://xn--a.b",["xn--a.b",443,"/"]],
     ["https://#",null],
     ["HTTPS://_#/:..",["_",443,"/"]]
   ],

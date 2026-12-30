@@ -18,7 +18,6 @@ use asb_core::claude::registry::{ClaudeRegistry, LiveRecord, RegistryIo};
 use asb_core::data_cache::mtime_ms;
 use asb_core::folder::{is_folder, read_dir_sorted};
 use asb_core::js;
-use asb_core::node_url::NodeUrl;
 use asb_core::path::{self, SEP};
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::config_dir;
@@ -34,6 +33,7 @@ use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 use tokio::task::{AbortHandle, spawn_local};
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
+use url::Url;
 
 use crate::relay::{EndSignal, RelayProcess};
 use crate::tasks::{run_to_end, spawn_blocking};
@@ -139,15 +139,14 @@ pub fn read_wake_config(folder: &str) -> Result<Option<WakeConfig>, WakeConfigEr
             "wake.json needs \"baseUrl\" and an optional \"configDir\" (absolute path or \"*\").",
         ));
     };
-    let Some(parsed) = NodeUrl::parse(base_url, None) else {
+    let Ok(url) = Url::parse(base_url) else {
         return Err(config_error("The baseUrl of wake.json is not a URL."));
     };
-    let url = &parsed.url;
     let has_user = !url.username().is_empty() || url.password().is_some_and(|password| !password.is_empty());
     let is_loopback = || url.host_str().is_some_and(|host| LOOPBACK_HOSTS.contains(&host));
-    // A token sent over plain HTTP must stay on this PC. `is_file`: another scheme stands in for `file:`.
+    // A token sent over plain HTTP must stay on this PC.
     let is_safe = match url.scheme() {
-        _ if has_user || parsed.is_file => false,
+        _ if has_user => false,
         "https" => true,
         "http" => is_loopback(),
         _ => false,

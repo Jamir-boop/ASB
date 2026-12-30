@@ -221,12 +221,12 @@ pub fn callback_allowed(text: &str, hosts: &[String]) -> bool {
     if js::utf16_len(text) > MAX_URL {
         return false;
     }
-    let Some(parsed) = asb_core::node_url::NodeUrl::parse(text, None) else { return false };
-    parsed.url.scheme() == "https"
-        && hosts.iter().any(|host| host == parsed.url.host_str().unwrap_or(""))
-        && parsed.url.port().is_none()
-        && parsed.url.username().is_empty()
-        && parsed.url.password().unwrap_or("").is_empty()
+    let Ok(url) = url::Url::parse(text) else { return false };
+    url.scheme() == "https"
+        && hosts.iter().any(|host| host == url.host_str().unwrap_or(""))
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().unwrap_or("").is_empty()
 }
 
 struct InboxWatch {

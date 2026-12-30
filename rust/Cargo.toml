@@ -52,7 +52,7 @@ hyper-util = { version = "0.1.22", features = ["tokio"] }
 http-body-util = "0.1.5"
 # The request and response types of hyper, without hyper, for asb-core::local_http.
 http = "1.6.0"
-# WHATWG URLs of request targets, with the result of `new URL()` in Node.js (`tests/fixtures/http.json` compares them).
+# WHATWG URLs: request targets, and the addresses of servers and repositories.
 url = "2.5.9"
 # TLS 1.3 for the gateway and the group (rustls is `tokio_rustls::rustls`); ring needs only a C compiler.
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }

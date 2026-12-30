@@ -10,12 +10,12 @@ use flate2::{Decompress, FlushDecompress, Status};
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 use serde_json::Value;
+use url::Url;
 use zstd::stream::raw::{Decoder, Operation};
 
 use super::super::pattern;
 use super::super::registry::is_bridge_session;
 use crate::js;
-use crate::node_url::NodeUrl;
 use crate::path::posix;
 use crate::text::compact_inline_text;
 
@@ -114,17 +114,13 @@ fn project_name(config: Option<&Value>) -> String {
     for source in sources.into_iter().flatten().take(20) {
         // Repository metadata can be absent or incomplete.
         let url = source.get("url").and_then(Value::as_str).filter(|_| text_of(source, "type") == "git");
-        let Some(found) = url.and_then(|url| NodeUrl::parse(url, None)).filter(|found| !found.is_file) else {
-            continue;
-        };
-        let url = &found.url;
+        let Some(url) = url.and_then(|url| Url::parse(url).ok()) else { continue };
         let is_empty = |part: Option<&str>| part.is_none_or(str::is_empty);
         let has_credentials = !url.username().is_empty() || !is_empty(url.password());
         if url.scheme() != "https" || has_credentials || !is_empty(url.query()) || !is_empty(url.fragment()) {
             continue;
         }
-        let path = found.text(url.path());
-        let name = posix::basename(&path);
+        let name = posix::basename(url.path());
         let name = name.strip_suffix(".git").unwrap_or(name);
         if !name.is_empty() && name.len() <= 128 {
             names.insert(name.to_owned());

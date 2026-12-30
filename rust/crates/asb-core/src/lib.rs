@@ -32,7 +32,6 @@ pub mod mcode;
 pub mod memory_trim;
 pub mod message_text;
 pub mod names;
-pub mod node_url;
 pub mod opencode;
 pub mod opencode_app;
 pub mod opener;

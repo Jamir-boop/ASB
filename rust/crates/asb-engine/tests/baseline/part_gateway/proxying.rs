@@ -85,6 +85,40 @@ fn the_route_allowlist_blocks_other_apis_and_checks_methods_before_bearer_auth()
     });
 }
 
+/// The allowlist and the engine see the same path, so no spelling of a target reaches a route that is not on the list.
+#[test]
+fn no_spelling_of_a_target_leaves_the_allowlist() {
+    local(async {
+        let f = fixture(Setup::default()).await;
+        let token = f.token().await;
+        for target in [
+            "/phone/v1/../../api/engine/stop",
+            "/phone/v1/threads/%2e%2e/%2E./.%2e/api/engine/stop",
+            "/phone/v1/threads/x/open/../../../../../api/engine/stop",
+            "/phone/v1\\..\\..\\api\\engine\\stop",
+            "//127.0.0.1/api/engine/stop",
+            "http://127.0.0.1/api/engine/stop",
+            "https://127.0.0.1/phone/v1/../../api/engine/stop",
+            "/phone/v1%2fthreads/x/open",
+        ] {
+            assert_eq!(f.post_json(target, &token, json!({})).await.both(), no_route(), "{target}");
+        }
+        // The path of another scheme keeps its backslashes, and the engine would read them as slashes.
+        let target = "asb://other/phone/v1/threads/..\\..\\other/open";
+        assert_eq!(f.post_json(target, &token, json!({})).await.both(), error(400, "Invalid request URL."));
+        assert!(f.seen().is_empty());
+        for (target, forwarded) in [
+            ("/phone/v1/threads/a/../b/pin", "/api/threads/b/pin"),
+            ("/phone/v1/threads\\a/%2e%2e/b\\pin", "/api/threads/b/pin"),
+            ("//other/phone/v1/threads/b/pin", "/api/threads/b/pin"),
+            ("/phone/v1/threads/a%2f..%2f..%2fengine/pin", "/api/threads/a%2f..%2f..%2fengine/pin"),
+        ] {
+            assert_eq!(f.post_json(target, &token, json!({})).await.status, 200, "{target}");
+            assert_eq!(f.seen_urls(), [forwarded], "{target}");
+        }
+    });
+}
+
 #[test]
 fn phone_gateway_rejects_the_agent_route_before_forwarding() {
     local(async {

@@ -6,10 +6,10 @@ use std::sync::LazyLock;
 
 use indexmap::IndexMap;
 use regex::Regex;
+use url::Url;
 
 use crate::connector_accounts::{check_connector_title, valid_connector_app};
 use crate::js::{self, Lossless, NoPrimitive, Units};
-use crate::node_url::NodeUrl;
 use crate::path::{posix, win32};
 use crate::platform::{Env, Platform};
 use crate::platform_paths::config_dir;
@@ -46,7 +46,7 @@ pub(crate) fn join(platform: Platform, dir: &str, name: &str) -> String {
     if platform.is_windows() { win32::join(&[dir, name]) } else { posix::join(&[dir, name]) }
 }
 
-/// An https origin with no path, query, fragment, or user. The text is checked before `new URL`, which would turn
+/// An https origin with no path, query, fragment, or user. The text is checked before the parser, which would turn
 /// `https://host/..` into `https://host/`.
 pub fn https_origin(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
@@ -59,16 +59,7 @@ pub fn https_origin(text: &str) -> Option<String> {
     if body.chars().any(|char| js::is_white_space(char) || matches!(char, '/' | '?' | '#' | '@' | '\\')) {
         return None;
     }
-    let parsed = NodeUrl::parse(text, None)?;
-    if parsed.url.scheme() != "https" {
-        return None;
-    }
-    let host = parsed.text(parsed.url.host_str()?);
-    let origin = match parsed.url.port() {
-        Some(port) => format!("https://{host}:{port}"),
-        None => format!("https://{host}"),
-    };
-    Some(parsed.text(&origin))
+    Some(Url::parse(text).ok()?.origin().ascii_serialization())
 }
 
 fn label_ok(label: &str) -> bool {

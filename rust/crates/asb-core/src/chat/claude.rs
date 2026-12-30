@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::Value;
-use url::Url;
+use url::{Position, Url};
 
 use super::ChatError;
 use super::page::{
@@ -17,7 +17,6 @@ use crate::agy::screen::pattern;
 use crate::claude::desktop::ClaudeReader;
 use crate::data_cache::path_signature;
 use crate::js::{self, NoPrimitive};
-use crate::node_url::NodeUrl;
 use crate::reader::FileScan;
 
 /// `readClaudeChat`
@@ -144,14 +143,9 @@ fn path_tail(file: &str) -> String {
     parts[parts.len().saturating_sub(2)..].join("/")
 }
 
-/// `new URL(text).host`; a URL that does not parse gives no label.
+/// The host and the port that is not the usual one; a URL that does not parse gives no label.
 fn url_host(text: &str) -> String {
-    let Some(found) = NodeUrl::parse(text, None) else { return String::new() };
-    // The shared parser gives a `file:` URL with no host another one.
-    let file = found.is_file.then(|| Url::parse(text).ok()).flatten();
-    let url = file.as_ref().unwrap_or(&found.url);
-    let port = url.port().map(|port| format!(":{port}")).unwrap_or_default();
-    url.host_str().map(|host| found.text(host) + &port).unwrap_or_default()
+    Url::parse(text).map(|url| url[Position::BeforeHost..Position::AfterPort].to_owned()).unwrap_or_default()
 }
 
 /// Contract T: the label comes from the whitelisted input field of the tool only; every other tool and field gives an empty text. System reminders are
