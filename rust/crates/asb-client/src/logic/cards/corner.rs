@@ -10,6 +10,9 @@ use super::{
 use crate::logic::row::{Row, RowRead};
 use crate::logic::zoom::zoomed;
 
+/// The width of the narrowest card with all corner buttons, at 100%
+pub const CORNER_WIDTH: f64 = 190.0;
+
 /// What the corner buttons depend on besides the session
 #[derive(Clone, Debug, PartialEq)]
 pub struct CornerState {
@@ -36,9 +39,9 @@ pub struct CornerState {
 }
 
 impl CornerState {
-    /// The copy and drawer buttons show from 190 px, the mute button from 240 px.
-    fn has_room(&self, width: f64) -> bool {
-        self.column_width >= zoomed(width, self.zoom)
+    /// The card has room for the Drawer, Mute, and Copy buttons.
+    fn has_room(&self) -> bool {
+        self.column_width >= zoomed(CORNER_WIDTH, self.zoom)
     }
 }
 
@@ -93,7 +96,6 @@ pub fn corner_signature(row: &Row, state: &CornerState) -> Value {
         state.is_active,
         state.drawer_for,
         state.mute_for,
-        state.has_room(240.0),
         mute_button_tip(row, state.mute_for, state.now_ms),
         state.mute_done,
         attention_indicator(row, true).map(|mark| format!("{mark:?}")),
@@ -108,7 +110,7 @@ pub fn corner_signature(row: &Row, state: &CornerState) -> Value {
         value("title"),
         state.is_pending,
         state.is_read_confirmed,
-        state.has_room(190.0),
+        state.has_room(),
         state.has_copy_timer,
         [copy.clone().ok(), copy.err(), Some(String::from(state.copy_kind))],
         state.is_copy_tag_shown,
@@ -247,7 +249,7 @@ fn drawer_button(row: &Row, state: &CornerState, is_shown: bool) -> CornerButton
     };
     let is_enabled = is_offered && !state.is_pending;
     CornerButton {
-        is_visible: state.has_room(190.0) && (is_offered || is_shown && state.is_active),
+        is_visible: state.has_room() && (is_offered || is_shown && state.is_active),
         is_sensitive: is_offered,
         classes: vec![
             ("asb-corner-off", !is_offered),
@@ -281,7 +283,7 @@ fn copy_button(row: &Row, state: &CornerState) -> (CornerButton, &'static CopyKi
     let done = is_copied.then_some(kind.done);
     let action = format!("Copy {}", kind.object);
     let button = CornerButton {
-        is_visible: state.has_room(190.0),
+        is_visible: state.has_room(),
         is_sensitive: true,
         // With no reference to copy the button keeps its place, but has no action and says why.
         classes: vec![("asb-copy-off", copy.is_err()), ("asb-copy-confirmed", is_copied)],
@@ -305,7 +307,7 @@ fn copy_button(row: &Row, state: &CornerState) -> (CornerButton, &'static CopyKi
 fn mute_button(row: &Row, state: &CornerState, is_muted: bool) -> CornerButton {
     let tip = mute_button_tip(row, state.mute_for, state.now_ms);
     CornerButton {
-        is_visible: state.has_room(240.0),
+        is_visible: state.has_room(),
         is_sensitive: true,
         classes: vec![("asb-mute-on", is_muted), ("asb-action-pending", state.is_pending)],
         action: (!state.is_pending).then_some(if is_muted { "win.unmute" } else { "win.mute" }),

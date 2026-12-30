@@ -24,6 +24,7 @@ ASB has its own release series.
 - Fixed: a message of 32,000 characters goes out also when it has many emoji or non-Latin letters. Before, ASB refused it above 64 KiB.
 - Fixed: Messages and Usage run a waiting refresh also after an error, and one bad row does not hide the others.
 - Fixed: the buttons of a card work again after Esc and a change to Compact.
+- Fixed: a narrow card also has the Mute button, and the wheel on Drawer and Mute always shows the time that it sets: beside the button, or in the bottom line of the card when there is no room. Before, both needed a card of 240 px.
 - Fixed: AI accounts read the real limits (60 opens and 60 messages an hour).
 - Changed: Preferences on Windows shows the QR code for a phone or a machine.
 - Removed: the way back to ASB 1.26.0, the update from ASB 1.x inside the updater, and the search for Node.js in the launcher (`ASB_NODE`).

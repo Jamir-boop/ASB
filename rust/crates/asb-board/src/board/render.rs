@@ -13,6 +13,7 @@ use super::hold::{BoardOrder, OrderInputs};
 use super::state::Source;
 use super::window::SwitchboardWindow;
 use crate::logic::cards::MORE_ID;
+use crate::logic::cards::corner::CORNER_WIDTH;
 use crate::logic::cards::motion::motion_allowed;
 use crate::logic::cards::plan::{
     BoardShape, ColumnPlaces, LayoutChange, LayoutSignature, column_pixel_width, drawer_count, empty_text,
@@ -94,8 +95,8 @@ pub struct Cards {
     /// Cards whose column filled after the last render: a glide that starts now does not fade them in.
     pub late_cards: RefCell<HashSet<String>>,
     pub layout_signature: RefCell<Option<LayoutSignature>>,
-    /// The columns have no room for the Copy and Drawer buttons, and no room for the Mute button.
-    pub corner_narrow: Cell<Option<(bool, bool)>>,
+    /// The columns have no room for the Copy, Mute, and Drawer buttons.
+    pub corner_narrow: Cell<Option<bool>>,
     /// The columns that still get their cards, one for each painted frame
     pub side_columns: RefCell<Vec<usize>>,
     /// The columns of the view that the side columns are for. The end can be past the last column.
@@ -251,11 +252,9 @@ impl SwitchboardWindow {
         let order = BoardOrder { inputs, pins: pin_order(&dashboard) };
         let parts = self.hold_board_parts(&rows, parts, order, options.order_now);
         let rows: Vec<Rc<Row>> = parts.iter().flatten().cloned().collect();
-        // The copy and drawer buttons show from 190 px, the mute button from 240 px.
         let pixel_width = column_pixel_width(width, cards.columns.get());
         state.geometry.column_pixel_width.set(pixel_width);
-        let is_narrow = |least: f64| pixel_width < zoomed(least, layout.zoom);
-        let narrow = Some((is_narrow(190.0), is_narrow(240.0)));
+        let narrow = Some(pixel_width < zoomed(CORNER_WIDTH, layout.zoom));
         let has_narrow_changed = cards.corner_narrow.replace(narrow) != narrow;
         state.geometry.actual_columns.set(parts.len());
         cards.row_order.replace(rows.iter().map(|row| row.text("id").to_owned()).collect());

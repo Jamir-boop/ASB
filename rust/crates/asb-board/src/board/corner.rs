@@ -12,7 +12,7 @@ use super::scroll::monotonic_seconds;
 use super::window::SwitchboardWindow;
 use crate::logic::cards::copy::{COPY_KINDS, COPY_REST_S, CopyKind};
 use crate::logic::cards::corner::{CornerButton, CornerState, corner_buttons, corner_signature};
-use crate::logic::cards::times::{DRAWER_CHOICES, MUTE_CHOICES, limit_left, now_ms};
+use crate::logic::cards::times::{DRAWER_CHOICES, MUTE_CHOICES, limit_left, now_ms, time_choice};
 use crate::logic::cards::{CARD_ACTION_KEYS, MORE_ID, POCKET_TAG_FADE, POCKET_TAG_START};
 use crate::logic::layout_file::BoardView;
 use crate::logic::row::RowRead;
@@ -475,7 +475,8 @@ impl SwitchboardWindow {
             write_button(copy, &hover.copy);
             set_css_class(actions, "asb-corner-wide", hover.copy.is_visible);
             Self::update_copy_tag(tag, hover.copy_kind);
-            self.update_copy_feedback(widget, hover.feedback.as_deref());
+            let time = self.time_without_tag(widget);
+            self.update_copy_feedback(widget, hover.feedback.as_deref().or(time.as_deref()));
         }
         if let (Some(mute), Some(tag)) = (&parts.mute_button, &parts.mute_tag) {
             write_button(mute, &hover.mute);
@@ -515,10 +516,21 @@ impl SwitchboardWindow {
             width += drawer.width() + zoomed(2.0, zoom);
         }
         // The word and dots must fit inside the content; the pocket keeps its fade in the mark-to-text gap.
-        self.state().geometry.column_pixel_width.get() >= zoomed(240.0, zoom)
-            && button
-                .compute_bounds(&row)
-                .is_some_and(|place| f64::from(place.x()) - f64::from(width + zoomed(2.0, zoom)) >= 8.0)
+        button
+            .compute_bounds(&row)
+            .is_some_and(|place| f64::from(place.x()) - f64::from(width + zoomed(2.0, zoom)) >= 8.0)
+    }
+
+    /// The time of the button under the pointer when the card has no room for its tag. The footer line shows it.
+    fn time_without_tag(&self, card: &gtk::Widget) -> Option<String> {
+        let (copy, layout) = (&self.state().copy, self.state().layout.borrow());
+        let button = copy.choice_button.borrow().clone();
+        let button = button.filter(|button| !copy.is_tag_shown.get() && button.is_ancestor(card))?;
+        match self.corner_action(&button)? {
+            "win.drawer-in" => Some(format!("Drawer: {}", time_choice(&DRAWER_CHOICES, layout.drawer_for).word)),
+            "win.mute" => Some(format!("Mute: {}", time_choice(&MUTE_CHOICES, layout.mute_for).word)),
+            _ => None,
+        }
     }
 
     pub fn show_copy_tag(&self, button: &gtk::Button, is_shown: bool) {

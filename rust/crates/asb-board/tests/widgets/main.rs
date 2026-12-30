@@ -341,6 +341,7 @@ fn main() -> ExitCode {
         real_input::a_held_right_click_opens_a_panel_that_takes_the_next_click,
         real_input::a_click_on_the_mute_tag_shows_the_times_and_a_pick_mutes,
         real_input::the_wheel_on_the_mute_row_changes_the_time,
+        real_input::a_narrow_card_has_all_buttons_and_the_wheel_shows_the_time,
         real_input::a_click_on_a_corner_button_does_not_open_the_session,
         real_input::a_drag_of_a_pin_moves_it,
         real_input::the_keys_of_a_card_act_with_alt,

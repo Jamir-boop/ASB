@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use asb_board::board::filters::FilterRow;
 use asb_board::board::panel_rows::RowPanel;
+use asb_board::board::render::RenderOptions;
 use asb_board::ui::host::{Card, CardParts};
 use gtk::prelude::*;
 use serde_json::{Value, json};
@@ -865,6 +866,50 @@ pub fn the_wheel_on_the_mute_row_changes_the_time() {
     wait_for_answers(&board);
     assert_eq!(sent(&board), [("read/mute".to_owned(), json!({ "durationMs": 3_600_000 }))]);
     assert!(!shown.get_visible());
+}
+
+/// A narrow card has each button too. The wheel on Drawer and on Mute shows the time that it sets: in the tag, or in
+/// the footer line when the tag has no room.
+pub fn a_narrow_card_has_all_buttons_and_the_wheel_shows_the_time() {
+    for (zoom, width, has_tag) in [(150, 348, true), (150, 308, false), (100, 190, false)] {
+        let board = board_of(&sessions_with_buttons(), 1, (3 * width + 32, 420));
+        let window = &board.window;
+        {
+            let mut layout = window.state().layout.borrow_mut();
+            (layout.column_width, layout.drawer_for, layout.mute_for) = (190, "1h", "1h");
+        }
+        window.set_board_zoom(zoom);
+        window.render(RenderOptions::default());
+        board.rest();
+        let pointer = Pointer::new(window.upcast_ref());
+        let card = window.card_for("two").unwrap();
+        assert_eq!(card.width(), width);
+        pointer.act(&card, [30.0, 60.0], &[]);
+        let parts = parts_of(&card);
+        let footer = || {
+            let parts = parts_of(&card);
+            let is_shown = parts.footer_stack?.visible_child_name()? == "copied";
+            parts.feedback.filter(|_| is_shown).map(|line| line.label())
+        };
+        for (button, tag, name) in
+            [(parts.drawer_button, parts.drawer_tag, "Drawer"), (parts.mute_button, parts.mute_tag, "Mute")]
+        {
+            let (button, tag) = (button.unwrap(), tag.unwrap());
+            pointer.act(&button, MIDDLE, &[]);
+            run_for(600);
+            pointer.act(&button, MIDDLE, &["click", "5"]);
+            run_for(300);
+            let layout = window.state().layout.borrow().clone();
+            assert_eq!(if name == "Mute" { layout.mute_for } else { layout.drawer_for }, "8h", "{name} {width}");
+            assert_eq!(tag.root.is_mapped(), has_tag, "{name} {width}");
+            assert_eq!(tag.words.visible_child_name().as_deref(), Some("8h"));
+            let text = (!has_tag).then(|| format!("{name}: 8 hours"));
+            assert_eq!(footer().map(String::from), text, "{name} {width}");
+        }
+        pointer.act(&card, [30.0, 60.0], &[]);
+        run_for(100);
+        assert_eq!(footer(), None);
+    }
 }
 
 /// A click on a corner button sends only its action, and a click on the card after it opens the session once.
