@@ -140,6 +140,7 @@ fn main() -> ExitCode {
         cards::board_replaces_the_columns_when_the_internal_list_of_one_has_a_stale_entry,
         cards::a_card_that_its_column_lists_twice_can_leave_the_board,
         cards::opencode_open_chips_show_with_the_hover_and_the_key_focus,
+        cards::a_dismissed_card_that_becomes_compact_stops_no_later_restore,
         cards::card_copy_kind_switches_with_the_wheel_after_the_rest,
         cards::drawer_corner_wheel_changes_the_time,
         cards::the_dot_of_a_card_follows_the_unread_state,

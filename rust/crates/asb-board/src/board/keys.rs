@@ -18,7 +18,6 @@ use crate::logic::cards::{MORE_ID, NUMBER_HOLD_MS};
 use crate::logic::py;
 use crate::logic::row::{Row, RowRead};
 use crate::logic::zoom::{DEFAULT_ZOOM, zoom_step};
-use crate::ui::callback::print_error;
 use crate::ui::columns::SessionColumn;
 use crate::ui::helpers::{CARD_KEY_ALT, CARD_KEY_MASK, CARD_KEY_SLOTS, SHORTCUT_MASK};
 use crate::ui::host::Card;
@@ -190,8 +189,8 @@ impl SwitchboardWindow {
         let row = focus.as_ref().and_then(card_row);
         let previous = keys.key_focus_row.borrow().clone();
         if row != previous {
-            if row.as_ref().is_some_and(|row| !self.card_dismissed(row)) && !self.restore_card_controls(None) {
-                return;
+            if row.as_ref().is_some_and(|row| !self.card_dismissed(row)) {
+                self.restore_card_controls(None);
             }
             keys.key_focus_row.replace(row.clone());
             if let Some(previous) = previous {
@@ -211,9 +210,8 @@ impl SwitchboardWindow {
         if focus
             .as_ref()
             .is_some_and(|focus| focus.has_css_class("asb-card-action") || focus.has_css_class("asb-open-chip"))
-            && !self.restore_card_controls(row.as_ref())
         {
-            return;
+            self.restore_card_controls(row.as_ref());
         }
         let choice = focus.filter(|focus| corner_choice(focus).is_some()).and_downcast::<gtk::Button>();
         if let Some(old) = old.filter(|old| choice.as_ref() != Some(old) && is_left(old)) {
@@ -258,22 +256,15 @@ impl SwitchboardWindow {
         has_cards
     }
 
-    /// `false` when the card has no pin button: it was dismissed and is Compact now. 1.26.0 raises AttributeError there.
-    fn set_controls_reachable(&self, card: &gtk::Widget, is_reachable: bool) -> bool {
+    fn set_controls_reachable(&self, card: &gtk::Widget, is_reachable: bool) {
         let parts = Card::of(card).map(|card| card.parts.borrow().clone()).unwrap_or_default();
         if parts.open_chips.is_some() {
             self.update_card_actions(card, false);
         }
         self.draw_pocket_text(card);
-        let Some(pin) = parts.pin_button else {
-            print_error("AttributeError: 'ListBoxRow' object has no attribute 'asb_pin_button'");
-            return false;
-        };
-        for button in [parts.drawer_button, parts.mute_button, parts.copy_button].iter().flatten() {
+        for button in [parts.drawer_button, parts.mute_button, parts.copy_button, parts.pin_button].iter().flatten() {
             button.set_can_target(is_reachable);
         }
-        pin.set_can_target(is_reachable);
-        true
     }
 
     /// Returning to the card that Escape dismissed keeps its controls hidden; another card shows them again.
@@ -281,21 +272,14 @@ impl SwitchboardWindow {
         self.state().keys.dismissed_cards.borrow().contains(card)
     }
 
-    /// A new hover, a new key focus row, or Tab into a corner button shows the controls again: of this card, or of each one. `false` for a card that is
-    /// Compact now: it stays in the list, and the caller ends at this line, as with the exception of 1.26.0.
-    #[must_use]
-    pub fn restore_card_controls(&self, card: Option<&gtk::Widget>) -> bool {
-        let dismissed = &self.state().keys.dismissed_cards;
-        let mut restored = dismissed.borrow().clone();
-        restored.retain(|known| card.is_none_or(|card| known == card));
+    /// A new hover, a new key focus row, or Tab into a corner button shows the controls again: of this card, or of each one.
+    pub fn restore_card_controls(&self, card: Option<&gtk::Widget>) {
+        let is_restored = |known: &mut gtk::Widget| card.is_none_or(|card| known == card);
+        let restored: Vec<_> = self.state().keys.dismissed_cards.borrow_mut().extract_if(.., is_restored).collect();
         for card in restored {
             card.remove_css_class("asb-dismissed");
-            if !self.set_controls_reachable(&card, true) {
-                return false;
-            }
-            dismissed.borrow_mut().retain(|known| *known != card);
+            self.set_controls_reachable(&card, true);
         }
-        true
     }
 
     // The popovers

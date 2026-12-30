@@ -154,7 +154,7 @@ pub fn the_cards_of_many_lists_and_views_are_freed() {
             board.rest();
         }
         let last = window.card_for(&format!("{round}-s199")).unwrap();
-        let _ = window.set_row_hover(&last, true);
+        window.set_row_hover(&last, true);
         window.show_copy_tag(&Card::of(&last).unwrap().parts.borrow().copy_button.clone().unwrap(), true);
         board.rest();
         weak.extend(state.cards.row_cache.borrow().values().map(|card| card.downgrade()));
@@ -398,9 +398,9 @@ pub fn opencode_open_chips_show_with_the_hover_and_the_key_focus() {
     let choice = card(window, "choice");
     assert!(parts(window, "live").open_chips.is_none());
     let (chips, age) = (parts(window, "choice").open_chips.unwrap(), parts(window, "choice").age.unwrap());
-    let _ = window.set_row_hover(&choice, false);
+    window.set_row_hover(&choice, false);
     assert!(!chips.get_visible() && age.get_visible());
-    let _ = window.set_row_hover(&choice, true);
+    window.set_row_hover(&choice, true);
     assert!(chips.get_visible() && !age.get_visible());
     let buttons = children(&chips);
     for (button, text, tip) in
@@ -410,7 +410,7 @@ pub fn opencode_open_chips_show_with_the_hover_and_the_key_focus() {
         assert_eq!((label.text().as_str(), button.tooltip_text().unwrap().as_str()), (text, tip));
         assert_eq!(name_of(button), tip);
     }
-    let _ = window.set_row_hover(&choice, false);
+    window.set_row_hover(&choice, false);
     assert!(!chips.get_visible());
     gtk::prelude::GtkWindowExt::set_focus(window, Some(&choice));
     gtk::prelude::GtkWindowExt::set_focus_visible(window, true);
@@ -419,6 +419,26 @@ pub fn opencode_open_chips_show_with_the_hover_and_the_key_focus() {
     window.pages().view_filter.set_selected(0);
     board.rest();
     assert!(parts(window, "choice").open_chips.is_none());
+}
+
+pub fn a_dismissed_card_that_becomes_compact_stops_no_later_restore() {
+    let board = small_board(&[session("one", json!({})), session("two", json!({}))]);
+    let window = &board.window;
+    let (one, two) = (card(window, "one"), card(window, "two"));
+    window.set_row_hover(&one, true);
+    assert!(window.dismiss_card_controls() && window.card_dismissed(&one));
+    window.pages().view_filter.set_selected(0);
+    board.rest();
+    assert!(!window.card_dismissed(&one) && !one.has_css_class("asb-dismissed"));
+    window.set_row_hover(&two, true);
+    assert_eq!(window.state().cards.hovered_card.borrow().as_ref(), Some(&two));
+    window.pages().view_filter.set_selected(1);
+    board.rest();
+    window.set_row_hover(&two, true);
+    let pin = parts(window, "two").pin_button.unwrap();
+    assert!(window.dismiss_card_controls() && window.card_dismissed(&two) && !pin.can_target());
+    window.set_row_hover(&one, true);
+    assert!(!window.card_dismissed(&two) && !two.has_css_class("asb-dismissed") && pin.can_target());
 }
 
 pub fn card_copy_kind_switches_with_the_wheel_after_the_rest() {
@@ -496,7 +516,7 @@ pub fn drawer_corner_wheel_changes_the_time() {
     });
     let board = small_board(&rows.collect::<Vec<_>>());
     let (window, state) = (&board.window, board.window.state());
-    let _ = window.set_row_hover(&card(window, "unread"), true);
+    window.set_row_hover(&card(window, "unread"), true);
     settle(window);
     let parts = parts(window, "unread");
     let button = parts.drawer_button.clone().unwrap();
@@ -730,7 +750,7 @@ pub fn bad_card_values_do_not_stop_the_render() {
         assert!(order(window).len() > threads.len() / 2, "{}", order(window).len());
         for id in order(window) {
             let shown = window.card_for(&id).unwrap();
-            let _ = window.set_row_hover(&shown, true);
+            window.set_row_hover(&shown, true);
             // GTK can have the content already, for the card under the pointer.
             Card::of(&shown).unwrap().tooltip.take();
             ask_tooltip(&shown);

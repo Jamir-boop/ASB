@@ -18,7 +18,6 @@ use crate::logic::layout_file::BoardView;
 use crate::logic::py;
 use crate::logic::row::RowRead;
 use crate::logic::zoom::zoomed;
-use crate::ui::callback::print_error;
 use crate::ui::helpers::{c_text, label, set_accessible_label, set_css_class};
 use crate::ui::host::{Card, CardParts, ChoiceTag};
 use crate::ui::icons::set_icon;
@@ -169,12 +168,7 @@ impl SwitchboardWindow {
     fn sync_pocket(&self, widget: &gtk::Widget) {
         let Some(card) = Card::of(widget) else { return };
         let parts = card.parts.borrow().clone();
-        let Some(spacer) = &parts.corner_spacer else { return };
-        let Some(corner) = &parts.actions else {
-            // The card became Compact while a tag was open.
-            print_error("AttributeError: 'ListBoxRow' object has no attribute 'asb_actions'");
-            return;
-        };
+        let (Some(spacer), Some(corner)) = (&parts.corner_spacer, &parts.actions) else { return };
         let tags = [&parts.copy_tag, &parts.mute_tag, &parts.drawer_tag].into_iter().flatten();
         let shown: Vec<_> = tags.map(|tag| &tag.root).filter(|tag| tag.get_visible()).collect();
         let mut has_tag = !shown.is_empty();

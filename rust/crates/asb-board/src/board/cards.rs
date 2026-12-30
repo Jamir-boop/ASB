@@ -558,13 +558,7 @@ impl SwitchboardWindow {
     /// The card leaves the board for good.
     pub fn release_row(&self, widget: &gtk::Widget) {
         let Some(card) = Card::of(widget) else { return };
-        // A dismissed card that is Compact now has no controls to show again: it leaves the list all the same.
-        let dismissed = &self.state().keys.dismissed_cards;
-        if self.card_dismissed(widget)
-            && !(card.view.get() == Some(BoardView::Comfortable) && self.restore_card_controls(Some(widget)))
-        {
-            dismissed.borrow_mut().retain(|known| known != widget);
-        }
+        self.restore_card_controls(Some(widget));
         self.clear_read_feedback(widget);
         self.cancel_card_copy(widget);
         self.clear_message_light(widget);
@@ -620,25 +614,21 @@ impl SwitchboardWindow {
         // A stale GTK pointer target under a still pointer on the row panel is not a hover of a card behind it.
         let panel = self.open_panel().filter(|panel| is_hovered && panel.parent().as_ref() != Some(&widget));
         if !panel.is_some_and(|panel| Self::pointer_on_panel(&panel)) {
-            let _ = self.set_row_hover(&widget, is_hovered);
+            self.set_row_hover(&widget, is_hovered);
         }
     }
 
-    /// `false` when `restore_card_controls` gives `false`; the hover does not change then.
-    #[must_use]
-    pub fn set_row_hover(&self, widget: &gtk::Widget, is_hovered: bool) -> bool {
+    pub fn set_row_hover(&self, widget: &gtk::Widget, is_hovered: bool) {
         let hovered_card = &self.state().cards.hovered_card;
         let previous = hovered_card.borrow().clone();
         let is_same = previous.as_ref() == Some(widget);
         if is_hovered {
             self.ensure_card_controls(widget);
-            if !is_same && !self.card_dismissed(widget) && !self.restore_card_controls(None) {
-                return false;
+            if !is_same && !self.card_dismissed(widget) {
+                self.restore_card_controls(None);
             }
-            if let Some(previous) = previous.filter(|_| !is_same)
-                && !self.set_row_hover(&previous, false)
-            {
-                return false;
+            if let Some(previous) = previous.filter(|_| !is_same) {
+                self.set_row_hover(&previous, false);
             }
             hovered_card.replace(Some(widget.clone()));
         } else if is_same {
@@ -654,7 +644,6 @@ impl SwitchboardWindow {
                 self.hide_copy_tag(button, true);
             }
         }
-        true
     }
 
     /// The widget under the pointer
@@ -665,9 +654,8 @@ impl SwitchboardWindow {
         self.pick(x - left, y - top, gtk::PickFlags::DEFAULT)
     }
 
-    /// Gives the hover to the card under the pointer after the cards moved. `false` when `restore_card_controls` gives `false`.
-    #[must_use]
-    pub(crate) fn sync_row_hover(&self) -> bool {
+    /// Gives the hover to the card under the pointer after the cards moved.
+    pub(crate) fn sync_row_hover(&self) {
         let cards = &self.state().cards;
         let row = self.picked_widget().and_then(|picked| picked.ancestor(gtk::ListBoxRow::static_type()));
         let row = row.filter(|row| {
@@ -677,7 +665,7 @@ impl SwitchboardWindow {
         match (row, hovered) {
             (Some(row), _) => self.set_row_hover(&row, true),
             (None, Some(hovered)) => self.set_row_hover(&hovered, false),
-            (None, None) => true,
+            (None, None) => {}
         }
     }
 
@@ -873,6 +861,8 @@ impl SwitchboardWindow {
 
     /// Makes the content of a card for a view, with no data.
     fn build_content(&self, widget: &gtk::Widget, card: &Card, view: BoardView) {
+        // The buttons that Escape hid go with the old content.
+        self.restore_card_controls(Some(widget));
         card.view.set(Some(view));
         card.action_signature.take();
         self.cancel_card_copy(widget);
@@ -920,8 +910,6 @@ impl SwitchboardWindow {
             dot: Some(dot),
             glyph: Some(glyph),
             state: Some(state),
-            // 1.26.0 keeps this one attribute of the old content: `sync_pocket` reads it when the content goes with an open tag.
-            corner_spacer: old.corner_spacer,
             ..CardParts::default()
         };
         let (content, parts) = match view {

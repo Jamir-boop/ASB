@@ -286,8 +286,8 @@ impl SwitchboardWindow {
     /// The cards have their new places, and the frame is not painted yet.
     pub fn after_layout(&self) {
         let copy = &self.state().copy;
-        if self.state().scrolling.must_hover_after_layout.take() && !self.sync_row_hover() {
-            return;
+        if self.state().scrolling.must_hover_after_layout.take() {
+            self.sync_row_hover();
         }
         self.start_motion();
         let button = copy.choice_button.borrow().clone();

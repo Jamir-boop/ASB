@@ -737,7 +737,7 @@ pub fn no_open_toast_escape_keeps_board_state_and_popovers_keep_the_toast() {
         widgets.search.set_text("release");
         settle(window);
         gtk::prelude::GtkWindowExt::set_focus(window, target);
-        let _ = window.restore_card_controls(Some(&card));
+        window.restore_card_controls(Some(&card));
         show();
         assert!(escape() && !has_toast());
         assert_eq!(widgets.search.text(), "release");
@@ -750,7 +750,7 @@ pub fn no_open_toast_escape_keeps_board_state_and_popovers_keep_the_toast() {
     show();
     assert!(escape() && !has_toast() && !window.card_dismissed(&card));
     assert!(escape() && window.card_dismissed(&card));
-    let _ = window.restore_card_controls(Some(&card));
+    window.restore_card_controls(Some(&card));
     // An open panel leaves its Escape to the popover, and the toast stays.
     let (popover, _) = open(window, "cli");
     show();
@@ -792,7 +792,7 @@ pub fn the_chips_and_the_open_rows_of_the_panel_open_the_session() {
     let board = small_board(&[session("choice", rune), live, session("cli", resume)]);
     let window = &board.window;
     sent(&board);
-    let _ = window.set_row_hover(&card(window, "choice"), true);
+    window.set_row_hover(&card(window, "choice"), true);
     for (chip, via) in children(&parts(window, "choice").open_chips.unwrap()).iter().zip(["cli", "rune"]) {
         chip.downcast_ref::<gtk::Button>().unwrap().emit_clicked();
         wait_for_answers(&board);
@@ -992,7 +992,7 @@ pub fn drawer_panel_wheel_tag_and_pick() {
 pub fn drawer_corner_wheel_click_and_alt_d() {
     let board = times_board();
     let window = &board.window;
-    let _ = window.set_row_hover(&card(window, "unread"), true);
+    window.set_row_hover(&card(window, "unread"), true);
     settle(window);
     let button = parts(window, "unread").drawer_button.unwrap();
     point(&button, true);
