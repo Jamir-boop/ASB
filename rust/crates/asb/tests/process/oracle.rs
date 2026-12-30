@@ -124,6 +124,15 @@ impl Play {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", &line]);
         if env.contains_key("ASB_TEST_REMOVAL") {
+            // Keep `openssl` for phone-tls, omit `cat` so the test binary does not spawn itself as `bridge-process relay`.
+            let no_cat = self.world.path("no-cat-bin");
+            let _ = fs::create_dir_all(&no_cat);
+            if let Ok(Some(openssl)) =
+                asb_core::platform_paths::find_executable("openssl", Platform::Linux, &self.world.env)
+            {
+                let _ = symlink(openssl, no_cat.join("openssl"));
+            }
+            env.insert("PATH".into(), no_cat.to_str().unwrap().into());
             env.insert("ASB_TEST_ROOT".into(), self.world.path("pkg").to_str().unwrap().into());
             command.arg(std::env::current_exe().unwrap());
             command.args(["--exact", "oracle::engine_with_another_removal", "--nocapture", "--test-threads=1"]);
@@ -198,8 +207,14 @@ impl Play {
                 let is_late = regex_of(
                     r"^(cache/?|config/asb/usage|state(/asb)?$|state/asb/(last-list\.json|pending|usage|reader))",
                 );
+                let is_relay = |file: &str| {
+                    matches!(file, "run/asb/relay" | "state/asb/run/relay")
+                        || file.starts_with("run/asb/relay/")
+                        || file.starts_with("state/asb/run/relay/")
+                };
                 let files = self.world.files().into_iter();
-                let files = files.filter(|(file, _)| step["all"] == true || !is_late.is_match(file));
+                let files =
+                    files.filter(|(file, _)| !is_relay(file) && (step["all"] == true || !is_late.is_match(file)));
                 let files: Vec<_> = files.map(|(file, mode)| format!("{file} {mode}")).collect();
                 self.results.push(json!({ "files": files }));
             }

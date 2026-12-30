@@ -92,12 +92,6 @@ pub(crate) fn is_text(value: Option<&Lossless>, wanted: &str) -> bool {
     matches!(value, Some(Lossless::String(text)) if *text == Units::from(wanted))
 }
 
-/// A text that the phone user allows: shown whole and unchanged, or not at all.
-pub(crate) fn whole(value: Option<&Lossless>, max: usize) -> Option<&Units> {
-    let Some(Lossless::String(text)) = value else { return None };
-    (text.len() <= max && !text.as_slice().iter().any(|unit| is_hidden_unit(*unit))).then_some(text)
-}
-
 pub(crate) fn is_hidden_unit(unit: u16) -> bool {
     char::from_u32(unit.into()).is_some_and(is_hidden)
 }

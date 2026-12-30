@@ -343,13 +343,17 @@ fn the_phone_answers_questions_and_approvals_on_a_group_member_with_no_local_pho
             let id = id.map(str::to_owned);
             move |row: &Value| row[name]["requestId"].as_str() == id.as_deref()
         };
-        // The switches of the session PC decide.
+        // Hooks always open on the session PC for its local board; its switches decide what exports to the group.
         pair.away.switch(json!({ "sendText": true, "answer": false, "approve": false })).await;
-        assert_eq!(pair.open("question", asks()).await, json!({ "wait": false }));
+        let _local_only = pair.opened("question", asks()).await;
+        pair.until_row("question stays local when answer is off", is_shown("question", None)).await;
+        pair.away.requests.close_all(None);
         pair.away.switch(json!({ "sendText": true, "answer": true, "approve": false })).await;
         let asked = pair.opened("question", asks()).await;
-        assert_eq!(pair.open("approval", approval.clone()).await, json!({ "wait": false }));
+        let _local_approval = pair.opened("approval", approval.clone()).await;
         pair.until_row("the question", is_shown("question", Some(&asked))).await;
+        assert_eq!(pair.row(TEXT, DEVICE).await.get("approval"), None);
+        pair.away.requests.close(&_local_approval);
         assert_eq!(pair.row(TEXT, DEVICE).await["question"], json!({ "requestId": asked, "questions": questions }));
         let plain = pair.row("?force=1", DEVICE).await;
         assert_eq!((plain.get("question"), plain.get("phoneRequest")), (None, None));
@@ -403,7 +407,7 @@ fn the_phone_answers_questions_and_approvals_on_a_group_member_with_no_local_pho
         assert_eq!(pair.wait(&newer).await, json!({ "state": "closed" }));
         pair.away.engine.group().phone_revoked(&"a".repeat(12)).await;
         pair.away.switch(all_on()).await;
-        assert_eq!(pair.open("question", asks()).await, json!({ "wait": false }));
+        assert_eq!(pair.open("question", asks()).await["wait"], true);
         pair.stop().await;
     });
 }

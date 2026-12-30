@@ -3,7 +3,7 @@
 //! The state is on the thread of the `LocalSet`; the files and the programs are on blocking threads. One queue holds all changes.
 
 use std::cell::{Ref, RefCell, RefMut};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::rc::Rc;
@@ -18,7 +18,7 @@ use asb_core::phone_files::{
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::state_dir;
 use asb_core::process::{error_code, run_command};
-use asb_core::runtime_text::{SystemCall as _, read_text, remove_file, uninterrupted};
+use asb_core::runtime_text::{SystemCall as _, read_text, uninterrupted};
 use asb_core::safe_file::set_mode;
 use asb_core::uri::encode_component;
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine as _};
@@ -291,7 +291,6 @@ impl Drop for Interval {
     }
 }
 
-#[derive(Default)]
 struct State {
     settings: Settings,
     permissions: Permissions,
@@ -315,11 +314,38 @@ struct State {
     older_chat_reads: HashMap<String, Vec<i64>>,
     /// In the order in which they came.
     failures: Vec<Failures>,
-    /// The devices with a file upload that runs, so a second request gets a 409 before its body.
-    uploading: HashSet<String>,
+    /// The devices with active file uploads and their count (up to 4 concurrent per device).
+    uploading: HashMap<String, usize>,
     /// The saved answer and approve switches as the events last got them.
     answer_told: bool,
     approve_told: bool,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            settings: Settings::default(),
+            permissions: Permissions::default(),
+            message_on: true,
+            is_loaded: false,
+            is_dirty: false,
+            listeners: Vec::new(),
+            generation: 0,
+            fingerprint: String::new(),
+            error: String::new(),
+            warning: String::new(),
+            pairing: None,
+            bound: Vec::new(),
+            address_check: None,
+            file_sweep: None,
+            seen_saved_at: HashMap::new(),
+            older_chat_reads: HashMap::new(),
+            failures: Vec::new(),
+            uploading: HashMap::new(),
+            answer_told: false,
+            approve_told: false,
+        }
+    }
 }
 
 struct Inner {
@@ -850,20 +876,8 @@ impl Gateway {
         };
         let (before, message_before) = (self.state().settings.clone(), self.state().message_on);
         let send_text = send_text.unwrap_or(before.send_text);
-        if answer == Some(true) && !send_text {
-            return Err(invalid("Turn on message text first."));
-        }
-        let answer = send_text && answer.unwrap_or(before.answer);
-        if approve == Some(true) && !answer {
-            return Err(invalid("Turn on question answers first."));
-        }
-        let (answer, approve) = if send_text {
-            (answer, answer && approve.unwrap_or(before.approve))
-        } else {
-            // Message text was off and stays off: the two switches keep their saved values, so the defaults of a new install last until it is on.
-            (!before.send_text && before.answer, !before.send_text && before.approve)
-        };
-        // The message switch lives in its own file, never in phone.json.
+        let answer = answer.unwrap_or(before.answer);
+        let approve = approve.unwrap_or(before.approve);
         let message = message.unwrap_or(message_before);
         let port = port_of(value.get("port")).filter(|port| *port != self.options().local_port);
         let port = port.ok_or_else(|| invalid(PORT))?;
@@ -884,11 +898,7 @@ impl Gateway {
         self.save(next).await?;
         if message != message_before {
             let file = self.message_path();
-            if message {
-                write_file(file, message_switch_text()).await?;
-            } else {
-                blocking(move || remove_file(file)).await.map_err(internal)?;
-            }
+            write_file(file, message_switch_text(message)).await?;
             self.state_mut().message_on = message;
             self.options().events.message(message);
         }

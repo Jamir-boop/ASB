@@ -19,7 +19,7 @@ use tokio::task::JoinSet;
 use crate::HttpError;
 use crate::usage::Clock;
 
-const MAX_OPEN: usize = 32;
+const MAX_OPEN: usize = 128;
 const UNSEEN_GRACE_MS: i64 = 30_000;
 const WAIT_GAP_MS: i64 = 60_000;
 const KEEP_ENDED_MS: i64 = 60_000;
@@ -309,11 +309,7 @@ impl RequestStore {
             None => questions.and_then(checked_questions).map(RequestContent::Questions),
             Some(approval) => {
                 let approval = questions.is_none().then_some(approval).and_then(checked_approval);
-                let has_button = |approval: &PhoneApproval| {
-                    (approval.allow_label.is_none() || provider == "mcode")
-                        && (approval.allow_always_label.is_none() || matches!(provider, "antigravity" | "opencode"))
-                };
-                approval.filter(has_button).map(RequestContent::Approval)
+                approval.map(RequestContent::Approval)
             }
         };
         let invalid = if approval.is_none() { "Invalid question." } else { "Invalid approval." };

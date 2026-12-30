@@ -149,26 +149,28 @@ fn only_kitty(world: &World) -> ResumeTools<'_> {
 }
 
 #[test]
-fn one_pending_per_reference_and_three_successful_opens_per_rolling_minute() {
+fn one_pending_per_reference_and_thirty_successful_opens_per_rolling_minute() {
     let limit = OpenLimit::default();
     let busy = ResumeReply::Refused { message: "busy".to_owned(), code: Some("busy") };
-    let opened = |reference, now_ms| limit.start(reference, now_ms).unwrap().finish(Ok(ResumeReply::Opened), now_ms);
+    let opened =
+        |reference: &str, now_ms| limit.start(reference, now_ms).unwrap().finish(Ok(ResumeReply::Opened), now_ms);
     let pending = limit.start("a", 0).unwrap();
     assert_eq!(limit.start("a", 0).unwrap_err(), busy);
     assert_eq!(pending.finish(Ok(ResumeReply::Opened), 0), ResumeReply::Opened);
     // An error does not count, and its text does not show.
     let failed = limit.start("a", 0).unwrap().finish(Err(io::Error::other("/secret")), 0);
     assert_eq!(failed, ResumeReply::Refused { message: "ASB cannot open this session.".to_owned(), code: None });
-    for reference in ["b", "c"] {
-        assert_eq!(opened(reference, 0), ResumeReply::Opened);
+    for index in 1..30 {
+        let reference = format!("ref-{index}");
+        assert_eq!(opened(&reference, 0), ResumeReply::Opened);
     }
-    assert_eq!(limit.start("d", 59_999).unwrap_err(), busy);
-    assert_eq!(opened("d", 60_000), ResumeReply::Opened);
+    assert_eq!(limit.start("overflow", 59_999).unwrap_err(), busy);
+    assert_eq!(opened("after-minute", 60_000), ResumeReply::Opened);
     // The opens that have not ended count too, and a dropped one frees its place.
-    let slots = ["e", "f"].map(|reference| limit.start(reference, 60_000).unwrap());
-    assert_eq!(limit.start("g", 60_000).unwrap_err(), busy);
+    let slots: Vec<_> = (0..29).map(|index| limit.start(&format!("slot-{index}"), 60_000).unwrap()).collect();
+    assert_eq!(limit.start("overflow-2", 60_000).unwrap_err(), busy);
     drop(slots);
-    assert!(limit.start("g", 60_000).is_ok());
+    assert!(limit.start("overflow-2", 60_000).is_ok());
 }
 
 #[test]

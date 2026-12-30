@@ -16,7 +16,7 @@ const val QUESTION_CLOSED = "This question is closed."
 const val SEND_CLOSED = "Send, this question is closed"
 
 /** The help line of the next-step card, under its reply choices. */
-const val NEXT_STEP_HELP = "The agent gets this as a message from your phone. For risky steps it can still ask on the PC."
+const val NEXT_STEP_HELP = "The agent gets this as your reply. For risky steps it can still ask on the PC."
 
 /** The line of a next-step card that the PC cannot take the answer now, when the engine sends none. */
 const val NEXT_STEP_UNAVAILABLE = "Open the session on the PC to answer."

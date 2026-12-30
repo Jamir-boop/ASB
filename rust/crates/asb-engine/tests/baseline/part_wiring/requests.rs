@@ -278,10 +278,9 @@ fn with_no_abort_and_no_next_poll_an_approval_in_a_question_wait_closes_60_s_aft
     });
 }
 
-/// `phone-approvals.test.mjs` 1144
+/// `phone-approvals.test.mjs` 1144: answering uses the cached row without forcing a scan; a scan closes ended waits.
 #[test]
-fn an_approval_answer_loads_fresh_so_a_request_whose_session_no_longer_waits_is_closed_a_question_keeps_the_cached_row()
-{
+fn an_approval_and_a_question_answer_keep_the_cached_row_until_a_scan_closes_ended_waits() {
     run(async {
         let waits = |note: &str| json!({ "status": "waiting", "waitingFor": "permission prompt", "extra": note });
         let world = World::with_cli_session(Some(waits(""))).await;
@@ -294,26 +293,30 @@ fn an_approval_answer_loads_fresh_so_a_request_whose_session_no_longer_waits_is_
         for (kind, content) in [("tool", approval()), ("plan", plan.clone())] {
             world.clock.add(20);
             world.registry(&waits(kind));
-            let id = world.hold("claude", SESSION, "approval", content).await;
+            let id = world.hold("claude", SESSION, "approval", content.clone()).await;
             world.scan().await;
-            let (client, path) = (world.client, format!("/api/agent/wait/{id}"));
-            let poll = tokio::task::spawn_local(async move { client.send("POST", &path, &[], None).await.json() });
-            // The PC answered. The kept row still has the approval.
+            // Even if the registry file changed since the last scan, answering does not force a reconcile scan.
             world.clock.add(20);
             world.registry(&json!({ "status": "busy", "extra": format!("changed size {kind}") }));
             let list = world.client.get("/api/dashboard?text=1").await.json();
             let kept = find(list["threads"].as_array().unwrap(), CLI_ROW);
             assert_eq!(kept["approval"]["requestId"], *id, "{kind}");
-            assert_eq!(decide(&id).await, (409, json!({ "error": CLOSED })), "{kind}");
+            assert_eq!(decide(&id).await, (200, json!({ "answered": true })), "{kind}");
+            assert_eq!(world.reply_of(&id).await, json!({ "state": "answered", "decision": "allow" }), "{kind}");
+
+            // Once a scan observes that the session is no longer waiting, the approval closes.
+            world.clock.add(20);
+            world.registry(&waits(&format!("second {kind}")));
+            let second = world.hold("claude", SESSION, "approval", content).await;
+            world.scan().await;
+            let (client, path) = (world.client, format!("/api/agent/wait/{second}"));
+            let poll = tokio::task::spawn_local(async move { client.send("POST", &path, &[], None).await.json() });
+            world.clock.add(20);
+            world.registry(&json!({ "status": "busy", "extra": format!("ended {kind}") }));
+            world.scan().await;
+            assert_eq!(decide(&second).await, (409, json!({ "error": CLOSED })), "{kind}");
             assert_eq!(poll.await.unwrap(), json!({ "state": "closed" }), "{kind}");
         }
-        // The new scan of the answer keeps a request whose session still waits.
-        world.clock.add(20);
-        world.registry(&waits("again"));
-        let id = world.hold("claude", SESSION, "approval", plan).await;
-        world.scan().await;
-        assert_eq!(decide(&id).await, (200, json!({ "answered": true })));
-        assert_eq!(world.reply_of(&id).await, json!({ "state": "answered", "decision": "allow" }));
         // A question that the last scan saw: its answer makes no new scan, which would close it.
         world.ask_in_transcript();
         world.registry(&question_wait());
@@ -623,9 +626,9 @@ fn a_question_that_waits_for_more_than_six_hours_closes_its_request() {
     });
 }
 
-/// `phone-approvals.test.mjs` 502
+/// `phone-approvals.test.mjs` 502: Codex and all other providers open approvals without requiring a phone seen in the last 60 s.
 #[test]
-fn a_codex_approval_waits_only_for_a_phone_seen_in_the_last_60_s_and_the_other_apps_for_a_paired_one() {
+fn codex_approvals_open_without_requiring_a_phone_seen_in_the_last_60_s() {
     run(async {
         let can_approve = Rc::new(Cell::new(false));
         let switch = can_approve.clone();
@@ -634,22 +637,21 @@ fn a_codex_approval_waits_only_for_a_phone_seen_in_the_last_60_s_and_the_other_a
             options.approve_ready = Rc::new(move || switch.get());
         })
         .await;
-        for (is_on, seen_ago_ms, codex, other) in [
-            (false, Some(0), false, false),
-            (true, None, false, false),
-            (true, Some(61_000), false, true),
-            (true, Some(60_001), false, true),
-            (true, Some(60_000), true, true),
-            (true, Some(59_000), true, true),
+        for (is_on, seen_ago_ms) in [
+            (false, Some(0)),
+            (true, None),
+            (true, Some(61_000)),
+            (true, Some(60_001)),
+            (true, Some(60_000)),
+            (true, Some(59_000)),
         ] {
             can_approve.set(is_on);
             super::oracle::phones(&world.home, &(NOW - seen_ago_ms.unwrap_or(0)).into(), seen_ago_ms.is_some());
             for provider in asb_core::requests::PROVIDERS {
                 let body = json!({ "provider": provider, "sessionKey": SESSION, "approval": approval() });
                 let (status, reply) = world.post("/api/agent/wait", &body).await;
-                let wanted = if provider == "codex" { codex } else { other };
-                assert_eq!((status, &reply["wait"]), (200, &json!(wanted)), "{provider} {is_on} {seen_ago_ms:?}");
-                assert_eq!(reply["requestId"].is_string(), wanted);
+                assert_eq!((status, &reply["wait"]), (200, &json!(true)), "{provider} {is_on} {seen_ago_ms:?}");
+                assert!(reply["requestId"].is_string());
             }
             world.requests.close_all(None);
         }
@@ -694,21 +696,23 @@ fn the_first_scan_closes_the_codex_waits_with_no_row_of_this_machine_and_plans_a
     });
 }
 
-/// `phone-approvals.test.mjs` 1396
+/// `phone-approvals.test.mjs` 1396: approvals keep optional `allowLabel` and `allowAlwaysLabel` for all providers.
 #[test]
-fn an_mcode_approval_keeps_its_allow_label_on_the_row_with_text_and_other_approvals_have_none() {
+fn approvals_keep_allow_label_and_allow_always_label_on_the_row_with_text_for_all_providers() {
     run(async {
-        let claude = json!({ "id": "row-other", "provider": "opencode", "externalId": "key-other", "surface": "cli" });
-        let world = World::new(&[mcode_row(json!({})), claude], |home, options| {
+        let other = json!({ "id": "row-other", "provider": "opencode", "externalId": "key-other", "surface": "cli" });
+        let world = World::new(&[mcode_row(json!({})), other], |home, options| {
             with_phone(home, options);
             options.mcode_tools.hook_records = Box::new(|()| vec![hook_record("question", NOW - 10)]);
         })
         .await;
         let mut labeled = approval();
-        labeled["allowLabel"] = "Always allow matching actions".into();
-        let refused = json!({ "provider": "claude", "sessionKey": SESSION, "approval": labeled });
-        let error = json!({ "error": "Invalid approval." });
-        assert_eq!(world.post("/api/agent/wait", &refused).await, (400, error));
+        labeled["allowLabel"] = "Allow once".into();
+        labeled["allowAlwaysLabel"] = "Always allow matching actions".into();
+        let claude = json!({ "provider": "claude", "sessionKey": SESSION, "approval": labeled });
+        let (status, reply) = world.post("/api/agent/wait", &claude).await;
+        assert_eq!((status, &reply["wait"]), (200, &json!(true)));
+        world.requests.close_all(None);
         let held = [("mcode", "key-mcode", labeled), ("opencode", "key-other", approval())];
         let mut wanted = Vec::new();
         for (provider, session, mut content) in held {

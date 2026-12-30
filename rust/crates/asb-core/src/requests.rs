@@ -11,7 +11,7 @@ use crate::js::{Lossless, Units};
 /// The longest held wait of a client.
 pub const MAX_WAIT_MS: i64 = 25_000;
 /// The Codex app shows its own approval after this time.
-pub const CODEX_FIRST_MS: i64 = 28_000;
+pub const CODEX_FIRST_MS: i64 = 115_000;
 pub const PROVIDERS: [&str; 5] = ["claude", "codex", "opencode", "antigravity", "mcode"];
 /// The 409 text of an answer to a request that a newer request of its session and kind replaced.
 pub const REPLACED_ERROR: &str = "Replaced by a newer request.";

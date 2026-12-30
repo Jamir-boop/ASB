@@ -6,7 +6,7 @@ use indexmap::IndexMap;
 use regex::Regex;
 use serde_json::Value;
 
-use super::envelope::{cross_session_sender, is_phone_answer_text, is_phone_peer, parse_cross_session_envelope};
+use super::envelope::{cross_session_sender, is_phone_peer, parse_cross_session_envelope};
 use super::lifecycle::{
     Lifecycle, MAX_ENTRIES, TurnKind, WRAP_UP_TOOL, content, content_items, content_text, first_truthy,
     first_truthy_text, has_type, is_final_stop, is_true, is_user_prompt_text, stop_reason, wrap_up_result_id,
@@ -128,15 +128,13 @@ fn is_peer_start(event: &Value) -> Result<bool, NoPrimitive> {
         if kind.as_str() == Some("peer") {
             // `String(undefined)` is no phone name and no answer.
             let text = |key: &str| origin.and_then(|origin| origin.get(key)).map_or(Ok("".into()), js::try_string_of);
-            return Ok(!(is_phone_peer(&text("name")?) && is_phone_answer_text(&text("body")?)));
+            return Ok(!is_phone_peer(&text("name")?));
         }
         return Ok(kind.as_str() != Some("human"));
     }
     let text = content_text(content(event));
     let text = js::trim(&text);
-    if parse_cross_session_envelope(text, 199)
-        .is_some_and(|envelope| is_phone_peer(&envelope.name) && is_phone_answer_text(&envelope.body))
-    {
+    if parse_cross_session_envelope(text, 199).is_some_and(|envelope| is_phone_peer(&envelope.name)) {
         return Ok(false);
     }
     let is_not_a_prompt =

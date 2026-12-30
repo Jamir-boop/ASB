@@ -448,6 +448,8 @@ fn the_three_approval_tools_post_cards_with_no_content_and_no_edit_text() {
         ("edit_file", json!({ "Path": "/tmp/ws/b.txt", "Target": "secret-old", "Replacement": "secret-new" })),
         ("read_file", json!({ "Path": "/tmp/ws/c.txt" })),
         ("run_command", json!({ "CommandLine": "echo \u{202e}bad" })),
+        ("write_file", json!({ "Path": "p".repeat(4001) })),
+        ("run_command", json!({ "CommandLine": "\u{202e}" })),
     ] {
         let tool =
             json!({ "conversationId": ID.to_uppercase(), "toolCall": { "id": "t1", "name": name, "args": args } });
@@ -458,16 +460,17 @@ fn the_three_approval_tools_post_cards_with_no_content_and_no_edit_text() {
         assert_eq!(*lines.lock().unwrap(), [ASK]);
     }
     let shown = |label: &str, text: &str| json!({ "label": label, "text": text, "mono": label != "Size" });
-    let body = |title: &str, display: Value| json!({ "provider": "antigravity", "sessionKey": ID, "approval": { "kind": "tool", "title": title, "display": display, "note": false } });
-    let mut command = body("Allow a shell command?", json!([shown("Command", "touch asb-probe.txt")]));
-    command["approval"]["allowAlwaysLabel"] = json!("Always allow");
+    let body = |title: &str, display: Value| json!({ "provider": "antigravity", "sessionKey": ID, "approval": { "kind": "tool", "title": title, "display": display, "note": false, "allowAlwaysLabel": "Always allow" } });
     let new_file = json!([shown("File", "/tmp/ws/a.txt"), shown("Size", "18 characters")]);
+    let cut_file = json!([shown("File", &format!("{}…", "p".repeat(3999))), shown("Size", "0 characters")]);
     assert_eq!(
         *bodies.borrow(),
         [
-            command,
+            body("Allow a shell command?", json!([shown("Command", "touch asb-probe.txt")])),
             body("Allow a new file?", new_file),
             body("Allow a file edit?", json!([shown("File", "/tmp/ws/b.txt")])),
+            body("Allow a shell command?", json!([shown("Command", "echo bad")])),
+            body("Allow a new file?", cut_file),
         ]
     );
     // Their events change no state.

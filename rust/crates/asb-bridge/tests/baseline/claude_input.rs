@@ -189,12 +189,18 @@ fn deliver_claude_native_checks_recheck_before_writing_and_falls_back_on_unsuppo
         );
 
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("a".repeat(6001).as_str()), always_true(), &deps)
-                .await
-                .unwrap(),
+            deliver_claude_native_with_deps(4242, None, Units::from("\x00\x07"), always_true(), &deps).await.unwrap(),
             ClaudeNativeOutcome::Fallback
         );
         assert!(calls.borrow().is_empty());
+
+        assert_eq!(
+            deliver_claude_native_with_deps(4242, None, Units::from("a".repeat(6001).as_str()), always_true(), &deps)
+                .await
+                .unwrap(),
+            ClaudeNativeOutcome::Sent
+        );
+        assert!(!calls.borrow().is_empty());
 
         let mut plain_tty = stub_deps(Platform::Linux);
         plain_tty.readlink = Rc::new(|_| Box::pin(async { Ok("/dev/pts/3".to_owned()) }));

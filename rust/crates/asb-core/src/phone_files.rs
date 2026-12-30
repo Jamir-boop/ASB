@@ -38,7 +38,7 @@ pub const RATE_WINDOW_MS: i64 = 60_000;
 pub const RATE_MAP_LIMIT: usize = 256;
 pub const FOLDER_CAP_BYTES: u64 = 200 * 1024 * 1024;
 pub const FOLDER_CAP_COUNT: usize = 2000;
-pub const UNSENT_TTL_MS: i64 = 10 * 60_000;
+pub const UNSENT_TTL_MS: i64 = 60 * 60_000;
 pub const SENT_TTL_MS: i64 = 7 * 24 * 60 * 60_000;
 pub const SWEEP_INTERVAL_MS: i64 = 60 * 60_000;
 pub const MAX_FILES_PER_MESSAGE: usize = 4;
@@ -126,7 +126,9 @@ pub fn safe_file_name(raw: &str) -> String {
         return "file.bin".to_owned();
     };
     let extension = extension.to_lowercase();
-    if !ALLOWED_EXTENSIONS.contains(&extension.as_str()) {
+    let is_safe_ext = (1..=16).contains(&extension.len())
+        && extension.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
+    if !is_safe_ext {
         return "file.bin".to_owned();
     }
     let mut single_dots = String::with_capacity(base.len());
@@ -216,7 +218,9 @@ pub fn apply_phone_attachments(text: &str, is_user: bool, from_phone: bool, tool
         return None;
     }
     let lines: Vec<&str> = text.split('\n').collect();
-    let first = usize::from(!is_user);
+    // Only legacy owner-labeled peer turns had a header on line 0; unlabeled peer turns start with attachments on line 0.
+    let first =
+        usize::from(!is_user && lines.first().is_some_and(|line| line.starts_with("[Sent from the owner's phone")));
     let mut attachments = Vec::new();
     let mut kept: Vec<String> = lines[..first].iter().map(|line| (*line).to_owned()).collect();
     for line in lines[first..].iter().take(MAX_FILES_PER_MESSAGE) {

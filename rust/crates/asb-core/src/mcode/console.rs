@@ -123,12 +123,13 @@ pub fn mcode_ask_expect(questions: &[Question], index: usize, marks: &BTreeSet<u
 /// longer than `MCODE_TEXT_PREFIX` characters, also the block that mcode cut, in the group `cut`, with the `Zk` status line below it (a command)
 /// or `…` at the end of the row (a file): the helper then checks `cutOf`, so the shown part must start the card text, with at least
 /// `MCODE_TEXT_PREFIX` characters.
-fn approval_text_rows(item: Option<&DisplayItem>) -> (Units, Option<Lossless>) {
-    let units = item.map(|item| squeezed_units(&item.text)).unwrap_or_default();
-    let is_file = item.is_some_and(|item| item.label == "File");
+fn approval_text_rows(item: Option<&DisplayItem>) -> Option<(Units, Option<Lossless>)> {
+    let item = item?;
+    let units = squeezed_units(&item.text);
+    let is_file = item.label == "File";
     // A file path with the ` · ` separator of the header cannot be read back.
     if units.is_empty() || (is_file && units.contains(&0xb7)) {
-        return (Units::from("(?!)"), None);
+        return Some((Units::from("(?!)"), None));
     }
     // Between two characters: spaces, and for a command the end of a row and the four spaces of its next wrapped row.
     const WRAPPED: &str = r"[ ]*│\n[ ]*│ {5}(?= *[^ │\n])";
@@ -142,7 +143,7 @@ fn approval_text_rows(item: Option<&DisplayItem>) -> (Units, Option<Lossless>) {
     let whole = characters.between(&start, if is_file { r" · [^\n]*" } else { END });
     let count = char::decode_utf16(units.iter().copied()).count();
     if count <= MCODE_TEXT_PREFIX {
-        return (whole, None);
+        return Some((whole, None));
     }
     let cut = if is_file {
         format!(r"{start}(?<cut>[^\n│…]*)…[ ]*│")
@@ -153,7 +154,7 @@ fn approval_text_rows(item: Option<&DisplayItem>) -> (Units, Option<Lossless>) {
         ("text", Lossless::String(Units::from(units))),
         ("min", Lossless::Number(MCODE_TEXT_PREFIX as f64)),
     ]);
-    (whole.between("(?:", &format!("|{cut})")), Some(cut_of))
+    Some((whole.between("(?:", &format!("|{cut})")), Some(cut_of)))
 }
 
 /// `mcode_squeeze` with each lone surrogate.
@@ -167,26 +168,30 @@ fn frame_title(title: &str, tool: &Units) -> Lossless {
     Lossless::String(escape(&mcode_tool_label(tool)).between(&format!(r"\s*╭─ {title} ─+ "), " ─╮"))
 }
 
-/// The approval list of this tool with this Command or File text: the allow row `1`, the always-allow row `2`, and the Deny row `3`. With
-/// `always` false, also the list without the always-allow row, where `2` is Deny (only for a deny).
+/// The approval list of this tool with optional Command or File text: the allow row `1`, the optional always-allow row `2`, and the Deny row.
 pub fn mcode_approval_expect(tool: &Units, item: Option<&DisplayItem>, always: bool) -> Lossless {
     const TAIL: &str = r"(?:\s{2,}\S.*?)?";
-    let (pattern, cut_of) = approval_text_rows(item);
+    let text_rows = approval_text_rows(item);
     let allow = row(&format!("(?:› |  )1 Allow(?: for this conversation| this conversation| conversation)?{TAIL}"));
     let always_row = row(&format!("(?:› |  )2 Always allow(?: matching actions| matching)?{TAIL}"));
     let deny = |number: u8| row(&format!("(?:› |  ){number} Deny(?: and guide MCode| and guide)?{TAIL}"));
     let with_always = format!("{allow}\n{always_row}\n{}", deny(3));
     let list = if always { with_always } else { format!("(?:{with_always}|{allow}\n{})", deny(2)) };
-    let lines = vec![
-        frame_title("◆ Approval required", tool),
-        Lossless::String(pattern),
+    let mut lines = vec![frame_title("◆ Approval required", tool)];
+    let cut_of = if let Some((pattern, cut_of)) = text_rows {
+        lines.push(Lossless::String(pattern));
+        cut_of
+    } else {
+        None
+    };
+    lines.extend([
         Lossless::Null,
         text(&list),
         Lossless::Null,
         text(FRAME_SPLIT),
         text(&row(".*Esc deny.*?")),
         text(BOTTOM),
-    ];
+    ]);
     let mut entries = vec![("region", text("bottom"))];
     entries.extend(cut_of.map(|cut_of| ("cutOf", cut_of)));
     entries.push(("lines", Lossless::Array(lines)));
@@ -305,16 +310,27 @@ pub fn mcode_answer_input(record: &AgyRecord, questions: &[Question], items: &[A
     Some(helper_input(record, mcode_ask_expect(questions, 0, &open), keys))
 }
 
-/// Allow is `2` (`Always allow matching actions`), then Enter on its confirm step, or the run ends when mcode took it at once; deny is Esc.
-/// mcode has no one-time allow, and `1` is never typed.
-pub fn mcode_approval_input(record: &AgyRecord, tool: &Units, item: Option<&DisplayItem>, allow: bool) -> Lossless {
-    let keys = if allow {
-        let confirm = object(vec![("check", mcode_save_rule_expect(tool)), ("done", no_choice_panel())]);
-        vec![key_text("2"), confirm, key("enter")]
-    } else {
-        vec![key("escape")]
+/// `Allow` is `1` (`Allow for this conversation`), `AllowAlways` is `2` (`Always allow matching actions`) + Enter on confirm, `Deny` is Esc.
+pub fn mcode_approval_decision_input(
+    record: &AgyRecord,
+    tool: &Units,
+    item: Option<&DisplayItem>,
+    decision: Decision,
+) -> Lossless {
+    let (always, keys) = match decision {
+        Decision::Allow => (false, vec![key_text("1")]),
+        Decision::AllowAlways => {
+            let confirm = object(vec![("check", mcode_save_rule_expect(tool)), ("done", no_choice_panel())]);
+            (true, vec![key_text("2"), confirm, key("enter")])
+        }
+        Decision::Deny => (false, vec![key("escape")]),
     };
-    helper_input(record, mcode_approval_expect(tool, item, allow), keys)
+    helper_input(record, mcode_approval_expect(tool, item, always), keys)
+}
+
+/// Backwards-compatible wrapper (`allow: true` maps to `AllowAlways`, `false` to `Deny`).
+pub fn mcode_approval_input(record: &AgyRecord, tool: &Units, item: Option<&DisplayItem>, allow: bool) -> Lossless {
+    mcode_approval_decision_input(record, tool, item, if allow { Decision::AllowAlways } else { Decision::Deny })
 }
 
 /// What the helper says of its run.
@@ -453,7 +469,7 @@ pub fn answer_mcode_in_console(
     Ok(key_outcome(&run(&input)?))
 }
 
-/// The same for an approval. A card with no Command or File text is not bound to a dialog, so nothing is typed.
+/// The same for an approval: supports Allow (`1`), AllowAlways (`2` + Enter), and Deny (`Esc`), with or without Command/File text.
 pub fn approve_mcode_in_console(
     records_dir: &str,
     id: &str,
@@ -463,14 +479,14 @@ pub fn approve_mcode_in_console(
     home: &str,
     run: impl FnOnce(&Lossless) -> io::Result<HelperOutcome>,
 ) -> io::Result<KeyOutcome> {
-    let item = mcode_approval_item(approval).filter(|item| !item.text.trim().is_empty());
-    let (Some(tool), Some(item), false) = (approval.item(&["Tool"]), item, decision == Decision::AllowAlways) else {
+    let Some(tool) = approval.item(&["Tool"]) else {
         return Ok(KeyOutcome::Failed);
     };
+    let item = mcode_approval_item(approval).filter(|item| !item.text.trim().is_empty());
     let Some(record) = live_record(records_dir, id, home) else { return Ok(KeyOutcome::Failed) };
     if !waits_for_decision(&record, request_at_ms) {
         return Ok(KeyOutcome::Closed);
     }
-    let input = mcode_approval_input(&record, &tool.text, Some(item), decision == Decision::Allow);
+    let input = mcode_approval_decision_input(&record, &tool.text, item, decision);
     Ok(key_outcome(&run(&input)?))
 }

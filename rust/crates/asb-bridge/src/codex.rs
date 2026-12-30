@@ -13,8 +13,8 @@ use asb_core::runtime_text::{SystemCall as _, uninterrupted};
 use tokio::task::spawn_local;
 use tokio::time::{Instant, sleep};
 
-use crate::app_server::{AppServer, AppServerError, WaitForQuestion, with_app_server};
-use crate::approval::wait_for_question;
+use crate::app_server::{AppServer, AppServerError, WaitForApproval, WaitForQuestion, with_app_server};
+use crate::approval::{RETRY_DELAY, wait_for_decision, wait_for_question};
 use crate::codex_ipc::{
     StateCallback, deliver_to_desktop, read_desktop_cwd, read_desktop_inputs, read_desktop_runtime, watch_desktop,
 };
@@ -150,6 +150,18 @@ pub async fn watch_codex(
                     wait_for_question(rt.as_ref(), "codex", &tid, questions, &signal).await
                 })
             });
+            let tid_a = self.thread_id.clone();
+            let env_a = self.env.clone();
+            let wait_a: WaitForApproval = Rc::new(move |approval, signal| {
+                let tid = tid_a.clone();
+                let env_opt = env_a.clone();
+                Box::pin(async move {
+                    let active_env = env_opt.unwrap_or_else(current_env);
+                    let rt = engine_runtime(&active_env, Platform::CURRENT);
+                    wait_for_decision(rt.as_ref(), "codex", &tid, approval, &signal, RETRY_DELAY).await
+                })
+            });
+            srv.set_wait_for_approval(Some(wait_a));
             srv.observe(on_st, Some(wait_q)).await?;
             if self.stopped.get() {
                 srv.close();

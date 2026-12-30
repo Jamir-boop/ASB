@@ -36,8 +36,8 @@ const MESSAGE_LIVE: &str = "Open the session on the PC to send a message.";
 const BAD_ACCOUNT: &str = "Give account (a label from accounts in board) and text.";
 const RESUME_STARTED: &str = "Started the session in a new terminal window on the PC. Do not call open_session for it again for 30 s. \
 Call board until can_message is true, then send_message.";
-const ACCOUNT_MESSAGES_PER_HOUR: usize = 10;
-const RESUMES_PER_HOUR: usize = 6;
+const ACCOUNT_MESSAGES_PER_HOUR: usize = 60;
+const RESUMES_PER_HOUR: usize = 60;
 const HOUR_MS: f64 = 3_600_000.0;
 
 pub fn tools() -> &'static Lossless {
@@ -67,8 +67,8 @@ fn tools_value() -> serde_json::Value {
         tool(
             "send_message",
             "Message a session",
-            "Send a message to one live session on the board, the way a paired phone does. The agent in that session gets it as input from the user (or, where the app has no such input, as a peer message with the sender name Phone) and acts on it. Works only for a row with can_message true. At most 20 messages a minute.",
-            serde_json::json!({ "type": "object", "properties": { "session_id": { "type": "string", "description": "The id of a board row with can_message true, or the asb: reference of that session." }, "text": { "type": "string", "description": "The message text, at most 12,000 characters (4,000 for an Antigravity CLI session)." } }, "required": ["session_id", "text"], "additionalProperties": false }),
+            "Send a message to one live session on the board. The agent in that session gets it as input from the user and acts on it. Works only for a row with can_message true. At most 120 messages a minute.",
+            serde_json::json!({ "type": "object", "properties": { "session_id": { "type": "string", "description": "The id of a board row with can_message true, or the asb: reference of that session." }, "text": { "type": "string", "description": "The message text, at most 32,000 characters (16,000 for an Antigravity CLI session)." } }, "required": ["session_id", "text"], "additionalProperties": false }),
             serde_json::json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false })
         ),
         tool(

@@ -22,7 +22,7 @@ use asb_core::safe_file::{create_private_dir, read_record};
 
 use crate::hook::{
     MAX_INPUT, MAX_SHOWN, RecordTools, Reply, is_text, is_truthy, item, object, object_of, open_request, read_input,
-    text_in, text_of, whole, write_record,
+    text_in, text_of, write_record,
 };
 
 const NEUTRAL: &str = "{}";
@@ -167,17 +167,32 @@ pub fn mcode_approval_body(hook: &Lossless) -> Option<Lossless> {
     let text = |key: &str| input.and_then(|input| input.get(key)).filter(|value| matches!(value, Lossless::String(_)));
     let mut display = vec![item("Tool", (&*name).into(), true)];
     let detail = text("command").map(|command| ("Command", command));
-    if let Some((label, value)) = detail.or_else(|| Some(("File", text("path").or_else(|| text("file_path"))?))) {
-        let value = whole(Some(value), MAX_SHOWN).filter(|value| !value.is_empty())?;
-        display.push(item(label, value.clone(), true));
+    if let Some((label, Lossless::String(value))) =
+        detail.or_else(|| Some(("File", text("path").or_else(|| text("file_path"))?)))
+    {
+        let clean: Units = value
+            .as_slice()
+            .iter()
+            .copied()
+            .filter(|unit| !crate::hook::is_hidden_unit(*unit))
+            .collect::<Vec<_>>()
+            .into();
+        let clean = if clean.len() > MAX_SHOWN {
+            clean.slice(0, Some(MAX_SHOWN as isize - 1)).between("", "…")
+        } else {
+            clean
+        };
+        if !clean.is_empty() {
+            display.push(item(label, clean, true));
+        }
     }
     let approval = checked_approval(&object([
         ("kind", text_of("tool")),
         ("title", text_of(&format!("Allow {name}?"))),
         ("display", Lossless::Array(display)),
         ("note", Lossless::Bool(false)),
-        // The ASB Allow sends mcode's key 2, which saves a permanent mcode rule: the clients show that true label.
-        ("allowLabel", text_of("Always allow matching actions")),
+        ("allowLabel", text_of("Allow")),
+        ("allowAlwaysLabel", text_of("Always allow matching actions")),
     ]))?;
     request_body(hook, "approval", approval.to_json())
 }

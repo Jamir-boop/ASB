@@ -39,10 +39,10 @@ const ATTEMPTS: usize = 1024;
 const CONTROLS_PER_ATTEMPT: u32 = 4;
 const RECEIPT_POST_MS: i64 = 4_000;
 const OUTBOX_MS: i64 = 2_000;
-/// The on-demand proxy rows of `asb agent open-session` for a member session that can wake: each ends 10 min after its last use,
-/// and one member has at most 10 (a new one ends the least recently used).
-const ON_DEMAND_MS: i64 = 10 * 60_000;
-const ON_DEMAND_PER_MEMBER: usize = 10;
+/// The on-demand proxy rows of `asb agent open-session` for a member session that can wake: each ends 30 min after its last use,
+/// and one member has at most 64 (a new one ends the least recently used).
+const ON_DEMAND_MS: i64 = 30 * 60_000;
+const ON_DEMAND_PER_MEMBER: usize = 64;
 /// The v1 reasons that a relay send of an on-demand row keeps; another proved not-sent reason is `refused`.
 const ON_DEMAND_REASONS: [&str; 3] = ["too-large", "rate-limited", "machine-offline"];
 /// A send to an on-demand row ends inside the 30 s engine call of the relay. A `binding-expired` answer (the member woke the session too

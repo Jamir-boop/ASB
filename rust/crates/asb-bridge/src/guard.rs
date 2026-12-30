@@ -137,9 +137,10 @@ pub fn admit(
                 Ok([cell(row.get_ref(0)?), cell(row.get_ref(1)?), cell(row.get_ref(2)?), cell(row.get_ref(3)?)])
             })
             .optional()?;
+        let is_owner = asb_core::claude::registry::is_phone_name(sender);
         let is_duplicate =
             |[_, _, old, at]: &[Value; 4]| *old == *body.as_str() && now - js::number_of(at) < DUPLICATE_MS;
-        if previous.as_ref().is_some_and(is_duplicate) {
+        if !is_owner && previous.as_ref().is_some_and(is_duplicate) {
             return Ok(Some("duplicate"));
         }
         let tokens = previous

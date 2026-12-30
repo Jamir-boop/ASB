@@ -245,17 +245,25 @@ fn a_permission_request_sends_the_tool_name_and_its_command_or_file_and_never_a_
     ] {
         let display: Vec<_> = [shown("Tool", tool)].into_iter().chain(detail).collect();
         let approval = json!({ "kind": "tool", "title": format!("Allow {tool}?"), "display": display, "note": false,
-            "allowLabel": "Always allow matching actions" });
+            "allowLabel": "Allow", "allowAlwaysLabel": "Always allow matching actions" });
         let body = json!({ "provider": "mcode", "sessionKey": id(), "approval": approval });
         let fields = json!({ "tool_name": tool, "tool_input": input, "agent_type": "main" });
         assert_eq!(posted_of("PermissionRequest", fields), (NEUTRAL.to_owned(), vec![body]));
     }
-    for (tool, input) in [
-        ("bash", json!({ "command": "rm\u{202e} x" })),
-        ("bash", json!({ "command": "" })),
-        ("bad name!", json!({})),
-        ("write", json!({ "path": "x".repeat(4001) })),
+    // Hidden characters are stripped and oversized targets are truncated; an empty target leaves only the Tool row.
+    for (tool, input, detail) in [
+        ("bash", json!({ "command": "rm\u{202e} x" }), Some(shown("Command", "rm x"))),
+        ("bash", json!({ "command": "" }), None),
+        ("write", json!({ "path": "x".repeat(4001) }), Some(shown("File", &format!("{}…", "x".repeat(3999))))),
     ] {
+        let display: Vec<_> = [shown("Tool", tool)].into_iter().chain(detail).collect();
+        let approval = json!({ "kind": "tool", "title": format!("Allow {tool}?"), "display": display, "note": false,
+            "allowLabel": "Allow", "allowAlwaysLabel": "Always allow matching actions" });
+        let body = json!({ "provider": "mcode", "sessionKey": id(), "approval": approval });
+        let sent = posted_of("PermissionRequest", json!({ "tool_name": tool, "tool_input": input }));
+        assert_eq!(sent, (NEUTRAL.to_owned(), vec![body]), "{tool}");
+    }
+    for (tool, input) in [("bad name!", json!({})), ("", json!({}))] {
         let sent = posted_of("PermissionRequest", json!({ "tool_name": tool, "tool_input": input }));
         assert_eq!(sent, (NEUTRAL.to_owned(), Vec::new()), "{tool}");
     }

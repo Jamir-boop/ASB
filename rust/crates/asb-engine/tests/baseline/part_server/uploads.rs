@@ -179,15 +179,15 @@ fn a_send_with_files_has_a_device_check_single_use_a_retry_on_not_sent_the_once_
         assert_eq!(engine.frames()[0].input, wanted);
         assert_eq!(engine.say_from(PHONE, "one", &with_files("7", "again", &[third])).await.error(), missing);
         let late = &*engine.file(PHONE, "late.txt", "late").await;
-        engine.clock.add(10 * 60_000);
+        engine.clock.add(60 * 60_000);
         assert_eq!(engine.say_from(PHONE, "one", &with_files("8", "too late", &[late])).await.error(), missing);
     });
 }
 
-/// `asb-server.mjs` 571: the message keeps its mark after an error of the disk.
+/// A disk error while claiming files clears `in_flight` so a retry with the same message ID succeeds.
 #[cfg(unix)]
 #[test]
-fn a_file_that_cannot_be_read_gives_a_500_and_a_retry_is_refused() {
+fn a_file_that_cannot_be_read_gives_a_500_and_clears_in_flight_so_a_retry_succeeds() {
     use std::os::unix::fs::PermissionsExt as _;
     run(async {
         let engine = start(json!([local()])).await;
@@ -202,7 +202,8 @@ fn a_file_that_cannot_be_read_gives_a_500_and_a_retry_is_refused() {
         if failed.status != 200 {
             assert_eq!(failed.error(), (500, "Cannot send the message.".to_owned()));
             let again = engine.say_from(PHONE, "one", &body).await;
-            assert_eq!(again.error(), (409, "This message is being sent.".to_owned()));
+            ok(&again);
+            assert_eq!(engine.frames().len(), 1);
         }
     });
 }
@@ -222,7 +223,7 @@ fn forwarded_messages_with_files_share_the_device_window_with_local_messages() {
         let engine = start(json!([local(), remote])).await;
         let (sent, slow) = (engine.file(PHONE, "sent.txt", "x").await, engine.file(PHONE, "slow.txt", "x").await);
         let numbered = |number: usize| json!({ "messageId": format!("{number:032x}"), "text": NATIVE });
-        for number in 0..18 {
+        for number in 0..118 {
             ok(&engine.say_from(PHONE, REMOTE, &numbered(number)).await);
         }
         engine.calls();
@@ -243,7 +244,7 @@ fn forwarded_messages_with_files_share_the_device_window_with_local_messages() {
         ok(&last);
         let too_many = (429, "Too many messages. Try again in a minute.".to_owned());
         assert_eq!(pending.error(), too_many);
-        assert_eq!(engine.say_from(PHONE, REMOTE, &numbered(20)).await.error(), too_many);
+        assert_eq!(engine.say_from(PHONE, REMOTE, &numbered(120)).await.error(), too_many);
         ok(&engine.say_from(PHONE, REMOTE, &with_sent).await);
         assert_eq!(engine.count_of("sendPhoneMessage"), 0);
         // The file of the refused message is free again.

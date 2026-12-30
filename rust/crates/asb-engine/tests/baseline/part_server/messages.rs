@@ -8,7 +8,6 @@ const NO_RELAY: &str = "Cannot send now: the ASB message relay is not running on
 const TOO_MANY: &str = "Too many messages. Try again in a minute.";
 const TOO_LONG: &str = "The message is too long.";
 const NO_FORM: &str = "agy shows no answer form. Answer or press Esc in the agy window on the PC.";
-const QUESTION_OPEN: &str = "agy waits for an answer to its question. Answer it first.";
 const LINE: &str =
     "[Sent from the connector account Duet 2 (Claude Duet) through ASB. It is an AI account, not the owner.]";
 const INBOX: &str = " When you reply, also leave a response for this account in its ASB inbox.]";
@@ -100,9 +99,9 @@ fn an_agy_row_takes_a_message_and_the_route_checks_the_native_prompt_size() {
             let engine = start(json!([row_of(provider)])).await;
             ok(&engine.say("one", &hello("a")).await);
             assert_eq!(engine.frames()[0].message["text"], "Hello from the phone.");
-            ok(&engine.say("one", &message("b", &"\u{1fa81}".repeat(4000))).await);
-            ok(&engine.say("one", &message("d", &vec!["x"; 60].join("\n"))).await);
-            for text in ["\u{1fa81}".repeat(4001), vec!["x"; 61].join("\n")] {
+            ok(&engine.say("one", &message("b", &"\u{1fa81}".repeat(16_000))).await);
+            ok(&engine.say("one", &message("d", &vec!["x"; 500].join("\n"))).await);
+            for text in ["\u{1fa81}".repeat(16_001), vec!["x"; 501].join("\n")] {
                 assert_eq!(engine.say("one", &message("c", &text)).await.error(), (413, TOO_LONG.to_owned()));
             }
             assert_eq!(engine.frames().len(), 2);
@@ -114,7 +113,7 @@ fn an_agy_row_takes_a_message_and_the_route_checks_the_native_prompt_size() {
 }
 
 #[test]
-fn a_local_agy_row_with_an_open_question_refuses_a_message_before_any_mark_rate_count_bind_or_relay_call() {
+fn a_local_agy_row_with_an_open_question_still_accepts_a_message() {
     run(async {
         let with = |id: &str, fields: Value| {
             let mut row = row_of("antigravity");
@@ -128,16 +127,10 @@ fn a_local_agy_row_with_an_open_question_refuses_a_message_before_any_mark_rate_
             with("idle", json!({})),
         ]))
         .await;
-        // More than the 20 messages a minute of a device.
-        for number in 0..21 {
-            let body = numbered(number);
-            assert_eq!(engine.say("open", &body).await.error(), (409, QUESTION_OPEN.to_owned()));
-            assert_eq!(engine.say("no-form", &body).await.error(), (409, NO_FORM.to_owned()));
+        for row in ["open", "no-form", "idle"] {
+            ok(&engine.say(row, &numbered(0)).await);
         }
-        assert_eq!(engine.say("open", &numbered(0)).await.error(), (409, QUESTION_OPEN.to_owned()));
-        assert_eq!(engine.calls(), NONE);
-        ok(&engine.say("idle", &numbered(0)).await);
-        assert_eq!((engine.count_of("bind"), engine.count_of("deliver")), (1, 1));
+        assert_eq!((engine.count_of("bind"), engine.count_of("deliver")), (3, 3));
     });
 }
 
@@ -196,7 +189,10 @@ fn the_message_route_runs_the_contract_replies_in_order_and_sends_one_frame_with
     run(async {
         let engine = start(desktop()).await;
         engine.fakes.turn("message", false);
-        assert_eq!(engine.say("local:1", &hello("a")).await.error(), (404, "Route is not available.".to_owned()));
+        assert_eq!(
+            engine.say_as("local:1", &hello("a"), &device("phone-1", "Pixel")).await.error(),
+            (404, "Route is not available.".to_owned())
+        );
         engine.fakes.turn("message", true);
         for body in [
             json!({}),
@@ -235,10 +231,10 @@ fn the_message_route_runs_the_contract_replies_in_order_and_sends_one_frame_with
 }
 
 #[test]
-fn the_message_route_accepts_12000_code_points_after_trim_and_rejects_12001() {
+fn the_message_route_accepts_32000_code_points_after_trim_and_rejects_32001() {
     run(async {
         let engine = start(desktop()).await;
-        let max = "\u{1fa81}".repeat(12_000);
+        let max = format!("{}{}", "a".repeat(31_999), "\u{1fa81}");
         let too_long = engine.say("local:1", &message("a", &format!("  {max}\u{1fa81}  "))).await;
         assert_eq!(too_long.error(), (413, TOO_LONG.to_owned()));
         ok(&engine.say("local:1", &message("a", &format!("  {max}  "))).await);
@@ -272,19 +268,19 @@ fn the_stored_200_for_a_repeated_message_id_sends_no_second_frame_and_two_concur
 }
 
 #[test]
-fn each_device_can_send_20_messages_in_a_sliding_60_s_window() {
+fn each_device_can_send_120_messages_in_a_sliding_60_s_window() {
     run(async {
         let engine = start(desktop()).await;
         let say = async |body: Value| engine.say("local:1", &body).await;
         ok(&say(hello("a")).await);
         engine.clock.add(1_000);
-        for number in 0..19 {
+        for number in 0..119 {
             ok(&say(numbered(number)).await);
         }
         assert_eq!(say(hello("f")).await.error(), (429, TOO_MANY.to_owned()));
         // The retry of a message that went out gets its reply also at the limit.
         ok(&say(hello("a")).await);
-        assert_eq!(engine.frames().len(), 20);
+        assert_eq!(engine.frames().len(), 120);
         ok(&engine.say_as("local:1", &hello("e"), &device(services::DEVICE, "Pixel")).await);
         engine.clock.add(58_999);
         assert_eq!(say(hello("f")).await.status, 429);
@@ -324,7 +320,7 @@ fn messages_from_two_busy_phones_can_retry_for_10_minutes() {
 fn concurrent_binds_can_use_only_the_remaining_device_slot() {
     run(async {
         let engine = start(desktop()).await;
-        for number in 0..19 {
+        for number in 0..119 {
             ok(&engine.say("local:1", &numbered(number)).await);
         }
         engine.frames();
@@ -391,7 +387,7 @@ fn a_known_not_sent_or_relay_refusal_refunds_the_device_slot() {
         let start = setup("phone relay bind", desktop());
         let engine = start.start_with(|_, options| options.platform = Platform::Windows).await;
         engine.fakes.turn("message", true);
-        for number in 0..19 {
+        for number in 0..119 {
             ok(&engine.say("local:1", &numbered(number)).await);
         }
         engine.reply_to("deliver", json!({ "outcome": "not-sent", "reason": "native-unavailable" }));
@@ -405,7 +401,7 @@ fn a_known_not_sent_or_relay_refusal_refunds_the_device_slot() {
         engine.fakes.faults.replace(json!({}));
         ok(&engine.say("local:1", &hello("a")).await);
         assert_eq!(engine.say("local:1", &hello("b")).await.status, 429);
-        assert_eq!(engine.frames().len(), 24);
+        assert_eq!(engine.frames().len(), 124);
     });
 }
 

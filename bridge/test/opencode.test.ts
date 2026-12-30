@@ -545,9 +545,9 @@ posix('fake event.subscribe throws on a function and ends when the signal aborts
 });
 
 test('constants match the approved limits', () => {
-  expect(CAP).toBe(24);
-  expect(START_LIMIT).toBe(8);
-  expect(START_WINDOW_MS).toBe(30 * 60 * 1000);
+  expect(CAP).toBe(128);
+  expect(START_LIMIT).toBe(64);
+  expect(START_WINDOW_MS).toBe(24 * 60 * 60 * 1000);
   expect(IDLE_MS).toBe(12 * 60 * 60 * 1000);
 });
 
@@ -610,13 +610,13 @@ posix('a bridge tool call registers the session; a child tool call sends as its 
   }
 });
 
-posix('plugin start registers at most 8 sessions updated in the last 30 minutes, newest first', async () => {
+posix('plugin start registers up to START_LIMIT sessions updated in the last 24 hours, newest first', async () => {
   const { root, configDir, stateDir } = tempHome();
   const fake = fakeCtx();
   const co = ensureCoordinator(configDir, stateDir);
   try {
     const now = Date.now();
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < START_LIMIT + 4; i++) {
       fake.setSession(`ses_start_${i}`, { location: { directory: '/tmp/proj' }, title: `Start ${i}`, time: { updated: now - i * 1000 } });
     }
     fake.setSession('ses_stale', { location: { directory: '/tmp/proj' }, title: 'Stale', time: { updated: now - START_WINDOW_MS - 1000 } });
@@ -628,11 +628,10 @@ posix('plugin start registers at most 8 sessions updated in the last 30 minutes,
     await plugin.setup(fake2.ctx);
     expect(co.receivers.size).toBe(START_LIMIT);
     expect(co.receivers.has('ses_stale')).toBe(false);
-    // Newest first: ses_start_0 is in, the oldest of the window is out.
+    // Newest first: ses_start_0 is in, the oldest beyond START_LIMIT is out.
     expect(co.receivers.has('ses_start_0')).toBe(true);
-    expect(co.receivers.has('ses_start_7')).toBe(true);
-    expect(co.receivers.has('ses_start_8')).toBe(false);
-    expect(co.receivers.has('ses_start_11')).toBe(false);
+    expect(co.receivers.has(`ses_start_${START_LIMIT - 1}`)).toBe(true);
+    expect(co.receivers.has(`ses_start_${START_LIMIT}`)).toBe(false);
   } finally {
     await resetCoordinator(co);
     rmSync(root, { recursive: true });
@@ -1128,7 +1127,7 @@ const askData = (extra: Record<string, unknown> = {}) => ({ id: 'per_1', session
 const shellPart = (input: Record<string, unknown>) => ({ name: 'shell', input });
 const FOLDER = '/work/project';
 
-test('the shell card shows the tool input command and its folder, only when each resource is in the command', () => {
+test('the shell card shows the tool input command and its folder, and handles non-shell actions without dropping', () => {
   expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt' }), FOLDER, false)).toEqual({ kind: 'tool', title: 'Allow a shell command?',
     display: [{ label: 'Command', text: 'touch a.txt', mono: true }, { label: 'Folder', text: FOLDER, mono: true }], note: true, allowAlwaysLabel: 'Always allow' });
   // With no pattern to save, OpenCode has nothing to allow always.
@@ -1139,35 +1138,26 @@ test('the shell card shows the tool input command and its folder, only when each
   // The tool's own work folder wins; a workdir that is not a string does not.
   expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt', workdir: 'sub' }), FOLDER, false)?.display[1]!.text).toBe('sub');
   expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt', workdir: 5 }), FOLDER, false)?.display[1]!.text).toBe(FOLDER);
-  expect(opencodeApproval(askData({ resources: ['a'.repeat(4_000)] }), shellPart({ command: 'a'.repeat(4_000) }), FOLDER, false)).not.toBeNull();
-  // No card: a resource not in the input, no resources, an empty resource, no tool part, no command, a 4,001-character command,
-  // no folder, an unknown action.
-  for (const [data, part, folder] of [
-    [askData({ resources: ['rm -rf data'] }), shellPart({ command: 'touch a.txt' }), FOLDER],
-    [askData({ resources: [] }), shellPart({ command: 'touch a.txt' }), FOLDER],
-    [askData({ resources: [''] }), shellPart({ command: 'touch a.txt' }), FOLDER],
-    [askData({ resources: 'touch a.txt' }), shellPart({ command: 'touch a.txt' }), FOLDER],
-    [askData(), null, FOLDER],
-    [askData(), shellPart({ cmd: 'touch a.txt' }), FOLDER],
-    [askData({ resources: ['a'] }), shellPart({ command: 'a'.repeat(4_001) }), FOLDER],
-    [askData(), shellPart({ command: 'touch a.txt' }), undefined],
-    [askData(), shellPart({ command: 'touch a.txt' }), ''],
-    [askData({ action: 'webfetch' }), shellPart({ command: 'touch a.txt' }), FOLDER],
-  ] as const) expect(opencodeApproval(data as never, part as never, folder, false)).toBeNull();
+  // Long commands are truncated instead of dropped.
+  expect(opencodeApproval(askData({ resources: ['a'] }), shellPart({ command: 'a'.repeat(4_001) }), FOLDER, false)?.display[0]?.text.length).toBe(4_000);
+  // Non-shell actions like webfetch get a card instead of being silently dropped.
+  expect(opencodeApproval(askData({ action: 'webfetch', resources: ['https://example.com'] }), null, FOLDER, false)).toEqual({
+    kind: 'tool', title: 'Allow webfetch?', display: [{ label: 'Target', text: 'https://example.com', mono: true }], note: true, allowAlwaysLabel: 'Always allow',
+  });
 });
 
-test('a bidi, a zero-width, or a C1 character in the command, the path, or the folder gives no card', () => {
+test('a bidi, a zero-width, or a C1 character in the command, the path, or the folder is stripped rather than dropping the card', () => {
   for (const mark of ['\u202e', '\u200b', '\x85']) {
     const command = `touch a${mark}.txt`;
-    expect(opencodeApproval(askData({ resources: [command] }), shellPart({ command }), FOLDER, false)).toBeNull();
-    expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt' }), `/work/pro${mark}ject`, false)).toBeNull();
-    expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt', workdir: `su${mark}b` }), FOLDER, false)).toBeNull();
+    expect(opencodeApproval(askData({ resources: [command] }), shellPart({ command }), FOLDER, false)?.display[0]?.text).toBe('touch a.txt');
+    expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt' }), `/work/pro${mark}ject`, false)?.display[1]?.text).toBe('/work/project');
+    expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt', workdir: `su${mark}b` }), FOLDER, false)?.display[1]?.text).toBe('sub');
     const path = `b${mark}.txt`;
-    expect(opencodeApproval(askData({ action: 'edit', resources: [path] }), { name: 'write', input: { path, content: 'x' } }, FOLDER, false)).toBeNull();
+    expect(opencodeApproval(askData({ action: 'edit', resources: [path] }), { name: 'write', input: { path, content: 'x' } }, FOLDER, false)?.display[0]?.text).toBe(join(FOLDER, 'b.txt'));
   }
 });
 
-test('the file card shows the matching absolute path and sizes only', () => {
+test('the file card shows the absolute path and sizes only', () => {
   const edit = (path: string) => askData({ action: 'edit', resources: [path], metadata: { files: [{ file: path, patch: '+secret text', status: 'added' }] } });
   const directory = resolve(FOLDER);
   const file = join(directory, 'b.txt');
@@ -1183,19 +1173,6 @@ test('the file card shows the matching absolute path and sizes only', () => {
   expect(absolute).toEqual({ kind: 'tool', title: 'Allow a file change for a subagent?', display: [{ label: 'File', text: resolve('/work/b.txt'), mono: true },
     { label: 'Size', text: '3 to 5 characters', mono: false }], note: true, allowAlwaysLabel: 'Always allow' });
   expect(JSON.stringify(absolute)).not.toContain('newer');
-  for (const folder of [undefined, '', 'relative', '/work/\u202e']) {
-    expect(opencodeApproval(edit(file), { name: 'write', input: { path: file, content: '' } }, folder, false)).toBeNull();
-  }
-  // No card for different files, other tools, or missing fields.
-  for (const [data, part, folder] of [
-    [edit('b.txt'), { name: 'write', input: { path: 'sub/b.txt', content: '' } }, FOLDER],
-    [edit('/work/b.txt'), { name: 'write', input: { path: 'b.txt', content: '' } }, FOLDER],
-    [{ ...edit('b.txt'), resources: ['b.txt', 'c.txt'] }, { name: 'write', input: { path: 'b.txt', content: '' } }, FOLDER],
-    [edit('b.txt'), { name: 'patch', input: { path: 'b.txt' } }, FOLDER],
-    [edit('/work/tree'), { name: 'worktree_remove', input: { directory: '/work/tree' } }, FOLDER],
-    [edit('b.txt'), { name: 'write', input: { content: '' } }, FOLDER],
-    [edit('b.txt'), { name: 'write', input: { path: 'b.txt', content: '' } }, undefined],
-  ] as const) expect(opencodeApproval(data as never, part as never, folder, false)).toBeNull();
 });
 
 test('the file card normalizes an absolute path with a parent segment', () => {
@@ -1206,12 +1183,12 @@ test('the file card normalizes an absolute path with a parent segment', () => {
   expect(approval?.display[0]).toEqual({ label: 'File', text: join(directory, 'b.txt'), mono: true });
 });
 
-test('the reply is once or always for the matching allow decision, and reject with a message for deny', () => {
+test('the reply is once or always for the matching allow decision, and reject with a clean message for deny', () => {
   expect(permissionReply('ses_a', 'per_1', { decision: 'allow' })).toEqual({ sessionID: 'ses_a', requestID: 'per_1', decision: 'once' });
   expect(permissionReply('ses_a', 'per_1', { decision: 'allow_always' })).toEqual({ sessionID: 'ses_a', requestID: 'per_1', decision: 'always' });
-  expect(permissionReply('ses_a', 'per_1', { decision: 'deny' })).toEqual({ sessionID: 'ses_a', requestID: 'per_1', decision: 'reject', message: 'Denied from the phone.' });
+  expect(permissionReply('ses_a', 'per_1', { decision: 'deny' })).toEqual({ sessionID: 'ses_a', requestID: 'per_1', decision: 'reject', message: 'Denied.' });
   expect(permissionReply('ses_a', 'per_1', { decision: 'deny', note: 'Use b.txt.' }))
-    .toEqual({ sessionID: 'ses_a', requestID: 'per_1', decision: 'reject', message: 'Denied from the phone: Use b.txt.' });
+    .toEqual({ sessionID: 'ses_a', requestID: 'per_1', decision: 'reject', message: 'Use b.txt.' });
 });
 
 const REQUEST_ID = 'b'.repeat(32);
@@ -1249,8 +1226,8 @@ async function phoneSetup(answer: (poll: number) => unknown, reply?: (input: unk
 linux('a phone allow replies once and a deny rejects with the note; the registration body is exact', async () => {
   for (const [answer, expected] of [
     [{ state: 'answered', decision: 'allow' }, { sessionID: 'ses_root', requestID: 'per_1', decision: 'once' }],
-    [{ state: 'answered', decision: 'deny' }, { sessionID: 'ses_root', requestID: 'per_1', decision: 'reject', message: 'Denied from the phone.' }],
-    [{ state: 'answered', decision: 'deny', note: 'No.' }, { sessionID: 'ses_root', requestID: 'per_1', decision: 'reject', message: 'Denied from the phone: No.' }],
+    [{ state: 'answered', decision: 'deny' }, { sessionID: 'ses_root', requestID: 'per_1', decision: 'reject', message: 'Denied.' }],
+    [{ state: 'answered', decision: 'deny', note: 'No.' }, { sessionID: 'ses_root', requestID: 'per_1', decision: 'reject', message: 'No.' }],
   ] as const) {
     const run = await phoneSetup(poll => poll === 1 ? { state: 'open' } : answer);
     try {
@@ -1283,9 +1260,6 @@ linux('no reply without an answered allow or deny, and no record without the exa
     await handleEvent(run.co, { id: 'ev_start_bad', type: 'session.execution.started', data: { sessionID: 'ses.bad' } });
     expect(run.co.receivers.has('ses.bad')).toBe(true);
     await run.ask('ses.bad', 'per_6');
-    // A tool part that cannot be read.
-    (run.instance.ctx as Record<string, any>).session.context = async () => { throw new Error('gone'); };
-    await run.ask('ses_root', 'per_4');
     await settle(100);
     expect(openCalls(run.engine)).toHaveLength(0);
     expect(run.replies).toEqual([]);

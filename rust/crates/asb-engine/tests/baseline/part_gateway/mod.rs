@@ -250,7 +250,8 @@ async fn fixture(setup: Setup) -> Fixture {
     });
     let loopback = loopback.await.unwrap();
     if setup.saved_off {
-        store.write_settings(&saved(json!({})));
+        store.write_settings(&saved(json!({ "sendText": false, "answer": false, "approve": false })));
+        std::fs::write(store.next_to_settings("phone-message.json"), r#"{"schema":1,"message":false}"#).unwrap();
     }
     let clock = Arc::new(AtomicI64::new(1_000_000));
     let now = clock.clone();

@@ -243,11 +243,11 @@ const isPhoneAnswer = (name, text) => isPhonePeer(name, text) && PHONE_ANSWER_LI
 function isPeerStart(event, text) {
   if (event.type !== 'user') return false;
   const kind = event.origin?.kind;
-  if (kind === 'peer') return !isPhoneAnswer(event.origin.name, event.origin.body);
+  if (kind === 'peer') return !isPhonePeer(event.origin.name);
   // Any other origin kind than human makes no user turn in the chat reader.
   if (kind !== undefined) return kind !== 'human';
   const envelope = parseCrossSessionEnvelope(text, 199);
-  if (envelope && isPhoneAnswer(envelope.name, envelope.body)) return false;
+  if (envelope && isPhonePeer(envelope.name)) return false;
   return Boolean(crossSessionSender(text, 199)) || NOT_A_PROMPT.test(text);
 }
 const SHELL_END_STATUSES = ['completed', 'failed', 'cancelled', 'aborted', 'stopped', 'killed'];

@@ -873,8 +873,8 @@ fn doctor_shows_codex_hook_states_and_advises_reinstall_only_for_another_launche
         [("", "not installed", "info"), (launcher, "installed", "ok"), ("/other/asb", "other launcher", "warn")]
     {
         if !command.is_empty() {
-            let hook = json!({ "type": "command", "command": format!("{command} agent codex-wait"), "timeout": 45 });
-            let groups = json!([{ "matcher": "^Bash$", "hooks": [hook] }]);
+            let hook = json!({ "type": "command", "command": format!("{command} agent codex-wait"), "timeout": 120 });
+            let groups = json!([{ "matcher": ".*", "hooks": [hook] }]);
             let text = json!({ "hooks": { "PermissionRequest": groups }, "other": "made-up-secret" }).to_string();
             fs::write(fake.path("codex-test/hooks.json"), text).unwrap();
         }

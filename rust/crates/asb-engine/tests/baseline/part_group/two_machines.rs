@@ -641,6 +641,8 @@ fn a_group_phone_token_works_on_the_phone_routes_and_pairing_and_revoking_follow
         assert_eq!(names().await, json!(["Shared", "After"]));
         assert_eq!(machine.phone_hello(&before).await.0, 401);
         // The members get the entry of the phone only, never a switch or its file.
+        let settings = json!({ "enabled": true, "bindAddresses": [LOOPBACK], "port": machine.port, "message": false });
+        machine.machine.gateway.update_settings(settings.into()).await.unwrap();
         let group = PeerRoutes::group(&machine.machine.group).await.unwrap().to_value();
         let phone = &group["phones"][0];
         assert_eq!(

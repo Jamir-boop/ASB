@@ -363,7 +363,7 @@ impl AgyDialog {
         }
     }
 
-    /// The option row, whose first group is its digit. Only the command screen has numbered always-allow choices.
+    /// The option row, whose first group is its digit.
     fn option_row(self, always: bool) -> Option<&'static Regex> {
         macro_rules! row {
             ($text:literal) => {{
@@ -373,8 +373,7 @@ impl AgyDialog {
             }};
         }
         match (self, always) {
-            (Self::Command, true) => row!(r"Yes,\s*and always allow\b"),
-            (_, true) => None,
+            (_, true) => row!(r"Yes,\s*and always allow\b"),
             (Self::Command, false) => row!(r"No,\s*cancel$"),
             (Self::NewFile, false) => row!(r"No,\s*deny creation$"),
             (Self::Edit, false) => row!(r"No,\s*reject this change$"),
@@ -425,7 +424,7 @@ pub fn match_agy_approval_screen(screen: &str, approval: &Approval, always: bool
     let (option, digit) =
         rows.filter_map(|(index, line)| Some((index, row.captures(trim_end(line))?[1].chars().next()?))).next()?;
     let below = lines[option + 1..].iter().filter(|line| !js::trim(line).is_empty()).count();
-    (below <= 5).then_some(digit)
+    (below <= 12).then_some(digit)
 }
 
 /// One check of an open approval: the live session shows its dialog now. Each fault counts as no dialog.

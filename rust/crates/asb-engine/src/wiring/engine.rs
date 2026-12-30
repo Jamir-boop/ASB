@@ -268,10 +268,9 @@ impl Engine {
         let for_answers = Box::new(move || -> LocalFuture<bool> {
             let late = wanted.clone();
             Box::pin(async move {
-                let has_switch = late.is_on(Gateway::answer_ready) || late.is_on(Gateway::message_ready);
                 match late.board.get() {
-                    Some(board) if has_switch => board.has_phone_message_source().await,
-                    _ => false,
+                    Some(board) => board.has_phone_message_source().await,
+                    None => false,
                 }
             })
         });

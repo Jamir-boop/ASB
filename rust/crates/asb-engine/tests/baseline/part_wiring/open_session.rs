@@ -188,11 +188,14 @@ fn an_app_and_opencode_use_the_normal_opener_with_both_desktop_notes_at_ten_inbo
             let wanted = (target["provider"] == CLAUDE).then_some(&notes);
             assert_eq!(reply.get("notes"), wanted);
         }
+        for _ in 0..27 {
+            assert_eq!(fixture.open(&targets[0]).await["result"], "opened");
+        }
         assert_eq!(fixture.open(&targets[0]).await["code"], "busy");
         let link = |row: &Value| row["appDeepLink"].as_str().unwrap().to_owned();
         assert_eq!(fixture.started()[..2], [link(&targets[0]), link(&targets[1])]);
         assert!(fixture.started()[2].starts_with("opencode://") && fixture.started()[2].contains("ses_abc"));
-        assert_eq!(fixture.calls().len(), 3);
+        assert_eq!(fixture.calls().len(), 30);
         fixture.world.stop().await;
     });
 }
@@ -251,9 +254,11 @@ fn a_board_resume_shares_live_checks_ownership_rules_and_open_limits_with_the_ag
         let (status, reply) = fixture.resume(&agy).await;
         assert_eq!((status, &reply["method"]), (200, &json!("cli-resume")));
         assert_eq!(fixture.open(&agy).await["result"], "opened");
-        assert_eq!(fixture.resume(&agy).await.1["opened"], true);
+        for _ in 0..28 {
+            assert_eq!(fixture.resume(&agy).await.1["opened"], true);
+        }
         assert_eq!(fixture.resume(&agy).await, (500, json!("busy")));
-        assert_eq!(fixture.calls().len(), 3);
+        assert_eq!(fixture.calls().len(), 30);
         fixture.world.stop().await;
     });
 }

@@ -26,15 +26,19 @@ async fn upload(f: &Fixture, token: &str, name: &str, data: Vec<u8>) -> Got {
     .await
 }
 
-/// Starts an upload whose body stays open, and waits until the gateway reads it: a second one gets its 409.
-async fn open_upload(f: &Fixture, token: &str) -> Socket {
-    let mut open = f.socket().await;
-    open.write(head(token, "first.png", "Content-Length: 2000") + "1234").await;
-    until("the first upload", async || {
-        let mut second = f.socket().await;
-        second.write(head(token, "second.png", "Content-Length: 5000000")).await;
+/// Starts `count` uploads whose bodies stay open (up to 4 concurrent per device), waiting until a 5th gets 409.
+async fn fill_uploads(f: &Fixture, token: &str) -> Vec<Socket> {
+    let mut open = Vec::new();
+    for index in 0..4 {
+        let mut socket = f.socket().await;
+        socket.write(head(token, &format!("part-{index}.png"), "Content-Length: 2000") + "1234").await;
+        open.push(socket);
+    }
+    until("four open uploads", async || {
+        let mut fifth = f.socket().await;
+        fifth.write(head(token, "fifth.png", "Content-Length: 5000000")).await;
         // The other answer comes only with the body, so this one ends its connection.
-        let reply = tokio::time::timeout(Duration::from_millis(200), second.reply()).await;
+        let reply = tokio::time::timeout(Duration::from_millis(200), fifth.reply()).await;
         reply.is_ok_and(|reply| reply.is_some_and(|reply| reply.starts_with("HTTP/1.1 409 ")))
     })
     .await;
@@ -42,26 +46,29 @@ async fn open_upload(f: &Fixture, token: &str) -> Socket {
 }
 
 #[test]
-fn gateway_rejects_a_second_large_body_from_the_same_device_with_409_before_reading_it_allows_another_device_and_clears_the_mark()
- {
+fn gateway_allows_4_concurrent_uploads_rejects_a_5th_with_409_allows_another_device_and_clears_the_mark() {
     local(async {
         let (f, _, token) = with_messages().await;
         let other = f.pair("Phone B").await.1;
-        let first = open_upload(&f, &token).await;
-        let mut second = f.socket().await;
-        second.write(head(&token, "second.png", "Content-Length: 5000000")).await;
-        let reply = second.rest().await;
+        let mut open = fill_uploads(&f, &token).await;
+        let mut fifth = f.socket().await;
+        fifth.write(head(&token, "fifth.png", "Content-Length: 5000000")).await;
+        let reply = fifth.rest().await;
         assert!(
             reply.starts_with("HTTP/1.1 409 ") && reply.contains(r#"{"error":"A file is being sent."}"#),
             "{reply}"
         );
         assert!(reply.to_ascii_lowercase().contains("connection: close"));
-        // Phone B is not blocked while Phone A's file body is still open.
+        // Phone B is not blocked while Phone A holds all 4 upload slots.
         assert_eq!(upload(&f, &other, "other.png", vec![1; 9]).await.status, 200);
-        // The end of Phone A's first request clears the mark.
-        drop(first);
-        until("the end of the first upload", async || upload(&f, &token, "after.png", vec![1; 9]).await.status == 200)
-            .await;
+        // Finishing all 4 concurrent uploads succeeds and frees the slots.
+        for socket in &mut open {
+            socket.write(vec![b'x'; 1996]).await;
+            let reply = socket.reply().await.unwrap();
+            assert!(reply.starts_with("HTTP/1.1 200 "), "{reply}");
+        }
+        drop(open);
+        until("the end of the uploads", async || upload(&f, &token, "after.png", vec![1; 9]).await.status == 200).await;
     });
 }
 
@@ -69,10 +76,10 @@ fn gateway_rejects_a_second_large_body_from_the_same_device_with_409_before_read
 fn revoking_a_phone_stops_an_upload_that_already_passed_authorization() {
     local(async {
         let (f, id, token) = with_messages().await;
-        let mut open = open_upload(&f, &token).await;
+        let mut open = fill_uploads(&f, &token).await;
         f.gateway.revoke_device(&id).await.unwrap();
-        open.write(vec![b'x'; 1996]).await;
-        let reply = open.reply().await.unwrap();
+        open[0].write(vec![b'x'; 1996]).await;
+        let reply = open[0].reply().await.unwrap();
         assert!(reply.starts_with("HTTP/1.1 401 "), "{reply}");
         assert!(reply.contains(r#"{"error":"This phone is not paired with ASB."}"#));
         assert!(f.seen().is_empty());

@@ -923,15 +923,15 @@ fn a_wake_after_a_claude_wrap_up_question_starts_a_turn_and_keeps_the_open_ask()
 fn a_human_prompt_a_phone_answer_and_a_newer_wrap_up_clear_the_open_ask_and_a_cancel_or_a_failure_clears_it() {
     let line = "[Sent from the owner's phone (Synthetic) through ASB.";
     let phone_answer = peer(-20_000, "Phone", &format!("{line} It answers your question: \"x\"]\nGo on"));
-    // The Phone sender without the fixed phone line is not a phone answer: its turn keeps the ask (the chat reader's rule).
     let phone_name_only = peer(-20_000, "Phone", "A plain peer message.");
-    // A free phone message (live fault 2026-11-28): the Phone sender and the phone line, but no question line. The app keeps its box.
+    let user_peer_fallback = peer(-20_000, "user", "Go on");
     let phone_message = peer(-20_000, "Phone", &format!("{line}]\nA free message."));
     let human = with(prompt(-20_000), json!({ "origin": { "kind": "human" } }));
     for (name, after, wanted) in [
         ("a peer turn keeps it", json!([]), Some("wrap-up:wrap")),
-        ("a free phone message keeps it", phone_message, Some("wrap-up:wrap")),
-        ("a peer turn from Phone without the phone line keeps it", phone_name_only, Some("wrap-up:wrap")),
+        ("a free phone message clears it", phone_message, None),
+        ("an unlabeled peer turn from Phone clears it", phone_name_only, None),
+        ("an unlabeled peer-fallback turn from user clears it", user_peer_fallback, None),
         ("a Phone answer clears it", phone_answer, None),
         ("a human origin prompt clears it", human, None),
         ("a plain prompt clears it (older transcripts)", prompt(-19_000), None),

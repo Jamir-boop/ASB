@@ -12,7 +12,7 @@ pub const REVERSE_MS: f64 = 30.0 * 60_000.0;
 /// How long an unlisted sender keeps its reverse row (120 seconds).
 pub const UNLISTED_MS: f64 = 120_000.0;
 /// Maximum number of proxy rows per local Claude config home.
-pub const ROWS_PER_HOME: usize = 32;
+pub const ROWS_PER_HOME: usize = 256;
 /// How long a phone reverse row survives for an exact agy phone drop receipt.
 pub const AGY_PHONE_RECEIPT_MS: f64 = AGY_MAILBOX_TTL_MS + 120_000.0;
 

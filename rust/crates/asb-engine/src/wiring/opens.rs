@@ -118,7 +118,7 @@ impl Switchboard {
             && row.hidden.wake_launch.is_some();
         let source = enabled_source(sources, row).filter(|_| is_app)?;
         let home = &self.options().home;
-        (is_source_of(source, row) && profile_dir(source, home) == config.config_dir).then_some(source)
+        (is_source_of(source, row) && config.matches(&profile_dir(source, home))).then_some(source)
     }
 
     /// The caller of a live answer sends to the session next, so its hidden process stays.

@@ -118,9 +118,9 @@ fn the_proxy_plan_follows_the_plan_9_6_matrix() {
 }
 
 #[test]
-fn reverse_needs_come_first_keep_a_row_30_minutes_while_listed_120s_while_not_and_max_32_rows() {
+fn reverse_needs_come_first_keep_a_row_30_minutes_while_listed_120s_while_not_and_max_256_rows() {
     let now = 10_000_000_000.0;
-    let many: Vec<RemotePeer> = (0..40).map(|_| make_remote(RemoteAgent::Codex, false, random_uuid())).collect();
+    let many: Vec<RemotePeer> = (0..260).map(|_| make_remote(RemoteAgent::Codex, false, random_uuid())).collect();
     let needed = make_remote(RemoteAgent::Claude, true, random_uuid());
     let unlisted = make_remote(RemoteAgent::Claude, false, random_uuid());
     let need = |peer: RemotePeer, age_ms: f64, path: &str| ReverseNeed {
@@ -141,12 +141,12 @@ fn reverse_needs_come_first_keep_a_row_30_minutes_while_listed_120s_while_not_an
         &[
             need(old_needed, 60_000.0, "/native"),
             need(unlisted.clone(), 0.0, "/native"),
-            need(many[39].clone(), 0.0, "/other"),
+            need(many[259].clone(), 0.0, "/other"),
         ],
         now,
     );
     let mut expected = vec![needed.clone(), unlisted.clone()];
-    expected.extend_from_slice(&many[..30]);
+    expected.extend_from_slice(&many[..254]);
     assert_eq!(plan.get("/native"), Some(&expected));
 
     let at = |peer: &RemotePeer, age_ms: f64, listed: bool| {

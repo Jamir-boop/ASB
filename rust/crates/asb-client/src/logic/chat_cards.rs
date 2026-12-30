@@ -89,12 +89,9 @@ impl CardStatus {
         }
     }
 
-    /// An approval does not show the PC's refusal words: only a failure shows its text.
+    /// The state of an approval card after an answer: keeps the PC's message so refusals explain why.
     pub fn of_approval(outcome: AnswerOutcome) -> Self {
-        match outcome {
-            AnswerOutcome::Text(_) => Self::Refused,
-            other => Self::of_question(other),
-        }
+        Self::of_question(outcome)
     }
 
     /// The line below the choices or above the buttons

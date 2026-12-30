@@ -166,8 +166,7 @@ impl Inner {
             return Ok(refusal(403, denial));
         }
         let is_member_row = is_member_row_id(id);
-        // On the PC of the session, a scan closes an approval that the PC already answered.
-        let Some(row) = self.copy_of(id, !is_question && !is_member_row).await? else {
+        let Some(row) = self.copy_of(id, false).await? else {
             let is_closed = caller == Caller::Member || is_member_row;
             return Ok(if is_closed { refusal(409, CLOSED) } else { refusal(404, "Thread not found") });
         };
@@ -175,8 +174,8 @@ impl Inner {
         if caller == Caller::Member && is_remote {
             return Ok(refusal(409, CLOSED));
         }
-        // The board answers a row of another machine without the switches of this one.
-        let is_switch_on = caller == Caller::Board && is_remote || self.is_ready_for(kind);
+        // The board answers both local and remote rows without requiring phone switches.
+        let is_switch_on = caller == Caller::Board || self.is_ready_for(kind);
         if is_question
             && row.hidden.real_question
             && row.hidden.next_step.as_ref().is_some_and(|card| has_id(card, &request_id))

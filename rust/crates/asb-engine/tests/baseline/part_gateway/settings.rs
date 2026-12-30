@@ -7,33 +7,30 @@ fn switches(status: &PhoneStatus) -> [bool; 3] {
 }
 
 #[test]
-fn a_new_install_keeps_answers_and_approvals_on_until_message_text_is_on_and_turning_message_text_off_turns_them_off() {
+fn a_new_install_defaults_all_switches_on_and_toggling_message_text_leaves_answer_and_approve_independent() {
     local(async {
         let base = |extra: Value| {
             let mut value = json!({ "enabled": false, "bindAddresses": [], "port": 4630 });
             value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
             Lossless::from(value)
         };
-        // The setup command sends no switch; the Preferences window sends the dependent switches as off while message text is off.
-        for first in [json!({}), json!({ "sendText": false, "answer": false, "approve": false })] {
-            let store = store();
-            let gateway = store.gateway();
-            gateway.start().await.unwrap();
-            for (value, wanted) in [
-                (first, [false, true, true]),
-                (json!({ "sendText": true }), [true, true, true]),
-                (json!({ "sendText": false }), [false, false, false]),
-                (json!({ "sendText": true }), [true, false, false]),
-            ] {
-                assert_eq!(switches(&gateway.update_settings(base(value)).await.unwrap()), wanted);
-            }
+        let store = store();
+        let gateway = store.gateway();
+        gateway.start().await.unwrap();
+        for (value, wanted) in [
+            (json!({}), [true, true, true]),
+            (json!({ "sendText": false }), [false, true, true]),
+            (json!({ "sendText": true }), [true, true, true]),
+            (json!({ "answer": false }), [true, false, true]),
+            (json!({ "approve": false }), [true, false, false]),
+        ] {
+            assert_eq!(switches(&gateway.update_settings(base(value)).await.unwrap()), wanted);
         }
     });
 }
 
 #[test]
-fn phone_defaults_keep_the_listener_off_but_allow_answers_and_approvals_and_paths_use_home_when_xdg_config_home_is_empty()
- {
+fn phone_defaults_keep_the_listener_off_with_switches_on_and_paths_use_home_when_xdg_config_home_is_empty() {
     local(async {
         let store = store();
         let gateway = store.gateway();
@@ -44,7 +41,7 @@ fn phone_defaults_keep_the_listener_off_but_allow_answers_and_approvals_and_path
         assert_eq!(tls, at(&store.folder, ".config/asb/phone-tls"));
         assert_eq!((PHONE_API_VERSION, DEFAULT_PHONE_PORT), (1, 4630));
         let status = gateway.start().await.unwrap();
-        let wanted = r#"{"enabled":false,"bindAddresses":[],"port":4630,"sendText":false,"answer":true,"approve":true,"message":false,"addresses":[],"listening":[],"running":false,"error":"","warning":"","fingerprint":"","devices":[],"pairing":{"expiresAtMs":0}}"#;
+        let wanted = r#"{"enabled":false,"bindAddresses":[],"port":4630,"sendText":true,"answer":true,"approve":true,"message":true,"addresses":[],"listening":[],"running":false,"error":"","warning":"","fingerprint":"","devices":[],"pairing":{"expiresAtMs":0}}"#;
         assert_eq!(js::stringify_lossless(&status.to_json()), wanted);
         assert_eq!(gateway.create_pairing().await, Err(HttpError::new(400, "Turn on phone access first.")));
         assert!(!exists(&store.settings));
@@ -180,19 +177,23 @@ fn invalid_phone_settings_replace_phone_json_bad_and_set_a_warning() {
 }
 
 #[test]
-fn a_phone_json_with_or_without_send_text_loads_and_a_save_with_the_switch_off_writes_no_key() {
+fn a_phone_json_without_switch_keys_defaults_them_on_and_saving_writes_all_switches_explicitly() {
     local(async {
         for (value, wanted) in
-            [(json!({}), false), (json!({ "sendText": true }), true), (json!({ "sendText": false }), false)]
+            [(json!({}), true), (json!({ "sendText": true }), true), (json!({ "sendText": false }), false)]
         {
             let store = store();
             store.write_settings(&saved(value.clone()));
             let gateway = store.gateway();
             let status = gateway.start().await.unwrap();
-            assert_eq!((&*status.warning, status.send_text), ("", wanted), "{value}");
+            assert_eq!(
+                (&*status.warning, status.send_text, status.answer, status.approve, status.message),
+                ("", wanted, true, true, true),
+                "{value}"
+            );
             let next = json!({ "enabled": false, "bindAddresses": [], "port": 4631 });
             gateway.update_settings(next.into()).await.unwrap();
-            let extra = if wanted { json!({ "port": 4631, "sendText": true }) } else { json!({ "port": 4631 }) };
+            let extra = json!({ "port": 4631, "sendText": wanted, "answer": true, "approve": true });
             assert_eq!(read_json(&store.settings), saved(extra));
         }
     });
@@ -213,7 +214,10 @@ fn a_schema_1_phone_json_loads_as_schema_2_and_saves_as_schema_2_at_the_next_sav
             assert_eq!(status.to_json().get("bindAddresses").unwrap().to_value(), addresses);
             assert_eq!(read_json(&store.settings), old);
             gateway.revoke_device(&"c".repeat(12)).await.unwrap();
-            let new = saved(json!({ "bindAddresses": addresses, "port": 4631, "devices": [own] }));
+            let new = saved(json!({
+                "bindAddresses": addresses, "port": 4631, "devices": [own],
+                "sendText": true, "answer": true, "approve": true
+            }));
             assert_eq!(read_json(&store.settings), new);
         }
     });
@@ -234,16 +238,21 @@ fn a_phone_json_with_answer_loads_it_and_on_answer_fires_only_for_a_saved_on() {
     local(async {
         let store = store();
         for (value, answer, approve, wanted) in [
-            (json!({ "sendText": true, "answer": true }), true, false, &[][..]),
-            (json!({ "enabled": true, "sendText": true, "answer": true }), true, false, &[("answer", true)]),
-            (json!({ "answer": false }), false, false, &[]),
+            (json!({ "sendText": true, "answer": true }), true, true, &[][..]),
+            (
+                json!({ "enabled": true, "sendText": true, "answer": true, "approve": false }),
+                true,
+                false,
+                &[("answer", true)],
+            ),
+            (json!({ "answer": false, "approve": false }), false, false, &[]),
             (
                 json!({ "enabled": true, "sendText": true, "answer": true, "approve": true }),
                 true,
                 true,
                 &[("answer", true), ("approve", true)],
             ),
-            (json!({ "approve": false }), false, false, &[]),
+            (json!({ "approve": false }), true, false, &[]),
         ] {
             store.write_settings(&saved(value.clone()));
             let heard = Rc::new(Heard::default());
@@ -262,7 +271,8 @@ fn a_phone_json_with_answer_loads_it_and_on_answer_fires_only_for_a_saved_on() {
 }
 
 #[test]
-fn a_missing_bad_or_unreadable_phone_message_json_is_off_moves_nothing_to_bad_and_an_old_phone_json_still_loads() {
+fn a_missing_bad_or_unreadable_phone_message_json_defaults_on_moves_nothing_to_bad_and_only_explicit_false_turns_it_off()
+ {
     local(async {
         let store = store();
         store.write_settings(&saved(json!({ "sendText": true })));
@@ -272,30 +282,36 @@ fn a_missing_bad_or_unreadable_phone_message_json_is_off_moves_nothing_to_bad_an
             "{",
             "null",
             "[]",
-            r#"{"schema":1,"message":false}"#,
-            r#"{"schema":2,"message":true}"#,
+            r#"{"schema":2,"message":false}"#,
             r#"{"schema":1,"message":"yes"}"#,
-            r#"{"schema":1,"message":true,"extra":1}"#,
+            r#"{"schema":1,"message":false,"extra":1}"#,
         ] {
             std::fs::write(&file, text).unwrap();
             let status = store.gateway().status().await.unwrap();
-            assert_eq!((status.message, &*status.warning), (false, ""), "{text}");
+            assert_eq!((status.message, &*status.warning), (true, ""), "{text}");
             assert!(!exists(&bad) && !exists(&settings_bad));
         }
-        // An unreadable file (a folder) is off too, with no .bad.
+        // Only the exact schema 1 false file turns the switch off.
+        std::fs::write(&file, r#"{"schema":1,"message":false}"#).unwrap();
+        let status = store.gateway().status().await.unwrap();
+        assert_eq!((status.message, &*status.warning), (false, ""));
+        // An unreadable file (a folder) defaults on too, with no .bad.
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
-        assert!(!store.gateway().status().await.unwrap().message);
+        assert!(store.gateway().status().await.unwrap().message);
         assert!(!exists(&settings_bad));
         std::fs::remove_dir(&file).unwrap();
-        // The saved valid file loads as on.
+        // The saved valid true file loads as on.
         std::fs::write(&file, r#"{"schema":1,"message":true}"#).unwrap();
         assert!(store.gateway().status().await.unwrap().message);
-        // An older ASB's phone.json (no switch keys) still loads with no .bad, and message stays off.
+        // An older ASB's phone.json (no switch keys) still loads with no .bad, and switches default on.
         store.write_settings(&saved(json!({ "enabled": true, "bindAddresses": [LOOPBACK] })));
         std::fs::remove_file(&file).unwrap();
         let status = store.gateway().status().await.unwrap();
-        assert_eq!((&*status.warning, status.message, status.send_text), ("", false, false));
+        assert_eq!(
+            (&*status.warning, status.message, status.send_text, status.answer, status.approve),
+            ("", true, true, true, true)
+        );
     });
 }
 

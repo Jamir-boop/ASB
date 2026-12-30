@@ -165,7 +165,8 @@ fn the_answer_route_checks_the_answer_against_the_stored_questions_and_builds_th
         assert_eq!(engine.answer("none", &good).await, (404, error("Thread not found")));
         assert_eq!(engine.answer("one", &choose(&"0".repeat(32), "A")).await, (409, error(CLOSED)));
         engine.fakes.turn("answer", false);
-        assert_eq!(engine.answer("one", &good).await, (409, error(CLOSED)));
+        let phone: Headers<'_> = &[("x-asb-phone-device-id", "phone-1")];
+        assert_eq!(engine.answer_as("one", &good, phone).await, (409, error(CLOSED)));
         engine.fakes.turn("answer", true);
         assert_eq!(engine.answer("one", &good).await, done());
         assert_eq!(engine.answer("one", &good).await, (409, error(CLOSED)));
@@ -206,7 +207,8 @@ fn the_answer_route_checks_a_decision_against_the_open_approval_of_its_row() {
             assert_eq!(engine.answer("one", &body).await, (409, error(CLOSED)));
         }
         engine.fakes.turn("approve", false);
-        assert_eq!(engine.answer("one", &decide(&id, "allow")).await, (409, error(CLOSED)));
+        let phone: Headers<'_> = &[("x-asb-phone-device-id", "phone-1")];
+        assert_eq!(engine.answer_as("one", &decide(&id, "allow"), phone).await, (409, error(CLOSED)));
         engine.fakes.turn("approve", true);
         let note = "n".repeat(500);
         let deny = json!({ "requestId": id, "decision": "deny", "note": note });
@@ -318,17 +320,17 @@ fn a_request_of_each_provider_and_kind_gives_the_same_row_field_and_takes_the_sa
     });
 }
 
-/// `phone-approvals.test.mjs` 1144
+/// `phone-approvals.test.mjs` 1144: neither approval nor question answers force a fresh scan.
 #[test]
-fn an_approval_answer_loads_fresh_and_a_question_keeps_the_cached_row() {
+fn an_approval_and_a_question_answer_keep_the_cached_row() {
     run(async {
         let engine = start(json!([claude()])).await;
         let (asked, held) = (engine.open(&ask("claude", "key")).await, engine.open(&tool("claude", "key")).await);
         engine.get("/api/dashboard").await;
-        for (body, loads) in [(decide(&held, "allow"), 1), (choose(&asked, "A"), 0)] {
+        for body in [decide(&held, "allow"), choose(&asked, "A")] {
             let before = engine.loads();
             assert_eq!(engine.answer("one", &body).await, done());
-            assert_eq!(engine.loads() - before, loads, "{body}");
+            assert_eq!(engine.loads() - before, 0, "{body}");
         }
     });
 }
@@ -582,8 +584,8 @@ fn a_member_answer_runs_the_members_own_checks_its_switch_its_inbox_its_relay_an
 
 /// `phone-members.test.mjs` 467
 #[test]
-fn a_board_caller_sees_and_answers_member_requests_with_the_home_switches_off_a_phone_and_a_local_row_keep_the_switches()
- {
+fn a_board_caller_sees_and_answers_local_and_member_requests_with_phone_switches_off_while_a_phone_keeps_the_switches()
+{
     run(async {
         let (question, approve) = ("c".repeat(32), "d".repeat(32));
         let options =
@@ -625,11 +627,13 @@ fn a_board_caller_sees_and_answers_member_requests_with_the_home_switches_off_a_
         // This machine checks the body first.
         assert_eq!(engine.answer(MEMBER, &choose(&question, "Deploy")).await, (400, error("Invalid answer.")));
         assert_eq!(engine.calls(), NONE);
-        for (row, headers) in [(&board[1], &[] as Headers<'_>), (&shown[1], phone)] {
-            assert_eq!(row["question"]["requestId"], json!(local));
-            assert_eq!(engine.answer_as("one", &choose(&local, "A"), headers).await, (409, error(CLOSED)));
-        }
+        // Phone callers still respect the phone switches on local rows, while the board bypasses them.
+        assert_eq!(shown[1]["question"], Value::Null);
+        assert_eq!(engine.answer_as("one", &choose(&local, "A"), phone).await, (409, error(CLOSED)));
         assert!(engine.is_open("claude", "key"));
+        assert_eq!(board[1]["question"]["requestId"], json!(local));
+        assert_eq!(engine.answer("one", &choose(&local, "A")).await, done());
+        assert!(!engine.is_open("claude", "key"));
     });
 }
 
@@ -683,7 +687,7 @@ fn a_refused_wake_holds_only_the_pending_answer_and_only_a_message_shows_the_rea
         assert_eq!(second, (409, error("Already answered.")));
         assert_eq!(engine.say("one", &hello("a")).await.error(), (409, "Example.".to_owned()));
         engine.fakes.replies.borrow_mut().clear();
-        for number in 0..20 {
+        for number in 0..120 {
             assert_eq!(engine.say("one", &messages::numbered(number)).await.status, 200);
         }
         assert_eq!(engine.say("one", &hello("a")).await.status, 429);
@@ -709,5 +713,56 @@ fn a_member_next_step_identifies_the_device_or_loopback() {
             assert_eq!(reply(&answer), done());
             assert_eq!(engine.frames()[0].sender["sessionId"], expected);
         }
+    });
+}
+
+#[test]
+fn local_desktop_board_can_message_attach_files_answer_questions_and_approve_with_phone_switches_off() {
+    run(async {
+        let mut row = claude();
+        row["reference"] = "asb:1/made-up/one".into();
+        let engine = setup("questions phone relay bind", json!([row])).start().await;
+        for switch in ["answer", "approve", "message", "sendText", "paired"] {
+            engine.fakes.turn(switch, false);
+        }
+        let phone: Headers<'_> = &[("x-asb-phone-device-id", "phone-1")];
+        let phone_device = device("phone-1", "Pixel");
+
+        // Open both a local question and a local approval even with all phone switches off and no paired phone.
+        let asked = engine.open(&ask("claude", "key")).await;
+        let held = engine.open(&tool("claude", "key")).await;
+
+        let board_row = engine.get("/api/dashboard?text=1").await.json()["threads"][0].clone();
+        assert_eq!(board_row["question"]["requestId"], json!(asked));
+        assert_eq!(board_row["approval"]["requestId"], json!(held));
+        let phone_row = engine.get_with("/api/dashboard?text=1", phone).await.json()["threads"][0].clone();
+        assert_eq!((&phone_row["question"], &phone_row["approval"]), (&Value::Null, &Value::Null));
+
+        // Phone cannot upload, message, answer, or approve while switches are off.
+        let phone_upload = engine.post_with("/api/files", "hello", &[phone[0], ("x-asb-file-name", "a.txt")]).await;
+        assert_eq!(phone_upload.error(), (404, "Route is not available.".to_owned()));
+        assert_eq!(
+            engine.say_as("one", &hello("a"), &phone_device).await.error(),
+            (404, "Route is not available.".to_owned())
+        );
+        assert_eq!(engine.answer_as("one", &choose(&asked, "A"), phone).await, (409, error(CLOSED)));
+        assert_eq!(engine.answer_as("one", &decide(&held, "allow"), phone).await, (409, error(CLOSED)));
+
+        // Local desktop board uploads a file and sends a message with that attachment.
+        let upload = engine.post_with("/api/files", "board attachment", &[("x-asb-file-name", "note.txt")]).await;
+        assert_eq!(upload.status, 200, "{upload:?}");
+        let file_id = str(&upload.json()["fileId"]).to_owned();
+        let mut msg = message("b", "Check this file.");
+        msg["files"] = json!([file_id]);
+        let sent = engine.say("one", &msg).await;
+        assert_eq!((sent.status, sent.json()), (200, json!({ "sent": true })));
+        let frame = engine.frames().remove(0);
+        assert!(frame.input.contains("Attached file:") && frame.input.ends_with("Check this file."));
+
+        // Local desktop board answers the question and approves the permission request.
+        assert_eq!(engine.answer("one", &choose(&asked, "A")).await, done());
+        assert_eq!(engine.wait(&asked).await["answers"], json!({ "Synthetic question?": "A" }));
+        assert_eq!(engine.answer("one", &decide(&held, "allow")).await, done());
+        assert_eq!(engine.wait(&held).await, json!({ "state": "answered", "decision": "allow" }));
     });
 }

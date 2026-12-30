@@ -631,3 +631,28 @@ fn invalid_off_lists_preserve_the_original_bytes_and_unknown_ids_keep_their_orde
     fixture.results(&["add", "agy-sessions"], 0);
     assert_eq!(fixture.features_json()["off"], json!(["z-1", "a"]));
 }
+
+#[test]
+fn phone_answers_is_a_default_feature_that_respects_remove_and_add_in_features_json() {
+    let mut fixture = Fixture::new();
+    running(&mut fixture);
+    fixture.set_hooks("not installed", "not installed", "not found");
+    assert_eq!(fixture.set_up(&["--yes"]), ["claude install", "codex install"]);
+    let out = fixture.fake.take_out();
+    assert!(
+        out.iter().any(|line| line
+            == "Turned on: Phone answers and approvals (claude found). To turn it off: asb features remove phone-answers."),
+        "{out:?}"
+    );
+    fixture.results(&["remove", "phone-answers"], 0);
+    let file = fixture.fake.path("config/asb/features.json");
+    assert_eq!(fixture.features_json(), json!({ "version": 1, "off": ["phone-answers"] }));
+    // Subsequent default-feature setup skips phone-answers while it is remembered off.
+    assert!(fixture.set_up(&["--yes"]).is_empty());
+    fixture.results(&["add", "phone-answers"], 0);
+    assert_eq!(fixture.features_json()["off"], json!([]));
+    // Corrupt features.json blocks add/remove and warns without overwriting.
+    fs::write(&file, "{").unwrap();
+    assert_eq!(fixture.results(&["add", "phone-answers"], 1)[0]["result"], "failed");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "{");
+}

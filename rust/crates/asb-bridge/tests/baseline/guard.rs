@@ -52,3 +52,16 @@ fn the_table_keeps_256_senders_and_a_nested_transaction_goes_back() {
     assert!(database.is_autocommit());
     assert_eq!(count(), 0);
 }
+
+#[test]
+fn owner_phone_senders_skip_duplicate_drop_within_30_seconds() {
+    let database = Connection::open_in_memory().unwrap();
+    create_peer_guard(&database).unwrap();
+    let start = 1_766_400_000_000;
+    for owner in ["user", "Phone", "user-2"] {
+        assert_eq!(admit(&database, owner, "continue", &[], None, start).unwrap(), None);
+        assert_eq!(admit(&database, owner, "continue", &[], None, start + 1_000).unwrap(), None);
+    }
+    assert_eq!(admit(&database, "peer-a", "continue", &[], None, start).unwrap(), None);
+    assert_eq!(admit(&database, "peer-a", "continue", &[], None, start + 1_000).unwrap(), Some("duplicate"));
+}

@@ -45,6 +45,9 @@ pub fn windows_app_server_connect_error() -> AppServerError {
 /// Callback used by `AppServer::observe` to wait for a phone answer to a Codex question card.
 pub type WaitForQuestion = Rc<dyn Fn(Lossless, AbortSignal) -> LocalFuture<'static, Option<Lossless>>>;
 
+/// Callback used by `AppServer` to wait for an owner decision on a Codex approval request.
+pub type WaitForApproval = Rc<dyn Fn(Lossless, AbortSignal) -> LocalFuture<'static, Option<crate::approval::Decision>>>;
+
 /// Typed error surface for app-server operations (`ThreadUnavailable`, `AppServerDisconnected`, `DeliveryRefused`, coded errors).
 #[derive(Debug)]
 pub enum AppServerError {
@@ -284,6 +287,7 @@ struct Inner {
     disconnect_error: RefCell<Option<AppServerError>>,
     on_state: RefCell<Option<StateCallback>>,
     wait_for_question: RefCell<Option<WaitForQuestion>>,
+    wait_for_approval: RefCell<Option<WaitForApproval>>,
     question_waits: RefCell<HashMap<QuestionId, Option<QuestionSlot>>>,
     next_question_token: Cell<u64>,
     refreshing: Cell<bool>,
@@ -295,6 +299,7 @@ struct Inner {
 impl Inner {
     fn stop_questions(&self) {
         self.wait_for_question.borrow_mut().take();
+        self.wait_for_approval.borrow_mut().take();
         let waits: Vec<_> = self.question_waits.borrow_mut().drain().collect();
         for (_, slot) in waits {
             if let Some(slot) = slot {
@@ -390,6 +395,7 @@ impl AppServer {
             disconnect_error: RefCell::new(None),
             on_state: RefCell::new(None),
             wait_for_question: RefCell::new(None),
+            wait_for_approval: RefCell::new(None),
             question_waits: RefCell::new(HashMap::new()),
             next_question_token: Cell::new(0),
             refreshing: Cell::new(false),
@@ -516,6 +522,11 @@ impl AppServer {
         });
         let parsed = WRAP.parse(reply.as_ref()).map_err(io::Error::from)?;
         Ok(parsed.get("thread").and_then(|t| text_of(t, "cwd")).unwrap_or_default())
+    }
+
+    /// Registers an optional callback for Codex approval requests (`item/commandExecution/requestApproval` and `item/fileChange/requestApproval`).
+    pub fn set_wait_for_approval(&self, wait_for_approval: Option<WaitForApproval>) {
+        self.0.wait_for_approval.replace(wait_for_approval);
     }
 
     /// Resumes the thread (without overriding settings), subscribes to state and question events, and refreshes once.
@@ -746,14 +757,21 @@ impl AppServer {
                 return Ok(());
             }
             if let Some(id_val) = packet.get("id") {
-                if method == "item/tool/requestUserInput"
-                    && let Some(qid) = QuestionId::from_lossless(id_val)
-                {
-                    self.on_question(qid, packet.get("params"));
+                if let Some(qid) = QuestionId::from_lossless(id_val) {
+                    if method == "item/tool/requestUserInput" {
+                        self.on_question(qid, packet.get("params"));
+                    } else if matches!(
+                        method.as_str(),
+                        "item/commandExecution/requestApproval" | "item/fileChange/requestApproval"
+                    ) {
+                        self.on_approval(&method, qid, packet.get("params"));
+                    }
                 }
                 return Ok(());
             }
-            if method == "serverRequest/resolved" && self.0.wait_for_question.borrow().is_some() {
+            if method == "serverRequest/resolved"
+                && (self.0.wait_for_question.borrow().is_some() || self.0.wait_for_approval.borrow().is_some())
+            {
                 static RESOLVED: LazyLock<Schema> =
                     LazyLock::new(|| Schema::Object(vec![("requestId", Field::Needed(request_id_schema()))]));
                 if let Some(res) = packet.get("params").and_then(|p| RESOLVED.fit(p))
@@ -902,6 +920,109 @@ impl AppServer {
                 }
             }
             // Replace with null sentinel if this slot is still the active controller for qid.
+            let mut map = srv.0.question_waits.borrow_mut();
+            if map.get(&qid).and_then(|s| s.as_ref()).is_some_and(|s| s.token == token) {
+                map.insert(qid, None);
+            }
+        });
+    }
+
+    fn on_approval(&self, method: &str, qid: QuestionId, params: Option<&Lossless>) {
+        let Some(wait_fn) = self.0.wait_for_approval.borrow().clone() else {
+            return;
+        };
+        if self.0.question_waits.borrow().contains_key(&qid) {
+            return;
+        }
+        let Some(params) = params.filter(|p| matches!(p, Lossless::Object(_))) else {
+            return;
+        };
+        let is_command = method == "item/commandExecution/requestApproval";
+        let display_item = |label: &str, value: &Units, mono: bool| {
+            let mut m = IndexMap::new();
+            m.insert("label".into(), Units::from(label).into());
+            m.insert("text".into(), crate::approval::shown(value, crate::approval::MAX_SHOWN).into());
+            m.insert("mono".into(), Lossless::Bool(mono));
+            Lossless::Object(m)
+        };
+        let mut display = Vec::new();
+        if is_command {
+            if let Some(Lossless::String(cmd)) = params.get("command")
+                && !cmd.is_empty()
+            {
+                display.push(display_item("Command", cmd, true));
+            }
+            if let Some(Lossless::String(cwd)) = params.get("cwd")
+                && !cwd.is_empty()
+            {
+                display.push(display_item("Folder", cwd, true));
+            }
+        } else if let Some(Lossless::String(root)) = params.get("grantRoot")
+            && !root.is_empty()
+        {
+            display.push(display_item("Folder", root, true));
+        }
+        if let Some(Lossless::String(reason)) = params.get("reason")
+            && !reason.is_empty()
+        {
+            display.push(display_item("Reason", reason, false));
+        }
+        if display.is_empty() {
+            display.push(display_item(
+                "Action",
+                &Units::from(if is_command { "Shell command" } else { "File change" }),
+                false,
+            ));
+        }
+        let amendment = params
+            .get("proposedExecpolicyAmendment")
+            .filter(|v| matches!(v, Lossless::Array(items) if !items.is_empty()))
+            .cloned();
+        let mut card = IndexMap::new();
+        card.insert("kind".into(), Units::from("tool").into());
+        card.insert(
+            "title".into(),
+            Units::from(if is_command { "Allow a shell command?" } else { "Allow file changes?" }).into(),
+        );
+        card.insert("display".into(), Lossless::Array(display));
+        card.insert("note".into(), Lossless::Bool(false));
+        card.insert("allowAlwaysLabel".into(), Units::from("Always allow").into());
+
+        let token = self.0.next_question_token.get();
+        self.0.next_question_token.set(token + 1);
+        let controller = AbortController::default();
+        let signal = controller.signal();
+        self.0.question_waits.borrow_mut().insert(qid.clone(), Some(QuestionSlot { token, controller }));
+
+        let srv = self.clone();
+        spawn_local(async move {
+            let reply = wait_fn(Lossless::Object(card), signal.clone()).await;
+            if !signal.is_aborted()
+                && srv.0.open_now.get()
+                && let Some(decided) = reply
+            {
+                let decision_val = match decided {
+                    crate::approval::Decision::Allow => Units::from("accept").into(),
+                    crate::approval::Decision::AllowAlways => {
+                        if let Some(amendment) = amendment {
+                            let mut inner = IndexMap::new();
+                            inner.insert("execpolicy_amendment".into(), amendment);
+                            let mut outer = IndexMap::new();
+                            outer.insert("acceptWithExecpolicyAmendment".into(), Lossless::Object(inner));
+                            Lossless::Object(outer)
+                        } else {
+                            Units::from("acceptForSession").into()
+                        }
+                    }
+                    crate::approval::Decision::Deny { .. } => Units::from("decline").into(),
+                };
+                let mut res_obj = IndexMap::new();
+                res_obj.insert("decision".into(), decision_val);
+                let mut frame = IndexMap::new();
+                frame.insert("id".into(), qid.to_lossless());
+                frame.insert("result".into(), Lossless::Object(res_obj));
+                srv.0.send_json(&Lossless::Object(frame));
+            }
             let mut map = srv.0.question_waits.borrow_mut();
             if map.get(&qid).and_then(|s| s.as_ref()).is_some_and(|s| s.token == token) {
                 map.insert(qid, None);

@@ -51,8 +51,10 @@ fn a_command_is_shown_whole_or_not_at_all_and_a_description_can_be_cut() {
     assert_eq!(display("WebSearch", json!({ "query": "a\u{2066}b\u{2069}" })), json!([plain("Query", "ab")]));
     assert_eq!(text(&display("WebSearch", json!({ "query": "q".repeat(700) })), 0).chars().count(), 500);
     assert_eq!(text(&display("Bash", json!({ "command": "x".repeat(4000) })), 0).len(), 4000);
+    assert_eq!(text(&display("Bash", json!({ "command": "x".repeat(4001) })), 0), format!("{}…", "x".repeat(3999)));
+    assert_eq!(text(&display("Bash", json!({ "command": "echo \u{1b}[31mred" })), 0), "echo [31mred");
     assert_eq!(text(&display("Bash", json!({ "command": "two\nlines\tok" })), 0), "two\nlines\tok");
-    for input in [json!({ "command": "x".repeat(4001) }), json!({ "command": "echo \u{1b}[31mred" }), json!({})] {
+    for input in [json!({ "command": "" }), json!({ "command": "\u{1b}\u{202e}" }), json!({})] {
         assert_eq!(approval("Bash", input), None);
     }
 }
@@ -80,12 +82,28 @@ fn a_file_or_web_tool_shows_its_target_and_never_its_content() {
     ] {
         assert_eq!(display(tool, input), expected, "{tool}");
     }
+    for (tool, input, expected) in [
+        (
+            "Write",
+            json!({ "file_path": format!("/work/{}", "p".repeat(4000)) }),
+            format!("/work/{}…", "p".repeat(3993)),
+        ),
+        ("Edit", json!({ "file_path": "/work/a\u{7}.txt" }), "/work/a.txt".to_owned()),
+        ("NotebookEdit", json!({ "notebook_path": "/work/\u{1b}n.ipynb" }), "/work/n.ipynb".to_owned()),
+        (
+            "WebFetch",
+            json!({ "url": format!("https://example.com/{}", "u".repeat(2000)) }),
+            format!("https://example.com/{}…", "u".repeat(1979)),
+        ),
+        ("WebFetch", json!({ "url": "https://example.com/\0" }), "https://example.com/".to_owned()),
+    ] {
+        assert_eq!(text(&display(tool, input), 0), expected, "{tool}");
+    }
     for (tool, input) in [
-        ("Write", json!({ "file_path": format!("/work/{}", "p".repeat(4000)) })),
-        ("Edit", json!({ "file_path": "/work/a\u{7}.txt" })),
-        ("NotebookEdit", json!({ "notebook_path": "/work/\u{1b}n.ipynb" })),
-        ("WebFetch", json!({ "url": format!("https://example.com/{}", "u".repeat(2000)) })),
-        ("WebFetch", json!({ "url": "https://example.com/\0" })),
+        ("Write", json!({ "file_path": "" })),
+        ("Edit", json!({ "file_path": "\u{7}" })),
+        ("NotebookEdit", json!({ "notebook_path": "\u{1b}" })),
+        ("WebFetch", json!({ "url": "\0" })),
     ] {
         assert_eq!(approval(tool, input), None, "{tool}");
     }
@@ -117,24 +135,36 @@ fn a_plan_is_shown_whole_up_to_16000_characters_and_never_its_file_path() {
     let plan = "Step 1\tmake c.txt\nStep 2\tcheck it";
     let input = json!({ "plan": plan, "planFilePath": "/work/plans/secret-slug.md" });
     let after = plain("After approval", "Bypass permissions mode, if this session allows it");
-    let display = json!([plain("Plan", plan), after]);
-    let expected = json!({ "kind": "plan", "title": "Approve this plan?", "note": true, "display": display });
-    assert_eq!(approval_of("ExitPlanMode", input, json!({ "permission_mode": "plan" })), Some(expected));
+    let list = json!([plain("Plan", plan), after]);
+    let expected = json!({ "kind": "plan", "title": "Approve this plan?", "note": true, "display": list });
+    assert_eq!(approval_of("ExitPlanMode", input, json!({ "permission_mode": "plan" })), Some(expected.clone()));
     assert!(approval("ExitPlanMode", json!({ "plan": "p".repeat(16_000) })).is_some());
-    for input in [
-        json!({ "plan": "p".repeat(16_001) }),
-        json!({ "plan": "a\u{202e}b" }),
-        json!({ "plan": "a\u{200b}b" }),
-        json!({ "plan": "\u{feff}a" }),
-        json!({ "plan": "a\u{1b}b" }),
-        json!({ "plan": 1 }),
-        json!({ "plan": "" }),
-        json!({}),
-    ] {
+    assert_eq!(
+        text(&display("ExitPlanMode", json!({ "plan": "p".repeat(16_001) })), 0),
+        format!("{}…", "p".repeat(15_999))
+    );
+    for (raw, shown) in [("a\u{202e}b", "ab"), ("a\u{200b}b", "ab"), ("\u{feff}a", "a"), ("a\u{1b}b", "ab")] {
+        assert_eq!(text(&display("ExitPlanMode", json!({ "plan": raw })), 0), shown);
+    }
+    for input in [json!({ "plan": "\u{202e}" }), json!({ "plan": 1 }), json!({ "plan": "" }), json!({})] {
         assert_eq!(approval("ExitPlanMode", input), None);
     }
-    // Any `agent_id` key, also null, keeps a plan on the PC.
-    assert_eq!(approval_of("ExitPlanMode", json!({ "plan": plan }), json!({ "agent_id": null })), None);
+    // `agent_id: null` is not a subagent; a non-null `agent_id` keeps a plan on the PC.
+    assert_eq!(approval_of("ExitPlanMode", json!({ "plan": plan }), json!({ "agent_id": null })), Some(expected));
+    assert_eq!(approval_of("ExitPlanMode", json!({ "plan": plan }), json!({ "agent_id": "a-1" })), None);
+}
+
+#[test]
+fn permission_suggestions_add_allow_always_label() {
+    let suggestions = json!([{ "type": "addRules", "rules": [{ "toolName": "Bash", "ruleContent": "ls" }] }]);
+    let with =
+        approval_of("Bash", json!({ "command": "ls" }), json!({ "permission_suggestions": suggestions })).unwrap();
+    assert_eq!(with["allowAlwaysLabel"], "Always allow");
+    assert!(checked_approval(&lossless(&with)).is_some());
+    for extra in [json!({}), json!({ "permission_suggestions": [] }), json!({ "permission_suggestions": null })] {
+        let without = approval_of("Bash", json!({ "command": "ls" }), extra).unwrap();
+        assert_eq!(without.get("allowAlwaysLabel"), None);
+    }
 }
 
 #[test]

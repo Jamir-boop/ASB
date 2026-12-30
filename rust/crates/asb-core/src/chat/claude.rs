@@ -126,8 +126,7 @@ fn prompt_of(record: &Value) -> Result<Option<RawTurn>, NoPrimitive> {
     }
     if origin.is_none() && prompt.starts_with("<cross-session-message") {
         let Some((name, body)) = envelope_parts(prompt) else { return Ok(None) };
-        // Only the sender identity of the app makes a phone turn.
-        return Ok(Some(RawTurn { from_phone: false, ..RawTurn::peer(name, body, record_at_ms(record)?) }));
+        return Ok(Some(RawTurn::peer(name, body, record_at_ms(record)?)));
     }
     Ok(Some(RawTurn::user(prompt, record_at_ms(record)?)))
 }

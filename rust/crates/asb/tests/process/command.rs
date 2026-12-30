@@ -590,7 +590,8 @@ fn the_engine_sends_question_text_with_text_1_only_while_the_phone_text_switch_i
     let saved: Value = serde_json::from_str(&fs::read_to_string(&phone).unwrap()).unwrap();
     let mut keys: Vec<_> = saved.as_object().unwrap().keys().collect();
     keys.sort();
-    assert_eq!(keys, ["bindAddresses", "devices", "enabled", "port", "schema"]);
+    assert_eq!(keys, ["answer", "approve", "bindAddresses", "devices", "enabled", "port", "schema", "sendText"]);
+    assert_eq!(saved["sendText"], json!(false));
     assert_eq!(save(true).status_code, 200);
     wait_for("the text again", has_text);
     assert!(texts("").is_empty());

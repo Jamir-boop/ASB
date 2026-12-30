@@ -21,7 +21,7 @@ use crate::references::is_uuid;
 use crate::runtime_text::uninterrupted;
 use crate::safe_file::owned;
 
-const OPEN_LIMIT: usize = 3;
+const OPEN_LIMIT: usize = 30;
 const OPEN_LIMIT_MS: i64 = 60_000;
 const CANNOT_OPEN: &str = "ASB cannot open this session.";
 

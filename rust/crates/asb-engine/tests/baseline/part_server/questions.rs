@@ -86,7 +86,7 @@ fn decision() -> RequestAnswer {
 
 /// `claude-questions.test.mjs` 171
 #[test]
-fn the_wait_routes_check_the_caller_the_body_the_switch_and_the_phone() {
+fn the_wait_routes_check_the_caller_and_the_body_and_open_even_with_switches_off() {
     run(async {
         let engine = start("questions").await;
         let body = json!({ "sessionId": "one", "questions": questions() });
@@ -115,11 +115,14 @@ fn the_wait_routes_check_the_caller_the_body_the_switch_and_the_phone() {
         ] {
             assert_eq!(engine.post(CLAUDE_WAIT, &bad).await.status, 400, "{bad}");
         }
-        assert_eq!(engine.calls(), [json!(["phonePaired"])]);
+        assert_eq!(engine.calls(), NONE);
+        // Any running engine accepts hook waits for the local board even with phone switches off or no paired phone.
         for switch in ["answer", "paired"] {
             engine.fakes.turn(switch, false);
-            let refused = engine.post(CLAUDE_WAIT, &body).await;
-            assert_eq!((refused.json(), refused.header("cache-control")), (json!({ "wait": false }), Some("no-store")));
+            let opened = engine.post(CLAUDE_WAIT, &body).await;
+            assert_eq!(opened.header("cache-control"), Some("no-store"));
+            assert_eq!(opened.json()["wait"], true);
+            engine.requests().close_all(None);
             engine.fakes.turn(switch, true);
         }
         let opened = engine.post(CLAUDE_WAIT, &body).await.json();
@@ -152,8 +155,6 @@ fn the_wait_routes_check_the_caller_the_body_the_switch_and_the_phone() {
         let next = str(&next["requestId"]);
         engine.requests().close(next);
         assert_eq!(engine.wait_on(&format!("{CLAUDE_WAIT}/{next}")).await, json!({ "state": "closed" }));
-        engine.fakes.fail("phonePaired", 0, "/private/path");
-        assert_eq!(engine.post(CLAUDE_WAIT, &body).await.error(), (500, "Cannot hold the question.".to_owned()));
     });
 }
 
@@ -211,16 +212,18 @@ fn a_request_whose_waiting_client_left_closes_after_a_short_time_and_another_cli
 
 /// `phone-approvals.test.mjs` 667
 #[test]
-fn a_wait_needs_the_switch_of_its_kind_and_a_body_with_exactly_one_kind() {
+fn a_wait_opens_regardless_of_switches_and_needs_a_body_with_exactly_one_kind() {
     run(async {
         let engine = start("questions").await;
-        for (answer, approve) in [(true, false), (false, true)] {
+        for (answer, approve) in [(true, false), (false, true), (false, false)] {
             engine.fakes.turn("answer", answer);
             engine.fakes.turn("approve", approve);
-            assert_eq!(engine.ask(&ask("claude", "one")).await["wait"], answer);
-            assert_eq!(engine.ask(&tool("claude", "one")).await["wait"], approve);
+            assert_eq!(engine.ask(&ask("claude", "one")).await["wait"], true);
+            assert_eq!(engine.ask(&tool("claude", "one")).await["wait"], true);
+            engine.requests().close_all(None);
         }
         engine.fakes.turn("answer", true);
+        engine.fakes.turn("approve", true);
         let with = |change: Value| {
             let mut body = tool("claude", "one");
             body.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
@@ -250,41 +253,33 @@ fn a_wait_needs_the_switch_of_its_kind_and_a_body_with_exactly_one_kind() {
     });
 }
 
-/// `phone-approvals.test.mjs` 502, and the phones of another machine
+/// `phone-approvals.test.mjs` 502: hook waits always open without requiring a recently seen phone.
 #[test]
-fn an_approval_of_codex_needs_a_phone_that_was_here_in_the_last_minute() {
+fn codex_approvals_open_without_a_recently_seen_phone_while_phone_approval_recently_seen_still_tracks_phones() {
     run(async {
         let engine = start("questions group").await;
-        for (paired, seen, codex, other) in
-            [(false, false, false, false), (true, false, false, true), (true, true, true, true)]
-        {
+        for (paired, seen) in [(false, false), (true, false), (true, true)] {
             engine.fakes.turn("paired", paired);
             engine.fakes.turn("seen", seen);
             for provider in ["claude", "codex", "opencode", "antigravity", "mcode"] {
-                let wanted = if provider == "codex" { codex } else { other };
-                assert_eq!(engine.ask(&tool(provider, "one")).await["wait"], wanted, "{provider}");
+                assert_eq!(engine.ask(&tool(provider, "one")).await["wait"], true, "{provider}");
             }
             assert_eq!(engine.server.phone_approval_recently_seen().await.unwrap(), seen);
             engine.requests().close_all(None);
         }
         engine.fakes.turn("paired", false);
         engine.fakes.turn("seen", false);
+        engine.fakes.turn("memberReady", false);
         engine.calls();
-        for (body, call, seen_call) in [
-            (tool("codex", "one"), json!(["memberReady", "approval", true]), json!(["phoneSeen", 60_000])),
-            (tool("claude", "one"), json!(["memberReady", "approval", false]), json!(["phonePaired"])),
-            (ask("claude", "one"), json!(["memberReady", "question", false]), json!(["phonePaired"])),
-        ] {
-            for is_ready in [false, true] {
-                engine.fakes.turn("memberReady", is_ready);
-                assert_eq!(engine.ask(&body).await["wait"], is_ready);
-                assert_eq!(engine.calls(), [seen_call.clone(), call.clone()]);
-            }
+        for body in [tool("codex", "one"), tool("claude", "one"), ask("claude", "one")] {
+            assert_eq!(engine.ask(&body).await["wait"], true);
+            assert_eq!(engine.calls(), NONE);
         }
+        engine.requests().close_all(None);
         engine.fakes.turn("approve", false);
         engine.fakes.turn("seen", true);
         assert!(!engine.server.phone_approval_recently_seen().await.unwrap());
-        assert_eq!(engine.ask(&tool("codex", "one")).await["wait"], false);
+        assert_eq!(engine.ask(&tool("codex", "one")).await["wait"], true);
     });
 }
 
@@ -309,13 +304,13 @@ fn the_check_of_open_code_opens_nothing_and_uses_the_same_rules() {
         }
         for switch in ["approve", "paired"] {
             engine.fakes.turn(switch, false);
-            assert_eq!(engine.ask(&check("new")).await, json!({ "wait": false }));
+            assert_eq!(engine.ask(&check("new")).await, json!({ "wait": true }));
             engine.fakes.turn(switch, true);
         }
         assert_eq!(engine.ask(&check("new")).await, json!({ "wait": true }));
         assert!(!engine.requests().has_requests());
         let first = engine.open(&tool("opencode", "ses_0")).await;
-        for number in 1..32 {
+        for number in 1..128 {
             engine.open(&tool("opencode", &format!("ses_{number}"))).await;
         }
         assert_eq!(engine.ask(&check("new")).await, json!({ "wait": false }));
@@ -417,9 +412,9 @@ fn an_agy_approval_starts_a_watch_of_its_screen_that_ends_with_the_server() {
         let engine = start("questions watchAgy").await;
         engine.open(&ask("antigravity", "one")).await;
         engine.open(&tool("claude", "one")).await;
-        assert_eq!(engine.calls(), vec![json!(["phonePaired"]); 2]);
+        assert_eq!(engine.calls(), NONE);
         let id = engine.open(&tool("antigravity", "one")).await;
-        assert_eq!(engine.calls()[1], json!(["watchAgy", id, "one", approval()]));
+        assert_eq!(engine.calls(), [json!(["watchAgy", id, "one", approval()])]);
         // The list has the approval only while its dialog is on the screen.
         assert!(engine.requests().for_session("antigravity", "one", Some(RequestKind::Approval)).is_none());
         engine.server.close_all_connections();

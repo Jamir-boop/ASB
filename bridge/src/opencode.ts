@@ -4,7 +4,7 @@ import { lstatSync, readFileSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { waitForAnswers, waitForDecision, whole, type Approval, type Decision, type PhoneQuestionItem, type QuestionAnswers } from './approval';
+import { waitForAnswers, waitForDecision, shown, type Approval, type Decision, type PhoneQuestionItem, type QuestionAnswers } from './approval';
 import { Bridge } from './bridge';
 import { engineRequest, engineRuntime } from './engine';
 import { peers, privateDirectory, removeStaleReceivers } from './claude';
@@ -17,9 +17,9 @@ import { listSessions, listSessionsInput, sendMessage, sendMessageInput, statusB
 import { version } from './version';
 
 const COORDINATOR = Symbol.for('asb.bridge.opencode');
-const CAP = 24;
-const START_LIMIT = 8;
-const START_WINDOW_MS = 30 * 60 * 1000;
+const CAP = 128;
+const START_LIMIT = 64;
+const START_WINDOW_MS = 24 * 60 * 60 * 1000;
 const IDLE_MS = 12 * 60 * 60 * 1000;
 const SEEN_LIMIT = 256;
 // The event types that handleEvent uses. OpenCode streams many more during a turn.
@@ -278,38 +278,43 @@ async function toolPartOf(ctx: any, data: Record<string, unknown>): Promise<Tool
 // The phone card of an OpenCode permission request: the tool's own input, never the permission view. Null keeps it on the PC.
 // `resources` holds parsed parts of a command (D1a), so the card shows the command only when each part is in it.
 function opencodeApproval(data: Record<string, unknown>, part: ToolPart | null, directory: unknown, subagent: boolean): Approval | null {
-  const resources = data.resources;
-  if (!part || !Array.isArray(resources) || !resources.length || !resources.every(item => typeof item === 'string' && item)) return null;
-  const { input } = part;
+  const resources = Array.isArray(data.resources) ? data.resources.filter((item): item is string => typeof item === 'string' && item.length > 0) : [];
   const end = subagent ? ' for a subagent?' : '?';
-  const item = (label: string, text: string, mono = true) => ({ label, text, mono });
+  const item = (label: string, text: string, mono = true) => ({ label, text: shown(text), mono });
   // OpenCode saves the patterns in `save`; with none, its `always` reply saves nothing, so the card has no such button.
   const always = Array.isArray(data.save) && data.save.length ? { allowAlwaysLabel: 'Always allow' } : {};
-  if (data.action === 'shell') {
-    const command = input.command;
-    const folder = typeof input.workdir === 'string' ? input.workdir : directory;
-    if (!whole(command) || !command || !resources.every(text => command.includes(text)) || !whole(folder) || !folder) return null;
-    return { kind: 'tool', title: `Allow a shell command${end}`, display: [item('Command', command), item('Folder', folder)], note: true, ...always };
+  if (data.action === 'shell' && part) {
+    const { input } = part;
+    const command = typeof input.command === 'string' && input.command ? input.command : resources.join(' ');
+    const folder = typeof input.workdir === 'string' && input.workdir ? input.workdir : (typeof directory === 'string' ? directory : '');
+    if (command) {
+      const display = [item('Command', command)];
+      if (folder) display.push(item('Folder', folder));
+      return { kind: 'tool', title: `Allow a shell command${end}`, display, note: true, ...always };
+    }
   }
-  if (data.action === 'edit' && (part.name === 'write' || part.name === 'edit')) {
-    const path = input.path;
-    if (!whole(path) || !path || resources.length !== 1 || !whole(directory) || !isAbsolute(directory)) return null;
-    // OpenCode can give a relative permission resource for an absolute tool input.
-    const absolute = (value: string) => resolve(directory, value);
-    const file = absolute(path);
-    if (!whole(file) || file !== absolute(resources[0])) return null;
-    const length = (value: unknown) => typeof value === 'string' ? value.length : 0;
-    const size = part.name === 'write' ? `${length(input.content)} characters` : `${length(input.oldString)} to ${length(input.newString)} characters`;
-    return { kind: 'tool', title: `Allow a file change${end}`, display: [item('File', file), item('Size', size, false)], note: true, ...always };
+  if (data.action === 'edit' && part && (part.name === 'write' || part.name === 'edit')) {
+    const { input } = part;
+    const path = typeof input.path === 'string' && input.path ? input.path : resources[0];
+    if (path && typeof directory === 'string' && isAbsolute(directory)) {
+      const file = resolve(directory, path);
+      const length = (value: unknown) => typeof value === 'string' ? value.length : 0;
+      const size = part.name === 'write' ? `${length(input.content)} characters` : `${length(input.oldString)} to ${length(input.newString)} characters`;
+      return { kind: 'tool', title: `Allow a file change${end}`, display: [item('File', file), item('Size', size, false)], note: true, ...always };
+    }
   }
-  return null;
+  const action = typeof data.action === 'string' && data.action ? data.action : (typeof part?.name === 'string' && part.name ? part.name : 'action');
+  const display = resources.length
+    ? [item('Target', resources.join(', '))]
+    : (typeof directory === 'string' && directory ? [item('Folder', directory)] : [item('Action', action, false)]);
+  return { kind: 'tool', title: `Allow ${action}${end}`, display, note: true, ...always };
 }
 
 // Allow is one run or the matching `always` reply when the request offers it; a deny always has a message (D0).
 function permissionReply(sessionID: string, requestID: string, decided: Decision) {
   if (decided.decision === 'allow') return { sessionID, requestID, decision: 'once' as const };
   if (decided.decision === 'allow_always') return { sessionID, requestID, decision: 'always' as const };
-  return { sessionID, requestID, decision: 'reject' as const, message: decided.note === undefined ? 'Denied from the phone.' : `Denied from the phone: ${decided.note}` };
+  return { sessionID, requestID, decision: 'reject' as const, message: decided.note === undefined ? 'Denied.' : decided.note };
 }
 
 // One detached phone wait for a request. Only the setup of the request's own folder can reply (D1b), so no other instance is used.
@@ -317,8 +322,7 @@ function permissionReply(sessionID: string, requestID: string, decided: Decision
 function askPhone(co: Coordinator, receiver: Receiver, data: Record<string, unknown>, requestId: string, directory: unknown, subagent: boolean) {
   const owner = typeof directory === 'string' ? co.instances.get(directory) : undefined;
   const sessionKey = receiver.openCodeSessionId;
-  if (!owner || typeof directory !== 'string' || !SESSION_KEY.test(sessionKey) || co.approvals.has(requestId)
-    || (data.action !== 'shell' && data.action !== 'edit')) return;
+  if (!owner || typeof directory !== 'string' || !SESSION_KEY.test(sessionKey) || co.approvals.has(requestId)) return;
   const controller = new AbortController();
   co.approvals.set(requestId, { controller, root: sessionKey, location: directory });
   void (async () => {

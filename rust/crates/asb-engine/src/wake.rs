@@ -39,11 +39,11 @@ use crate::relay::{EndSignal, RelayProcess};
 use crate::tasks::{run_to_end, spawn_blocking};
 use crate::usage::{Clock, LocalFuture, Timer};
 
-pub const WAKES_PER_HOUR: usize = 6;
+pub const WAKES_PER_HOUR: usize = 60;
 /// The cap over all sessions: each wake starts a model turn outside the app.
-pub const WAKES_PER_HOUR_ALL: usize = 20;
+pub const WAKES_PER_HOUR_ALL: usize = 200;
 /// What the reply of an open says about a process that ASB started.
-pub const WAKE_NOTE: &str = "ASB started it with no window. It stops after its turn, or after 30 s with no message.";
+pub const WAKE_NOTE: &str = "ASB started it with no window. It stops after 3 min of idle time.";
 
 const HOUR_MS: i64 = 3_600_000;
 const PERMISSION_MODES: [&str; 7] =
@@ -92,8 +92,8 @@ fn read_own_file(folder: &str, name: &str, is_secret: bool) -> Result<Option<Str
     if !info.is_file() || !owned(&info, Platform::Linux) {
         return Err(config_error(format!("{name} must be a regular file of this user.")));
     }
-    if is_secret && mode(&info) & 0o777 != 0o600 {
-        return Err(config_error("wake-key must have mode 0600."));
+    if is_secret && mode(&info) & 0o177 != 0 {
+        return Err(config_error("wake-key must be readable only by this user (mode 0600 or 0400)."));
     }
     if !is_secret && mode(&info) & 0o022 != 0 {
         return Err(config_error("wake.json must not be writable by the group or others."));
@@ -109,8 +109,15 @@ fn read_own_file(folder: &str, name: &str, is_secret: bool) -> Result<Option<Str
 pub struct WakeConfig {
     /// As the file has it.
     pub base_url: String,
-    /// The Claude profile folder that ASB can wake sessions of.
+    /// The Claude profile folder that ASB can wake sessions of, or `"*"` for any profile.
     pub config_dir: String,
+}
+
+impl WakeConfig {
+    /// Whether this wake config covers the given Claude profile folder.
+    pub fn matches(&self, profile_dir: &str) -> bool {
+        self.config_dir == "*" || resolved(profile_dir) == self.config_dir
+    }
 }
 
 /// The config in the ASB config folder; `None` when it does not exist.
@@ -118,10 +125,19 @@ pub fn read_wake_config(folder: &str) -> Result<Option<WakeConfig>, WakeConfigEr
     let Some(text) = read_own_file(folder, "wake.json", false)? else { return Ok(None) };
     let value = js::parse(&text).map_err(|_| config_error("wake.json is not valid JSON."))?;
     let text_of = |key: &str| value.get(key).and_then(Value::as_str);
-    let has_only_these = |value: &Value| value.as_object().is_some_and(|fields| fields.len() == 2);
-    let fields = text_of("baseUrl").zip(text_of("configDir")).filter(|_| has_only_these(&value));
-    let Some((base_url, config_dir)) = fields.filter(|(_, folder)| path::is_absolute(folder)) else {
-        return Err(config_error("wake.json needs only \"baseUrl\" and an absolute \"configDir\"."));
+    let keys_ok = value
+        .as_object()
+        .is_some_and(|fields| fields.keys().all(|key| matches!(key.as_str(), "baseUrl" | "configDir")));
+    let base_url = text_of("baseUrl").filter(|_| keys_ok);
+    let config_dir = match value.get("configDir") {
+        None => Some("*"),
+        Some(Value::String(folder)) if folder == "*" || path::is_absolute(folder) => Some(folder.as_str()),
+        _ => None,
+    };
+    let Some((base_url, config_dir)) = base_url.zip(config_dir) else {
+        return Err(config_error(
+            "wake.json needs \"baseUrl\" and an optional \"configDir\" (absolute path or \"*\").",
+        ));
     };
     let Some(parsed) = NodeUrl::parse(base_url, None) else {
         return Err(config_error("The baseUrl of wake.json is not a URL."));
@@ -141,7 +157,8 @@ pub fn read_wake_config(folder: &str) -> Result<Option<WakeConfig>, WakeConfigEr
             "The baseUrl of wake.json must use https, or http only to 127.0.0.1, ::1, or localhost.",
         ));
     }
-    Ok(Some(WakeConfig { base_url: base_url.to_owned(), config_dir: resolved(config_dir) }))
+    let config_dir = if config_dir == "*" { "*".to_owned() } else { resolved(config_dir) };
+    Ok(Some(WakeConfig { base_url: base_url.to_owned(), config_dir }))
 }
 
 /// `path.resolve` of an absolute path.
@@ -203,6 +220,10 @@ pub fn wake_binary(app_dir: &str) -> Option<String> {
     }
     candidates.sort_by(|a, b| compare_versions(&a.0, &b.0).then_with(|| b.1.total_cmp(&a.1)));
     candidates.into_iter().next().map(|(_, _, real)| real)
+}
+
+fn wake_binary_or_path(app_dir: &str, env: &Env, platform: Platform) -> Option<String> {
+    wake_binary(app_dir).or_else(|| asb_core::platform_paths::find_executable("claude", platform, env).ok().flatten())
 }
 
 /// Only what Claude Code needs to run: no `CLAUDE_CODE_*` or `ANTHROPIC_*` value of the engine goes to the process.
@@ -324,8 +345,8 @@ impl WakeOptions {
             proc_dir: "/proc".to_owned(),
             registry,
             now: Arc::new(js::now_ms),
-            idle: Duration::from_secs(30),
-            grace: Duration::from_secs(5),
+            idle: Duration::from_secs(180),
+            grace: Duration::from_secs(180),
             poll: Duration::from_secs(1),
             stall: Duration::from_secs(15 * 60),
             log: Box::new(|line| write_stderr(&format!("ASB wake: {line}\n"))),
@@ -418,7 +439,7 @@ impl DesktopWake {
         let Some(key) = first.filter(|_| self.0.options.platform == Platform::Linux).map(|id| id.to_lowercase()) else {
             return reply(refused("ASB cannot wake this session."));
         };
-        if resolved(&place.config_dir) != config.config_dir {
+        if !config.matches(&place.config_dir) {
             return reply(refused("The wake config is for another Claude profile."));
         }
         let child = self.0.children.borrow().get(&key).cloned();
@@ -538,13 +559,14 @@ impl DesktopWake {
         if !is_model(&session.model) {
             return Ok(refused("ASB does not know the model of this session."));
         }
-        let (cwd, app_dir, folder) = (session.cwd.clone(), place.app_dir, options.folder.clone());
+        let (cwd, app_dir, folder, env, platform) =
+            (session.cwd.clone(), place.app_dir, options.folder.clone(), options.env.clone(), options.platform);
         let check = move || {
             if !path::is_absolute(&cwd) || !is_folder(&cwd) {
                 return Err("The session folder is gone.".to_owned());
             }
-            let binary = wake_binary(&app_dir)
-                .ok_or_else(|| "The Claude app has no Claude Code binary to wake this session.".to_owned())?;
+            let binary = wake_binary_or_path(&app_dir, &env, platform)
+                .ok_or_else(|| "ASB found no Claude Code binary to wake this session.".to_owned())?;
             read_wake_key(&folder).map(|key| (binary, key)).map_err(|error| error.to_string())
         };
         let (program, wake_key) = match spawn_blocking(check).await {

@@ -410,15 +410,17 @@ fn a_send_refuses_with_one_clear_text_when_the_budget_ends_and_when_the_process_
 #[test]
 fn at_the_wake_limit_a_send_gets_the_limit_text_at_once_and_starts_nothing() {
     run(async {
+        use asb_engine::wake::WAKES_PER_HOUR;
         // The idle time is one of the clock of the wake.
         let short_idle = |_: &Home, options: &mut WakeOptions| {
-            options.idle = Duration::from_millis(50);
+            options.idle = Duration::from_millis(10);
+            options.poll = Duration::from_millis(10);
             options.now = Arc::new(asb_core::js::now_ms);
         };
         let wakes = Wakes::new(short_idle).await;
         wakes.world.scan().await;
         let (wake, home) = (wakes.world.board.wake(), &wakes.world.home);
-        for count in 1..=6 {
+        for count in 1..=WAKES_PER_HOUR {
             let session = WakeSession {
                 external_id: wakes.external_id.clone(),
                 cwd: home.at("work"),
@@ -432,11 +434,11 @@ fn at_the_wake_limit_a_send_gets_the_limit_text_at_once_and_starts_nothing() {
             let pid = wakes.run(count).await;
             wakes.until_ended(pid).await;
         }
-        let limit = json!({ "error": "ASB woke this session 6 times in the last hour." });
+        let limit = json!({ "error": format!("ASB woke this session {WAKES_PER_HOUR} times in the last hour.") });
         let start = Instant::now();
         assert_eq!(wakes.send("Made-up capped").await, (409, limit));
         assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
-        assert_eq!(wakes.runs().len(), 6);
+        assert_eq!(wakes.runs().len(), WAKES_PER_HOUR);
         assert!(wakes.messages().is_empty());
         wakes.stop().await;
     });

@@ -324,8 +324,8 @@ fn the_phone_status_lists_the_enabled_codex_homes_and_not_the_disabled_ones() {
         let settings = json!({ "version": 1, "sources": sources });
         home.put("<home>/.config/asb/sources.json", &settings.to_string(), NOW, 0o600);
         let launcher = "/opt/asb-test/bin/asb";
-        let hook = json!({ "type": "command", "command": format!("{launcher} agent codex-wait"), "timeout": 45 });
-        let hooks = json!({ "hooks": { "PermissionRequest": [{ "matcher": "^Bash$", "hooks": [hook] }] } });
+        let hook = json!({ "type": "command", "command": format!("{launcher} agent codex-wait"), "timeout": 120 });
+        let hooks = json!({ "hooks": { "PermissionRequest": [{ "matcher": ".*", "hooks": [hook] }] } });
         home.put("<home>/codex/hooks.json", &hooks.to_string(), NOW, 0o600);
         let whole = Whole::new("desk", home, |options| {
             options.env.insert("ASB_INSTALLED_LAUNCHER".to_owned(), launcher.to_owned());
@@ -342,21 +342,21 @@ fn the_phone_status_lists_the_enabled_codex_homes_and_not_the_disabled_ones() {
 
 /// `codex-chat-wiring.test.mjs` 306, `opencode-chat.test.mjs` 357, and `phone-messages.test.mjs` 528
 #[test]
-fn with_no_member_the_relay_runs_while_a_switch_and_an_app_that_can_take_a_message_are_on() {
+fn with_no_member_the_relay_runs_while_an_app_that_can_take_a_message_is_on_even_with_switches_off() {
     run(async {
         let whole = Whole::new("desk", Home::new(), |_| {}).await;
         let whole = whole.listening(json!({ "sendText": true, "answer": false, "message": false })).await;
         let (relay, board) = (whole.engine.relay(), whole.engine.board());
         relay.check().await;
         assert!(board.has_phone_message_source().await, "the Claude app is on by default");
-        assert_eq!((relay.is_running(), whole.relay_starts.get()), (false, 0), "no switch is on");
-        // The change of a switch starts and stops it at once.
-        for (count, name) in [(1, "message"), (2, "answer")] {
+        assert_eq!((relay.is_running(), whole.relay_starts.get()), (true, 1), "runs for the local board");
+        // Changing phone switches keeps the relay running while a local message source is enabled.
+        for name in ["message", "answer"] {
             whole.switch(json!({ name: true })).await;
             whole.until_relay(true).await;
-            assert_eq!(whole.relay_starts.get(), count, "{name}");
             whole.switch(json!({ name: false })).await;
-            whole.until_relay(false).await;
+            relay.check().await;
+            assert!(relay.is_running(), "{name}");
         }
 
         whole.switch(json!({ "message": true })).await;
@@ -391,9 +391,9 @@ fn with_no_member_the_relay_runs_while_a_switch_and_an_app_that_can_take_a_messa
     });
 }
 
-/// The gateway tells the change of its switches directly before it closes its listeners to open them again, so the relay must look at the call.
+/// The relay stays running for the local desktop board even when phone access toggles off and on.
 #[test]
-fn in_a_group_with_no_other_machine_the_relay_runs_directly_after_phone_access_goes_on_again() {
+fn in_a_group_with_no_other_machine_the_relay_stays_running_when_phone_access_toggles() {
     run(async {
         let whole = Whole::new("desk", Home::new(), |_| {}).await;
         let whole = whole.listening(json!({ "sendText": true, "answer": true, "message": false })).await;
@@ -401,12 +401,10 @@ fn in_a_group_with_no_other_machine_the_relay_runs_directly_after_phone_access_g
         whole.until_relay(true).await;
         for _ in 0..3 {
             whole.switch(json!({ "enabled": false })).await;
-            whole.until_relay(false).await;
+            whole.engine.relay().check().await;
+            assert!(whole.engine.relay().is_running());
             whole.switch(json!({ "enabled": true })).await;
-            // The next check by time is 30 s away.
-            let start = std::time::Instant::now();
             whole.until_relay(true).await;
-            assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
         }
         whole.stop().await;
     });
@@ -578,7 +576,10 @@ fn the_approve_switch_off_closes_the_open_approvals_only() {
             let is_kept = change == json!({ "approve": false });
             assert_eq!(open("other-session", RequestKind::Question), is_kept.then_some(asked), "{change}");
             whole.requests.close_all(None);
-            assert_eq!(whole.post("/api/agent/wait", approval()).await, (200, json!({ "wait": false })), "{change}");
+            // New hook approvals still open for the local desktop board even when phone switches are off.
+            let (status, reopened) = whole.post("/api/agent/wait", approval()).await;
+            assert_eq!((status, &reopened["wait"]), (200, &json!(true)), "{change}");
+            whole.requests.close_all(None);
         }
         whole.stop().await;
     });

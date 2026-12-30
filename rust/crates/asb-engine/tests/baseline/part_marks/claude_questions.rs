@@ -175,7 +175,7 @@ fn the_store_checks_each_limit_of_a_question() {
 }
 
 #[test]
-fn the_store_keeps_one_open_request_per_session_and_at_most_32() {
+fn the_store_keeps_one_open_request_per_session_and_at_most_128() {
     run(async {
         let store = Phone::new();
         let first = store.ask(CLAUDE, "s1");
@@ -183,10 +183,10 @@ fn the_store_keeps_one_open_request_per_session_and_at_most_32() {
         assert_eq!(store.of("s1"), Some(second.clone()));
         assert_eq!(store.open_requests().len(), 1);
         assert_ne!(first, second);
-        for index in 2..=32 {
+        for index in 2..=128 {
             store.ask(CLAUDE, &format!("s{index}"));
         }
-        let result = store.try_ask(CLAUDE, "s33", json!([question(json!({}))]));
+        let result = store.try_ask(CLAUDE, "s129", json!([question(json!({}))]));
         assert_eq!(refused(result), (503, "Too many open questions.".to_owned()));
         // A new request of a session with an open one replaces it, also at the limit.
         store.ask(CLAUDE, "s5");
@@ -312,20 +312,16 @@ fn antigravity_approval_requests_stay_hidden_until_their_dialog_is_on_the_screen
 }
 
 #[test]
-fn always_allow_is_restricted_to_agents_and_requests_that_offer_it() {
+fn always_allow_is_accepted_for_any_provider_that_offers_it_and_refused_without_a_label() {
     run(async {
         let store = Phone::new();
         let always = || approval(json!({ "note": false, "allowAlwaysLabel": "Always allow" }));
-        for provider in [CLAUDE, "mcode", "codex"] {
-            let result = store.try_hold(provider, "always", always());
-            assert_eq!(refused(result), (400, "Invalid approval.".to_owned()), "{provider}");
-        }
         let decide_always = |approval: Value| {
             let approval = checked_approval(&Lossless::from(approval)).unwrap();
             checked_decision(&approval, &Lossless::from(json!({ "decision": "allow_always" })))
         };
         let decision = decide_always(always()).unwrap();
-        for provider in ["opencode", "antigravity"] {
+        for provider in [CLAUDE, "codex", "mcode", "opencode", "antigravity"] {
             let id = store.try_hold(provider, "always", always()).unwrap();
             assert!(store.answer(&id, RequestAnswer::Decision(decision.clone())), "{provider}");
         }
@@ -386,15 +382,17 @@ fn the_store_checks_an_approval() {
             display(vec![line("L\t", String::new(), true)]),
             display(vec![json!({ "label": "L", "text": "", "mono": 1 })]),
             display(vec![extra_line]),
-            approval(json!({ "allowLabel": "Always allow matching actions" })),
         ];
         for approval in bad {
             refuses(&store, approval);
         }
-        // Only mcode can name its allow button: a string of 1 to 64 printable characters.
-        let named = |label: Value| store.try_hold("mcode", "m", approval(json!({ "allowLabel": label })));
-        for label in ["A", &"l".repeat(64), "Always allow matching actions"] {
-            named(json!(label)).unwrap();
+        // Any provider can name its allow button: a string of 1 to 64 printable characters.
+        let named =
+            |provider: &str, label: Value| store.try_hold(provider, "m", approval(json!({ "allowLabel": label })));
+        for provider in [CLAUDE, "codex", "mcode"] {
+            for label in ["A", &"l".repeat(64), "Always allow matching actions"] {
+                named(provider, json!(label)).unwrap();
+            }
         }
         let labels = [
             json!(""),
@@ -407,7 +405,7 @@ fn the_store_checks_an_approval() {
             json!(true),
         ];
         for label in labels {
-            assert_eq!(refused(named(label.clone())), (400, "Invalid approval.".to_owned()), "{label}");
+            assert_eq!(refused(named("mcode", label.clone())), (400, "Invalid approval.".to_owned()), "{label}");
         }
         let valid = Lossless::from(approval(json!({})));
         assert_eq!(refused(store.open(CLAUDE, "x", Some(&Lossless::from(json!([]))), Some(&valid))).0, 400);
@@ -437,13 +435,13 @@ fn the_store_keeps_one_open_request_per_session_and_kind_and_replaces_only_that_
         assert!(!store.answer(&asked, decide(Decision::Allow)));
         assert_eq!(store.open_requests().len(), 3);
         // The limit counts both kinds together.
-        for index in 0..14 {
+        for index in 0..62 {
             store.ask(CLAUDE, &format!("q{index}"));
         }
-        for index in 0..15 {
+        for index in 0..63 {
             store.hold("opencode", &format!("a{index}"));
         }
-        assert_eq!(store.open_requests().len(), 32);
+        assert_eq!(store.open_requests().len(), 128);
         assert_eq!(refused(store.try_hold("antigravity", "z", approval(json!({})))).0, 503);
         // At the limit, only a request that replaces one of its own kind opens.
         assert_eq!(refused(store.try_hold(CLAUDE, "q0", approval(json!({})))).0, 503);
@@ -525,38 +523,38 @@ fn the_socket_rule_closes_a_request_whose_client_left_and_keeps_one_that_polls_a
 }
 
 #[test]
-fn codex_expires_in_28_s_on_answer_poll_and_list_reads_without_waiting_for_a_sweep() {
+fn codex_expires_in_115_s_on_answer_poll_and_list_reads_without_waiting_for_a_sweep() {
     run(async {
-        assert_eq!(CODEX_FIRST_MS, 28_000);
+        assert_eq!(CODEX_FIRST_MS, 115_000);
         // The clock runs apart from the timers, so a read comes before the timer.
         let clock = TestClock::at(NOW);
         let store = Phone(RequestStore::new(clock.clock(), SOCKET_GRACE));
         let wait = |ms: i64| clock.set(clock.now() + ms);
         let answered = store.hold("codex", "s");
-        wait(27_900);
+        wait(114_900);
         assert!(store.answer(&answered, decide(Decision::Allow)));
         assert_eq!(store.state(&answered).await, Some("answered"));
         // No list read or sweep before the late answer, poll, or list read.
         let late = store.hold("codex", "s");
-        wait(28_100);
+        wait(115_100);
         assert!(!store.answer(&late, decide(Decision::Allow)));
         assert_eq!(store.state(&late).await, Some("closed"));
         let polled = store.hold("codex", "s");
-        wait(28_100);
+        wait(115_100);
         assert_eq!(store.state(&polled).await, Some("closed"));
         let listed = store.hold("codex", "s");
-        wait(28_100);
+        wait(115_100);
         assert!(store.open_requests().is_empty());
         assert_eq!(store.state(&listed).await, Some("closed"));
         // The timer ends a held wait.
         let store = Phone::new();
         let id = store.hold("codex", "s");
-        sleep_ms(27_900).await;
+        sleep_ms(114_900).await;
         let held = store.wait(&id, 25_000, pending()).unwrap();
         sleep_ms(101).await;
         assert_eq!(held.await, WaitReply::Closed);
         let other = store.hold("opencode", "s");
-        sleep_ms(28_100).await;
+        sleep_ms(115_100).await;
         assert!(store.answer(&other, decide(Decision::Allow)));
     });
 }
@@ -597,7 +595,7 @@ fn codex_alone_sends_one_change_per_open_answer_and_close() {
                     store.close(&id);
                     store.close(&id);
                 }
-                "deadline" => sleep_ms(28_100).await,
+                "deadline" => sleep_ms(115_100).await,
                 _ => {
                     assert_eq!(store.wait(&id, 25_000, ready(())).unwrap().await, WaitReply::Open);
                     sleep_ms(5_001).await;
@@ -625,7 +623,7 @@ fn the_open_check_uses_the_capacity_without_opening_or_replacing_a_request() {
         assert!(store.can_open("opencode", "ses_new"));
         assert!(!store.has_requests());
         let existing = store.hold("opencode", "ses_0");
-        for index in 1..32 {
+        for index in 1..128 {
             store.hold("opencode", &format!("ses_{index}"));
         }
         assert!(!store.can_open("opencode", "ses_new"));

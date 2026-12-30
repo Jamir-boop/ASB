@@ -6,6 +6,7 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use asb_board::logic::chat_cards::CardStatus;
 use asb_board::logic::chat_rules::{ANSWER_NOT_TAKEN, AnswerOutcome, CHAT_NONE, MESSAGE_FAILED, answer_outcome};
 use asb_board::logic::machine_text::MACHINE_GROUP_LOST;
 use asb_board::logic::py;
@@ -271,6 +272,10 @@ fn answer_route_gives_the_code_and_engine_text() {
         assert_eq!(py::json_loads_bytes(&request.body), Ok(body.clone()));
     }
     assert_eq!(answer_outcome(Some("0:"), false), AnswerOutcome::Error(ANSWER_NOT_TAKEN.into()));
+    assert_eq!(
+        CardStatus::of_approval(AnswerOutcome::Text("Approval dialog not found.".into())),
+        CardStatus::Text("Approval dialog not found.".into())
+    );
 }
 
 /// The routes with a token, without one, and with `Origin` (`agent_token_routing...`, `usage_routes_...`, `phone_and_service_http_...`,

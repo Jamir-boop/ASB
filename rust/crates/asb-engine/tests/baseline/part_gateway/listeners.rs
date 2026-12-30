@@ -107,7 +107,7 @@ fn a_send_text_change_keeps_the_listener_and_its_open_connections_a_port_or_addr
         // One keep-alive socket, as the phone pool keeps it, for requests before and after each change.
         let mut socket = f.socket().await;
         let hello = format!("GET /phone/v1/hello HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n");
-        for send_text in [true, false, true] {
+        for send_text in [false, true, false] {
             let status = f.save(json!({ "sendText": send_text })).await.unwrap();
             assert_eq!((status.running, status.send_text), (true, send_text));
             socket.write(&hello).await;
@@ -115,7 +115,7 @@ fn a_send_text_change_keeps_the_listener_and_its_open_connections_a_port_or_addr
         }
         // A pairing code stays too, because the listener did not restart.
         let code = f.code().await;
-        f.save(json!({ "sendText": false })).await.unwrap();
+        f.save(json!({ "sendText": true })).await.unwrap();
         assert_eq!(f.pair_with(&code, "Second phone").await.status, 200);
         // Another address restarts the listener: the open socket drops, and a new request works.
         let both = json!({ "bindAddresses": [LOOPBACK, "127.0.0.3"], "sendText": false });
@@ -161,7 +161,7 @@ fn an_address_with_a_comma_in_the_file_does_not_restart_the_listener_at_a_switch
             count.set(3);
             let mut socket = Socket::open(port).await;
             gateway.create_pairing().await.unwrap();
-            let value = json!({ "enabled": true, "bindAddresses": list, "port": port, "sendText": true });
+            let value = json!({ "enabled": true, "bindAddresses": list, "port": port, "sendText": false });
             let status = gateway.update_settings(value.into()).await.unwrap();
             assert_eq!(read_json(&store.settings)["bindAddresses"], list);
             assert_eq!(status.pairing_expires_at_ms > 0, stays, "the pairing code");

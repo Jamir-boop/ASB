@@ -4,6 +4,12 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Added: **Always allow** support for Claude Code (`PermissionRequest` hook returning Claude's `permission_suggestions` via `updatedPermissions`), Codex (`AppServer` `acceptWithExecpolicyAmendment` / `acceptForSession` for command and file approvals), agy file dialogs when shown, and dual **Allow** (`1`) + **Always allow matching actions** (`2` + Enter) buttons for MiniMax Code.
+- Changed: removed `"Denied from the phone"` tagging on Claude, Codex, and OpenCode approval denials (now plain `"Denied."` or the user's note) and removed `"from your phone"` from the next-step caption.
+- Changed: local desktop board messaging, file uploads, question answers, and approvals work without requiring phone switches; hook requests open without requiring phone switches or the Codex 60 s recent-phone check.
+- Changed: phone switches (`sendText`, `answer`, `approve`, and `message`) default to on once phone access is enabled (including on existing `phone.json` upgrades) and toggle independently without clearing each other; `phone-answers` installs by default on setup when detected.
+- Changed: raised single-owner rate limits and caps (`OPEN_LIMIT` 30/min, wakes 60/hr per session and 200/hr total with 3 min idle/grace, `ROWS_PER_HOME` 256, `MAX_OPEN` 128, `DEVICE_LIMIT` 120/min, `OLDER_READS` 120/min, 4 concurrent uploads, 60 min unsent file TTL, safe alphanumeric upload extensions instead of 13-type whitelist, OpenCode `CAP` 128 / `START_LIMIT` 64, connector 60/hr, agy/mcode 24,000 chars / 500 lines), allowed multi-profile `wake.json` (`configDir: "*"` or omitted) and `0o400` wake-key, and enabled automatic relay restart recovery after the 10-minute window ages out.
+- Fixed: MiniMax Code tool-only approvals (without a Command or File item) no longer fail with 409; Android, GTK, and machine-group forwarding now display approval refusal text instead of hiding it behind a generic error; unlabeled peer-fallback attachments parse line 0 cleanly without leaking PC paths; unlabeled peer-fallback next-step answers clear Claude wrap-up cards; file-claim disk errors no longer stick a message ID in flight for 10 minutes; long or special-character approvals are sanitized and truncated instead of silently dropped.
 - Changed: ASB no longer refuses a phone message or next-step answer to a live Claude session because it cannot type into it. It then sends the text as an unlabeled message from `user`, as on Windows. Before, Linux and macOS showed `This session cannot take typing from the phone.`
 
 **Android app:**

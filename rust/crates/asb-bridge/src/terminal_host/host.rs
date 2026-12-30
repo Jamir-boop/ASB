@@ -961,8 +961,10 @@ impl Host for TerminalHost {
             let mut clean = typed_agy_text(&delivery.text.to_string_lossy(), delivery.phone);
             if self.0.closed.get() || !safe_agy_text(&clean) {
                 return Err(DeliveryRefused(format!(
-                    "{} accepts at most 6000 characters and 60 lines after control characters are removed.",
-                    self.0.provider.as_str()
+                    "{} accepts at most {} characters and {} lines after control characters are removed.",
+                    self.0.provider.as_str(),
+                    asb_core::agy::mailbox::AGY_TEXT_MAX_CHARS,
+                    asb_core::agy::mailbox::AGY_TEXT_MAX_LINES,
                 ))
                 .into());
             }

@@ -72,7 +72,7 @@ fn the_member_composer_runs_the_checks_with_its_own_switch_inbox_relay_and_once_
         ] {
             assert_eq!(say(body.clone(), "phone-1").await, (400, error("Invalid message.")), "{body}");
         }
-        let long = message("a", &format!("  {}  ", "\u{1fa81}".repeat(12_001)));
+        let long = message("a", &format!("  {}  ", "\u{1fa81}".repeat(32_001)));
         assert_eq!(say(long, "phone-1").await, (413, error("The message is too long.")));
         assert_eq!(engine.calls(), NONE);
         assert_eq!(say(message("a", "Hello."), "phone-1").await, sent());
@@ -89,7 +89,7 @@ fn the_member_composer_runs_the_checks_with_its_own_switch_inbox_relay_and_once_
             second
         });
         assert_eq!((first, second), (sent(), (409, error("This message is being sent."))));
-        for number in 0..18 {
+        for number in 0..118 {
             assert_eq!(say(numbered(number), "phone-1").await, sent());
         }
         let too_many = (429, error("Too many messages. Try again in a minute."));

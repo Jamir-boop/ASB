@@ -367,9 +367,15 @@ impl RelaySupervisor {
             self.end().await;
             return Ok(());
         };
-        // 1.26.0 also starts a relay when `stop` came in the middle of this check, and nobody ends that one.
         let can_start = {
-            let state = self.state();
+            let now = self.now();
+            let mut state = self.state_mut();
+            if state.is_blocked {
+                state.restarts.retain(|time| now - time < RESTART_WINDOW_MS);
+                if state.restarts.len() < RESTARTS {
+                    state.is_blocked = false;
+                }
+            }
             state.child.is_none() && !state.is_blocked && !state.is_stopped
         };
         if can_start { self.launch(program, args).await } else { Ok(()) }

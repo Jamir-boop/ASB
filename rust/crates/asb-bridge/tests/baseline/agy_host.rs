@@ -1192,9 +1192,12 @@ mod unix_agy {
             assert_eq!(stored["text"], "AB");
             host.close().await.unwrap();
 
-            for text in ["a".repeat(6001), vec!["x"; 61].join("\n"), "A".repeat(7000)] {
+            for text in ["a".repeat(24_001), vec!["x"; 501].join("\n"), "A".repeat(25_000)] {
                 let err = deliver_msg(&f.host, &random_uuid(), &text, false).await.unwrap_err();
                 assert!(matches!(err, DeliveryError::Refused(_)));
+            }
+            for text in ["a".repeat(6001), vec!["x"; 61].join("\n")] {
+                deliver_msg(&f.host, &random_uuid(), &text, false).await.unwrap();
             }
             deliver_msg(&f.host, &random_uuid(), "newline\nand\ttab", false).await.unwrap();
             assert!(f.calls.borrow().is_empty());
@@ -1879,11 +1882,9 @@ mod unix_agy {
     fn mcode_refuses_text_over_agy_limit_with_its_own_name() {
         run(async {
             let f = Fixture::new(true, "unix:/fake/kitty.sock", Provider::Mcode);
-            let err = deliver_msg(&f.host, &random_uuid(), &"x".repeat(6001), true).await.unwrap_err();
-            assert_eq!(
-                err.to_string(),
-                "mcode accepts at most 6000 characters and 60 lines after control characters are removed."
-            );
+            let err = deliver_msg(&f.host, &random_uuid(), &"x".repeat(24_001), true).await.unwrap_err();
+            assert!(matches!(err, DeliveryError::Refused(_)));
+            assert!(err.to_string().starts_with("mcode accepts at most "), "got: {err}");
             f.host.close().await.unwrap();
         });
     }
@@ -2233,10 +2234,10 @@ mod unix_agy {
     fn enforces_the_60_line_and_6000_character_kitty_typing_limits() {
         run(async {
             let head = BODY.split('\n').next().unwrap();
-            for (lines, chars, paste) in [(60usize, 6000usize, true), (61, 5000, false), (60, 6001, false)] {
+            for (lines, chars, paste) in [(500usize, 24_000usize, true), (501, 20_000, false), (500, 24_001, false)] {
                 let f = Fixture::new(true, "unix:/fake/kitty.sock", Provider::Agy);
                 let mut parts = vec![head.to_owned()];
-                parts.extend(vec!["x".repeat(64); lines.saturating_sub(2)]);
+                parts.extend(vec!["x".repeat(32); lines.saturating_sub(2)]);
                 parts.push(String::new());
                 let base = parts.join("\n");
                 let text = if chars > base.len() { format!("{base}{}", "y".repeat(chars - base.len())) } else { base };

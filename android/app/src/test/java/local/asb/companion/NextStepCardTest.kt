@@ -124,7 +124,7 @@ class NextStepCardTest {
         val card = next.copy(appActions = listOf("Commit", "Run the tests"))
         assertEquals(listOf("On the PC: Commit", "On the PC: Run the tests"), nextStepActionLines(card))
         assertEquals(emptyList<String>(), nextStepActionLines(next))
-        assertEquals("The agent gets this as a message from your phone. For risky steps it can still ask on the PC.", NEXT_STEP_HELP)
+        assertEquals("The agent gets this as your reply. For risky steps it can still ask on the PC.", NEXT_STEP_HELP)
     }
 
     @Test fun aNotLiveNextStepHasNoSend() {

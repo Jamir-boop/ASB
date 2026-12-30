@@ -52,7 +52,7 @@ const CONNECTOR_END: &str = " through ASB. It is an AI account, not the owner.";
 const CONNECTOR_REPLY: &str = " When you reply, also leave a response for this account in its ASB inbox.]";
 
 /// The messages of one device in `WINDOW_MS`.
-const DEVICE_LIMIT: usize = 20;
+const DEVICE_LIMIT: usize = 120;
 const WINDOW_MS: i64 = 60_000;
 const MAX_DEVICES: usize = 256;
 /// A phone can ask again for the result of a message in this time.
@@ -250,7 +250,7 @@ impl Message {
         let files = body.get("files").map_or(Some(Vec::new()), file_ids).ok_or_else(invalid)?;
         let text = text.trim();
         let points = point_count(&text);
-        if points > 12_000 {
+        if points > 32_000 {
             return Err(refusal(413, TOO_LONG));
         }
         if points == 0 && files.is_empty() {
@@ -449,12 +449,11 @@ impl Inner {
         let find = async || if let Some(id) = id { self.copy_of(id, false).await } else { Ok(None) };
         let is_board = from.caller == Caller::Board;
         let row = if is_board { find().await? } else { None };
-        // The other machine lets its boards send: no switch of this one counts.
-        let is_remote_board = row.as_ref().is_some_and(|row| is_on(row, key::REMOTE));
-        if !is_remote_board && !from.is_peer_board && !(self.options.message_ready)() {
+        // The board always sends to local and remote rows without requiring phone switches.
+        if !is_board && !from.is_peer_board && !(self.options.message_ready)() {
             return Ok(refusal(404, SWITCH_OFF));
         }
-        if !is_remote_board
+        if !is_board
             && from.caller != Caller::Member
             && let Some(denial) = self.denial(&from.device.id, Right::Message)
         {
@@ -469,7 +468,7 @@ impl Inner {
         if from.caller == Caller::Member && is_remote {
             return Ok(refusal(409, NOT_ROW));
         }
-        if is_typed_row(&row) && message.points > 4_000 {
+        if is_typed_row(&row) && message.points > 16_000 {
             return Ok(refusal(413, TOO_LONG));
         }
         if !takes_messages(&row) {
@@ -576,11 +575,6 @@ impl Inner {
 
     /// Sends the message to a row of this machine. The same message goes out one time: a retry gets the kept reply.
     async fn message_to_row(&self, row: &Row, mut message: Message, from: &Sender) -> Result<PeerReply, HttpError> {
-        // agy only queues a message while it asks a question. The refusal leaves no mark.
-        if row.text(key::PROVIDER) == "antigravity" && row.flag(key::QUESTION_PENDING) {
-            let has_no_form = is_on(row, key::QUESTION_UNAVAILABLE);
-            return Ok(refusal(409, if has_no_form { AGY_NO_FORM } else { AGY_QUESTION_OPEN }));
-        }
         let key = (row.text(key::ID).to_owned(), message.id.clone());
         let now_ms = self.now();
         {
@@ -596,8 +590,13 @@ impl Inner {
         let files = std::mem::take(&mut message.files);
         let mut claim = None;
         if !files.is_empty() {
-            // As in 1.26.0, an error of the disk leaves the mark, so a retry in the next 10 minutes gets `IN_FLIGHT`.
-            claim = self.claim(&from.file_owner, files).await?;
+            claim = match self.claim(&from.file_owner, files).await {
+                Ok(claim) => claim,
+                Err(error) => {
+                    self.messages.borrow_mut().in_flight.0.shift_remove(&key);
+                    return Err(error);
+                }
+            };
             if claim.is_none() {
                 self.messages.borrow_mut().in_flight.0.shift_remove(&key);
                 return Ok(refusal(400, FILE_MISSING));

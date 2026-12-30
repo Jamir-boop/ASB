@@ -84,10 +84,13 @@ fn safe_file_name_and_decode_file_name_handle_parent_folders_absolute_paths_nul_
         (&long_emoji, &short_emoji),
         (".hidden.png", "hidden.png"),
         ("a:*?\"<>|b.csv", "ab.csv"),
-        ("script.sh", "file.bin"),
-        ("archive.exe", "file.bin"),
+        ("script.sh", "script.sh"),
+        ("archive.exe", "archive.exe"),
         // Unicode bidi controls U+202A-U+202E and U+2066-U+2069 are stripped.
-        ("photo\u{202e}gnp.exe", "file.bin"),
+        ("photo\u{202e}gnp.exe", "photognp.exe"),
+        ("a.12345678901234567", "file.bin"),
+        ("a.rs_1", "file.bin"),
+        ("a.rs!", "file.bin"),
         ("photo\u{202e}gnp.png", "photognp.png"),
         ("report\u{2066}draft\u{2069}.pdf", "reportdraft.pdf"),
         ("\u{2067}rtl\u{2068}fsi\u{2069}.txt", "rtlfsi.txt"),
@@ -454,4 +457,36 @@ fn a_phone_can_upload_80_files_in_a_minute_and_one_at_a_time() {
     assert!(same.set(store.clone()).is_ok());
     receive(&store, "a.txt", b"a");
     receive(&store, "b.txt", b"b");
+}
+
+#[test]
+fn safe_file_name_preserves_code_extensions_and_unlabeled_peer_attachments_parse_from_line_0() {
+    use asb_core::phone_files::{Attachment, apply_phone_attachments};
+
+    for (raw, wanted) in
+        [("lib.rs", "lib.rs"), ("App.TS", "App.ts"), ("script.py", "script.py"), ("changes.DIFF", "changes.diff")]
+    {
+        assert_eq!(safe_file_name(raw), wanted, "{raw:?}");
+    }
+
+    let id = "0123456789abcdef0123456789abcdef";
+    let secret_path = format!("/home/owner/.local/state/asb/phone-files/{id}/changes.diff");
+    let unlabeled_peer = format!("Attached file: {secret_path} (changes.diff, 2 KB)\nPlease review this diff.");
+    let parsed_tools = apply_phone_attachments(&unlabeled_peer, false, true, true).unwrap();
+    assert_eq!(parsed_tools.text, "Please review this diff.");
+    assert!(!parsed_tools.text.contains(&secret_path));
+    assert_eq!(parsed_tools.attachments, Some(vec![Attachment { name: "changes.diff".into(), size: 2048 }]));
+
+    let parsed_plain = apply_phone_attachments(&unlabeled_peer, false, true, false).unwrap();
+    assert_eq!(parsed_plain.text, "Attached file: changes.diff (2 KB)\nPlease review this diff.");
+    assert!(!parsed_plain.text.contains(&secret_path));
+    assert_eq!(parsed_plain.attachments, None);
+
+    let legacy_peer = format!(
+        "[Sent from the owner's phone (Pixel) through ASB.]\nAttached file: {secret_path} (changes.diff, 2 KB)\nReview."
+    );
+    let legacy = apply_phone_attachments(&legacy_peer, false, true, true).unwrap();
+    assert_eq!(legacy.text, "[Sent from the owner's phone (Pixel) through ASB.]\nReview.");
+    assert!(!legacy.text.contains(&secret_path));
+    assert_eq!(legacy.attachments, Some(vec![Attachment { name: "changes.diff".into(), size: 2048 }]));
 }

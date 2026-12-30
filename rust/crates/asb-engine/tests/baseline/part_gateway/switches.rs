@@ -45,7 +45,7 @@ fn an_answer() -> Value {
 }
 
 #[test]
-fn the_answer_switch_saves_only_while_true_needs_message_text_and_gates_its_route() {
+fn the_answer_switch_saves_independently_and_gates_its_route() {
     local(async {
         let (f, heard, token) = all_off().await;
         let id = request_id();
@@ -53,15 +53,13 @@ fn the_answer_switch_saves_only_while_true_needs_message_text_and_gates_its_rout
         assert_eq!(f.hello(&token).await["answer"], json!(false));
         // Off: no route, nothing proxied.
         assert_eq!(f.post_json(ANSWER, &token, an_answer()).await.both(), no_route());
-        // On only with message text, saved or sent.
-        let needs_text = (400, "Turn on message text first.".to_owned());
-        assert_eq!(f.refused(json!({ "answer": true })).await, needs_text);
-        assert_eq!(f.refused(json!({ "sendText": false, "answer": true })).await, needs_text);
+        // Saving answer: true works even while sendText is off; the route activates once sendText is on.
         assert_eq!(f.refused(json!({ "answer": 1 })).await, (400, "Invalid phone settings.".into()));
-        assert_eq!(read_json(&f.store.settings).get("answer"), None);
-        f.save(json!({ "sendText": true })).await.unwrap();
-        assert!(!f.gateway.answer_ready());
-        let on = f.save(json!({ "answer": true })).await.unwrap();
+        assert_eq!(read_json(&f.store.settings)["answer"], json!(false));
+        let saved_only = f.save(json!({ "answer": true })).await.unwrap();
+        assert!(saved_only.answer && !saved_only.send_text && !f.gateway.answer_ready());
+        assert_eq!(read_json(&f.store.settings)["answer"], json!(true));
+        let on = f.save(json!({ "sendText": true })).await.unwrap();
         assert!(on.answer && on.send_text && on.running && f.gateway.answer_ready());
         assert_eq!(heard.of("answer"), [true]);
         assert_eq!(read_json(&f.store.settings)["answer"], json!(true));
@@ -118,17 +116,18 @@ fn the_answer_switch_saves_only_while_true_needs_message_text_and_gates_its_rout
             assert_eq!(f.post_json(path, &token, json!({})).await.status, 404, "{path}");
             assert_eq!(f.post_json(&format!("{path}/{id}"), &token, json!({})).await.status, 404, "{path}");
         }
-        // An unchanged save fires nothing; sendText false clears the answer switch.
+        // An unchanged save fires nothing; sendText false pauses answer_ready without wiping the saved answer switch.
         f.save(json!({ "sendText": true, "answer": true })).await.unwrap();
         assert_eq!(heard.of("answer"), [true]);
         let off = f.save(json!({ "sendText": false })).await.unwrap();
-        assert!(!off.answer && !off.send_text && !f.gateway.answer_ready());
+        assert!(off.answer && !off.send_text && !f.gateway.answer_ready());
         assert_eq!(heard.of("answer"), [true, false]);
-        assert_eq!(read_json(&f.store.settings).get("answer"), None);
+        assert_eq!(read_json(&f.store.settings)["answer"], json!(true));
         assert_eq!(f.post_json(ANSWER, &token, an_answer()).await.status, 404);
         // Each saved condition: answer off, then phone access off.
         f.save(json!({ "sendText": true, "answer": true })).await.unwrap();
         f.save(json!({ "answer": false })).await.unwrap();
+        assert_eq!(read_json(&f.store.settings)["answer"], json!(false));
         assert_eq!((f.gateway.answer_ready(), heard.of("answer")), (false, vec![true, false, true, false]));
         f.save(json!({ "answer": true })).await.unwrap();
         f.save(json!({ "enabled": false })).await.unwrap();
@@ -143,18 +142,18 @@ fn the_answer_switch_saves_only_while_true_needs_message_text_and_gates_its_rout
 }
 
 #[test]
-fn the_approve_switch_needs_the_answer_switch_saves_only_while_true_and_gates_the_decision_body() {
+fn the_approve_switch_saves_independently_and_gates_the_decision_body() {
     local(async {
         let (f, heard, token) = all_off().await;
         let id = request_id();
         let ready = || (f.gateway.answer_ready(), f.gateway.approve_ready());
         assert_eq!(f.hello(&token).await["approve"], json!(false));
         assert_eq!((f.gateway.status().await.unwrap().approve, ready()), (false, (false, false)));
-        let needs_answers = (400, "Turn on question answers first.".to_owned());
-        assert_eq!(f.refused(json!({ "approve": true })).await, needs_answers);
-        assert_eq!(f.refused(json!({ "sendText": true, "approve": true })).await, needs_answers);
-        assert_eq!(f.refused(json!({ "sendText": true, "answer": false, "approve": true })).await, needs_answers);
         assert_eq!(f.refused(json!({ "approve": 1 })).await, (400, "Invalid phone settings.".into()));
+        // Saving approve: true works even while sendText and answer are off, then turning it back off before testing combinations.
+        let saved_only = f.save(json!({ "approve": true })).await.unwrap();
+        assert!((saved_only.approve, ready()) == (true, (false, false)));
+        f.save(json!({ "approve": false })).await.unwrap();
         // Each switch combination for both bodies: off, text only, text and answers, all three.
         let allow = || json!({ "requestId": id, "decision": "allow" });
         for (change, wanted) in [
@@ -196,17 +195,18 @@ fn the_approve_switch_needs_the_answer_switch_saves_only_while_true_and_gates_th
         assert_eq!(f.post_json(ANSWER, &token, good).await.status, 200);
         let always = json!({ "requestId": id, "decision": "allow_always" });
         assert_eq!(f.post_json(ANSWER, &token, always).await.status, 200);
-        // Turning off answers, or message text, turns off approve too.
+        // Turning off answers, or message text, pauses approve_ready without wiping the saved approve switch.
         f.save(json!({ "answer": false })).await.unwrap();
         assert_eq!((ready(), heard.of("approve")), ((false, false), vec![true, false]));
-        assert!(!f.gateway.status().await.unwrap().approve);
-        assert_eq!(read_json(&f.store.settings).get("approve"), None);
+        assert!(f.gateway.status().await.unwrap().approve);
+        assert_eq!(read_json(&f.store.settings)["approve"], json!(true));
         assert_eq!(f.post_json(ANSWER, &token, allow()).await.status, 404);
         f.save(json!({ "answer": true, "approve": true })).await.unwrap();
         f.save(json!({ "sendText": false })).await.unwrap();
         assert_eq!((ready(), heard.of("approve")), ((false, false), vec![true, false, true, false]));
         f.save(json!({ "sendText": true, "answer": true, "approve": true })).await.unwrap();
         f.save(json!({ "approve": false })).await.unwrap();
+        assert_eq!(read_json(&f.store.settings)["approve"], json!(false));
         assert_eq!(ready(), (true, false));
         assert_eq!((heard.of("approve").last(), heard.of("answer").last()), (Some(&false), Some(&true)));
         f.save(json!({ "approve": true })).await.unwrap();
@@ -271,9 +271,10 @@ fn the_message_switch_keeps_phone_json_byte_identical_and_its_own_file_and_an_ol
         assert!(!hello.text().contains("phone-message") && !status.contains("phone-message"));
         // A save without the field keeps it.
         assert!(f.save(json!({})).await.unwrap().message);
-        // Off: the file goes.
+        // Off: writes explicit false so the switch stays off on reload.
         assert!(!f.save(json!({ "message": false })).await.unwrap().message);
-        assert!(!exists(&file) && !f.gateway.message_ready());
+        assert_eq!(read(&file), "{\n  \"schema\": 1,\n  \"message\": false\n}\n");
+        assert!(!f.gateway.message_ready());
         assert_eq!(heard.of("message"), [true, false]);
         assert_eq!(read(&f.store.settings), before);
         // The message switch does not depend on answer or approve.

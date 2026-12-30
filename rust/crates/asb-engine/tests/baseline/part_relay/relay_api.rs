@@ -1241,15 +1241,15 @@ fn a_message_to_an_on_demand_row_goes_on_the_exact_path_and_a_session_that_its_m
 }
 
 #[test]
-fn an_on_demand_row_ends_10_min_after_its_last_use_and_an_11th_row_of_one_member_ends_the_least_recently_used() {
+fn an_on_demand_row_ends_30_min_after_its_last_use_and_a_65th_row_of_one_member_ends_the_least_recently_used() {
     run(async {
         let machine = OnDemand::new().await;
         let first = &*new_id();
         assert!(machine.open(first).await);
-        // A message is a use: the 10 min start again.
-        machine.world.advance(9 * 60_000);
+        // A message is a use: the 30 min start again.
+        machine.world.advance(29 * 60_000);
         machine.send(first).await;
-        machine.world.advance(9 * 60_000);
+        machine.world.advance(29 * 60_000);
         assert_eq!(machine.opened(), [first]);
         machine.world.advance(60_000);
         assert_eq!(machine.opened(), [""; 0]);
@@ -1258,14 +1258,14 @@ fn an_on_demand_row_ends_10_min_after_its_last_use_and_an_11th_row_of_one_member
         assert_eq!(machine.send(first).await, refused("machine-offline"));
         assert_eq!(machine.world.client.take_paths(), [""; 0]);
 
-        let ids: Vec<String> = (0..11).map(|_| new_id()).collect();
-        for id in &ids[..10] {
+        let ids: Vec<String> = (0..65).map(|_| new_id()).collect();
+        for id in &ids[..64] {
             assert!(machine.open(id).await);
         }
         // Open again is a use too: the second row is now the least recently used.
         assert!(machine.open(&ids[0]).await);
-        assert!(machine.open(&ids[10]).await);
-        let wanted: Vec<&String> = ids[2..10].iter().chain([&ids[0], &ids[10]]).collect();
+        assert!(machine.open(&ids[64]).await);
+        let wanted: Vec<&String> = ids[2..64].iter().chain([&ids[0], &ids[64]]).collect();
         assert_eq!(machine.opened().iter().collect::<Vec<_>>(), wanted);
     });
 }

@@ -16,10 +16,6 @@ static OPEN_TAG: LazyLock<Regex> = LazyLock::new(|| {
 });
 static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| pattern(r#"([A-Za-z0-9_-]+)="([^"]*)""#));
 static BRIDGE_SENDER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^bridge:(?:session|cse)_[A-Za-z0-9]{1,128}$"));
-/// `^\[Sent from the owner's phone \([^\n]*\) through ASB\. It answers your question: "`: a legacy next-step answer from the phone. Its first
-/// line says which question it answers. A free phone message has no such line, so it answers nothing and the app keeps its box.
-static PHONE_ANSWER_LINE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r#"^\[Sent from the owner's phone \([^\n]*\) through ASB\. It answers your question: ""#));
 
 /// A message from another session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -76,9 +72,4 @@ pub(super) fn cross_session_sender(text: &str, max_index: usize) -> String {
 /// attribution prefix.
 pub fn is_phone_peer(name: &str) -> bool {
     is_phone_name(name)
-}
-
-/// The text of a next-step answer, when a phone peer sent it.
-pub(super) fn is_phone_answer_text(text: &str) -> bool {
-    PHONE_ANSWER_LINE.is_match(text)
 }

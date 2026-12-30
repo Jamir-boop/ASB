@@ -302,9 +302,7 @@ fn approve_at(place: &Place, card: &Approval, decision: Decision, screens: &[&st
 
 fn approve(place: &Place, card: &Approval, decision: Decision, screens: &[&str]) -> (KeyOutcome, Vec<String>) {
     let run = approve_at(place, card, decision, screens, Some(1000.0));
-    let keys = run.keys();
-    assert!(!keys.contains(&"send-text -- 1".to_owned()), "1 is never typed");
-    (run.result, keys)
+    (run.result, run.keys())
 }
 
 fn keyed(result: KeyOutcome, keys: &[&str]) -> (KeyOutcome, Vec<String>) {
@@ -332,34 +330,36 @@ fn no_kitty_remote_control_a_dead_mcode_or_other_start_ticks_no_kitty_call_at_al
 }
 
 #[test]
-fn an_approval_allows_with_2_and_enter_on_its_confirm_step_or_denies_with_esc_and_never_types_1() {
+fn an_approval_allows_with_1_allow_always_with_2_and_enter_or_denies_with_esc() {
     use KeyOutcome::{Done, Unknown};
     let place = asking();
     let run = |decision, screens: &[&str]| approve(&place, &bash_approval(), decision, screens);
     let (dialog, confirm) = (&*shown(&approval_panel("Bash", &ROWS)), &*shown(&save_rule_panel("Bash")));
     let (after, applying) = (&*screen_of(None), &*shown(&applying_panel()));
-    let (two, enter, escape) = ("send-text -- 2", "send-key enter", "send-key escape");
-    // mcode asks to confirm the rule: 2, then Enter.
-    assert_eq!(run(Decision::Allow, &[dialog, confirm, after]), keyed(Done, &[two, enter]));
+    let (one, two, enter, escape) = ("send-text -- 1", "send-text -- 2", "send-key enter", "send-key escape");
+    // One-time / conversation allow: 1.
+    assert_eq!(run(Decision::Allow, &[dialog, after]), keyed(Done, &[one]));
+    assert_eq!(run(Decision::Allow, &[dialog, dialog]), keyed(Unknown, &[one]));
+    // Always allow: mcode asks to confirm the rule: 2, then Enter.
+    assert_eq!(run(Decision::AllowAlways, &[dialog, confirm, after]), keyed(Done, &[two, enter]));
     // mcode saved the rule at once (its inline scope showed): 2 only.
-    assert_eq!(run(Decision::Allow, &[dialog, after]), keyed(Done, &[two]));
-    assert_eq!(run(Decision::Allow, &[dialog, applying]), keyed(Done, &[two]));
+    assert_eq!(run(Decision::AllowAlways, &[dialog, after]), keyed(Done, &[two]));
+    assert_eq!(run(Decision::AllowAlways, &[dialog, applying]), keyed(Done, &[two]));
     assert_eq!(run(Decision::Deny, &[dialog, after]), keyed(Done, &[escape]));
     // The confirm step stays after Enter, or the list stays after 2: unknown, no more keys.
-    assert_eq!(run(Decision::Allow, &[dialog, confirm, confirm]), keyed(Unknown, &[two, enter]));
-    assert_eq!(run(Decision::Allow, &[dialog, dialog]), keyed(Unknown, &[two]));
+    assert_eq!(run(Decision::AllowAlways, &[dialog, confirm, confirm]), keyed(Unknown, &[two, enter]));
+    assert_eq!(run(Decision::AllowAlways, &[dialog, dialog]), keyed(Unknown, &[two]));
     // The confirm step of another tool after 2: unknown, no Enter.
-    assert_eq!(run(Decision::Allow, &[dialog, &shown(&save_rule_panel("Write"))]), keyed(Unknown, &[two]));
-    // mcode has no permanent allow from a phone.
-    assert_eq!(run(Decision::AllowAlways, &[dialog, after]), keyed(KeyOutcome::Failed, &[]));
+    assert_eq!(run(Decision::AllowAlways, &[dialog, &shown(&save_rule_panel("Write"))]), keyed(Unknown, &[two]));
 }
 
 #[test]
-fn an_mcode_list_without_the_always_allow_row_gets_no_allow_key_and_a_deny_still_works() {
+fn an_mcode_list_without_the_always_allow_row_allows_with_1_refuses_allow_always_and_deny_still_works() {
     let place = asking();
     let (short, after) = (&*shown(&approval_panel("Bash", &NO_ALWAYS_ROWS)), &*screen_of(None));
     let run = |decision| approve(&place, &bash_approval(), decision, &[short, after]);
-    assert_eq!(run(Decision::Allow), keyed(KeyOutcome::Failed, &[]));
+    assert_eq!(run(Decision::Allow), keyed(KeyOutcome::Done, &["send-text -- 1"]));
+    assert_eq!(run(Decision::AllowAlways), keyed(KeyOutcome::Failed, &[]));
     assert_eq!(run(Decision::Deny), keyed(KeyOutcome::Done, &["send-key escape"]));
 }
 
@@ -380,19 +380,29 @@ fn the_approval_check_needs_that_tool_title_exactly_and_the_card_command_in_the_
         ("the deny guidance step", deny_panel()),
         ("the save rule step", save_rule_panel("Bash")),
     ] {
-        for decision in [Decision::Allow, Decision::Deny] {
+        for decision in [Decision::Allow, Decision::AllowAlways, Decision::Deny] {
             let (result, keys) = approve(&place, &bash_approval(), decision, &[&shown(&panel)]);
             assert_eq!(keys.len(), 0, "{name} {decision:?}");
             assert_ne!(result, KeyOutcome::Done, "{name}");
         }
     }
-    // A card with no Command or File text cannot be bound to a dialog: no key.
+    // A tool-only approval card (item == None) matches the frame by tool title and succeeds.
     let tool_only = approval("Allow bash?", &[("Tool", "bash")]);
-    for decision in [Decision::Allow, Decision::Deny] {
-        let run = approve(&place, &tool_only, decision, &[&shown(&approval_panel("Bash", &ROWS))]);
-        assert_eq!(run, keyed(KeyOutcome::Failed, &[]));
-    }
-    assert_eq!(approve(&place, &bash_approval(), Decision::Allow, &[&screen_of(None)]), keyed(KeyOutcome::Closed, &[]));
+    let (dialog, confirm, after) =
+        (&*shown(&approval_panel("Bash", &ROWS)), &*shown(&save_rule_panel("Bash")), &*screen_of(None));
+    assert_eq!(
+        approve(&place, &tool_only, Decision::Allow, &[dialog, after]),
+        keyed(KeyOutcome::Done, &["send-text -- 1"])
+    );
+    assert_eq!(
+        approve(&place, &tool_only, Decision::AllowAlways, &[dialog, confirm, after]),
+        keyed(KeyOutcome::Done, &["send-text -- 2", "send-key enter"])
+    );
+    assert_eq!(
+        approve(&place, &tool_only, Decision::Deny, &[dialog, after]),
+        keyed(KeyOutcome::Done, &["send-key escape"])
+    );
+    assert_eq!(approve(&place, &bash_approval(), Decision::Allow, &[after]), keyed(KeyOutcome::Closed, &[]));
 }
 
 #[test]
@@ -401,8 +411,12 @@ fn the_dialog_command_or_file_must_be_the_whole_card_text_or_a_cut_start_of_it_w
     for case in whole_cases() {
         let run = approve(&place, &case.card, Decision::Allow, &[&shown(&case.dialog), &screen_of(None)]);
         let wanted =
-            if case.keyed { keyed(KeyOutcome::Done, &["send-text -- 2"]) } else { keyed(KeyOutcome::Failed, &[]) };
+            if case.keyed { keyed(KeyOutcome::Done, &["send-text -- 1"]) } else { keyed(KeyOutcome::Failed, &[]) };
         assert_eq!(run, wanted, "{}", case.name);
+        let run_always = approve(&place, &case.card, Decision::AllowAlways, &[&shown(&case.dialog), &screen_of(None)]);
+        let wanted_always =
+            if case.keyed { keyed(KeyOutcome::Done, &["send-text -- 2"]) } else { keyed(KeyOutcome::Failed, &[]) };
+        assert_eq!(run_always, wanted_always, "allow_always {}", case.name);
     }
 }
 

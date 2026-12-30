@@ -1308,4 +1308,143 @@ mod unix_tests {
             }
         });
     }
+
+    #[test]
+    fn app_server_approval_requests_send_accept_amendment_session_and_decline() {
+        use std::collections::VecDeque;
+
+        use asb_bridge::app_server::WaitForApproval;
+        use asb_bridge::approval::Decision;
+
+        run(async {
+            let srv = FakeAppServer::start().await;
+            let client = AppServer::new(&srv.path, Some(&srv.thread_id), None, None, Platform::CURRENT).unwrap();
+            client.connect().await.unwrap();
+
+            let decisions = Rc::new(RefCell::new(VecDeque::from([
+                Some(Decision::Allow),
+                Some(Decision::AllowAlways),
+                Some(Decision::AllowAlways),
+                Some(Decision::Deny { note: None }),
+                Some(Decision::Allow),
+                Some(Decision::AllowAlways),
+                Some(Decision::Deny { note: Some(asb_core::js::Units::from("no")) }),
+            ])));
+            let seen_cards: Rc<RefCell<Vec<Value>>> = Rc::new(RefCell::new(Vec::new()));
+            let d_ref = Rc::clone(&decisions);
+            let c_ref = Rc::clone(&seen_cards);
+            let wait_a: WaitForApproval = Rc::new(move |card, _signal| {
+                c_ref.borrow_mut().push(serde_json::from_str(&js::stringify_lossless(&card)).unwrap());
+                let next = d_ref.borrow_mut().pop_front().flatten();
+                Box::pin(async move { next })
+            });
+            client.set_wait_for_approval(Some(wait_a));
+            client.observe(Rc::new(|_| Ok(())), None).await.unwrap();
+
+            let requests = vec![
+                json!({
+                    "id": "cmd-allow",
+                    "method": "item/commandExecution/requestApproval",
+                    "params": {
+                        "threadId": srv.thread_id,
+                        "command": "cargo test",
+                        "cwd": "/repo",
+                        "reason": "Run tests",
+                        "proposedExecpolicyAmendment": ["cargo", "test"]
+                    }
+                }),
+                json!({
+                    "id": "cmd-always-amend",
+                    "method": "item/commandExecution/requestApproval",
+                    "params": {
+                        "threadId": srv.thread_id,
+                        "command": "cargo test",
+                        "proposedExecpolicyAmendment": ["cargo", "test"]
+                    }
+                }),
+                json!({
+                    "id": "cmd-always-session",
+                    "method": "item/commandExecution/requestApproval",
+                    "params": {
+                        "threadId": srv.thread_id,
+                        "command": "rm -rf tmp"
+                    }
+                }),
+                json!({
+                    "id": "cmd-decline",
+                    "method": "item/commandExecution/requestApproval",
+                    "params": { "threadId": srv.thread_id }
+                }),
+                json!({
+                    "id": "file-allow",
+                    "method": "item/fileChange/requestApproval",
+                    "params": { "threadId": srv.thread_id, "grantRoot": "/repo", "reason": "Edit file" }
+                }),
+                json!({
+                    "id": "file-always",
+                    "method": "item/fileChange/requestApproval",
+                    "params": { "threadId": srv.thread_id, "grantRoot": "/repo" }
+                }),
+                json!({
+                    "id": "file-decline",
+                    "method": "item/fileChange/requestApproval",
+                    "params": { "threadId": srv.thread_id }
+                }),
+            ];
+
+            for req in &requests {
+                srv.send(req);
+            }
+            until(|| (srv.state.borrow().responses.len() == requests.len()).then_some(())).await;
+
+            let responses = srv.state.borrow().responses.clone();
+            assert_eq!(
+                responses,
+                vec![
+                    json!({ "id": "cmd-allow", "result": { "decision": "accept" } }),
+                    json!({
+                        "id": "cmd-always-amend",
+                        "result": {
+                            "decision": {
+                                "acceptWithExecpolicyAmendment": {
+                                    "execpolicy_amendment": ["cargo", "test"]
+                                }
+                            }
+                        }
+                    }),
+                    json!({ "id": "cmd-always-session", "result": { "decision": "acceptForSession" } }),
+                    json!({ "id": "cmd-decline", "result": { "decision": "decline" } }),
+                    json!({ "id": "file-allow", "result": { "decision": "accept" } }),
+                    json!({ "id": "file-always", "result": { "decision": "acceptForSession" } }),
+                    json!({ "id": "file-decline", "result": { "decision": "decline" } }),
+                ]
+            );
+
+            let cards = seen_cards.borrow();
+            assert_eq!(cards.len(), requests.len());
+            assert_eq!(cards[0]["title"], "Allow a shell command?");
+            assert_eq!(cards[0]["allowAlwaysLabel"], "Always allow");
+            assert_eq!(
+                cards[0]["display"],
+                json!([
+                    { "label": "Command", "text": "cargo test", "mono": true },
+                    { "label": "Folder", "text": "/repo", "mono": true },
+                    { "label": "Reason", "text": "Run tests", "mono": false }
+                ])
+            );
+            assert_eq!(cards[3]["display"], json!([{ "label": "Action", "text": "Shell command", "mono": false }]));
+            assert_eq!(cards[4]["title"], "Allow file changes?");
+            assert_eq!(
+                cards[4]["display"],
+                json!([
+                    { "label": "Folder", "text": "/repo", "mono": true },
+                    { "label": "Reason", "text": "Edit file", "mono": false }
+                ])
+            );
+            assert_eq!(cards[6]["display"], json!([{ "label": "Action", "text": "File change", "mono": false }]));
+
+            client.close();
+            srv.close();
+        });
+    }
 }

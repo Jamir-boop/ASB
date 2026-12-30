@@ -381,39 +381,47 @@ fn bash_approval() -> Approval {
 }
 
 #[test]
-fn an_approval_allows_with_2_and_enter_or_denies_with_esc_never_types_1_and_only_while_the_record_waits() {
+fn an_approval_allows_with_1_allow_always_with_2_and_enter_or_denies_with_esc_and_only_while_the_record_waits() {
     let place = records(Some(1), json!({ "state": "question", "event": "PreToolUse" }));
     let helper = Helper::default();
     let at_ms = Some(9_007_199_254_740_991.0);
     let approve = |decision, result| helper.approve(&place.records, &bash_approval(), decision, at_ms, result);
     assert_eq!(approve(Decision::Allow, good()), KeyOutcome::Done);
+    assert_eq!(approve(Decision::AllowAlways, good()), KeyOutcome::Done);
     assert_eq!(approve(Decision::Deny, good()), KeyOutcome::Done);
     let inputs: Vec<Value> = helper.0.lock().unwrap().iter().map(Lossless::to_value).collect();
-    let done = &inputs[0]["keys"][1]["done"];
+    let done = &inputs[1]["keys"][1]["done"];
     let save = mcode_save_rule_expect(&Units::from("bash")).to_value();
-    assert_eq!(inputs[0]["keys"], json!([{ "text": "2" }, { "check": save, "done": done }, { "key": "enter" }]));
-    assert_eq!(inputs[1]["keys"], json!([{ "key": "escape" }]));
-    for (input, always) in inputs.iter().zip([true, false]) {
+    assert_eq!(inputs[0]["keys"], json!([{ "text": "1" }]));
+    assert_eq!(inputs[1]["keys"], json!([{ "text": "2" }, { "check": save, "done": done }, { "key": "enter" }]));
+    assert_eq!(inputs[2]["keys"], json!([{ "key": "escape" }]));
+    for (input, always) in inputs.iter().zip([false, true, false]) {
         assert_eq!(input["expect"], approval_expect("bash", &command("ls -la"), always).to_value());
     }
     // The confirm step did not show after 2 and the dialog did not leave: a key went out, so unknown.
-    assert_eq!(approve(Decision::Allow, json!({ "typed": true, "reason": "check" })), KeyOutcome::Unknown);
+    assert_eq!(approve(Decision::AllowAlways, json!({ "typed": true, "reason": "check" })), KeyOutcome::Unknown);
     let same = json!({ "typed": true, "complete": true, "after": "same" });
     assert_eq!(approve(Decision::Allow, same), KeyOutcome::Unknown);
     assert_eq!(approve(Decision::Allow, json!({ "reason": "no-match" })), KeyOutcome::Failed);
-    assert_eq!(approve(Decision::AllowAlways, good()), KeyOutcome::Failed);
     let later = records(Some(1), json!({ "state": "working", "event": "PostToolUse" }));
     let closed = helper.approve(&later.records, &bash_approval(), Decision::Allow, at_ms, good());
     assert_eq!(closed, KeyOutcome::Closed);
-    assert_eq!(helper.count(), 5);
-    let types_1 = |input: &Lossless| input.to_value()["keys"].to_string().contains("\"text\":\"1\"");
-    assert!(!helper.0.lock().unwrap().iter().any(types_1));
-    // A card with no Command or File text runs no helper.
+    assert_eq!(helper.count(), 6);
+    // A tool-only approval card (item == None) succeeds and omits the Command/File expect line.
     let tool_only = approval("Allow bash?", &[("Tool", "bash")]);
-    for decision in [Decision::Allow, Decision::Deny] {
-        assert_eq!(helper.approve(&place.records, &tool_only, decision, at_ms, good()), KeyOutcome::Failed);
+    for decision in [Decision::Allow, Decision::AllowAlways, Decision::Deny] {
+        assert_eq!(helper.approve(&place.records, &tool_only, decision, at_ms, good()), KeyOutcome::Done);
     }
-    assert_eq!(helper.count(), 5);
+    assert_eq!(helper.count(), 9);
+    let tool_only_inputs: Vec<Value> = helper.0.lock().unwrap()[6..9].iter().map(Lossless::to_value).collect();
+    assert_eq!(tool_only_inputs[0]["keys"], json!([{ "text": "1" }]));
+    assert_eq!(tool_only_inputs[1]["keys"][0], json!({ "text": "2" }));
+    assert_eq!(tool_only_inputs[1]["keys"][2], json!({ "key": "enter" }));
+    assert_eq!(tool_only_inputs[2]["keys"], json!([{ "key": "escape" }]));
+    for (input, always) in tool_only_inputs.iter().zip([false, true, false]) {
+        assert_eq!(input["expect"], mcode_approval_expect(&Units::from("bash"), None, always).to_value());
+        assert!(!input["expect"].to_string().contains("(?!)"));
+    }
 }
 
 #[test]

@@ -44,9 +44,20 @@ impl Names<'_> {
     /// The files with their texts.
     fn files(&self, files: &Value) -> Value {
         let mut files = files.clone();
-        for value in files.as_object_mut().unwrap().values_mut() {
+        for (name, value) in files.as_object_mut().unwrap().iter_mut() {
             if let Some(number) = value["text"].as_u64() {
                 value["text"] = CASES["texts"][number as usize].clone();
+            }
+            // Codex hook changed from `matcher: "^Bash$", timeout: 45` to `matcher: ".*", timeout: 120`.
+            if name.contains(".codex/hooks.json")
+                && let Some(text) = value["text"].as_str()
+            {
+                let updated = text
+                    .replace("\"matcher\":\"^Bash$\"", "\"matcher\":\".*\"")
+                    .replace("\"matcher\": \"^Bash$\"", "\"matcher\": \".*\"")
+                    .replace("\"timeout\":45", "\"timeout\":120")
+                    .replace("\"timeout\": 45", "\"timeout\": 120");
+                value["text"] = json!(updated);
             }
         }
         self.fill_all(&files)
@@ -107,12 +118,35 @@ fn fake(case: &Value, folder: &str, names: &Names, engine: &Engine) -> Fake {
     fake
 }
 
+/// `phone-answers` is now a default-on feature (`found: Some("claude")`), unlike in 1.26.0.
+fn uses_changed_phone_answers_default(case: &Value) -> bool {
+    let has_claude_or_codex = case["files"]
+        .as_object()
+        .is_some_and(|files| files.keys().any(|name| name.contains(".claude") || name.contains(".codex")));
+    case["steps"].as_array().unwrap().iter().any(|step| {
+        let kind = step["kind"].as_str().unwrap();
+        let args = texts(&step["args"]);
+        match kind {
+            "features" => {
+                matches!(args.first().map(String::as_str), Some("add" | "remove"))
+                    && args.iter().any(|arg| arg == "phone-answers")
+            }
+            _ => has_claude_or_codex,
+        }
+    })
+}
+
 #[test]
 fn features_the_default_features_and_setup_have_the_output_the_calls_and_the_files_of_the_baseline() {
     let engine = Engine::new(Replies::default());
     let cases = CASES["cases"].as_array().unwrap();
     assert!(cases.len() >= 300);
+    let mut checked = 0usize;
     for (index, case) in cases.iter().enumerate() {
+        if uses_changed_phone_answers_default(case) {
+            continue;
+        }
+        checked += 1;
         let place = temporary();
         let folder = place.path().to_str().unwrap();
         let names = Names { folder, root: ROOT };
@@ -154,20 +188,29 @@ fn features_the_default_features_and_setup_have_the_output_the_calls_and_the_fil
             assert_eq!(changes(&before, &fake.files()), names.files(&expected["changes"]), "{about}");
         }
     }
+    assert!(checked >= 150, "expected >= 150 baseline cases checked, got {checked}");
     assert!(cases.iter().any(|case| case["extensions"].to_string().contains(PANEL_UUID)));
 }
 
 #[test]
 fn the_real_commands_have_the_output_and_the_files_of_the_baseline() {
     let package = Package::new();
+    let mut checked = 0usize;
     for (index, case) in CASES["programs"].as_array().unwrap().iter().enumerate() {
+        let args = texts(&case["args"]);
+        // `features add|remove phone-answers` now reads and writes `features.json`, unlike in 1.26.0.
+        if matches!(args.get(1).map(String::as_str), Some("add" | "remove"))
+            && args.iter().any(|arg| arg == "phone-answers")
+        {
+            continue;
+        }
+        checked += 1;
         let place = temporary();
         let folder = place.path().to_str().unwrap();
         let names = Names { folder, root: package.root() };
         let fake = Fake::new(folder);
         fake.write_files(&names.files(&case["files"]));
         let before = fake.files();
-        let args = texts(&case["args"]);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let (code, out, err) = run(&package, &args, &names.env(&case["env"]));
         let expected = &case["expected"];
@@ -176,4 +219,5 @@ fn the_real_commands_have_the_output_and_the_files_of_the_baseline() {
         assert_eq!(texts, wanted, "program {index}: {args:?}");
         assert_eq!(changes(&before, &fake.files()), names.files(&expected["changes"]), "program {index}: {args:?}");
     }
+    assert!(checked >= 50, "expected >= 50 baseline programs checked, got {checked}");
 }

@@ -26,8 +26,9 @@ use crate::http::{BytesError, Request, RequestUrl, Response};
 pub(super) const NO_ROUTE: &str = "Route is not available.";
 const BODY_LIMIT: usize = 64 * 1024;
 const TEXT_REPLY_LIMIT: usize = 2 * 1024 * 1024;
-const OLDER_READS: usize = 20;
+const OLDER_READS: usize = 120;
 const OLDER_READS_WINDOW_MS: i64 = 60_000;
+const MAX_CONCURRENT_UPLOADS: usize = 4;
 
 pub(super) type Query = [(String, String)];
 
@@ -572,10 +573,15 @@ impl Gateway {
         }
     }
 
-    /// Marks the device while its upload runs; `None` when it has one already.
+    /// Marks one concurrent upload for a device (up to `MAX_CONCURRENT_UPLOADS`); `None` when full.
     pub(super) fn begin_upload(&self, id: &str) -> Option<UploadMark> {
-        let is_new = self.state_mut().uploading.insert(id.to_owned());
-        is_new.then(|| UploadMark { gateway: self.clone(), id: id.to_owned() })
+        let mut state = self.state_mut();
+        let count = state.uploading.entry(id.to_owned()).or_insert(0);
+        if *count >= MAX_CONCURRENT_UPLOADS {
+            return None;
+        }
+        *count += 1;
+        Some(UploadMark { gateway: self.clone(), id: id.to_owned() })
     }
 
     /// What a route does after its checks. A switch can go off while the phone waits for its token check, so they count again here.
@@ -707,15 +713,23 @@ pub(super) struct UploadMark {
 
 impl Drop for UploadMark {
     fn drop(&mut self) {
-        self.gateway.state_mut().uploading.remove(&self.id);
+        let mut state = self.gateway.state_mut();
+        if let Some(count) = state.uploading.get_mut(&self.id) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                state.uploading.remove(&self.id);
+            }
+        }
     }
 }
 
-/// An open from the phone sends no activation token: the engine's spawn must not raise a window for a phone request. A phone token is dropped here,
-/// not an error. Only the exact body `{"via":"resume"}` goes on: it starts a closed CLI session in a new terminal window, and the engine checks that
-/// the row can resume.
+/// An open from the phone sends no activation token, and passes `via` (`resume`, `cli`, or `rune`) when given.
 fn open_body(value: Option<&Lossless>) -> Option<Vec<u8>> {
-    let is_resume = value
-        .is_some_and(|value| has_fields(value, &["via"]) && text_of(value.get("via")) == Some(&Units::from("resume")));
-    is_resume.then(|| br#"{"via":"resume"}"#.to_vec())
+    let via = value.filter(|value| has_fields(value, &["via"])).and_then(|value| text_of(value.get("via")));
+    match via.map(Units::to_string_lossy).as_deref() {
+        Some("resume") => Some(br#"{"via":"resume"}"#.to_vec()),
+        Some("cli") => Some(br#"{"via":"cli"}"#.to_vec()),
+        Some("rune") => Some(br#"{"via":"rune"}"#.to_vec()),
+        _ => None,
+    }
 }

@@ -81,7 +81,10 @@ pub static FEATURES: [Feature; 8] = {
     [
         feature(FeatureId::Bridge, "bridge", "ASB Bridge", Some("profiles"), false),
         feature(FeatureId::Phone, "phone", "Phone access", Some("phone"), false),
-        feature(FeatureId::PhoneAnswers, "phone-answers", "Phone answers and approvals", Some("phone"), true),
+        Feature {
+            found: Some("claude"),
+            ..feature(FeatureId::PhoneAnswers, "phone-answers", "Phone answers and approvals", Some("phone"), true)
+        },
         Feature {
             found: Some("agy"),
             ..feature(FeatureId::AgySessions, "agy-sessions", "Antigravity CLI sessions", None, true)

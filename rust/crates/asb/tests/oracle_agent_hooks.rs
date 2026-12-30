@@ -266,10 +266,16 @@ fn play(case: &Value, root: &Path, index: usize) -> Value {
     }
     let mut found = BTreeMap::new();
     list_files(&dir, "", &mut found);
+    let outer_agy =
+        asb_core::focus::agy_process(std::process::id(), |pid, name| fs::read_to_string(format!("/proc/{pid}/{name}")))
+            .map(|process| format!(",\"agyPid\":{},\"agyStartTicks\":\"{}\"", process.pid, process.start_ticks));
     let normal = |text: &str| {
         let mut text = text.replace(dir.to_str().unwrap(), "<D>");
         if !identity.is_empty() {
             text = text.replace(&identity, "\"agyPid\":<pid>,\"agyStartTicks\":\"<ticks>\"");
+        }
+        if let Some(outer) = &outer_agy {
+            text = text.replace(outer, "");
         }
         compress(&hide_times(&text, started_ms))
     };

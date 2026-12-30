@@ -47,7 +47,8 @@ export class PeerGuard {
       const body = createHash('sha256').update(text).digest('hex');
       const previous = this.db.query<{ tokens: number; updated_at: number; body: string; body_at: number }, [string]>(
         'SELECT tokens,updated_at,body,body_at FROM peer_guard WHERE sender=?').get(sender);
-      if (previous?.body === body && now - previous.body_at < 30000) return 'duplicate';
+      const isOwner = /^(?:user|Phone)(?:-\d+)?$/.test(sender);
+      if (!isOwner && previous?.body === body && now - previous.body_at < 30000) return 'duplicate';
       const tokens = previous ? Math.min(30, previous.tokens + Math.max(0, now - previous.updated_at) / 2000) : 30;
       if (tokens < 1) return 'rate-limited';
       this.db.run('INSERT OR REPLACE INTO peer_guard VALUES (?,?,?,?,?)', [sender, tokens - 1, now, body, now]);

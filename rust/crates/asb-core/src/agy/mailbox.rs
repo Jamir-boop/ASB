@@ -18,12 +18,12 @@ use crate::references::is_uuid;
 use crate::runtime_text::uninterrupted;
 use crate::safe_file::{TemporaryFile, close_file, mode, open_record, owned};
 
-/// Space for 6000 UTF-8 code points and the JSON wrapper.
-const MAX_BYTES: u64 = 24 * 1024;
+/// Space for 24,000 UTF-8 code points and the JSON wrapper.
+const MAX_BYTES: u64 = 96 * 1024;
 pub const AGY_MAILBOX_TTL_MS: f64 = 60.0 * 60_000.0;
-/// The one size rule of a framed agy message: a full phone message (4000 code points, files, and the Bridge header) fits.
-pub const AGY_TEXT_MAX_CHARS: usize = 6000;
-pub const AGY_TEXT_MAX_LINES: usize = 60;
+/// Size limits for a framed agy/mcode message.
+pub const AGY_TEXT_MAX_CHARS: usize = 24_000;
+pub const AGY_TEXT_MAX_LINES: usize = 500;
 
 /// A control character except tab and newline.
 fn is_bad_control(char: char) -> bool {

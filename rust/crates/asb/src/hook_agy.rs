@@ -28,7 +28,7 @@ use asb_core::safe_file::{create_private_dir, open_no_follow};
 
 use crate::hook::{
     MAX_INPUT, MAX_SHOWN, RecordTools, Reply, end_after, is_small_file, is_text, is_truthy, item, object, object_of,
-    open_request, read_input, text_in, text_of, whole, write_record,
+    open_request, read_input, text_in, text_of, write_record,
 };
 
 const MAX_TITLE_INPUT: usize = 64 * 1024;
@@ -226,7 +226,22 @@ fn question_body(hook: &Lossless) -> Option<Lossless> {
 /// Never the content of a file or of an edit.
 fn approval_body(hook: &Lossless, tool: &str) -> Option<Lossless> {
     let args = hook.get("toolCall")?.get("args")?;
-    let shown = |key| whole(args.get(key), MAX_SHOWN).filter(|text| !text.is_empty()).cloned();
+    let shown = |key| {
+        let Lossless::String(text) = args.get(key)? else { return None };
+        let clean: Units = text
+            .as_slice()
+            .iter()
+            .copied()
+            .filter(|unit| !crate::hook::is_hidden_unit(*unit))
+            .collect::<Vec<_>>()
+            .into();
+        let clean = if clean.len() > MAX_SHOWN {
+            clean.slice(0, Some(MAX_SHOWN as isize - 1)).between("", "…")
+        } else {
+            clean
+        };
+        (!clean.is_empty()).then_some(clean)
+    };
     let (title, mut display) = match tool {
         "run_command" => ("Allow a shell command?", vec![item("Command", shown("CommandLine")?, true)]),
         "write_file" => ("Allow a new file?", vec![item("File", shown("Path")?, true)]),
@@ -237,15 +252,13 @@ fn approval_body(hook: &Lossless, tool: &str) -> Option<Lossless> {
         let size = text_in(args, "Content").map_or(0, Units::len);
         display.push(item("Size", (&*format!("{size} characters")).into(), false));
     }
-    let mut approval = vec![
+    let approval = vec![
         ("kind", text_of("tool")),
         ("title", text_of(title)),
         ("display", Lossless::Array(display)),
         ("note", Lossless::Bool(false)),
+        ("allowAlwaysLabel", text_of("Always allow")),
     ];
-    if tool == "run_command" {
-        approval.push(("allowAlwaysLabel", text_of("Always allow")));
-    }
     request_body(hook, "approval", object(approval))
 }
 

@@ -303,12 +303,16 @@ fn the_row_shows_the_next_step_card_with_its_live_state_only_with_the_switch_and
         super::panics::put_wake_files(&world.home);
         assert_eq!(question().await, held("Answer on the PC: the ASB message relay is not running."));
         world.relay.is_running.set(true);
-        assert_eq!(question().await, Some(live));
-        // The switch off: no card, and no text of the ask in the list.
+        assert_eq!(question().await, Some(live.clone()));
+        // The switch off: phone gets no card and no text of the ask, while the desktop board still sees it.
         is_on.set(false);
-        let list = world.client.get("/api/dashboard?force=1&text=1").await;
-        assert_eq!(list.json()["threads"][0].get("question"), None);
-        assert!(!list.body.contains("Synthetic wrap-up ask"));
+        let phone = world
+            .client
+            .send("GET", "/api/dashboard?force=1&text=1", &[("x-asb-phone-device-id", "a1b2c3d4e5f6")], None)
+            .await;
+        assert_eq!(phone.json()["threads"][0].get("question"), None);
+        assert!(!phone.body.contains("Synthetic wrap-up ask"));
+        assert_eq!(question().await, Some(live));
         is_on.set(true);
         // An open request of the hook: its own card, never a second one.
         let asked = json!([{ "question": "Hook question?", "options": [{ "label": "Yes" }], "multiSelect": false }]);
@@ -753,9 +757,9 @@ fn the_mute_route_takes_exactly_one_allowed_duration_and_sets_the_end_with_the_s
     });
 }
 
-/// `phone-messages.test.mjs` 586
+/// `phone-messages.test.mjs` 586: phone switches default to on and can be toggled independently.
 #[test]
-fn the_settings_route_takes_the_message_switch_without_message_text_but_refuses_question_answers() {
+fn the_settings_route_toggles_phone_switches_independently() {
     run(async {
         let world = World::new(&[], |home, options| {
             let options_of_phone =
@@ -767,12 +771,13 @@ fn the_settings_route_takes_the_message_switch_without_message_text_but_refuses_
             let body = with(json!({ "enabled": false, "bindAddresses": [], "port": 4630 }), change);
             world.post("/api/phone/settings", &body).await
         };
-        let refused = post(json!({ "answer": true })).await;
-        assert_eq!(refused, (400, json!({ "error": "Turn on message text first." })));
-        assert_eq!(post(json!({ "message": 1 })).await.0, 400);
-        assert_eq!(post(json!({ "message": true })).await.0, 200);
+        let initial = world.client.get("/api/phone").await.json();
+        assert_eq!(fields(&initial, ["sendText", "answer", "approve", "message"]), json!([true, true, true, true]));
+        assert_eq!(post(json!({ "sendText": false, "answer": true })).await.0, 200);
+        assert_eq!(post(json!({ "sendText": false, "message": 1 })).await.0, 400);
+        assert_eq!(post(json!({ "sendText": false, "message": true })).await.0, 200);
         let status = world.client.get("/api/phone").await.json();
-        assert_eq!(fields(&status, ["sendText", "message"]), json!([false, true]));
+        assert_eq!(fields(&status, ["sendText", "answer", "message"]), json!([false, true, true]));
         world.stop().await;
     });
 }

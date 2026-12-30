@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use asb_core::agy::mailbox::{safe_agy_text, typed_agy_text};
+use asb_core::agy::mailbox::typed_agy_text;
 use asb_core::focus::{is_digits, is_kitty_listen_on};
 use asb_core::folder::read_dir_sorted;
 use asb_core::js::{self, Lossless, Units};
@@ -479,7 +479,7 @@ pub async fn deliver_claude_native_with_deps(
 
     if fd0.starts_with("/dev/pts/") || fd0.starts_with("/dev/tty") {
         let clean = typed_agy_text(&text.to_string_lossy(), true);
-        if !safe_agy_text(&clean) {
+        if clean.is_empty() {
             return Ok(ClaudeNativeOutcome::Fallback);
         }
         let Ok(raw_env) = (deps.read_file)(format!("/proc/{pid}/environ")).await else {

@@ -80,7 +80,7 @@ fn bearer_authentication_needs_the_exact_token_and_hello_reports_the_paired_devi
         let wanted = json!({
             "api": 1, "asbVersion": "1.8.1", "deviceId": id, "serverName": "Test PC & lab",
             "addresses": [{ "kind": "lan", "address": LOOPBACK }], "port": f.port.get(), "machineId": machine_id, "engines": [],
-            "sendText": false, "answer": false, "approve": false, "message": false, "chatTools": true, "files": false,
+            "sendText": true, "answer": true, "approve": true, "message": true, "chatTools": true, "files": true,
         });
         assert_eq!(f.get("/phone/v1/hello", &token).await.text(), wanted.to_string());
     });

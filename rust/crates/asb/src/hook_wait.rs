@@ -13,11 +13,11 @@ use asb_engine::instance::{InstanceReply, RequestOptions, read_service_runtime, 
 
 use crate::hook::{
     MAX_INPUT, MAX_SHOWN, Reply, end_after, is_hidden_unit, is_text, item, object, object_of, read_input, text_in,
-    text_of, whole,
+    text_of,
 };
 
 /// The Codex app shows its own approval after this time.
-const CODEX_LIMIT: Duration = Duration::from_secs(30);
+const CODEX_LIMIT: Duration = Duration::from_secs(120);
 const POLL_LIMIT: Duration = Duration::from_secs(30);
 const OPEN_LIMIT: Duration = Duration::from_secs(2);
 const MAX_REPLY: usize = 1024 * 1024;
@@ -88,19 +88,25 @@ pub fn claude_approval(hook: &Lossless) -> Option<Lossless> {
     let tool = name.to_string_lossy();
     if tool == "ExitPlanMode" {
         // A subagent's plan stays on the PC: what its session setMode does is not proven.
-        if hook.get("agent_id").is_some() {
+        if hook.get("agent_id").is_some_and(|id| *id != Lossless::Null) {
             return None;
         }
-        let plan = whole(field("plan"), MAX_PLAN).filter(|plan| !plan.is_empty())?;
+        let plan = field("plan")
+            .and_then(|value| if let Lossless::String(text) = value { Some(shown(text, MAX_PLAN)) } else { None })
+            .filter(|plan| !plan.is_empty())?;
         let after = units("Bypass permissions mode, if this session allows it");
         return Some(object([
             ("kind", text_of("plan")),
             ("title", text_of("Approve this plan?")),
             ("note", Lossless::Bool(true)),
-            ("display", Lossless::Array(vec![item("Plan", plan.clone(), false), item("After approval", after, false)])),
+            ("display", Lossless::Array(vec![item("Plan", plan, false), item("After approval", after, false)])),
         ]));
     }
-    let main_text = |label: &str, key: &str, max: usize| Some(item(label, whole(field(key), max)?.clone(), true));
+    let main_text = |label: &str, key: &str, max: usize| {
+        let Some(Lossless::String(text)) = field(key) else { return None };
+        let value = shown(text, max);
+        (!value.is_empty()).then(|| item(label, value, true))
+    };
     let part = |label: &str, key: &str| {
         field(key).and_then(|value| {
             if let Lossless::String(text) = value { Some(item(label, shown(text, 500), false)) } else { None }
@@ -137,12 +143,20 @@ pub fn claude_approval(hook: &Lossless) -> Option<Lossless> {
     };
     let is_subagent = hook.get("agent_id").is_some_and(|id| *id != Lossless::Null);
     let title = name.between("Allow ", if is_subagent { " for a subagent?" } else { "?" });
-    Some(object([
+    let mut approval = vec![
         ("kind", text_of("tool")),
         ("title", cut(title, 300).into()),
         ("display", Lossless::Array(display)),
         ("note", Lossless::Bool(true)),
-    ]))
+    ];
+    if has_permission_suggestions(hook) {
+        approval.push(("allowAlwaysLabel", text_of("Always allow")));
+    }
+    Some(object(approval))
+}
+
+fn has_permission_suggestions(hook: &Lossless) -> bool {
+    matches!(hook.get("permission_suggestions"), Some(Lossless::Array(items)) if !items.is_empty())
 }
 
 /// `name.split('__')[1]` of a name that starts with `mcp__`.
@@ -153,18 +167,40 @@ fn server_in(name: &Units) -> Units {
 }
 
 fn codex_approval(hook: &Lossless) -> Option<Lossless> {
-    if !is_text(hook.get("tool_name"), "Bash") {
+    let name = text_in(hook, "tool_name")?;
+    let is_bad = |unit: &u16| is_hidden_unit(*unit) || matches!(unit, 0x09 | 0x0a);
+    if name.is_empty() || name.as_slice().iter().any(is_bad) {
         return None;
     }
-    let command = whole(hook.get("tool_input").and_then(|input| input.get("command")), MAX_SHOWN)?;
-    let folder = whole(hook.get("cwd"), MAX_SHOWN)?;
+    let input = hook.get("tool_input").filter(|input| matches!(input, Lossless::Object(_)));
+    let field = |key: &str| input.and_then(|input| input.get(key));
+    let shown_text = |value: Option<&Lossless>, max: usize| match value {
+        Some(Lossless::String(text)) => {
+            let value = shown(text, max);
+            (!value.is_empty()).then_some(value)
+        }
+        _ => None,
+    };
+    let tool = name.to_string_lossy();
+    let (title, display) = if tool == "Bash" {
+        let command = shown_text(field("command"), MAX_SHOWN)?;
+        let mut display = vec![item("Command", command, true)];
+        if let Some(folder) = shown_text(hook.get("cwd"), MAX_SHOWN) {
+            display.push(item("Folder", folder, true));
+        }
+        (units("Allow a shell command?"), display)
+    } else {
+        let mut display = Vec::new();
+        if let Some(folder) = shown_text(hook.get("cwd"), MAX_SHOWN) {
+            display.push(item("Folder", folder, true));
+        }
+        display.push(input_names(input));
+        (cut(name.between("Allow ", "?"), 300), display)
+    };
     Some(object([
         ("kind", text_of("tool")),
-        ("title", text_of("Allow a shell command?")),
-        (
-            "display",
-            Lossless::Array(vec![item("Command", command.clone(), true), item("Folder", folder.clone(), true)]),
-        ),
+        ("title", title.into()),
+        ("display", Lossless::Array(display)),
         ("note", Lossless::Bool(true)),
     ]))
 }
@@ -210,26 +246,43 @@ impl<'a> Request<'a> {
             return Some(object([allow, ("updatedInput", input)]));
         }
         let decision = reply.get("decision");
-        if is_text(decision, "allow") {
-            if !is_plan {
-                return Some(object([allow]));
+        if is_text(decision, "allow") || is_text(decision, "allow_always") {
+            let is_always = is_text(decision, "allow_always");
+            if is_plan {
+                // Claude ignores a plan allow without updatedInput; the mode change is the owner's choice for a plan approval.
+                let mode = object([
+                    ("type", text_of("setMode")),
+                    ("mode", text_of("bypassPermissions")),
+                    ("destination", text_of("session")),
+                ]);
+                let input = self.hook.get("tool_input")?.clone();
+                return Some(object([
+                    allow,
+                    ("updatedInput", input),
+                    ("updatedPermissions", Lossless::Array(vec![mode])),
+                ]));
             }
-            // Claude ignores a plan allow without updatedInput; the mode change is the owner's choice for a phone plan approval.
-            let mode = object([
-                ("type", text_of("setMode")),
-                ("mode", text_of("bypassPermissions")),
-                ("destination", text_of("session")),
-            ]);
-            let input = self.hook.get("tool_input")?.clone();
-            return Some(object([allow, ("updatedInput", input), ("updatedPermissions", Lossless::Array(vec![mode]))]));
+            if is_always
+                && self.provider == Provider::Claude
+                && let Some(suggestions @ Lossless::Array(items)) = self.hook.get("permission_suggestions")
+                && !items.is_empty()
+            {
+                return Some(object([allow, ("updatedPermissions", suggestions.clone())]));
+            }
+            return Some(object([allow]));
         }
         if !is_text(decision, "deny") {
             return None;
         }
-        let words = if is_plan { "Keep planning" } else { "Denied from the phone" };
         let message = match reply.get("note") {
-            None => units(&format!("{words}.")),
-            Some(Lossless::String(note)) => note.between(&format!("{words}: "), ""),
+            None => units(if is_plan { "Keep planning." } else { "Denied." }),
+            Some(Lossless::String(note)) => {
+                if is_plan {
+                    note.between("Keep planning: ", "")
+                } else {
+                    note.clone()
+                }
+            }
             Some(_) => return None,
         };
         Some(object([("behavior", text_of("deny")), ("message", message.into())]))

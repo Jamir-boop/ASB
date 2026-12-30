@@ -295,20 +295,20 @@ impl Inner {
         keys.iter().find_map(|(provider, id)| requests.for_session(provider, id, Some(kind)))
     }
 
-    /// The open phone requests of a row: its hook requests, else its next-step card while the answer switch is on and the session asks no real question (the
-    /// card would answer the wrong question). The board gets the requests of a member row with no switch of this machine; the member applies its own ones.
+    /// The open requests of a row: its hook requests, else its next-step card when the session asks no real question.
+    /// The desktop board always gets all local and remote requests; phone callers respect the phone switches.
     pub(super) fn phone_requests(&self, row: &Row, is_board: bool) -> Vec<Lossless> {
         let mut requests = self.open_requests(row);
         if !requests.is_empty() {
             let kind =
                 |request: &Lossless| if is_approval(request) { RequestKind::Approval } else { RequestKind::Question };
-            requests.retain(|request| !is_on(row, key::REMOTE) || is_board || self.is_ready_for(kind(request)));
+            requests.retain(|request| is_board || self.is_ready_for(kind(request)));
             return requests;
         }
         // A next-step card of a local row, from the build; the card of a member row is one of its requests above.
         let card = row.hidden.next_step.as_ref().filter(|card| {
             let is_next_step = text_of(card.get("kind")).as_deref() == Some("next-step");
-            is_next_step && !row.hidden.real_question && (self.options.answer_ready)()
+            is_next_step && !row.hidden.real_question && (is_board || (self.options.answer_ready)())
         });
         card.cloned().into_iter().collect()
     }
@@ -408,8 +408,15 @@ impl Inner {
             requests.retain(|request| if is_approval(request) { !hides_approve } else { !hides_answer });
             requests
         };
-        let flags =
-            [hides_answer, hides_approve, hides_message, notes.is_some()].map(|flag| u8::from(flag).to_string());
+        let flags = [
+            hides_answer,
+            hides_approve,
+            hides_message,
+            notes.is_some(),
+            (self.options.answer_ready)(),
+            (self.options.approve_ready)(),
+        ]
+        .map(|flag| u8::from(flag).to_string());
         let form =
             ListForm { requests: &requests, hides_message, notes: notes.as_deref(), reader, has_question_text: true };
         kept_list(lists, format!("{}{}", flags.concat(), reader.name()), &plain, &form, board)

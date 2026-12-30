@@ -241,7 +241,7 @@ fn a_group_phone_token_works_on_the_phone_routes_and_pairing_and_revoking_follow
         assert_eq!(f.hello(&token).await["deviceId"], json!("abcdefabcdef"));
         assert_eq!(f.get("/phone/v1/dashboard", &token).await.status, 200);
         let seen = f.seen().remove(0);
-        assert_eq!((&*seen.url, seen.header("x-asb-phone-device-name")), ("/api/dashboard", Some("Shared")));
+        assert_eq!((&*seen.url, seen.header("x-asb-phone-device-name")), ("/api/dashboard?text=1", Some("Shared")));
         // The phone of the group is not a phone of this machine.
         assert_eq!(f.gateway.devices().await.unwrap().len(), 1);
         let after = f.pair("After").await;

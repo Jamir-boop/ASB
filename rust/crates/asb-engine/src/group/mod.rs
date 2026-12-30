@@ -995,8 +995,10 @@ impl MachineGroup {
     pub async fn answer_member(&self, row: &Row, answer: Lossless, device: Option<PeerDevice>) -> PeerReply {
         const CLOSED: &str = "This question is closed.";
         /// The other machine says why it cannot type the answer, or that a newer request replaced this one.
-        const SHOWN: [&str; 5] = [
+        const SHOWN: [&str; 7] = [
             "Cannot answer in agy now. Answer on the PC.",
+            "Cannot answer in MiniMax Code now. Answer on the PC.",
+            "ASB typed the answer, but MiniMax Code still shows the request. Answer on the PC.",
             AGY_NO_FORM,
             REPLACED_ERROR,
             NATIVE_UNAVAILABLE,
@@ -1606,16 +1608,16 @@ impl MachineGroup {
         Ok(reply)
     }
 
-    /// Contract P2b §3: a message of a board cannot have files.
     async fn member_message(&self, value: Option<Lossless>, caller: &str) -> Result<PeerReply, HttpError> {
         const KEYS: [&str; 4] = ["threadId", "messageId", "text", "device"];
         let value = value.unwrap_or(Lossless::Null);
         let files = value.get("files").cloned();
-        let is_from_board = files.is_none() && value.get("board") == Some(&Lossless::Bool(true));
+        let is_from_board = value.get("board") == Some(&Lossless::Bool(true));
         let mut keys = KEYS.to_vec();
         if files.is_some() {
             keys.push("files");
-        } else if is_from_board {
+        }
+        if is_from_board {
             keys.push("board");
         }
         let thread_id = thread_id_of(&value).filter(|_| has_fields(&value, &keys));

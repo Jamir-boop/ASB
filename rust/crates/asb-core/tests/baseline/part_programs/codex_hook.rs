@@ -23,10 +23,10 @@ fn item(matcher: &str, command: &str, timeout: u32) -> Value {
     json!({ "matcher": matcher, "hooks": [{ "type": "command", "command": command, "timeout": timeout }] })
 }
 fn entry() -> Value {
-    item("^Bash$", "/opt/asb-test/bin/asb agent codex-wait", 45)
+    item(".*", "/opt/asb-test/bin/asb agent codex-wait", 120)
 }
 fn old() -> Value {
-    item("^Bash$", "/opt/old asb agent codex-wait", 45)
+    item(".*", "/opt/old asb agent codex-wait", 120)
 }
 fn theirs() -> Value {
     json!({ "matcher": "^Bash$", "hooks": [{ "type": "command", "command": "/opt/check" }] })
@@ -117,8 +117,8 @@ fn codex_status_matches_the_command_matcher_timeout_and_number_of_asb_hooks() {
         (value(&[entry(), theirs()]), "installed"),
         (value(&[theirs(), wrong_type]), "not installed"),
         (value(&[old()]), "other launcher"),
-        (value(&[item("Bash", command, 45)]), "other launcher"),
-        (value(&[item("^Bash$", command, 30)]), "other launcher"),
+        (value(&[item("^Bash$", command, 120)]), "other launcher"),
+        (value(&[item(".*", command, 45)]), "other launcher"),
         (value(&[entry(), entry()]), "other launcher"),
     ];
     for (index, (input, state)) in cases.into_iter().enumerate() {

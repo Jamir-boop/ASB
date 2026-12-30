@@ -461,14 +461,16 @@ fn a_member_answer_and_a_member_message_take_a_device_only_with_a_good_id_and_na
         }
         assert_eq!(answer(json!({ "extraneous": 1 })).await, failure(400, "Invalid answer."));
         assert_eq!(server.calls.borrow().len(), count);
-        // The switch counts for a phone only, and a message of a board has no files.
+        // The switch counts for a phone only; a board message may carry files too.
         world.gateway.can_message.set(false);
         let device = json!({ "id": "a", "name": "x" });
         assert_eq!(message(json!({ "device": device })).await, failure(404, "Route is not available."));
         assert_eq!(message(json!({ "device": device, "board": true })).await, json!([200, { "sent": true }]));
         assert_eq!(server.last_call()[6], true);
         let with_files = json!({ "device": device, "board": true, "files": [hex("b")] });
-        assert_eq!(message(with_files).await, failure(400, "Invalid message."));
+        assert_eq!(message(with_files).await, json!([200, { "sent": true }]));
+        assert_eq!(server.last_call()[5], format!("{}:a", pin("b")));
+        assert_eq!(server.last_call()[6], true);
         world.gateway.can_message.set(true);
         assert_eq!(message(json!({ "device": device, "files": [hex("b")] })).await, json!([200, { "sent": true }]));
         assert_eq!(server.last_call()[5], format!("{}:a", pin("b")));

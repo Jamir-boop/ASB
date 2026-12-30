@@ -214,16 +214,65 @@ fn codex_decisions_have_the_exact_output_and_only_the_approval_fields_go_to_the_
     let body = json!({ "provider": "codex", "sessionKey": input["session_id"], "approval": approval });
     for (end, expected) in [
         (json!({ "state": "answered", "decision": "allow" }), decision(ALLOW)),
-        (json!({ "state": "answered", "decision": "deny" }), deny("Denied from the phone.")),
+        (json!({ "state": "answered", "decision": "allow_always" }), decision(ALLOW)),
+        (json!({ "state": "answered", "decision": "deny" }), deny("Denied.")),
         (
             json!({ "state": "answered", "decision": "deny", "note": "Use a different folder." }),
-            deny("Denied from the phone: Use a different folder."),
+            deny("Use a different folder."),
         ),
     ] {
         let home = Home::answered(end);
         assert_eq!(home.output("codex-wait", &input), expected);
         assert_eq!(home.requests(), wait_requests(body.clone()));
     }
+}
+
+#[test]
+fn codex_accepts_non_bash_tools_and_sanitizes_long_or_hidden_inputs() {
+    let read = json!({
+        "hook_event_name": "PermissionRequest",
+        "session_id": "codex-test-thread",
+        "tool_name": "Read",
+        "cwd": "/work/\u{1b}demo",
+        "tool_input": { "path": "/work/a.txt", "limit": 20 }
+    });
+    let home = Home::answered(json!({ "state": "answered", "decision": "allow" }));
+    assert_eq!(home.output("codex-wait", &read), decision(ALLOW));
+    let expected_read = json!({
+        "provider": "codex",
+        "sessionKey": "codex-test-thread",
+        "approval": {
+            "kind": "tool",
+            "title": "Allow Read?",
+            "display": [
+                { "label": "Folder", "text": "/work/demo", "mono": true },
+                { "label": "Input", "text": "path, limit", "mono": false }
+            ],
+            "note": true
+        }
+    });
+    assert_eq!(home.requests(), wait_requests(expected_read));
+
+    let long_bash = json!({
+        "hook_event_name": "PermissionRequest",
+        "session_id": "codex-test-thread",
+        "tool_name": "Bash",
+        "cwd": false,
+        "tool_input": { "command": format!("safe\u{202e}{}", "x".repeat(4000)) }
+    });
+    let home = Home::answered(json!({ "state": "answered", "decision": "deny" }));
+    assert_eq!(home.output("codex-wait", &long_bash), deny("Denied."));
+    let expected_bash = json!({
+        "provider": "codex",
+        "sessionKey": "codex-test-thread",
+        "approval": {
+            "kind": "tool",
+            "title": "Allow a shell command?",
+            "display": [{ "label": "Command", "text": format!("safe{}…", "x".repeat(3995)), "mono": true }],
+            "note": true
+        }
+    });
+    assert_eq!(home.requests(), wait_requests(expected_bash));
 }
 
 #[test]
@@ -273,12 +322,11 @@ fn an_input_that_the_phone_cannot_show_whole_and_bad_input_send_no_request() {
         codex_with("hook_event_name", json!("PreToolUse")),
         codex_with("session_id", json!("")),
         codex_with("session_id", json!(42)),
-        codex_with("tool_name", json!("Read")),
-        codex_with("tool_name", json!("AskUserQuestion")),
-        codex_with("cwd", json!(false)),
-        codex_with("cwd", json!("/a\u{1b}/b")),
-        codex_with("tool_input", json!({ "command": "safe\u{202e}unsafe" })),
-        codex_with("tool_input", json!({ "command": long(4001) })),
+        codex_with("tool_name", json!("")),
+        codex_with("tool_name", json!("Bad\u{202e}Tool")),
+        codex_with("tool_name", json!("a\nb")),
+        codex_with("tool_input", json!({ "command": "" })),
+        codex_with("tool_input", json!({ "command": "\u{202e}" })),
         codex_with("pad", json!(" ".repeat(256 * 1024))),
     ];
     let mut subagent_plan = permission("ExitPlanMode", json!({ "plan": "Synthetic plan" }));
@@ -291,25 +339,14 @@ fn an_input_that_the_phone_cannot_show_whole_and_bad_input_send_no_request() {
         subagent_plan,
         other_event,
         no_session,
-        permission("Bash", json!({ "command": long(4001) })),
-        permission("Bash", json!({ "command": "echo \u{1b}[0m" })),
-        // A direction or invisible mark could make the shown text differ from the real one.
-        permission("Bash", json!({ "command": "echo \u{202e}gnp.exe" })),
-        permission("Bash", json!({ "command": "rm\u{200b} -rf x" })),
-        permission("Bash", json!({ "command": "echo \u{85}" })),
-        permission("Bash", json!({ "command": "\u{feff}ls" })),
-        permission("Write", json!({ "file_path": format!("/{}", long(4000)), "content": "" })),
-        permission("Write", json!({ "file_path": "/work/\u{202e}txt.sh", "content": "" })),
-        permission("Edit", json!({ "file_path": "/a\u{1b}b" })),
-        permission("NotebookEdit", json!({ "notebook_path": "/n\u{7}" })),
-        permission("WebFetch", json!({ "url": format!("https://example.com/{}", long(2000)), "prompt": "x" })),
-        permission("WebFetch", json!({ "url": "https://example.com/\u{1b}" })),
-        permission("WebFetch", json!({ "url": "https://example.com/\u{202e}" })),
+        permission("Bash", json!({ "command": "" })),
+        permission("Bash", json!({ "command": "\u{1b}\u{202e}" })),
+        permission("Write", json!({ "file_path": "", "content": "" })),
+        permission("Edit", json!({ "file_path": "\u{1b}" })),
+        permission("NotebookEdit", json!({ "notebook_path": "\u{7}" })),
+        permission("WebFetch", json!({ "url": "\u{202e}", "prompt": "x" })),
         permission("Synthetic\u{202e}Tool", json!({})),
-        permission("ExitPlanMode", json!({ "plan": long(16_001), "planFilePath": "/p.md" })),
-        permission("ExitPlanMode", json!({ "plan": "Synthetic \u{202e}plan" })),
-        permission("ExitPlanMode", json!({ "plan": "Synthetic\u{200b}plan" })),
-        permission("ExitPlanMode", json!({ "plan": "\u{feff}Synthetic plan" })),
+        permission("ExitPlanMode", json!({ "plan": "\u{200b}" })),
         permission("ExitPlanMode", json!({ "plan": 5 })),
         permission("ExitPlanMode", json!({ "plan": ["Synthetic plan"] })),
         permission("ExitPlanMode", json!({ "plan": "" })),
@@ -401,17 +438,37 @@ fn the_claude_hook_prints_the_exact_allow_and_deny_decisions_of_the_phone() {
     let body = json!({ "provider": "claude", "sessionKey": SESSION, "approval": approval });
     assert_eq!(home.requests(), wait_requests(body));
     for (end, expected) in [
-        (json!({ "state": "answered", "decision": "deny" }), deny("Denied from the phone.")),
+        (json!({ "state": "answered", "decision": "deny" }), deny("Denied.")),
         (
             json!({ "state": "answered", "decision": "deny", "note": "Use the test folder" }),
-            deny("Denied from the phone: Use the test folder"),
+            deny("Use the test folder"),
         ),
         (with_extra_fields("allow"), decision(ALLOW)),
-        (with_extra_fields("deny"), deny("Denied from the phone.")),
+        (with_extra_fields("deny"), deny("Denied.")),
         (json!({ "state": "answered", "decision": "maybe" }), String::new()),
     ] {
         assert_eq!(Home::answered(end).output("claude-wait", &bash), expected);
     }
+}
+
+#[test]
+fn claude_allow_always_returns_updated_permissions_when_suggestions_exist() {
+    let suggestions = r#"[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"echo *"}],"behavior":"allow","destination":"session"}]"#;
+    let mut bash = permission("Bash", json!({ "command": "echo synthetic" }));
+    bash["permission_suggestions"] = serde_json::from_str(suggestions).unwrap();
+
+    let always = Home::answered(json!({ "state": "answered", "decision": "allow_always" }));
+    let expected_always = format!(r#"{{"behavior":"allow","updatedPermissions":{suggestions}}}"#);
+    assert_eq!(always.output("claude-wait", &bash), decision(&expected_always));
+    assert_eq!(always.requests()[0][3]["approval"]["allowAlwaysLabel"], "Always allow");
+
+    let once = Home::answered(json!({ "state": "answered", "decision": "allow" }));
+    assert_eq!(once.output("claude-wait", &bash), decision(ALLOW));
+
+    let plain = permission("Bash", json!({ "command": "echo synthetic" }));
+    let no_suggestions = Home::answered(json!({ "state": "answered", "decision": "allow_always" }));
+    assert_eq!(no_suggestions.output("claude-wait", &plain), decision(ALLOW));
+    assert_eq!(no_suggestions.requests()[0][3]["approval"].get("allowAlwaysLabel"), None);
 }
 
 #[test]
@@ -472,7 +529,10 @@ fn the_agy_clients_give_their_reply_with_code_0_and_write_their_files() {
     assert_eq!(home.run(&["agy-hook", "PreInvocation"], &hook.to_string()), reply("{}\n"));
     let file = |end: &str| home.temp.path().join(format!("state/asb/agy/{AGY}.{end}"));
     let record: Value = serde_json::from_str(&fs::read_to_string(file("json")).unwrap()).unwrap();
-    assert_eq!((record["state"].as_str(), record.get("agyPid")), (Some("working"), None));
+    let expected_pid =
+        asb_core::focus::agy_process(std::process::id(), |pid, name| fs::read_to_string(format!("/proc/{pid}/{name}")))
+            .map(|process| json!(process.pid));
+    assert_eq!((record["state"].as_str(), record.get("agyPid").cloned()), (Some("working"), expected_pid));
     let title = json!({ "conversation_id": AGY, "conversation_title": "cli-renamed", "workspace": "/work/demo" });
     assert_eq!(home.run(&["agy-title"], &title.to_string()), reply("cli-renamed"));
     assert_eq!(fs::read_to_string(file("title")).unwrap(), "cli-renamed");

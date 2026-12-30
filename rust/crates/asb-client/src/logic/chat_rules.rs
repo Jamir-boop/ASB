@@ -47,8 +47,7 @@ pub const NEXT_STEP_OTHER_LIMIT: usize = 4_000;
 pub const NOTE_LIMIT: usize = 500;
 pub const SEND_NOT_READY: &str = "Send, answer each question first";
 pub const QUESTION_CLOSED: &str = "This question is closed.";
-pub const NEXT_STEP_HELP: &str =
-    "The agent gets this as a message from your phone. For risky steps it can still ask on the PC.";
+pub const NEXT_STEP_HELP: &str = "The agent gets this as your reply. For risky steps it can still ask on the PC.";
 pub const NEXT_STEP_UNAVAILABLE: &str = "Open the session on the PC to answer.";
 pub const REPLACED_REQUEST: &str = "Replaced by a newer request.";
 pub const HOOK_CLOSED_TEXTS: [&str; 2] = ["This question is closed.", "This request is closed."];

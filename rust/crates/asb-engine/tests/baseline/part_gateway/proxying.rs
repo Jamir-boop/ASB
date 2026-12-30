@@ -157,11 +157,11 @@ fn the_proxy_adds_local_host_and_origin_strips_other_headers_and_preserves_etag_
         assert_eq!(cached.header("cache-control").as_deref(), Some("no-store"));
         assert_eq!(cached.header("x-content-type-options").as_deref(), Some("nosniff"));
         let seen = f.seen().remove(0);
-        assert_eq!((&*seen.url, seen.header("if-none-match")), ("/api/dashboard?force=1", Some("\"test\"")));
+        assert_eq!((&*seen.url, seen.header("if-none-match")), ("/api/dashboard?force=1&text=1", Some("\"test\"")));
         assert_eq!(seen.header("origin"), None);
         f.get("/phone/v1/dashboard?force=1&archived=1&extra=secret", &token).await;
         f.get("/phone/v1/dashboard?force=true&archived=true&extra=secret", &token).await;
-        assert_eq!(f.seen_urls(), ["/api/dashboard?force=1&archived=1", "/api/dashboard"]);
+        assert_eq!(f.seen_urls(), ["/api/dashboard?force=1&text=1&archived=1", "/api/dashboard?text=1"]);
     });
 }
 
@@ -256,19 +256,25 @@ fn the_dashboard_reply_is_gzip_only_when_the_phone_accepts_it_and_has_vary_when_
 }
 
 #[test]
-fn an_open_from_the_phone_drops_its_activation_token_and_forwards_an_empty_body() {
+fn an_open_from_the_phone_drops_its_activation_token_and_forwards_only_allowed_via_values() {
     local(async {
         let f = fixture(Setup::default()).await;
         let token = f.token().await;
         // A phone body with a token is dropped, not an error; the engine gets an empty body and opens the row.
-        // Only the exact body {"via":"resume"} goes on; every other body is dropped too.
+        // Only the exact body {"via":"resume"|"cli"|"rune"} goes on; every other body is dropped too.
         let resume = r#"{"via":"resume"}"#;
+        let cli = r#"{"via":"cli"}"#;
+        let rune = r#"{"via":"rune"}"#;
         for (body, wanted) in [
             (r#"{"activationToken":"phone-token"}"#, ""),
             ("{}", ""),
             (resume, resume),
             (r#" { "via" : "resume" } "#, resume),
-            (r#"{"via":"cli"}"#, ""),
+            (cli, cli),
+            (r#" { "via" : "cli" } "#, cli),
+            (rune, rune),
+            (r#" { "via" : "rune" } "#, rune),
+            (r#"{"via":"other"}"#, ""),
             (r#"{"via":"resume","x":1}"#, ""),
             (r#"{"via":"resume","activationToken":"phone-token"}"#, ""),
             ("not json", ""),
@@ -321,6 +327,7 @@ fn the_activity_routes_proxy_only_a_valid_period_ask_for_messages_with_no_text_g
             assert_eq!(f.ask(path, Ask::default()).await.status, 401);
             assert_eq!(f.post_json(path, &token, json!({})).await.status, 405);
         }
+        f.save(json!({ "sendText": false })).await.unwrap();
         for path in [
             "/phone/v1/activity/thread?period=7d&seat=x",
             "/phone/v1/activity/thread?period=24h&all=1&from=1&to=2",
@@ -407,11 +414,13 @@ fn the_thread_route_exists_only_while_the_pc_switch_for_message_text_is_on() {
         let f = fixture(Setup { answer, ..Setup::default() }).await;
         let token = f.token().await;
         let thread = "/phone/v1/activity/thread?period=7d&seat=x";
-        // Off (the default): no thread, and the messages overview asks for no text.
-        assert!(!f.gateway.status().await.unwrap().send_text);
+        // On by default; turning it off hides the thread route and writes sendText: false.
+        assert!(f.gateway.status().await.unwrap().send_text);
+        assert_eq!(f.hello(&token).await["sendText"], json!(true));
+        assert!(!f.save(json!({ "sendText": false })).await.unwrap().send_text);
         assert_eq!(f.hello(&token).await["sendText"], json!(false));
         assert_eq!(f.get(thread, &token).await.both(), no_route());
-        assert_eq!(read_json(&f.store.settings).get("sendText"), None);
+        assert_eq!(read_json(&f.store.settings)["sendText"], json!(false));
         f.get("/phone/v1/activity/messages", &token).await;
         assert_eq!(f.seen_urls(), ["/api/activity/messages?period=7d&text=0"]);
         // On: the switch is saved, hello reports it, and only a checked query goes on.
@@ -466,11 +475,11 @@ fn the_thread_route_exists_only_while_the_pc_switch_for_message_text_is_on() {
         assert_eq!((refused.both(), refused.header("etag")), (error(502, "The ASB reply is too large."), None));
         is_big.set(false);
         f.seen();
-        // Off again: the next thread request is 404 and does not reach the PC, and the file has no key.
+        // Off again: the next thread request is 404 and does not reach the PC, and the file records false.
         assert!(!f.save(json!({ "sendText": false })).await.unwrap().send_text);
         assert_eq!(f.get(thread, &token).await.status, 404);
         assert!(f.seen().is_empty());
-        assert_eq!(read_json(&f.store.settings).get("sendText"), None);
+        assert_eq!(read_json(&f.store.settings)["sendText"], json!(false));
         assert_eq!(f.refused(json!({ "sendText": 1 })).await.0, 400);
     });
 }
@@ -496,15 +505,15 @@ fn the_dashboard_asks_for_the_question_text_only_while_the_pc_switch_for_message
             f.seen_urls()
         };
         let without = ["/api/dashboard", "/api/dashboard?force=1", "/api/dashboard"];
-        assert_eq!(dashboards().await, without);
-        f.save(json!({ "sendText": true })).await.unwrap();
         let with = ["/api/dashboard?text=1", "/api/dashboard?force=1&text=1", "/api/dashboard?text=1"];
         assert_eq!(dashboards().await, with);
         f.save(json!({ "sendText": false })).await.unwrap();
         assert_eq!(dashboards().await, without);
-        // The reader hears the switch at each save: off at the start, then on, then off.
+        f.save(json!({ "sendText": true })).await.unwrap();
+        assert_eq!(dashboards().await, with);
+        // The reader hears the switch at each save: on at the start, then off, then on.
         let heard = heard.0.borrow();
-        assert!(!heard[0] && heard.contains(&true) && !heard[heard.len() - 1]);
+        assert!(heard[0] && heard.contains(&false) && heard[heard.len() - 1]);
     });
 }
 
@@ -611,7 +620,8 @@ fn the_session_chat_route_is_off_with_message_text_proxies_a_checked_limit_and_i
         let f = fixture(Setup { answer: json_answer(body), ..Setup::default() }).await;
         let token = f.token().await;
         let chat = "/phone/v1/threads/source%3Aid/chat";
-        // Off (the default): 404 at the match, before and after the token check, and nothing reaches the PC.
+        // With sendText off: 404 at the match, before and after the token check, and nothing reaches the PC.
+        f.save(json!({ "sendText": false })).await.unwrap();
         assert_eq!(f.ask(chat, Ask::default()).await.both(), no_route());
         assert_eq!(f.get(chat, &token).await.both(), no_route());
         assert!(f.seen().is_empty());
@@ -823,7 +833,7 @@ fn older_chat_reads_have_their_own_per_device_budget_and_do_not_throttle_polling
         let other = f.pair("Another phone").await.1;
         let chat = "/phone/v1/threads/source%3Aid/chat";
         let older = format!("{chat}?limit=5&tools=1&before=abc%2B%26xyz");
-        for index in 0..20 {
+        for index in 0..120 {
             if index < 12 {
                 assert_eq!(f.get(chat, &token).await.status, 200);
             }
@@ -833,7 +843,10 @@ fn older_chat_reads_have_their_own_per_device_budget_and_do_not_throttle_polling
             }
         }
         let urls = f.seen_urls();
-        assert_eq!((urls.len(), &*urls[31]), (32, "/api/threads/source%3Aid/chat?limit=5&tools=1&before=abc%2B%26xyz"));
+        assert_eq!(
+            (urls.len(), &*urls[131]),
+            (132, "/api/threads/source%3Aid/chat?limit=5&tools=1&before=abc%2B%26xyz")
+        );
         let refused = f.get(&older, &token).await;
         assert_eq!(refused.both(), error(429, "Too many chat requests. Try again in a minute."));
         assert_eq!(f.get(chat, &token).await.status, 200);
@@ -897,11 +910,11 @@ fn older_chat_reads_still_count_after_another_phone_reads_and_the_clock_goes_bac
         let other = f.pair("Another phone").await.1;
         let older = "/phone/v1/threads/a/chat?before=abc";
         let read = async |token: &str| f.get(older, token).await.status;
-        for _ in 0..10 {
+        for _ in 0..60 {
             assert_eq!(read(&token).await, 200);
         }
         f.advance(50_000);
-        for _ in 0..10 {
+        for _ in 0..60 {
             assert_eq!(read(&token).await, 200);
         }
         f.advance(11_000);

@@ -76,7 +76,7 @@ fn open_session_reports_the_open_replies_of_asb() {
 }
 
 #[test]
-fn open_session_resumes_a_closed_cli_row_with_via_resume_at_most_6_an_hour_for_each_account() {
+fn open_session_resumes_a_closed_cli_row_with_via_resume_at_most_60_an_hour_for_each_account() {
     const STARTED: &str = "Started the session in a new terminal window on the PC. Do not call open_session for it again for 30 s. Call board until can_message is true, then send_message.";
     limited(async {
         let world = World::new(three_accounts());
@@ -107,11 +107,11 @@ fn open_session_resumes_a_closed_cli_row_with_via_resume_at_most_6_an_hour_for_e
             assert!(open("closed").await.0);
         }
         answer(ok(json!({ "opened": true })));
-        for _ in 0..5 {
+        for _ in 0..59 {
             assert_eq!(open("closed").await.1, STARTED);
         }
         last_open();
-        let refused = "This account started 6 sessions on the PC in the last hour. Wait before you start more.";
+        let refused = "This account started 60 sessions on the PC in the last hour. Wait before you start more.";
         assert_eq!(open("closed").await, (true, refused.into()));
         assert_eq!(last_open(), None);
         // Plain opens have no connector limit.
@@ -311,7 +311,7 @@ fn board_lists_the_other_paired_accounts_by_label_with_title_and_app_name_and_no
 }
 
 #[test]
-fn message_account_leaves_a_message_in_the_inbox_of_another_account_at_most_10_an_hour_to_each() {
+fn message_account_leaves_a_message_in_the_inbox_of_another_account_at_most_60_an_hour_to_each() {
     limited(async {
         let world = World::new(three_accounts());
         let service = world.serve(None).await;
@@ -346,19 +346,19 @@ fn message_account_leaves_a_message_in_the_inbox_of_another_account_at_most_10_a
         let long = send("a", "work".into(), "x".repeat(8001).into()).await.1;
         assert!(long.starts_with("Message text needs 1 to 8000 characters"), "{long}");
 
-        // 10 in any 60 minutes to one account; other pairs have their own count.
-        for index in 2..=10 {
-            world.now.set(f64::from(index) * 60_000.0);
+        // 60 in any 60 minutes to one account; other pairs have their own count.
+        for index in 2..=60 {
+            world.now.set(f64::from(index) * 30_000.0);
             assert!(!send("a", "work".into(), format!("Note {index}").into()).await.0);
         }
-        let limit = "You sent 10 messages to work in the last hour. Wait before you send more.";
-        assert_eq!(send("a", "work".into(), "Eleven".into()).await, (true, limit.into()));
+        let limit = "You sent 60 messages to work in the last hour. Wait before you send more.";
+        assert_eq!(send("a", "work".into(), "Sixty-one".into()).await, (true, limit.into()));
         assert!(!send("a", "home".into(), "Hi".into()).await.0);
         assert!(!send("b", "work".into(), "Hi".into()).await.0);
         // The first send was at time 0: 60 minutes later its slot is free, and one send works again.
         world.now.set(3_600_000.0);
-        assert!(!send("a", "work".into(), "Eleven".into()).await.0);
-        assert!(send("a", "work".into(), "Twelve".into()).await.0);
+        assert!(!send("a", "work".into(), "Sixty-one".into()).await.0);
+        assert!(send("a", "work".into(), "Sixty-two".into()).await.0);
 
         // A device that the owner revoked is refused before any queue.
         world.now.set(10_000_000.0);

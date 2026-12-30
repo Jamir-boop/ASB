@@ -232,6 +232,16 @@ fn the_wake_config_is_a_private_file_of_this_user_with_a_safe_base_url_and_one_c
     let good = json!({ "baseUrl": "http://127.0.0.1:1", "configDir": "/p" });
     write(&file, &good.to_string(), 0o644);
     assert!(read_wake_config(&dir).unwrap().is_some());
+    // Omitting configDir or setting "*" covers any Claude profile.
+    for wildcard in
+        [json!({ "baseUrl": "http://127.0.0.1:1" }), json!({ "baseUrl": "http://127.0.0.1:1", "configDir": "*" })]
+    {
+        write(&file, &wildcard.to_string(), 0o600);
+        let config = read_wake_config(&dir).unwrap().unwrap();
+        assert_eq!(config, WakeConfig { base_url: "http://127.0.0.1:1".into(), config_dir: "*".into() });
+        assert!(config.matches("/any/profile"));
+        assert!(config.matches("/another/profile"));
+    }
     let url = |url: &str| with(&good, json!({ "baseUrl": url })).to_string();
     for (text, mode) in [
         (good.to_string(), 0o620),
@@ -240,8 +250,9 @@ fn the_wake_config_is_a_private_file_of_this_user_with_a_safe_base_url_and_one_c
         (url("http://proxy.example"), 0o600),
         (url("ftp://127.0.0.1"), 0o600),
         (url("https://user:pass@proxy.example"), 0o600),
-        (json!({ "baseUrl": "http://127.0.0.1:1" }).to_string(), 0o600),
+        (json!({ "configDir": "/p" }).to_string(), 0o600),
         (with(&good, json!({ "configDir": "relative" })).to_string(), 0o600),
+        (with(&good, json!({ "configDir": 1 })).to_string(), 0o600),
         (with(&good, json!({ "token": "x" })).to_string(), 0o600),
         ("not json".into(), 0o600),
         ("[]".into(), 0o600),
@@ -436,10 +447,13 @@ fn a_start_error_that_node_throws_is_no_reply_and_counts_as_no_start() {
 }
 
 #[test]
-fn a_wake_refuses_another_profile_a_live_process_a_gone_folder_an_unknown_mode_and_the_seventh_wake_in_an_hour() {
+fn a_wake_refuses_another_profile_a_live_process_a_gone_folder_an_unknown_mode_and_the_61st_wake_in_an_hour() {
     run(async {
         let place = Place::new();
-        let service = Service::new(&place, |options| options.idle = Duration::from_millis(100));
+        let service = Service::new(&place, |options| {
+            options.idle = Duration::from_millis(100);
+            options.env.insert("PATH".into(), place.at("empty-bin"));
+        });
         let changed = |change: &dyn Fn(&mut WakeSession)| {
             let mut session = place.session();
             change(&mut session);
@@ -461,7 +475,7 @@ fn a_wake_refuses_another_profile_a_live_process_a_gone_folder_an_unknown_mode_a
             assert_eq!(service.reply(&place, &session).await, refusal(text, None));
         }
         let no_app = WakePlace { app_dir: place.at("no-app"), ..place.folders() };
-        let text = "The Claude app has no Claude Code binary to wake this session.";
+        let text = "ASB found no Claude Code binary to wake this session.";
         assert_eq!(service.reply_in(&place.session(), no_app).await, refusal(text, None));
         // Any live process of the session: the one of the app (by its host ID), or a claude command line with one of its IDs.
         let holder = Holder::new();
@@ -476,22 +490,55 @@ fn a_wake_refuses_another_profile_a_live_process_a_gone_folder_an_unknown_mode_a
         fs::write(place.at("proc/42/cmdline"), args).unwrap();
         assert_eq!(service.reply(&place, &started).await, ResumeReply::Live);
         assert!(place.pids("runs").is_empty());
-        // A bad key file is refused, and its text is never shown.
+        // A bad key file is refused, and its text is never shown. Mode 0400 is accepted.
         write(&place.at("asb/wake-key"), &place.key, 0o644);
-        let text = "wake-key must have mode 0600.";
+        let text = "wake-key must be readable only by this user (mode 0600 or 0400).";
         assert_eq!(service.reply(&place, &place.session()).await, refusal(text, None));
-        write(&place.at("asb/wake-key"), &place.key, 0o600);
+        write(&place.at("asb/wake-key"), &place.key, 0o400);
+        let read_only = place.session();
+        assert_eq!(service.reply(&place, &read_only).await, ResumeReply::Opened);
+        place.pid(1).await;
+        until("the exit", || !service.wake.is_running()).await;
+        // Restoring 0600 so the file stays writable, and checking the per-session hourly cap with fast exits.
+        fs::set_permissions(place.at("asb/wake-key"), Permissions::from_mode(0o600)).unwrap();
+        let fast = Service::new(&place, |options| {
+            options.idle = Duration::from_millis(10);
+            options.poll = Duration::from_millis(5);
+            options.start = Box::new(start_cat);
+        });
         let session = place.session();
-        for count in 1..=WAKES_PER_HOUR {
-            assert_eq!(service.reply(&place, &session).await, ResumeReply::Opened);
-            place.pid(count).await;
+        for _ in 1..=WAKES_PER_HOUR {
+            assert_eq!(fast.reply(&place, &session).await, ResumeReply::Opened);
+            until("the exit", || !fast.wake.is_running()).await;
+        }
+        let text = "ASB woke this session 60 times in the last hour.";
+        assert_eq!(fast.reply(&place, &session).await, refusal(text, Some("limit")));
+        fast.offset.fetch_add(HOUR_MS, Ordering::SeqCst);
+        assert_eq!(fast.reply(&place, &session).await, ResumeReply::Opened);
+        has_no_key(&place, "the log", service.logs.borrow().concat().as_bytes());
+        has_no_key(&place, "the log", fast.logs.borrow().concat().as_bytes());
+    });
+}
+
+#[test]
+fn a_wildcard_or_omitted_config_dir_wakes_a_session_from_any_profile() {
+    run(async {
+        let place = Place::new();
+        let other_profile = place.at("other-profile");
+        fs::create_dir_all(at(&other_profile, "sessions")).unwrap();
+        let service = Service::new(&place, |options| {
+            options.idle = Duration::from_millis(10);
+            options.poll = Duration::from_millis(5);
+            options.start = Box::new(start_cat);
+        });
+        let other_place = WakePlace { config_dir: other_profile, ..place.folders() };
+        for config in
+            [json!({ "baseUrl": "http://127.0.0.1:9" }), json!({ "baseUrl": "http://127.0.0.1:9", "configDir": "*" })]
+        {
+            write(&place.at("asb/wake.json"), &config.to_string(), 0o600);
+            assert_eq!(service.reply_in(&place.session(), other_place.clone()).await, ResumeReply::Opened);
             until("the exit", || !service.wake.is_running()).await;
         }
-        let text = "ASB woke this session 6 times in the last hour.";
-        assert_eq!(service.reply(&place, &session).await, refusal(text, Some("limit")));
-        service.offset.fetch_add(HOUR_MS, Ordering::SeqCst);
-        assert_eq!(service.reply(&place, &session).await, ResumeReply::Opened);
-        has_no_key(&place, "the log", service.logs.borrow().concat().as_bytes());
     });
 }
 
@@ -665,7 +712,7 @@ pub(crate) fn start_cat(claude: &WakeCommand) -> std::io::Result<WakeProcess> {
 }
 
 #[test]
-fn the_21st_wake_in_an_hour_over_different_sessions_is_refused() {
+fn the_201st_wake_in_an_hour_over_different_sessions_is_refused() {
     run(async {
         let place = Place::new();
         let service = Service::new(&place, |options| {
@@ -675,7 +722,7 @@ fn the_21st_wake_in_an_hour_over_different_sessions_is_refused() {
         for count in 1..=WAKES_PER_HOUR_ALL {
             assert_eq!(service.reply(&place, &place.session()).await, ResumeReply::Opened, "wake {count}");
         }
-        let text = "ASB woke 20 sessions in the last hour. Open the session in the app, or try again later.";
+        let text = "ASB woke 200 sessions in the last hour. Open the session in the app, or try again later.";
         assert_eq!(service.reply(&place, &place.session()).await, refusal(text, Some("limit")));
         service.offset.fetch_add(HOUR_MS, Ordering::SeqCst);
         assert_eq!(service.reply(&place, &place.session()).await, ResumeReply::Opened);

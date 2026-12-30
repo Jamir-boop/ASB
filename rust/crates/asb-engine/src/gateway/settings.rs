@@ -172,14 +172,14 @@ pub(super) struct Settings {
 }
 
 impl Default for Settings {
-    /// New installs allow answers and approvals after message text is enabled. Existing files with these fields absent keep them off.
+    /// Phone access defaults to text, answers, and approvals on once enabled.
     fn default() -> Self {
         Self {
             enabled: false,
             bind_addresses: Vec::new(),
             port: DEFAULT_PHONE_PORT,
             devices: Vec::new(),
-            send_text: false,
+            send_text: true,
             answer: true,
             approve: true,
             keys: SETTINGS_KEYS,
@@ -226,7 +226,7 @@ impl Settings {
         if is_double {
             return None;
         }
-        let [send_text, answer, approve] = switches.map(|switch| bool_of(switch) == Some(true));
+        let [send_text, answer, approve] = switches.map(|switch| bool_of(switch).unwrap_or(true));
         Some(Self {
             enabled: bool_of(value.get("enabled"))?,
             bind_addresses,
@@ -250,8 +250,11 @@ impl Settings {
             };
             (key, value)
         });
-        let switches = [("sendText", self.send_text), ("answer", self.answer), ("approve", self.approve)];
-        let switches = switches.into_iter().filter(|(_, on)| *on).map(|(name, on)| (name, Lossless::Bool(on)));
+        let switches = [
+            ("sendText", Lossless::Bool(self.send_text)),
+            ("answer", Lossless::Bool(self.answer)),
+            ("approve", Lossless::Bool(self.approve)),
+        ];
         file_text(&object(fields.into_iter().chain(switches)))
     }
 
@@ -387,18 +390,18 @@ impl Permissions {
     }
 }
 
-/// The message switch has its own file: on only for `{ schema: 1, message: true }`. A missing, unreadable, or invalid file is off, and it is moved
-/// nowhere (there is no .bad rule).
+/// The message switch defaults to on once phone access is enabled; `{ schema: 1, message: false }` turns it off explicitly.
 pub(super) fn message_switch(text: Option<&str>) -> bool {
-    text.and_then(|text| js::parse_lossless(text).ok()).is_some_and(|value| {
-        has_fields(&value, &["schema", "message"])
-            && value.get("schema") == Some(&Lossless::Number(1.0))
-            && value.get("message") == Some(&Lossless::Bool(true))
-    })
+    let Some(text) = text else { return true };
+    let Ok(value) = js::parse_lossless(text) else { return true };
+    if has_fields(&value, &["schema", "message"]) && value.get("schema") == Some(&Lossless::Number(1.0)) {
+        return value.get("message") != Some(&Lossless::Bool(false));
+    }
+    true
 }
 
-pub(super) fn message_switch_text() -> String {
-    file_text(&object([("schema", Lossless::Number(1.0)), ("message", Lossless::Bool(true))]))
+pub(super) fn message_switch_text(on: bool) -> String {
+    file_text(&object([("schema", Lossless::Number(1.0)), ("message", Lossless::Bool(on))]))
 }
 
 /// `writePrivateJson`: mode 0600 in a 0700 folder, in one step.

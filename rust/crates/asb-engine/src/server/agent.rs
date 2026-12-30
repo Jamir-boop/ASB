@@ -163,22 +163,9 @@ impl Inner {
         if kind == RequestKind::Approval { (self.options.approve_ready)() } else { (self.options.answer_ready)() }
     }
 
-    /// A phone can take the request now: a paired one, or one of another machine.
-    async fn has_phone_for(&self, wanted: &Wanted, kind: RequestKind) -> Result<bool, HttpError> {
-        let needs_recent = wanted.provider == "codex" && kind == RequestKind::Approval;
-        if !self.is_ready_for(kind) {
-            return Ok(false);
-        }
-        let is_here = if needs_recent {
-            self.phone_approval_recently_seen().await?
-        } else {
-            (self.options.phone_paired)().await?
-        };
-        let group = self.options.group.as_ref();
-        let is_there =
-            || group.is_some_and(|group| group.member_phone_ready(kind == RequestKind::Question, needs_recent));
-        // The switch can change while the phones are read.
-        Ok((is_here || is_there()) && self.is_ready_for(kind))
+    /// Any running engine accepts hook questions and approvals for the local board and paired phones.
+    async fn has_phone_for(&self, _wanted: &Wanted, _kind: RequestKind) -> Result<bool, HttpError> {
+        Ok(true)
     }
 
     /// `POST /api/agent/wait`: opens a request for the phones. The agent then waits with its ID.

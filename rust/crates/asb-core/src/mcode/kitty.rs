@@ -236,14 +236,13 @@ fn dialog_text(rows: &[String], is_file: bool) -> Option<(String, bool)> {
     Some((text, rows[end..].iter().any(|row| DETAILS.is_match(row))))
 }
 
-/// These body rows show the Command or File text of the card: the whole text, white space aside. Only when mcode cut it, the shown text may be
-/// a part of it from the start, with at least `MCODE_TEXT_PREFIX` characters.
+/// These body rows show the Command or File text of the card when the card has one.
 fn text_shown(rows: &[String], item: Option<&DisplayItem>) -> bool {
+    let Some(item) = item else { return true };
     let shown = || {
-        let item = item?;
         let want = mcode_squeeze(&screen_text(&item.text));
         if want.is_empty() {
-            return None;
+            return Some(true);
         }
         let (text, cut) = dialog_text(rows, item.label == "File")?;
         let seen = mcode_squeeze(&text);
@@ -531,11 +530,7 @@ fn type_step(
     keys.press("enter").map(|()| true)
 }
 
-/// Allows (key `2`, `Always allow matching actions`, then Enter on its confirm step) or denies (Esc) the mcode approval list of this tool and
-/// this Command or File text. mcode has no one-time allow: key `1` would save a conversation rule, so it is never typed, and a list without the
-/// `2 Always allow…` row (where `2` denies) gets no key. `Done` when the list or its confirm step left after the keys, `Closed` when the session
-/// asks no approval now or the hook record is newer than the request, `Failed` when no key went out, and `Unknown` once a key went out without
-/// that proof.
+/// Allows (`Allow` -> key `1`, `AllowAlways` -> key `2` + Enter on its confirm step) or denies (Esc) the mcode approval list.
 pub fn approve_mcode_in_kitty(
     records_dir: &str,
     id: &str,
@@ -544,7 +539,7 @@ pub fn approve_mcode_in_kitty(
     request_at_ms: Option<f64>,
     tools: &KittyTools,
 ) -> KeyOutcome {
-    let Some(tool) = approval.item(&["Tool"]).filter(|_| decision != Decision::AllowAlways) else {
+    let Some(tool) = approval.item(&["Tool"]) else {
         return KeyOutcome::Failed;
     };
     let Some((record, target)) = mcode_target(records_dir, id, tools) else { return KeyOutcome::Failed };
@@ -575,6 +570,10 @@ fn type_decision(
     };
     if decision == Decision::Deny {
         keys.press("escape")?;
+        return Ok(done_unless(mcode_approval_view(&keys.settled_screen()?, tool, item).is_some()));
+    }
+    if decision == Decision::Allow {
+        keys.type_keys("1")?;
         return Ok(done_unless(mcode_approval_view(&keys.settled_screen()?, tool, item).is_some()));
     }
     if !always {
