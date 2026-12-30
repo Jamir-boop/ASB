@@ -8,14 +8,14 @@ use asb_core::platform::Runtime;
 use asb_core::program;
 use tokio::task::LocalSet;
 
-use super::codex::{install_codex, uninstall_codex, warn_bun};
+use super::codex::{install_codex, uninstall_codex};
 use super::opencode::{OpencodeUninstall, install_opencode, uninstall_opencode};
 use super::pi::{PiExtension, install_pi, uninstall_pi};
 use super::program_copy::{lock_copies, remove_unused_copies};
 use super::{
     AgyStatus, BridgeOptions, ClaudeHomeStatus, CodexResult, CodexStatus, OpencodeInstall, PiInstall, SkillState,
-    Status, absolute, agy, claude, codex_bun_on_path, detect_targets, link_claude_registry, mcode, opencode,
-    opencode_paths, pi, status, text_of,
+    Status, absolute, agy, claude, detect_targets, link_claude_registry, mcode, opencode, opencode_paths, pi, status,
+    text_of,
 };
 
 const USAGE: &str = "Use: asb bridge status [--json] [--claude-home <path> ...]
@@ -193,11 +193,6 @@ fn show_status(args: &[String], context: &BridgeOptions) -> io::Result<i32> {
     } else {
         status_lines(&result).iter().for_each(|line| (context.print)(line));
     }
-    for item in &result.codex {
-        if item.bun_on_app_server_path == Some(false) {
-            warn_bun(&item.home, context.print_error);
-        }
-    }
     Ok(0)
 }
 
@@ -225,7 +220,7 @@ fn codex_line(item: &CodexStatus) -> String {
         _ => "missing",
     };
     format!(
-        "Codex {}: marketplace {}; plugin {plugin}; version {} ({}); hooks start={} end={}; skill {}; state files {}; bun on app-server PATH={}",
+        "Codex {}: marketplace {}; plugin {plugin}; version {} ({}); hooks start={} end={}; skill {}; state files {}",
         item.home,
         or_missing(item.marketplace_source.as_ref().map(Units::to_string_lossy).as_deref()),
         or_missing(item.version()),
@@ -234,7 +229,6 @@ fn codex_line(item: &CodexStatus) -> String {
         item.trusts_session_end,
         skill_text(item.skill, item.skill_current, &format!("--codex-home {}", item.home)),
         item.state_files,
-        item.bun_on_app_server_path.map_or("null", |is_found| if is_found { "true" } else { "false" }),
     )
 }
 
@@ -302,11 +296,11 @@ fn status_lines(result: &Status) -> Vec<String> {
     let pi = &result.pi;
     let version = if is_known(&pi.version) { format!(" {}", text_of(Some(&pi.version))) } else { String::new() };
     lines.push(format!(
-        "Pi {}: extension {}{version}; pi {}; bun {}; live receivers {}",
+        "Pi {}: extension {}{version}; pi {}{}; live receivers {}",
         pi.directory,
         pi.extension.as_str(),
         if pi.detected { "found" } else { "not found" },
-        if pi.bun { "found" } else { "missing" },
+        if pi.bun { "" } else { "; ASB helper missing" },
         pi.live_receivers,
     ));
     if pi.extension == PiExtension::Old {
@@ -321,9 +315,8 @@ fn status_lines(result: &Status) -> Vec<String> {
         mcode.live_receivers,
     ));
     lines.push(format!(
-        "Live receivers: {}; bun: {}; codex: {}",
+        "Live receivers: {}; codex: {}",
         result.live_receivers,
-        or_missing(result.bun_version.as_deref()),
         or_missing(result.codex_version.as_deref()),
     ));
     lines
@@ -391,7 +384,7 @@ fn change(is_install: bool, args: &[String], context: &BridgeOptions) -> io::Res
 }
 
 /// The lines of the Codex homes; true when ASB refused one.
-fn show_codex(results: &[CodexResult], options: &BridgeOptions) -> io::Result<bool> {
+fn show_codex(results: &[CodexResult], options: &BridgeOptions) -> bool {
     let mut is_refused = false;
     for result in results {
         match result {
@@ -399,26 +392,18 @@ fn show_codex(results: &[CodexResult], options: &BridgeOptions) -> io::Result<bo
                 (options.print_error)(&format!("Warning: {home}: {warning}"));
                 is_refused = true;
             }
-            CodexResult::Installed { home } => {
-                (options.print)(&format!("Codex {home}: installed"));
-                // The install is done, so a home that ASB cannot read gets no warning, and no error.
-                if super::status::home_starts_bun(home).unwrap_or(false)
-                    && codex_bun_on_path(home, options)? == Some(false)
-                {
-                    warn_bun(home, options.print_error);
-                }
-            }
+            CodexResult::Installed { home } => (options.print)(&format!("Codex {home}: installed")),
             CodexResult::Removed { home, history_kept } => {
                 (options.print)(&format!("Codex {home}: removed; message history stays at {history_kept}"));
             }
         }
     }
-    Ok(is_refused)
+    is_refused
 }
 
 fn show_install(result: &Installed, options: &BridgeOptions) -> io::Result<i32> {
     let print = options.print;
-    let is_refused = show_codex(&result.codex, options)?;
+    let is_refused = show_codex(&result.codex, options);
     if let Some(home) = &result.claude {
         print(&format!("Claude {home}: installed"));
     }
@@ -442,7 +427,7 @@ fn show_install(result: &Installed, options: &BridgeOptions) -> io::Result<i32> 
 
 fn show_uninstall(result: &Uninstalled, options: &BridgeOptions) -> io::Result<i32> {
     let print = options.print;
-    let is_refused = show_codex(&result.codex, options)?;
+    let is_refused = show_codex(&result.codex, options);
     if let Some(home) = &result.claude {
         print(&format!("Claude {home}: removed"));
     }

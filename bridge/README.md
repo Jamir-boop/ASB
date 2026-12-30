@@ -32,7 +32,7 @@ Use `asb bridge install --all` for detected Codex, Claude, and OpenCode targets.
 
 `asb setup --only bridge` installs the bridge for each detected provider that does not have it, and does not change an existing install. Preferences > Profiles in the ASB window shows the bridge state of each enabled profile, with **Install** or **Update**. `asb bridge status --claude-home <path>` (you can give it more than once) adds the skill state of each named Claude home to the output.
 
-A Codex home can still have the plugin of ASB 1.x, which needs Bun on the `PATH` of Codex. For such a home on Linux, `asb bridge status` reports in `bunOnAppServerPath` whether the running Codex finds Bun (`true`, `false`, or `null` when ASB cannot tell), and prints a warning for `false`. For each other home, the value is `null`. To remove the need for Bun, run `asb bridge install` for that home.
+A Codex home can still have the plugin of ASB 1.x, which needs Bun on the `PATH` of Codex. `asb bridge status` shows another version for it. To replace it, run `asb bridge install` for that home.
 
 To install only the plugin manually from the folder of an installed ASB (a source folder has no programs):
 
@@ -86,7 +86,7 @@ On Windows, close Codex before `asb bridge install` or `asb bridge uninstall` be
 - Any process can serve a free pipe name. So for a send by `reference`, the bridge proves the pipe server before the first byte: it must be the registry PID, with the recorded start time, of the same Windows user. Only the proved handle carries the bytes. A failed proof sends nothing (`target-changed`).
 - OpenCode on Windows uses the same named pipes, key files, and `auth` line. The placeholder process is `findstr.exe x`. The plugin starts it with no console: the background service of the OpenCode CLI has no console, so `findstr.exe` otherwise got a console window of its own, and closing that window ended the placeholder. The installer runs `opencode debug paths` for the config and state folders and falls back to `%XDG_CONFIG_HOME%\opencode` or `%USERPROFILE%\.config\opencode`.
 - Gaps on Windows for OpenCode: no exact-send proof for an OpenCode target, and a lost exact receipt for an OpenCode sender. On Windows, the real OpenCode check (`bridge/test/native-opencode.ts`, mock model only) passes with OpenCode 2.1.3: the config folder, `bun:ffi`, the `findstr.exe` placeholder, the key file, and the `cc-msg` pipe work.
-- Not on Windows: `asb bridge link-claude` (it refuses with `Linking Claude session folders is not supported on Windows.`) and the `bunOnAppServerPath` check (always `null`).
+- Not on Windows: `asb bridge link-claude` (it refuses with `Linking Claude session folders is not supported on Windows.`).
 
 ## Check that it works
 

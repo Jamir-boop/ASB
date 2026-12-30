@@ -1,7 +1,6 @@
 //! `asb doctor` (port of `scripts/asb-doctor.mjs`): it checks the system and prints the install commands. It never runs them.
 //!
-//! The rows for Node.js, sqlite3, Python, PyGObject, and the Python QR module are gone, because 2.0.0 does not need them (decision R-10). The row for Bun
-//! stays while an installed copy of ASB Bridge still starts Bun.
+//! The rows for Node.js, sqlite3, Python, PyGObject, and the Python QR module are gone, because 2.0.0 does not need them (decision R-10).
 
 use std::io;
 use std::net::Ipv4Addr;
@@ -22,7 +21,7 @@ use asb_core::linux_system::{
 use asb_core::machine_group::{object, text};
 use asb_core::path::{posix, win32};
 use asb_core::platform::{Env, Platform, env_text};
-use asb_core::platform_paths::{bun_on_path, executable_file, find_bun, find_executable, runtime_dir};
+use asb_core::platform_paths::{find_executable, runtime_dir};
 use asb_core::process::{RunOptions, Runner, run_command};
 use asb_core::program;
 use asb_core::runtime_text::{read_text, uninterrupted};
@@ -131,8 +130,6 @@ pub struct DoctorOptions<'a> {
 /// What the Bridge command knows (`asb bridge`).
 #[derive(Clone, Copy)]
 pub struct BridgeState<'a> {
-    /// Does an installed copy of ASB Bridge still start Bun?
-    pub starts_bun: &'a dyn Fn() -> bool,
     /// The row for the Pi extension (`piDoctor`), when there is something to say.
     pub pi: &'a dyn Fn() -> io::Result<Option<DoctorRow>>,
 }
@@ -346,24 +343,6 @@ impl Findings {
         (missing, is_old)
     }
 
-    fn bun_check(&mut self, options: &DoctorOptions<'_>) -> io::Result<()> {
-        if !(options.bridge.starts_bun)() {
-            return Ok(());
-        }
-        // The engine's lookup. A Codex task runs bun from the PATH of Codex, so a Bun in the standard folder only is still ok but is named.
-        let Some(bun) = find_bun(options.platform, options.env, executable_file)? else {
-            self.add("bun", OPTIONS, "info", "Bun: not found. ASB Bridge needs it.");
-            return Ok(());
-        };
-        let detail = if bun_on_path(options.platform, options.env)?.as_ref() == Some(&bun) {
-            format!("Bun ({bun}), for ASB Bridge")
-        } else {
-            format!("Bun ({bun}), not on PATH. The message relay finds it. A Codex task needs it on PATH.")
-        };
-        self.add("bun", OPTIONS, "ok", detail);
-        Ok(())
-    }
-
     fn row(&mut self, row: DoctorRow) {
         self.add(row.id, OPTIONS, row.level, row.text);
     }
@@ -393,7 +372,6 @@ fn collect_windows(options: &DoctorOptions<'_>) -> io::Result<Report> {
 
     // Options. The board shows no QR code on Windows.
     findings.add("qrcode", OPTIONS, "info", "QR code: not available");
-    findings.bun_check(options)?;
     let has_run_value = options.output("reg", &["query", RUN_KEY, "/v", "ASB"]).is_some();
     findings.add(
         "autostart",
@@ -565,7 +543,6 @@ pub fn collect(options: &DoctorOptions<'_>) -> io::Result<Report> {
         None => ("info", "Tray host: not checked (needs a session bus)"),
     };
     findings.add("tray", OPTIONS, status, tray);
-    findings.bun_check(options)?;
     autostart_checks(options, &mut findings)?;
     let is_fallback = !posix::is_absolute(env_text(env, "XDG_RUNTIME_DIR"));
     findings.add(

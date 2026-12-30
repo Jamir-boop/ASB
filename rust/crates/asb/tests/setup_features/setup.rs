@@ -412,7 +412,7 @@ fn asb_setup_accepts_1_6_and_repeated_add_lists() {
 #[test]
 fn asb_setup_installs_only_missing_bridge_targets_in_order_and_prints_separate_next_steps() {
     let state = State::new();
-    let one = json!({ "home": "/fake/codex-one", "plugin": { "installed": true }, "warning": "ignored", "bunOnAppServerPath": false });
+    let one = json!({ "home": "/fake/codex-one", "plugin": { "installed": true }, "warning": "ignored" });
     let fake = with_apps(
         state.fake(),
         json!([one, codex("/fake/codex-two")]),
@@ -447,7 +447,6 @@ fn asb_setup_bridge_warnings_do_not_stop_other_targets_and_both_endings_precede_
     for args in [&["--yes", "--add", "bridge"][..], &["--only", "bridge"]] {
         let homes = json!([
             { "home": "/fake/old", "plugin": { "installed": false }, "warning": "old Codex plugin" },
-            { "home": "/fake/bun", "plugin": { "installed": false }, "bunOnAppServerPath": false },
             codex("/fake/skip"), codex("/fake/throw"), codex("/fake/good"),
         ]);
         let mut fake = with_apps(
@@ -463,7 +462,6 @@ fn asb_setup_bridge_warnings_do_not_stop_other_targets_and_both_endings_precede_
         assert_eq!(result.fake.bridge.calls.take(), installs);
         let lines = [
             "Warning: /fake/old: old Codex plugin",
-            "Warning: /fake/bun: a running Codex cannot find Bun. Make Bun visible to desktop apps and restart Codex, then run asb setup --only bridge.",
             "Warning: /fake/skip: skipped target",
             "Warning: /fake/throw: install failed",
             "Codex /fake/good: installed",

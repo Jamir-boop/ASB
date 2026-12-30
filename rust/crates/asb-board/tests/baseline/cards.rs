@@ -296,7 +296,6 @@ fn bridge_state_lines_details_actions_cover_every_state_and_unknown_values() {
         ("update", Some("Update, then restart Codex.")),
         ("hooks", Some("In Codex, open Plugins > ASB Bridge, trust both hooks, and restart Codex.")),
         ("off", Some("In Codex, open Plugins > ASB Bridge and turn it on.")),
-        ("nobun", Some("Codex cannot start or resume tasks. Make Bun visible to desktop apps, then restart Codex.")),
         ("missing", Some("Install it to let your agents send messages to each other. The board works without it.")),
         ("conflict", Some("Run asb bridge status in a terminal to see what is in the way.")),
         ("old-app", Some("ASB Bridge needs OpenCode 2.1.2 or later. Update OpenCode.")),

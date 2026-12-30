@@ -19,7 +19,7 @@ use crate::usage::LocalFuture;
 
 const MAX_FIRST_LINE: usize = 4_096;
 
-/// The relay program of an install (R-16: 2.0.0 runs its own binary and never reports `no-bun`).
+/// The relay program of an install.
 pub(super) enum RelayProgram {
     Missing,
     Found { program: String, args: Vec<String> },

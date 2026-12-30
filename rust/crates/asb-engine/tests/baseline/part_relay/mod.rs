@@ -371,16 +371,14 @@ struct World {
 }
 
 impl World {
-    /// A root with the relay file, a PATH with `bun` and `cat`, and a runtime folder.
+    /// A root with the relay file, a PATH with `cat`, and a runtime folder.
     fn new(ids: &[&str]) -> Self {
         let folder = short_folder();
         let root = folder.path().to_str().unwrap().to_owned();
         fs::create_dir_all(at(&folder, "bridge/dist")).unwrap();
         fs::create_dir(at(&folder, "bin")).unwrap();
         fs::write(at(&folder, "bridge/dist/relay.js"), "").unwrap();
-        for name in ["bin/bun", "bin/cat"] {
-            make_program(&at(&folder, name));
-        }
+        make_program(&at(&folder, "bin/cat"));
         Self {
             folder,
             root,

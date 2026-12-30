@@ -414,8 +414,6 @@ impl RelaySupervisor {
         let RelayEngine { port, source_token, home, .. } = &options.engine;
         let relay_dir = join(&[&runtime_dir(&options.env, options.platform, home), "relay"]);
         let mut env = options.env.clone();
-        // Bun starts one GC marker thread per core and each wakes about 8 times a second; the relay heap is small.
-        env.insert("BUN_JSC_numberOfGCMarkers".into(), "1".into());
         env.insert("ASB_ENGINE_URL".into(), format!("http://127.0.0.1:{port}"));
         env.insert("ASB_SOURCE_TOKEN".into(), source_token.clone());
         env.insert("ASB_RELAY_DIR".into(), relay_dir);

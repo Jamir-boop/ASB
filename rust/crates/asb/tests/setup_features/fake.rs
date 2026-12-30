@@ -79,7 +79,6 @@ impl Bridge for FakeBridge {
             home: text(&codex["home"]),
             is_installed: codex["plugin"]["installed"] == true,
             warning: warning(codex),
-            is_without_bun: codex["bunOnAppServerPath"] == false,
         };
         let (claude, opencode) = (&state["claude"], &state["opencode"]);
         Ok(BridgeState {

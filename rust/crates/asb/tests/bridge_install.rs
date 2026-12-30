@@ -4,8 +4,7 @@
 //! In other places: the tests of a fault while Claude registries are linked, and of a foreign owner (unit tests of `bridge_install/registry.rs`, which
 //! let each file call fail), and the search on the Windows PATH (`asb-core`). The import of the built Pi extension stays a JavaScript test.
 //!
-//! Decided differences: an install needs no Bun, agy, mcode, and Pi start a private copy of `asb`, and only a Codex home whose plugin starts Bun gets the
-//! warning about it.
+//! Decided differences: agy, mcode, and Pi start a private copy of `asb`, and an entry that starts Bun, as those of 1.x do, is never current.
 #![cfg(unix)]
 
 use std::cell::RefCell;
@@ -16,8 +15,8 @@ use std::path::Path;
 use std::process::Command;
 
 use asb::bridge_install::{
-    BridgeOptions, CommandLine, OpencodePaths, SkillState, codex_bun_on_path, command_line, has_old_plugin,
-    installed_copy_starts_bun, link_claude_registry, main, opencode_paths, parse_debug_paths, pi_doctor, skill_state,
+    BridgeOptions, CommandLine, OpencodePaths, SkillState, command_line, has_old_plugin, link_claude_registry, main,
+    opencode_paths, parse_debug_paths, pi_doctor, skill_state,
 };
 use asb_core::folder::{read_dir_entries, read_dir_sorted};
 use asb_core::hook_install::HookAction;
@@ -37,8 +36,6 @@ const OPENCODE_STEP: &str =
     "OpenCode loads the plugin by itself. A session shows to other agents after it runs a turn.";
 const GUIDE_STEP: &str = "Use $bridge in Codex and /bridge in Claude Code when you want the usage guide.";
 const UPGRADE_STEP: &str = "After an ASB upgrade, run the install command again with the same targets.";
-/// The MCP file of the Codex plugin of 1.x.
-const OLD_MCP: &str = r#"{"mcpServers":{"asb_bridge":{"command":"bun","args":["./dist/server.js"]}}}"#;
 /// The answer of `codex plugin add`, for a stand-in.
 const FAIL_FOR_HOME: &str = r#"if [ "$CODEX_HOME" = "$BRIDGE_FAIL_HOME" ] && [ "$*" = "$BRIDGE_FAIL_CALL" ]; then printf '%s\n' "$BRIDGE_FAIL_REASON" >&2; exit 1; fi
 "#;
@@ -167,7 +164,7 @@ impl Output {
     }
 }
 
-/// A made-up user with Codex, Claude Code, and Bun.
+/// A made-up user with Codex and Claude Code.
 struct Fixture {
     temporary: TempDir,
     home: String,
@@ -219,7 +216,7 @@ impl Fixture {
             platform: Platform::Linux,
             temporary,
         };
-        for name in ["codex", "bun", "claude"] {
+        for name in ["codex", "claude"] {
             fixture.program(name, "if [ \"${1-}\" = --version ]; then printf '%s\\n' \"${0##*/} 2.1.224\"; fi\n");
         }
         fixture
@@ -298,28 +295,6 @@ impl Fixture {
             format!("codex|{home}|plugin marketplace add {}", self.root),
             format!("codex|{home}|plugin add asb-bridge@asb"),
         ]
-    }
-
-    fn process(&self, pid: u32, variables: &[(&str, &str)], args: &[&str]) -> String {
-        let folder = self.at(&format!("proc/{pid}"));
-        let environ: String = variables.iter().map(|(name, value)| format!("{name}={value}\0")).collect();
-        write(format!("{folder}/cmdline"), format!("{}\0", args.join("\0")));
-        write(format!("{folder}/environ"), environ);
-        folder
-    }
-
-    fn app_server(&self, pid: u32, variables: &[(&str, &str)]) -> String {
-        self.process(pid, variables, &["/usr/bin/codex", "app-server"])
-    }
-
-    /// The Codex plugin of 1.x in this home, as Codex keeps it.
-    fn old_plugin(&self, home: &str) {
-        write(format!("{home}/config.toml"), "[plugins.\"asb-bridge@asb\"]\nenabled = true\n");
-        write(format!("{home}/plugins/cache/asb/asb-bridge/0.15.8/.mcp.json"), OLD_MCP);
-    }
-
-    fn bun_on_path(&self) -> Option<bool> {
-        self.with(|options| codex_bun_on_path(&self.codex, options)).unwrap()
     }
 
     fn copies(&self) -> Vec<String> {
@@ -688,24 +663,10 @@ fn retained_old_hook_trust_permits_install_and_does_not_report_the_old_plugin() 
     assert!(f.calls().iter().all(|line| line.ends_with("|--version")));
 }
 
-/// 1.26.0 refused a Codex install without Bun. The plugin of 2.0.0 starts `asb`.
 #[test]
-fn missing_bun_stops_no_install() {
-    let mut f = Fixture::new();
-    fs::remove_file(format!("{}/bun", f.bin)).unwrap();
-    f.env.insert("PATH".into(), f.bin.clone());
-    f.run(&["install", "--codex-home", &f.codex, "--claude", "--pi"]).passed();
-    assert_eq!(f.calls(), f.install_calls(&f.codex));
-    assert_owned(&format!("{}/skills/bridge", f.claude), "claude");
-    let report = f.report();
-    assert_eq!((&report["versions"]["bun"], &report["pi"]["bun"]), (&Value::Null, &json!(true)));
-}
-
-#[test]
-fn bridge_uninstall_works_without_bun_and_still_requires_codex() {
+fn bridge_uninstall_requires_codex() {
     let mut f = Fixture::new();
     f.run(&["install", "--codex-home", &f.codex]).passed();
-    fs::remove_file(format!("{}/bun", f.bin)).unwrap();
     f.calls();
     f.env.insert("PATH".into(), f.bin.clone());
     f.run(&["uninstall", "--codex-home", &f.codex]).passed();
@@ -782,146 +743,11 @@ fn bridge_status_reports_configuration_version_trust_skill_ownership_and_live_re
     assert_eq!((&report["claude"]["skill"], &report["claude"]["version"]), (&json!("ok"), &json!("claude 2.1.224")));
     assert!(report["claude"]["requirement"].as_str().unwrap().contains("2.1.224"));
     assert_eq!(report["liveReceivers"], 1);
-    assert_eq!(report["versions"], json!({ "bun": "bun 2.1.224", "codex": "codex 2.1.224", "opencode": null }));
+    assert_eq!(report["versions"], json!({ "codex": "codex 2.1.224", "opencode": null }));
     let opencode = &report["opencode"];
     assert_eq!((&opencode["plugin"], &opencode["expectedVersion"]), (&json!("missing"), &json!(version)));
     assert_eq!((&opencode["versionMatches"], &opencode["liveReceivers"]), (&json!(false), &json!(0)));
     assert_eq!(snapshot(&f.home), before);
-}
-
-#[test]
-fn bridge_status_reports_bun_on_each_app_server_path_as_true_false_or_null() {
-    let f = Fixture::new();
-    let (other, without_bun) = (f.at("home/.codex-other"), f.at("desktop-bin"));
-    fs::create_dir_all(format!("{without_bun}/bun")).unwrap();
-    for home in [&f.codex, &other, &f.personal] {
-        f.old_plugin(home);
-    }
-    let variables = [("HOME", &*f.home), ("PATH", &f.bin), ("SYNTHETIC_SECRET", "never-print-this")];
-    f.process(101, &variables, &["/usr/bin/codex", "--trace", "app-server"]);
-    f.app_server(102, &[("HOME", "/synthetic/other-home"), ("CODEX_HOME", &f.personal), ("PATH", &without_bun)]);
-    let variables = [("HOME", &*f.home), ("CODEX_HOME", &f.codex), ("PATH", &without_bun)];
-    f.process(103, &variables, &["/usr/bin/echo", "codex", "app-server"]);
-    let before = snapshot(&f.home);
-    let result = f.run(&["status", "--json"]).passed();
-    let report = result.json();
-    let found: Vec<_> = report["codex"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| json!([item["home"], item["bunOnAppServerPath"]]))
-        .collect();
-    assert_eq!(found, [json!([f.codex, true]), json!([other, null]), json!([f.personal, false])]);
-    let warning = format!("Warning: {}: bun is missing from a running Codex app-server PATH", f.personal);
-    assert!(result.err.starts_with(&warning) && result.err.lines().count() == 1, "{}", result.err);
-    assert!(result.err.contains("Codex cannot start or resume tasks"));
-    assert!(!format!("{}{}", result.out, result.err).contains("never-print-this"));
-    assert_eq!(snapshot(&f.home), before);
-    let text = f.run(&["status"]).passed();
-    for value in ["true", "false", "null"] {
-        assert!(text.out.contains(&format!("bun on app-server PATH={value}")));
-    }
-    assert_eq!(text.err, result.err);
-    // The plugin of 2.0.0 starts `asb`, so Bun is no question for this home.
-    write(format!("{}/plugins/cache/asb/asb-bridge/0.16.0/.mcp.json", f.personal), repository("bridge/.mcp.json"));
-    let result = f.run(&["status"]).passed();
-    assert!(!result.out.contains("PATH=false") && result.err.is_empty(), "{}", result.err);
-}
-
-#[test]
-fn app_server_bun_lookup_follows_executable_files_and_rejects_directories_and_nonexecutables() {
-    let f = Fixture::new();
-    let (bin, bun) = (f.at("desktop-bin"), f.at("desktop-bin/bun"));
-    fs::create_dir(&bin).unwrap();
-    symlink(format!("{}/bun", f.bin), &bun).unwrap();
-    f.app_server(101, &[("HOME", &f.home), ("PATH", &bin)]);
-    assert_eq!(f.bun_on_path(), Some(true));
-    fs::remove_file(&bun).unwrap();
-    symlink(&f.bin, &bun).unwrap();
-    assert_eq!(f.bun_on_path(), Some(false));
-    write(&bun, "#!/bin/sh\n");
-    assert_eq!(f.bun_on_path(), Some(false));
-    chmod(&bun, 0o755);
-    assert_eq!(f.bun_on_path(), Some(true));
-}
-
-#[test]
-fn app_server_bun_lookup_uses_its_own_working_directory_for_relative_and_empty_path_entries() {
-    let f = Fixture::new();
-    let process = f.app_server(101, &[("HOME", &f.home), ("PATH", "bin")]);
-    assert_eq!(f.bun_on_path(), None);
-    symlink(f.temporary.path(), format!("{process}/cwd")).unwrap();
-    assert_eq!(f.bun_on_path(), Some(true));
-    f.app_server(101, &[("HOME", &f.home), ("PATH", "")]);
-    assert_eq!(f.bun_on_path(), Some(false));
-    fs::remove_file(format!("{process}/cwd")).unwrap();
-    symlink(&f.bin, format!("{process}/cwd")).unwrap();
-    assert_eq!(f.bun_on_path(), Some(true));
-}
-
-#[test]
-fn app_server_bun_lookup_is_conservative_with_multiple_processes_and_unreadable_data() {
-    let mut f = Fixture::new();
-    let without_bun = f.at("desktop-bin");
-    fs::create_dir(&without_bun).unwrap();
-    f.app_server(101, &[("HOME", &f.home), ("PATH", &f.bin)]);
-    assert_eq!(f.bun_on_path(), Some(true));
-    let unreadable = f.app_server(102, &[]);
-    fs::remove_file(format!("{unreadable}/environ")).unwrap();
-    fs::create_dir(format!("{unreadable}/environ")).unwrap();
-    assert_eq!(f.bun_on_path(), None);
-    f.app_server(103, &[("CODEX_HOME", &f.codex), ("PATH", &without_bun)]);
-    assert_eq!(f.bun_on_path(), Some(false));
-    f.app_server(103, &[("CODEX_HOME", &f.personal), ("PATH", &without_bun)]);
-    assert_eq!(f.bun_on_path(), None);
-    fs::remove_dir_all(unreadable).unwrap();
-    assert_eq!(f.bun_on_path(), Some(true));
-    f.app_server(101, &[("HOME", &f.home)]);
-    assert_eq!(f.bun_on_path(), None);
-    let missing = f.at("missing");
-    let found =
-        f.with(|options| codex_bun_on_path(&f.codex, &BridgeOptions { proc_root: &missing, ..options.clone() }));
-    assert_eq!(found.unwrap(), None);
-    f.old_plugin(&f.codex);
-    f.app_server(101, &[("HOME", &f.home), ("PATH", &without_bun)]);
-    f.platform = Platform::MacOs;
-    let result = f.run(&["status", "--json"]).passed();
-    assert!(result.json()["codex"].as_array().unwrap().iter().all(|item| item["bunOnAppServerPath"].is_null()));
-    assert_eq!(result.err, "");
-}
-
-/// For a Codex that still has the plugin of 1.x after the command, as one with a stopped update.
-#[test]
-fn bridge_install_warns_without_failure_when_only_the_app_server_path_lacks_bun() {
-    let f = Fixture::new();
-    let without_bun = f.at("desktop-bin");
-    fs::create_dir(&without_bun).unwrap();
-    f.old_plugin(&f.codex);
-    f.app_server(101, &[("CODEX_HOME", &f.codex), ("PATH", &without_bun)]);
-    let result = f.run(&["install", "--codex-home", &f.codex]).passed();
-    assert_owned(&format!("{}/skills/bridge", f.codex), "codex");
-    assert!(result.out.contains("installed"));
-    assert!(result.err.contains("bun is missing from a running Codex app-server PATH"));
-    assert!(result.err.contains(&format!("asb bridge uninstall --codex-home '{}'", f.codex)));
-    assert!(result.err.contains("restart Codex"));
-}
-
-/// The look for that warning comes after the last change, so it stops nothing.
-#[test]
-fn a_plugin_cache_that_asb_cannot_read_after_the_install_is_no_error() {
-    let f = Fixture::new();
-    f.program(
-        "codex",
-        "if [ \"$1 $2\" = 'plugin add' ]; then\n\
-           mkdir -p \"$CODEX_HOME/plugins/cache/asb\"; echo x > \"$CODEX_HOME/plugins/cache/asb/asb-bridge\"\nfi\n",
-    );
-    let result = f.run(&["install", "--codex-home", &f.codex, "--claude"]).passed();
-    assert!(Path::new(&f.codex).join("plugins/cache/asb/asb-bridge").is_file());
-    let lines = format!(
-        "Codex {}: installed\nClaude {}: installed\n{CODEX_STEP}\n{GUIDE_STEP}\n{UPGRADE_STEP}\n",
-        f.codex, f.claude
-    );
-    assert_eq!((result.out, result.err), (lines, String::new()));
 }
 
 #[test]
@@ -951,9 +777,7 @@ fn codex_version_checks_use_a_temporary_home_and_remove_it_after_success_and_fai
         generated.push(call[1].to_owned());
         assert!(read_dir_sorted(&temporary_root).unwrap().is_empty());
         assert_eq!(snapshot(&f.home), before);
-        for tool in ["bun", "claude"] {
-            assert!(calls.contains(&format!("{tool}|{}|--version", f.codex)));
-        }
+        assert!(calls.contains(&format!("claude|{}|--version", f.codex)));
     }
     assert_ne!(generated[0], generated[1]);
 }
@@ -1596,7 +1420,6 @@ struct Agy {
 impl Agy {
     fn new() -> Self {
         let f = Fixture::new();
-        fs::remove_file(format!("{}/bun", f.bin)).unwrap();
         fs::create_dir(f.at("run")).unwrap();
         let config = f.at("home/.gemini/config/mcp_config.json");
         let source =
@@ -1632,7 +1455,6 @@ impl Agy {
     }
 }
 
-/// 1.26.0 also refused an install without Bun here.
 #[test]
 fn agy_install_refuses_missing_agy_and_hook_without_writes() {
     let agy = Agy::new();
@@ -1717,7 +1539,7 @@ fn agy_status_reports_both_versions_for_an_older_intact_bundle() {
     let report = agy.f.report()["agy"].clone();
     assert_eq!((&report["files"], &report["versionMatches"]), (&json!("ok"), &json!(false)));
     assert_eq!((&report["version"], &report["expectedVersion"]), (&json!("0.11.2"), &json!(version())));
-    // This entry of 1.x starts Bun, and PATH has none.
+    // The program of this entry of 1.x is not there.
     assert_eq!(report["bun"], false);
 }
 
@@ -1888,7 +1710,6 @@ fn a_pipe_in_place_of_an_app_file_does_not_stop_an_uninstall() {
     assert!(Path::new(&f.copy()).exists() && !Path::new(&f.at("home/.pi/agent/extensions/asb-bridge")).exists());
 }
 
-/// 1.26.0 said `false` when the Bun of the entry was gone.
 #[test]
 fn an_entry_without_its_program_cannot_start() {
     let agy = agy_and_mcode();
@@ -1897,8 +1718,8 @@ fn an_entry_without_its_program_cannot_start() {
         let report = f.report();
         ["agy", "mcode", "pi"].map(|name| report[name]["bun"].as_bool().unwrap())
     };
-    // Bun is not on PATH, and nothing needs it.
-    assert_eq!(can_start(), [true, true, false]);
+    // Nothing is missing before an install.
+    assert_eq!(can_start(), [true; 3]);
     f.run(&["install", "--agy", "--mcode", "--pi"]).passed();
     assert_eq!(can_start(), [true; 3]);
     fs::remove_file(f.copy()).unwrap();
@@ -2033,7 +1854,6 @@ fn install_pi_writes_only_extensions_asb_bridge_refuses_a_changed_folder_and_uni
     assert_eq!(read_dir_sorted(format!("{agent}/extensions")).unwrap(), ["rtk.ts"]);
 }
 
-/// The line of 1.26.0 also names Bun. The extension of 2.0.0 does not start it.
 #[test]
 fn the_doctor_line_names_the_extension_state_and_is_absent_without_pi_and_the_extension() {
     let mut f = Fixture::new();
@@ -2054,47 +1874,44 @@ fn the_doctor_line_names_the_extension_state_and_is_absent_without_pi_and_the_ex
     f.run(&["install", "--pi", "--force"]).passed();
     fs::remove_file(f.copy()).unwrap();
     assert_eq!(line(&f), row("warn", "Pi extension: current; ASB helper: not found"));
-    // The extension of 1.x starts Bun.
-    let mut settings = read_json(format!("{folder}/asb-bridge.json"));
-    settings.as_object_mut().unwrap().remove("bun");
-    let text = settings.to_string();
-    write(format!("{folder}/asb-bridge.json"), &text);
-    let mut record = read_json(format!("{folder}/.asb-bridge.json"));
-    record["files"]["asb-bridge.json"] = sha256_hex(text.as_bytes()).into();
-    write(format!("{folder}/.asb-bridge.json"), record.to_string());
-    assert_eq!(line(&f), row("ok", "Pi extension: current; Bun: found"));
-    fs::remove_file(format!("{}/bun", f.bin)).unwrap();
-    assert_eq!(line(&f), row("warn", "Pi extension: current; Bun: not found"));
 }
 
-/// The question of `asb doctor` and the feature list: does an app of this user need Bun?
+/// Also with the bundles of this version, an entry of 1.x is not current, and an install replaces it.
 #[test]
-fn an_entry_of_1_x_starts_bun_and_an_install_ends_that() {
-    let agy = Agy::new();
+fn an_entry_that_starts_bun_is_not_current_until_the_next_install() {
+    let agy = agy_and_mcode();
     let f = &agy.f;
-    let starts_bun = || f.with(installed_copy_starts_bun).unwrap();
-    assert!(!starts_bun());
-    f.old_plugin(&f.codex);
-    assert!(starts_bun());
-    write(format!("{}/plugins/cache/asb/asb-bridge/0.16.0/.mcp.json", f.codex), repository("bridge/.mcp.json"));
-    assert!(!starts_bun());
-    agy.add_program();
-    agy.add_hook();
-    write(
-        &agy.config,
-        json!({ "mcpServers": { "asb-bridge": { "command": "/x/bun", "args": [agy.bundle] } } }).to_string(),
-    );
-    assert!(starts_bun());
-    f.run(&["install", "--agy"]).passed();
-    assert!(!starts_bun());
-    let mcp = f.at("home/.minimax/mcp.json");
-    write(&mcp, json!({ "mcpServers": { "asb-bridge": { "command": r"C:\x\Bun.exe" } } }).to_string());
-    assert!(starts_bun());
-    fs::remove_file(mcp).unwrap();
-    f.run(&["install", "--pi"]).passed();
-    assert!(!starts_bun());
-    write(f.at("home/.pi/agent/extensions/asb-bridge/asb-bridge.json"), "{\"schema\":1}");
-    assert!(starts_bun());
+    let install = || f.run(&["install", "--agy", "--mcode", "--pi"]).passed();
+    let current = || {
+        let report = f.report();
+        let matches = |name: &str| report[name]["versionMatches"] == true;
+        [matches("agy"), matches("mcode"), report["pi"]["extension"] == "current"]
+    };
+    install();
+    assert_eq!(current(), [true; 3]);
+    f.program("bun", "");
+    let bun = format!("{}/bun", f.bin);
+    let mcode = f.at("home/.minimax/mcp.json");
+    let pi = f.at("home/.pi/agent/extensions/asb-bridge/asb-bridge.json");
+    let record = f.at("home/.pi/agent/extensions/asb-bridge/.asb-bridge.json");
+    for (command, saved) in [(&*bun, Some(&*bun)), ("bun", None), (r"C:\x\Bun.exe", Some(r"C:\x\Bun.exe"))] {
+        for config in [&agy.config, &mcode] {
+            let mut value = read_json(config);
+            value["mcpServers"]["asb-bridge"]["command"] = command.into();
+            write(config, value.to_string());
+        }
+        let mut settings = read_json(&pi);
+        settings["bun"] = saved.into();
+        write(&pi, settings.to_string());
+        let mut owner = read_json(&record);
+        owner["files"]["asb-bridge.json"] = sha256_hex(settings.to_string().as_bytes()).into();
+        write(&record, owner.to_string());
+        assert_eq!(current(), [false; 3], "{command}");
+        assert_eq!(f.report()["pi"]["extension"], "old", "{command}");
+        install();
+        assert_eq!(current(), [true; 3], "{command}");
+        assert_eq!(read_json(&mcode)["mcpServers"]["asb-bridge"]["command"], f.copy(), "{command}");
+    }
 }
 
 /// A made-up Codex 0.180.0. It copies the plugin of its marketplace into its cache and refuses a second source. The user trusts the hooks for the files

@@ -8,7 +8,7 @@ use asb_core::js::{Lossless, Units};
 use asb_core::path;
 use asb_core::pi::pi_agent_dir;
 use asb_core::platform::env_text;
-use asb_core::platform_paths::{executable_file, find_bun, find_executable, pi_bridge_state_dir};
+use asb_core::platform_paths::{find_executable, pi_bridge_state_dir};
 use asb_core::safe_file::{contents, remove_all};
 
 use super::opencode::pretty_file;
@@ -58,15 +58,13 @@ impl PiExtension {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PiStatus {
     pub detected: bool,
-    /// The program that the extension starts is there: the private copy of ASB, or Bun for an extension of 1.x and without one.
+    /// The program that the extension starts is there: the private copy of ASB. True without an extension. The name is the one of 1.x.
     pub bun: bool,
     pub directory: String,
     pub extension: PiExtension,
     pub version: Lossless,
     pub live_receivers: usize,
     pub live_receiver_sessions: Vec<Units>,
-    /// The extension starts Bun, as each one of 1.x does. Not in the JSON.
-    pub starts_bun: bool,
 }
 
 impl PiStatus {
@@ -165,18 +163,12 @@ pub fn status_pi(options: &BridgeOptions, root: &str, rows: &LiveRows) -> io::Re
         Some(Lossless::String(program)) => program.to_string_lossy(),
         _ => String::new(),
     };
-    let has_saved = path::is_absolute(&saved) && is_file(&saved);
-    let starts_bun = files != SkillState::Missing && (!path::is_absolute(&saved) || is_bun(&saved));
-    // The extension starts the program that the install saved first, so that Bun counts even when PATH has none.
-    let bun = if starts_bun || files == SkillState::Missing {
-        find_bun(options.platform, options.env, executable_file)?.is_some() || has_saved
-    } else {
-        has_saved
-    };
+    // The extension of 1.x starts Bun.
+    is_current &= path::is_absolute(&saved) && !is_bun(&saved);
     let live = rows.of("pi-asb-bridge");
     Ok(PiStatus {
         detected: find_executable("pi", options.platform, options.env)?.is_some(),
-        bun,
+        bun: files == SkillState::Missing || path::is_absolute(&saved) && is_file(&saved),
         extension: match files {
             SkillState::Missing => PiExtension::Missing,
             SkillState::Ok if is_current => PiExtension::Current,
@@ -187,7 +179,6 @@ pub fn status_pi(options: &BridgeOptions, root: &str, rows: &LiveRows) -> io::Re
         directory,
         live_receivers: live.len(),
         live_receiver_sessions: session_ids(&live),
-        starts_bun,
     })
 }
 
@@ -204,9 +195,7 @@ pub fn pi_doctor(options: &BridgeOptions) -> io::Result<Option<DoctorRow>> {
         _ => "warn",
     };
     let mut text = format!("Pi extension: {}", pi.extension.as_str());
-    if pi.starts_bun {
-        text += &format!("; Bun: {}", if pi.bun { "found" } else { "not found" });
-    } else if pi.extension != PiExtension::Missing && !pi.bun {
+    if !pi.bun {
         text += "; ASB helper: not found";
     }
     Ok(Some(DoctorRow { id: "pi", level, text }))

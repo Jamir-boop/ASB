@@ -12,13 +12,15 @@ use asb_core::mcode::live::mcode_data_dir;
 use asb_core::mcode::mailbox::mcode_mailbox_dir;
 use asb_core::path;
 use asb_core::platform::{Env, Platform, env_text};
-use asb_core::platform_paths::{executable_file, find_bun, find_executable};
+use asb_core::platform_paths::find_executable;
 use asb_core::safe_file::{contents, remove_all};
 
 use super::program_copy::ProgramCopy;
 use super::skill::{Files, SkillState, check_skill, copy_skill, skill_state};
 use super::status::{LiveRows, session_ids, text_list};
-use super::{BridgeOptions, absolute, bundle_version, entry_can_start, info, json, object, runtime_file};
+use super::{
+    BridgeOptions, absolute, bundle_version, entry_can_start, entry_starts_bun, info, json, object, runtime_file,
+};
 
 const BUNDLE: &str = "bridge/dist/mcode.js";
 const CONSOLE_HELPER: &str = "scripts/asb-console-input.ps1";
@@ -38,7 +40,7 @@ pub(super) struct Target {
 #[derive(Clone, Debug, PartialEq)]
 pub struct McodeStatus {
     pub detected: bool,
-    /// The program that the installed entry starts is there: the private copy of ASB, or Bun for an entry of 1.x. True without an entry of ASB.
+    /// The program that the installed entry starts is there: the private copy of ASB. True without an entry of ASB. The name is the one of 1.x.
     pub bun: bool,
     pub hook: &'static str,
     pub files: SkillState,
@@ -166,14 +168,9 @@ pub fn status_mcode(
     let mcp_file = mcode_mcp_file(&paths.data_dir);
     let current = mcode_mcp_status(&mcp_file, &paths.bundle, "");
     let live = rows.of("mcode-asb-bridge");
-    // mcode starts an MCP server without a shell, so Windows needs bun.exe, not the npm shim bun.cmd.
-    let find_bun = || match options.platform {
-        Platform::Windows => find_bun(options.platform, &paths.env, executable_file),
-        platform => find_executable("bun", platform, &paths.env),
-    };
     Ok(McodeStatus {
         detected: find_executable("mcode", options.platform, &paths.env)?.is_some(),
-        bun: entry_can_start(&mcp_file, &paths.bundle, find_bun)?,
+        bun: entry_can_start(&mcp_file, &paths.bundle),
         hook: mcode_hook_status(&mcode_hooks_file(&paths.data_dir), "", options.platform),
         files,
         registered: current == McpState::Own { installed: true },
@@ -181,7 +178,7 @@ pub fn status_mcode(
         expected_version: bundle_version(shipped.as_deref())
             .or_else(|| expected_version.cloned())
             .unwrap_or(Lossless::Null),
-        version_matches: shipped.is_some() && installed == shipped,
+        version_matches: shipped.is_some() && installed == shipped && !entry_starts_bun(&mcp_file),
         live_receivers: live.len(),
         live_receiver_sessions: session_ids(&live),
     })

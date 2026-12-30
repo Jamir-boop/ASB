@@ -44,7 +44,6 @@ pub struct Fake {
     pub has_own_hook_readers: bool,
     /// The request of `asb doctor` itself to the engine of `env`.
     pub has_own_phone_request: bool,
-    pub starts_bun: bool,
     pub pi: Option<DoctorRow>,
     /// The command lines in their order.
     pub calls: Mutex<Vec<String>>,
@@ -66,7 +65,6 @@ impl Fake {
             codex: Some(Vec::new()),
             has_own_hook_readers: false,
             has_own_phone_request: false,
-            starts_bun: true,
             pi: None,
             calls: Mutex::default(),
             reads: RefCell::default(),
@@ -106,7 +104,7 @@ impl Fake {
     pub fn with<T>(&self, work: impl FnOnce(&DoctorOptions) -> T) -> T {
         let home = self.env.get("HOME").map_or(HOME, String::as_str);
         let (programs, calls) = (&self.programs, &self.calls);
-        let bridge = BridgeState { starts_bun: &|| self.starts_bun, pi: &|| Ok(self.pi.clone()) };
+        let bridge = BridgeState { pi: &|| Ok(self.pi.clone()) };
         let hooks = |hooks: &Option<Vec<HookResult>>| hooks.clone().ok_or_else(|| io::Error::other("made-up"));
         with_system((&self.env, home, self.platform), "/opt/asb", bridge, |own| {
             let phone = || {

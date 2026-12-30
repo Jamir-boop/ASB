@@ -224,7 +224,7 @@ Your settings, pins, marks, profiles, paired phones, and machine group stay. Sto
 - **Machine group:** ASB 1.26.0 and older cannot get ASB 2 from another machine. Install it one time by hand on each machine. Later versions come from the group again.
 - **Git clone:** `git pull` cannot update a clone of 1.x, because ASB 2 has a new Git history. Clone the repository again.
 
-Then start `asb`. If you use ASB Bridge, run `asb bridge install --all`, and `asb bridge install --agy`, `--mcode`, or `--pi` for each of these apps that you use. In Codex, trust the two hooks of ASB Bridge again (see [ASB Bridge](#asb-bridge-optional)). ASB does not use Node.js (except on the npm route), `sqlite3`, Python, or PyGObject any more; you can remove them if no other program needs them. Remove Bun only when `asb doctor` shows no Bun line: until the Bridge install replaces the ASB Bridge plugin of 1.x, Codex starts it with Bun and cannot start a task without it.
+Then start `asb`. If you use ASB Bridge, run `asb bridge install --all`, and `asb bridge install --agy`, `--mcode`, or `--pi` for each of these apps that you use. In Codex, trust the two hooks of ASB Bridge again (see [ASB Bridge](#asb-bridge-optional)). ASB does not use Node.js (except on the npm route), `sqlite3`, Python, or PyGObject any more; you can remove them if no other program needs them. Remove Bun only after the Bridge install: until it replaces the ASB Bridge plugin of 1.x, Codex starts that plugin with Bun and cannot start a task without it.
 
 ### Engine only
 

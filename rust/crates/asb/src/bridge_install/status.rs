@@ -15,16 +15,16 @@ use serde_json::json;
 
 use super::agy::{AgyStatus, status_agy};
 use super::codex::{
-    MARKETPLACE, OLD_WARNING, PLUGIN, cached_versions, codex_bun_on_path, detect_homes, has_old_plugin, is_enabled,
-    plugin_starts_bun, read_config, sections, source_value,
+    MARKETPLACE, OLD_WARNING, PLUGIN, cached_versions, detect_homes, has_old_plugin, is_enabled, read_config, sections,
+    source_value,
 };
 use super::mcode::{McodeStatus, status_mcode};
 use super::opencode::{OpencodePaths, opencode_paths};
 use super::pi::{PiStatus, status_pi};
 use super::skill::{SkillState, skill_current, skill_state};
 use super::{
-    BridgeOptions, CLAUDE_SKILL, CODEX_SKILL, OPENCODE_SKILL, absolute, entry_starts_bun, is_real_folder, is_same,
-    json, object, package_version, read_json, run_program,
+    BridgeOptions, CLAUDE_SKILL, CODEX_SKILL, OPENCODE_SKILL, absolute, is_real_folder, is_same, json, object,
+    package_version, read_json, run_program,
 };
 use crate::package::make_temporary_folder;
 
@@ -55,8 +55,6 @@ pub struct CodexStatus {
     pub skill_current: Option<bool>,
     pub old_plugin: bool,
     pub warning: Option<&'static str>,
-    /// `None` also for a plugin that needs no Bun.
-    pub bun_on_app_server_path: Option<bool>,
     pub state_files: usize,
 }
 
@@ -87,7 +85,6 @@ impl CodexStatus {
             ("skillCurrent", json(self.skill_current)),
             ("oldPlugin", json(self.old_plugin)),
             ("warning", json(self.warning)),
-            ("bunOnAppServerPath", json(self.bun_on_app_server_path)),
             ("stateFiles", json(self.state_files)),
         ])
     }
@@ -141,14 +138,13 @@ pub struct Status {
     pub mcode: McodeStatus,
     pub live_receivers: usize,
     pub live_receiver_sessions: Vec<Units>,
-    pub bun_version: Option<String>,
     pub codex_version: Option<String>,
     /// The whole answer of `opencode --version`.
     pub opencode_version: Option<String>,
 }
 
 impl Status {
-    /// The value of `asb bridge status --json`. The engine reads it, also the one of 1.x.
+    /// The value of `asb bridge status --json`. The engine reads it.
     pub fn to_json(&self) -> Lossless {
         let claude = &self.claude;
         let claude_home = |item: &ClaudeHomeStatus| {
@@ -198,12 +194,7 @@ impl Status {
             ("mcode", Some(self.mcode.to_json())),
             ("liveReceivers", json(self.live_receivers)),
             ("liveReceiverSessions", text_list(&self.live_receiver_sessions)),
-            (
-                "versions",
-                json(
-                    json!({ "bun": self.bun_version, "codex": self.codex_version, "opencode": self.opencode_version }),
-                ),
-            ),
+            ("versions", json(json!({ "codex": self.codex_version, "opencode": self.opencode_version }))),
         ])
     }
 }
@@ -294,12 +285,7 @@ fn tool_version(name: &str, options: &BridgeOptions) -> io::Result<Option<String
     Ok(output.ok().and_then(Result::ok).map(|output| js::trim(&output.stdout).to_owned()))
 }
 
-fn codex_status(
-    home: String,
-    options: &BridgeOptions,
-    root: &str,
-    expected_version: Option<&Lossless>,
-) -> io::Result<CodexStatus> {
+fn codex_status(home: String, root: &str, expected_version: Option<&Lossless>) -> io::Result<CodexStatus> {
     let config = read_config(&home)?;
     let parsed = sections(&config);
     let old_plugin = has_old_plugin(&config);
@@ -308,7 +294,6 @@ fn codex_status(
         |event: &str| parsed.contains_key(&format!(r#"hooks.state."asb-bridge@asb:hooks/hooks.json:{event}:0:0""#));
     let skill = path::join(&[&home, "skills/bridge"]);
     let version = versions.last().map(|version| Lossless::String((&**version).into())).unwrap_or(Lossless::Null);
-    let starts_bun = plugin_starts_bun(&home, &parsed, &versions);
     Ok(CodexStatus {
         has_marketplace: parsed.contains_key(MARKETPLACE),
         marketplace_source: source_value(parsed.get(MARKETPLACE)),
@@ -322,7 +307,6 @@ fn codex_status(
         skill_current: skill_current(&skill, &path::join(&[root, CODEX_SKILL])),
         old_plugin,
         warning: old_plugin.then_some(OLD_WARNING),
-        bun_on_app_server_path: if starts_bun { codex_bun_on_path(&home, options)? } else { None },
         state_files: entries(&path::join(&[&home, "plugin-state/asb-bridge"]))?
             .iter()
             .filter(|entry| entry.file_type.is_file())
@@ -388,7 +372,7 @@ pub fn status(options: &BridgeOptions) -> io::Result<Status> {
     let codex = targets
         .codex_homes
         .into_iter()
-        .map(|home| codex_status(home, options, &root, expected_version))
+        .map(|home| codex_status(home, &root, expected_version))
         .collect::<io::Result<_>>()?;
     let rows = LiveRows::read(&options.claude_home()?)?;
     let receivers = rows.of("codex-asb-bridge");
@@ -419,25 +403,7 @@ pub fn status(options: &BridgeOptions) -> io::Result<Status> {
         mcode: status_mcode(options, &root, expected_version, &rows)?,
         live_receivers: receivers.len(),
         live_receiver_sessions: session_ids(&receivers),
-        bun_version: tool_version("bun", options)?,
         codex_version: tool_version("codex", options)?,
         opencode_version,
     })
-}
-
-pub(super) fn home_starts_bun(home: &str) -> io::Result<bool> {
-    Ok(plugin_starts_bun(home, &sections(&read_config(home)?), &cached_versions(home)?))
-}
-
-/// An entry of 1.x is still there, so an app of this user needs Bun until its next `asb bridge install`.
-pub fn installed_copy_starts_bun(options: &BridgeOptions) -> io::Result<bool> {
-    for home in detect_homes(&options.home()?)? {
-        if home_starts_bun(&home)? {
-            return Ok(true);
-        }
-    }
-    let starts_bun = entry_starts_bun(&super::agy::config_file(options)?)
-        || entry_starts_bun(&super::mcode::config_file(options)?)
-        || status_pi(options, &options.root()?, &LiveRows::default())?.starts_bun;
-    Ok(starts_bun)
 }

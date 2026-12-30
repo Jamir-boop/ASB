@@ -8,7 +8,6 @@ use asb_core::js::{self, LocalFields, Lossless, Units};
 use asb_core::machine_group::{JoinLink, group_path, object, text};
 use asb_core::path;
 use asb_core::platform::{Env, Platform};
-use asb_core::platform_paths::bun_not_found;
 use asb_core::program;
 use asb_core::runtime_text::{self, uninterrupted};
 use asb_core::text::Utf8Decoder;
@@ -205,11 +204,6 @@ fn relay_text(relay: &Lossless) -> String {
     match state.as_str() {
         "running" => "Message relay: running.".to_owned(),
         "stopped" => format!("Message relay: stopped after {RELAY_LIMIT}."),
-        "no-bun" => {
-            let folders: Vec<String> =
-                items(relay.get("bunFolders")).iter().map(|folder| shown(Some(folder))).collect();
-            format!("Message relay: not running. {}", bun_not_found(&folders))
-        }
         _ => "Message relay: not running.".to_owned(),
     }
 }

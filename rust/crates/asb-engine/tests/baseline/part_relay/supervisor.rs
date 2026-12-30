@@ -9,7 +9,6 @@ use super::*;
 fn lose(world: &World, change: &str) {
     match change {
         "no other member" => world.group.members.borrow_mut().clear(),
-        "no bun" => fs::remove_file(world.at("bin/bun")).unwrap(),
         "no relay.js" => fs::remove_file(world.at("bridge/dist/relay.js")).unwrap(),
         "no cat in PATH" => fs::remove_file(world.at("bin/cat")).unwrap(),
         other => panic!("{other}"),
@@ -45,7 +44,6 @@ fn the_supervisor_starts_the_relay_only_when_every_start_condition_holds() {
         let wanted = [
             ("PATH", &*path),
             ("XDG_RUNTIME_DIR", &*runtime),
-            ("BUN_JSC_numberOfGCMarkers", "1"),
             ("ASB_ENGINE_URL", "http://127.0.0.1:4659"),
             ("ASB_SOURCE_TOKEN", &*token),
             ("ASB_RELAY_DIR", &*relay_dir),
@@ -84,25 +82,18 @@ fn the_relay_gets_the_engine_environment_without_the_glibc_settings_of_the_engin
     });
 }
 
-/// A machine with a HOME and no Bun on PATH.
-fn no_bun_world() -> World {
-    let world = World::new(&[B]);
-    lose(&world, "no bun");
-    world
-}
-
-fn bun_relay(world: &World) -> RelaySupervisor {
+fn relay_with_home(world: &World) -> RelaySupervisor {
     let mut options = world.options(|_| ChildPlan::port(1));
     options.env.insert("HOME".into(), world.at("home"));
     RelaySupervisor::new(options)
 }
 
 #[test]
-fn the_supervisor_runs_own_binary_without_bun_and_never_reports_no_bun() {
+fn the_supervisor_runs_the_own_program_without_a_bundle_and_also_on_windows() {
     run(async {
-        let world = no_bun_world();
+        let world = World::new(&[B]);
         lose(&world, "no relay.js");
-        let relay = bun_relay(&world);
+        let relay = relay_with_home(&world);
         relay.start().await;
         relay.check().await;
         assert_eq!(world.starts(), 1);
@@ -115,7 +106,7 @@ fn the_supervisor_runs_own_binary_without_bun_and_never_reports_no_bun() {
         assert_eq!(text_of(&relay.status().to_json()), r#"{"state":"running"}"#);
         assert!(world.logs().is_empty());
 
-        // Windows also starts the own binary when findstr.exe exists and Bun is absent (R-16).
+        // Windows needs only findstr.exe.
         let world = World::new(&[B]);
         fs::write(world.at("findstr.exe"), "").unwrap();
         let windows = RelayOptions {
@@ -140,9 +131,9 @@ fn the_supervisor_runs_own_binary_without_bun_and_never_reports_no_bun() {
 fn a_missing_placeholder_or_member_leaves_the_relay_not_running() {
     run(async {
         for change in ["no other member", "no cat in PATH"] {
-            let world = no_bun_world();
+            let world = World::new(&[B]);
             lose(&world, change);
-            let relay = bun_relay(&world);
+            let relay = relay_with_home(&world);
             relay.start().await;
             relay.check().await;
             assert_eq!((world.logs(), relay.status()), (vec![], RelayStatus::NotRunning), "{change}");

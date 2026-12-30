@@ -27,7 +27,7 @@ const FEDORA: &str =
     "NAME=\"Fedora Linux\"\nVERSION_ID=44\nID=fedora\nPRETTY_NAME=\"Fedora Linux 44 (Workstation Edition)\"\n";
 const ARCH: &str = "NAME=\"Arch Linux\"\nPRETTY_NAME=\"Arch Linux\"\nID=arch\nBUILD_ID=rolling\n";
 const NIXOS: &str = "NAME=NixOS\nID=nixos\nVERSION_ID=\"26.05\"\nPRETTY_NAME=\"NixOS 26.05 (Yarara)\"\n";
-const PROGRAMS: [&str; 5] = ["openssl", "xdg-open", "pw-play", "bun", "sudo"];
+const PROGRAMS: [&str; 4] = ["openssl", "xdg-open", "pw-play", "sudo"];
 const UNIT: &str = "/home/test/.config/systemd/user/asb.service";
 const ENTRY: &str = "/home/test/.config/autostart/asb-engine.desktop";
 const LINGER: &str = "/var/lib/systemd/linger/test-user";
@@ -116,34 +116,11 @@ fn debian_13_with_all_checks_ok_prints_the_checks_and_no_commands() {
         "  ok       QR code",
         "  ok       Sounds (pw-play)",
         "  ok       Tray host",
-        &format!("  ok       Bun ({bin}/bun), for ASB Bridge"),
         "  info     Autostart: not installed",
         "  ok       Runtime folder: /run/user/1000/asb",
         &format!("  ok       {LINKS}"),
     ];
     assert_eq!(lines, expected);
-}
-
-#[test]
-fn a_bun_only_in_the_standard_folder_is_ok_and_is_said_to_be_off_path_and_a_bun_on_path_keeps_its_line() {
-    let without = PROGRAMS.map(|name| if name == "bun" { "sudo" } else { name });
-    let mut off = linux_with(DEBIAN, &without);
-    off.install("home/.bun/bin", &["bun"]);
-    let home = off.path("home");
-    off.set_env("HOME", &home);
-    let detail =
-        format!("Bun ({home}/.bun/bin/bun), not on PATH. The message relay finds it. A Codex task needs it on PATH.");
-    assert!(off.lines().contains(&format!("  ok       {detail}")));
-    let expected = Check { id: "bun", group: "Options", status: "ok", detail };
-    assert_eq!(check(&off.collect().checks, "bun"), Some(&expected));
-    // The same HOME with a Bun on PATH.
-    off.install("bin", &["bun"]);
-    assert!(off.lines().contains(&format!("  ok       Bun ({}/bun), for ASB Bridge", off.bin())));
-    let mut none = linux_with(DEBIAN, &without);
-    assert!(none.lines().contains(&"  info     Bun: not found. ASB Bridge needs it.".to_owned()));
-    // Nothing needs Bun when ASB Bridge is its own program.
-    none.starts_bun = false;
-    assert_eq!(check(&none.collect().checks, "bun"), None);
 }
 
 #[test]
@@ -158,7 +135,7 @@ fn a_system_with_old_libraries_runs_without_the_window_and_gets_no_board_package
     );
     assert_eq!(lines[11], "  info     Tray host: none found. On GNOME, add the AppIndicator extension.");
     assert_eq!(
-        lines[16..],
+        lines[15..],
         [
             "",
             "This system has GTK 4.6 and Libadwaita 1.1. The ASB window needs GTK 4.14 and Libadwaita 1.5, so ASB runs without its window. \
@@ -467,7 +444,7 @@ fn firewalld_without_a_zone_ufw_ufw_turned_off_and_no_firewall() {
     };
     let lines = system(None, Some(Some("running\n"))).lines();
     let title = "Phone access and machine links through firewalld:";
-    assert_eq!(lines[16..], ["", title, &rule("192.168.1.20"), &rule("10.147.0.1"), "  sudo firewall-cmd --reload"]);
+    assert_eq!(lines[15..], ["", title, &rule("192.168.1.20"), &rule("10.147.0.1"), "  sudo firewall-cmd --reload"]);
     let ufw = system(Some("# comment\nENABLED=yes\nLOGLEVEL=low\n"), Some(None));
     let report = ufw.collect();
     let expected = [
@@ -476,18 +453,18 @@ fn firewalld_without_a_zone_ufw_ufw_turned_off_and_no_firewall() {
         "  sudo ufw allow in on wlp2s0 to 192.168.1.20 port 4630 proto tcp",
         "  sudo ufw allow in on ztabc to 10.147.0.1 port 4630 proto tcp",
     ];
-    assert_eq!(format(&report)[16..], expected);
+    assert_eq!(format(&report)[15..], expected);
     assert_eq!(report.commands.firewall[0].join(" "), expected[2].trim());
     assert!(ufw.reads.borrow().iter().any(|file| file == UFW));
     for ufw in [Some("ENABLED=no\n"), None] {
         let report = system(ufw, None).collect();
-        assert_eq!((format(&report).len(), report.commands.firewall.len()), (16, 0));
+        assert_eq!((format(&report).len(), report.commands.firewall.len()), (15, 0));
     }
 }
 
 #[test]
 fn the_firewall_lines_use_doas_and_an_unusual_name_or_port_gives_the_note_and_no_command() {
-    let mut fake = linux_with(DEBIAN, &["openssl", "xdg-open", "pw-play", "bun", "doas"]);
+    let mut fake = linux_with(DEBIAN, &["openssl", "xdg-open", "pw-play", "doas"]);
     fake.phone = Some(phone());
     fake.files.insert(UFW.to_owned(), "ENABLED=yes\n".to_owned());
     assert_eq!(fake.lines().last().unwrap(), "  doas ufw allow in on wlp2s0 to 192.168.1.20 port 4630 proto tcp");
@@ -525,7 +502,7 @@ fn doctor_prints_no_firewall_lines_when_the_engine_is_off_access_is_off_or_the_r
     ] {
         let fake = system(phone);
         let (code, lines) = fake.main(&[]);
-        assert_eq!((code, lines.len(), fake.calls().len()), (0, 16, 4));
+        assert_eq!((code, lines.len(), fake.calls().len()), (0, 15, 4));
         assert_eq!(fake.phone_requests.get(), 1);
     }
     // Setup step 0 leaves out the firewall part.
@@ -562,11 +539,11 @@ fn doctor_asks_the_running_engine_itself_and_takes_only_a_good_reply_in_2_s() {
     // The record is there, and no engine answers.
     let (engine, fake) = asked(200);
     engine.reply("GET /api/service", 403, json!({}));
-    assert_eq!(fake.lines().len(), 16);
+    assert_eq!(fake.lines().len(), 15);
     assert_eq!(engine.take_records().len(), 1);
     // No record.
     std::fs::remove_file(engine.home.path().join("runtime/asb/service.json")).unwrap();
-    assert_eq!(fake.lines().len(), 16);
+    assert_eq!(fake.lines().len(), 15);
     assert!(engine.take_records().is_empty());
 }
 
@@ -636,7 +613,7 @@ fn pacman(root: &str, action: &str) -> String {
 
 #[test]
 fn windows_with_the_board_ready_prints_the_windows_checks_and_no_commands() {
-    let fake = windows(MSYS2, &["bun.exe"]);
+    let fake = windows(MSYS2, &[]);
     let (code, lines) = fake.main(&[]);
     assert_eq!(code, 0);
     let expected = [
@@ -647,7 +624,6 @@ fn windows_with_the_board_ready_prints_the_windows_checks_and_no_commands() {
         "  ok       Libadwaita 1.7.6",
         "Options",
         "  info     QR code: not available",
-        &format!("  ok       Bun ({}/bun.exe), for ASB Bridge", fake.bin()),
         "  ok       Autostart: Windows Run value",
     ];
     assert_eq!(lines, expected);
@@ -681,7 +657,7 @@ fn windows_doctor_reads_the_answer_and_approve_switches_from_the_running_engine(
 
 #[test]
 fn windows_without_msys2_prints_the_winget_line_then_the_pacman_line_and_still_exits_with_0() {
-    let mut fake = windows(MSYS2, &["bun.exe"]);
+    let mut fake = windows(MSYS2, &[]);
     fake.env.swap_remove("ASB_PYTHON");
     fake.files.clear();
     fake.programs.clear();
@@ -693,7 +669,6 @@ fn windows_without_msys2_prints_the_winget_line_then_the_pacman_line_and_still_e
         "  missing  Libadwaita",
         "Options",
         "  info     QR code: not available",
-        &format!("  ok       Bun ({}/bun.exe), for ASB Bridge", fake.bin()),
         "  info     Autostart: not installed",
         "",
         "Install MSYS2 and the board packages:",
@@ -718,7 +693,7 @@ fn windows_without_msys2_prints_the_winget_line_then_the_pacman_line_and_still_e
 fn windows_with_msys2_but_without_the_board_packages_prints_only_the_pacman_line() {
     // Also for an MSYS2 in another folder, so that ASB asks for no second one.
     for root in [MSYS2, "C:\\tools\\msys64"] {
-        let mut fake = windows(root, &["bun.exe"]);
+        let mut fake = windows(root, &[]);
         for (gtk, adw) in [(None, None), (None, Some([1, 7, 6])), (Some([4, 18, 6]), None)] {
             set_board(&mut fake, gtk, adw, None);
             let report = fake.collect();
@@ -746,15 +721,6 @@ fn windows_with_gtk_or_libadwaita_too_old_prints_the_pacman_update_line() {
         assert_eq!(lines.contains(&"  old      GTK 4.10.5, needs 4.14 or later".to_owned()), gtk[1] == 10);
         assert_eq!(lines.contains(&"  old      Libadwaita 1.3.6, needs 1.5 or later".to_owned()), adw[1] == 3);
     }
-}
-
-// The engine cannot start the npm shim bun.cmd, so it does not count.
-#[test]
-fn windows_with_only_bun_cmd_on_path_says_that_bun_is_not_found() {
-    let fake = windows(MSYS2, &["bun.cmd"]);
-    let detail = "Bun: not found. ASB Bridge needs it.".to_owned();
-    let expected = Check { id: "bun", group: "Options", status: "info", detail };
-    assert_eq!(check(&fake.collect().checks, "bun"), Some(&expected));
 }
 
 #[test]
@@ -1007,7 +973,7 @@ fn the_checks_of_this_system_run_and_a_missing_tray_program_is_no_error() {
     for name in ["HOME", "PATH", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"] {
         env.insert(name.to_owned(), folder.to_owned());
     }
-    let bridge = asb::doctor::BridgeState { starts_bun: &|| false, pi: &|| Ok(None) };
+    let bridge = asb::doctor::BridgeState { pi: &|| Ok(None) };
     let report = with_system((&env, folder, Platform::CURRENT), folder, bridge, |options| collect(&options).unwrap());
     assert_eq!(report.board.reason, "GTK 4 is not installed. Libadwaita is not installed.");
     assert_eq!(check(&report.checks, "openssl").unwrap().status, "missing");

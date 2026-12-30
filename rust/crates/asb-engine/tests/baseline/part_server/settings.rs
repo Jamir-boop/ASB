@@ -244,14 +244,14 @@ fn the_group_status_has_the_relay_state_only_with_another_machine_and_only_on_th
             let answer = engine.get("/api/group").await;
             (answer.status, answer.json())
         };
-        let no_bun = json!({ "state": "no-bun", "bunFolders": ["/home/a/.bun/bin"] });
-        reply("relayStatus", no_bun.clone());
+        let stopped = json!({ "state": "stopped" });
+        reply("relayStatus", stopped.clone());
         // A group of one machine runs no relay.
         reply("groupStatus", alone.clone());
         assert_eq!(get().await, (200, alone));
         reply("groupStatus", both.clone());
         let (status, body) = get().await;
-        assert_eq!((status, &body["relay"]), (200, &no_bun));
+        assert_eq!((status, &body["relay"]), (200, &stopped));
         let mut keys: Vec<_> = body.as_object().unwrap().keys().collect();
         keys.sort_unstable();
         assert_eq!(keys, ["groupId", "members", "networkEnabled", "phones", "relay", "self"]);

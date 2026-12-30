@@ -2,11 +2,9 @@
 //! (phone-gateway), the Claude app folder (claude-data), the session link (session-opener), the launcher (app-sources), the Run value
 //! (asb-engine), and the firewall rule (asb-setup).
 
-use std::cell::RefCell;
-use std::collections::HashSet;
 use std::fs;
 
-use asb_core::platform::Platform::{self, Linux, Windows};
+use asb_core::platform::Platform::{Linux, Windows};
 use asb_core::platform_paths::*;
 
 use crate::support::{at, env};
@@ -69,84 +67,6 @@ fn the_cache_folder_follows_the_board_launcher_on_linux_and_is_in_localappdata_o
     assert_eq!(cache_dir(&relative, Windows, "C:\\Users\\test"), "C:\\Users\\test\\AppData\\Local\\asb\\cache");
 }
 
-#[test]
-fn the_bun_folders_are_bun_install_bin_then_the_user_bun_bin_and_only_an_absolute_path_counts() {
-    let folders = |platform, values: &[(&str, &str)]| bun_folders(platform, &env(values));
-    assert_eq!(folders(Linux, &[("HOME", "/home/a")]), ["/home/a/.bun/bin"]);
-    let both = folders(Linux, &[("HOME", "/home/a"), ("BUN_INSTALL", "/opt/bun")]);
-    assert_eq!(both, ["/opt/bun/bin", "/home/a/.bun/bin"]);
-    // The Bun installer sets BUN_INSTALL to the default folder: one entry.
-    assert_eq!(folders(Linux, &[("HOME", "/home/a"), ("BUN_INSTALL", "/home/a/.bun")]), ["/home/a/.bun/bin"]);
-    assert!(folders(Linux, &[("HOME", "relative"), ("BUN_INSTALL", "bun")]).is_empty());
-    assert!(folders(Linux, &[("HOME", ""), ("BUN_INSTALL", "")]).is_empty());
-    assert!(folders(Linux, &[("USERPROFILE", "C:\\Users\\a")]).is_empty());
-    assert_eq!(folders(Windows, &[("USERPROFILE", "C:\\Users\\a")]), ["C:\\Users\\a\\.bun\\bin"]);
-    let both = folders(Windows, &[("USERPROFILE", "C:\\Users\\a"), ("BUN_INSTALL", "D:\\tools\\bun")]);
-    assert_eq!(both, ["D:\\tools\\bun\\bin", "C:\\Users\\a\\.bun\\bin"]);
-    assert!(folders(Windows, &[("HOME", "/home/a"), ("BUN_INSTALL", "bun")]).is_empty());
-    assert_eq!(bun_not_found(&[]), "Bun was not found on PATH.");
-    let folders = ["/a/bin".to_owned(), "/b/bin".to_owned()];
-    assert_eq!(bun_not_found(&folders), "Bun was not found on PATH or in /a/bin or /b/bin.");
-}
-
-// A PATH folder that does not exist, so that only the standard folders can give a Bun.
-const NO_PATH: &str = "/tmp/asb-no-bun-folder";
-const USER_BUN: &str = "C:\\Users\\a\\.bun\\bin\\bun.exe";
-const INSTALL_BUN: &str = "D:\\tools\\bun\\bin\\bun.exe";
-
-#[test]
-fn on_windows_the_bun_lookup_tries_bun_exe_in_bun_install_then_in_userprofile_with_the_file_check_of_the_caller() {
-    let files = RefCell::new(HashSet::from([INSTALL_BUN, USER_BUN]));
-    let seen = RefCell::new(Vec::new());
-    let find = |platform, values: &[(&str, &str)]| {
-        let check = |file: &str, platform: Platform| {
-            seen.borrow_mut().push((file.to_owned(), platform));
-            Ok(files.borrow().contains(file))
-        };
-        find_bun(platform, &env(values), check).unwrap()
-    };
-    let values = [("PATH", NO_PATH), ("USERPROFILE", "C:\\Users\\a"), ("BUN_INSTALL", "D:\\tools\\bun")];
-    assert_eq!(find(Windows, &values).as_deref(), Some(INSTALL_BUN));
-    assert_eq!(seen.take(), [(INSTALL_BUN.to_owned(), Windows)]);
-    files.borrow_mut().remove(INSTALL_BUN);
-    assert_eq!(find(Windows, &values).as_deref(), Some(USER_BUN));
-    files.borrow_mut().clear();
-    assert_eq!(find(Windows, &values), None);
-    // A relative BUN_INSTALL and a missing USERPROFILE give no candidate at all.
-    seen.take();
-    assert_eq!(find(Windows, &[("PATH", NO_PATH), ("BUN_INSTALL", "bun")]), None);
-    assert!(seen.take().is_empty());
-    let home_bun = "/home/a/.bun/bin/bun";
-    files.borrow_mut().insert(home_bun);
-    assert_eq!(find(Linux, &[("PATH", NO_PATH), ("HOME", "/home/a")]).as_deref(), Some(home_bun));
-    assert_eq!(seen.take(), [(home_bun.to_owned(), Linux)]);
-}
-
-/// npm puts only its shim bun.cmd on PATH, and ASB cannot start a .cmd file without a shell. Three baseline tests, one for each row.
-#[test]
-fn on_windows_the_bun_lookup_does_not_take_a_bun_cmd_on_path() {
-    for (files, standard, on_path) in
-        [(&["bun.cmd"][..], false, false), (&["bun.cmd"], true, false), (&["bun.cmd", "bun.exe"], false, true)]
-    {
-        let folder = tempfile::tempdir().unwrap();
-        for file in files {
-            fs::write(folder.path().join(file), "").unwrap();
-        }
-        let env = env(&[
-            ("PATH", folder.path().to_str().unwrap()),
-            ("PATHEXT", ".COM;.EXE;.BAT;.CMD"),
-            ("USERPROFILE", "C:\\Users\\a"),
-        ]);
-        let found = find_bun(Windows, &env, |file, _| Ok(standard && file == USER_BUN)).unwrap();
-        let expected = match (on_path, standard) {
-            (true, _) => Some(at(&folder, "bun.exe")),
-            (_, true) => Some(USER_BUN.to_owned()),
-            _ => None,
-        };
-        assert_eq!(found, expected, "{files:?} {standard}");
-    }
-}
-
 #[cfg(unix)]
 fn set_mode(file: &str, mode: u32) {
     asb_core::safe_file::set_mode(file, mode).unwrap();
@@ -154,31 +74,20 @@ fn set_mode(file: &str, mode: u32) {
 
 #[cfg(unix)]
 #[test]
-fn the_bun_lookup_takes_path_first_then_bun_install_then_home_and_only_a_regular_file_that_can_run_counts() {
+fn the_path_lookup_takes_only_a_regular_file_that_can_run() {
     let dir = tempfile::tempdir().unwrap();
-    let bun = |folder: &str, mode| {
-        fs::create_dir_all(folder).unwrap();
-        let file = at(folder, "bun");
-        fs::write(&file, "#!/bin/sh\n").unwrap();
-        set_mode(&file, mode);
-        file
-    };
-    let (path_folder, install_folder, home) = (at(&dir, "bin"), at(&dir, "install"), at(&dir, "home"));
-    let env = env(&[("PATH", &path_folder), ("BUN_INSTALL", &install_folder), ("HOME", &home)]);
-    let find = || find_bun(Linux, &env, executable_file).unwrap();
-    assert_eq!(find(), None);
-    let standard = bun(&at(&home, ".bun/bin"), 0o644);
-    // A file without the execute bit does not count, and neither does a folder named bun.
-    assert_eq!(find(), None);
-    set_mode(&standard, 0o755);
-    assert_eq!(find(), Some(standard.clone()));
-    let install = bun(&at(&install_folder, "bin"), 0o755);
-    assert_eq!(find(), Some(install.clone()));
-    fs::remove_file(&install).unwrap();
-    fs::create_dir(&install).unwrap();
-    assert_eq!(find(), Some(standard));
-    let on_path = bun(&path_folder, 0o755);
-    assert_eq!(find(), Some(on_path));
+    let folders = ["a", "b", "c"].map(|name| at(&dir, name));
+    let [folder, text, program] = folders.each_ref().map(|folder| at(folder, "codex"));
+    fs::create_dir_all(&folder).unwrap();
+    for (file, mode) in [(&text, 0o644), (&program, 0o755)] {
+        fs::create_dir(asb_core::path::dirname(file)).unwrap();
+        fs::write(file, "#!/bin/sh\n").unwrap();
+        set_mode(file, mode);
+    }
+    let env = env(&[("PATH", &folders.join(":"))]);
+    assert_eq!(find_executable("codex", Linux, &env).unwrap(), Some(program.clone()));
+    fs::remove_file(program).unwrap();
+    assert_eq!(find_executable("codex", Linux, &env).unwrap(), None);
 }
 
 #[test]
@@ -208,7 +117,7 @@ fn the_windows_path_search_splits_path_and_tries_each_extension_in_each_folder()
     };
     assert_eq!(find("codex", Some(".EXE;.CMD")), Some(at(&second, "codex.cmd")));
     assert_eq!(find("codex", Some(".BAT")), None);
-    assert_eq!(find("bun", Some(".EXE;.CMD")), None);
+    assert_eq!(find("opencode", Some(".EXE;.CMD")), None);
     // The usual extensions start with .COM.
     fs::write(at(&second, "codex.com"), "").unwrap();
     assert_eq!(find("codex", None), Some(at(&second, "codex.com")));
@@ -511,10 +420,9 @@ fn the_process_folder_is_the_one_of_the_first_call() {
     assert_eq!(current_dir().unwrap(), folder);
     fs::remove_dir(&folder).unwrap();
     assert_eq!(current_dir().unwrap(), folder);
-    let bun = at(&bin, "bun");
-    fs::write(&bun, "").unwrap();
-    set_mode(&bun, 0o755);
+    let codex = at(&bin, "codex");
+    fs::write(&codex, "").unwrap();
+    set_mode(&codex, 0o755);
     let env = env(&[("PATH", &bin)]);
-    assert_eq!(find_executable("bun", Linux, &env).unwrap(), Some(bun.clone()));
-    assert_eq!(find_bun(Linux, &env, executable_file).unwrap(), Some(bun));
+    assert_eq!(find_executable("codex", Linux, &env).unwrap(), Some(codex));
 }

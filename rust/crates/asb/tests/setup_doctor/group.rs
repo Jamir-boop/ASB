@@ -247,18 +247,12 @@ fn group_status_prints_one_message_relay_line_when_the_engine_sends_the_relay_st
     let engine = engine();
     let plain = run(&engine, &["group", "status"]).out;
     assert!(!plain.contains("relay"));
-    let no_bun = "Message relay: not running. Bun was not found on PATH";
-    for (relay, line) in [
-        (json!({ "state": "running" }), "Message relay: running.".to_owned()),
-        (json!({ "state": "no-bun", "bunFolders": ["/home/a/.bun/bin"] }), format!("{no_bun} or in /home/a/.bun/bin.")),
-        (
-            json!({ "state": "no-bun", "bunFolders": ["C:\\bun\\bin", "C:\\Users\\a\\.bun\\bin"] }),
-            format!("{no_bun} or in C:\\bun\\bin or C:\\Users\\a\\.bun\\bin."),
-        ),
-        (json!({ "state": "no-bun", "bunFolders": [] }), format!("{no_bun}.")),
-        (json!({ "state": "stopped" }), "Message relay: stopped after 5 restarts in 10 minutes.".to_owned()),
-        (json!({ "state": "not-running" }), "Message relay: not running.".to_owned()),
+    for (state, line) in [
+        ("running", "Message relay: running."),
+        ("stopped", "Message relay: stopped after 5 restarts in 10 minutes."),
+        ("not-running", "Message relay: not running."),
     ] {
+        let relay = json!({ "state": state });
         let value = with(group_status(), "relay", relay);
         engine.reply("GET /api/group", 200, value.clone());
         // The other lines stay as they are; the relay line is added at the end.

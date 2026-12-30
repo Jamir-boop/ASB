@@ -27,7 +27,7 @@ const EXTRA: &str = "/synthetic/home/.claude-work";
 const LINUX: Platform = Platform::Linux;
 
 fn codex_item(change: Value) -> Value {
-    let item = json!({ "home": CODEX, "oldPlugin": false, "skill": "ok", "skillCurrent": true, "bunOnAppServerPath": true,
+    let item = json!({ "home": CODEX, "oldPlugin": false, "skill": "ok", "skillCurrent": true,
         "plugin": plugin(json!({})), "hooks": { "session_start": true, "session_end": true } });
     with(&item, change)
 }
@@ -49,7 +49,7 @@ fn claude_item(home: &str, change: Value) -> Value {
 fn report(change: Value) -> Value {
     let status = json!({ "codex": [codex_item(json!({}))], "claude": { "home": CLAUDE },
         "claudeHomes": [claude_item(CLAUDE, json!({})), claude_item(EXTRA, json!({}))], "opencode": opencode(json!({})),
-        "liveReceiverSessions": [], "versions": { "bun": "bun 1.3.0" } });
+        "liveReceiverSessions": [] });
     with(&status, change)
 }
 
@@ -80,14 +80,11 @@ fn only(status: &Value, source: &Value, threads: &[Value]) -> CoverageApp {
 
 #[test]
 fn the_bridge_states_are_the_brief_list() {
-    assert_eq!(
-        BRIDGE_STATES,
-        ["ready", "update", "hooks", "off", "nobun", "missing", "conflict", "old-app", "unknown"]
-    );
+    assert_eq!(BRIDGE_STATES, ["ready", "update", "hooks", "off", "missing", "conflict", "old-app", "unknown"]);
 }
 
 #[test]
-fn codex_rules_1_to_9_match_in_order() {
+fn codex_rules_1_to_8_match_in_order() {
     let item = |plugin_change: Value, change: Value| {
         json!([codex_item(with(&json!({ "plugin": plugin(plugin_change) }), change))])
     };
@@ -102,14 +99,12 @@ fn codex_rules_1_to_9_match_in_order() {
         ("3 foreign skill", item(json!({ "installed": false }), json!({ "skill": "foreign" })), "conflict"),
         ("3 modified skill", item(none.clone(), json!({ "skill": "modified" })), "conflict"),
         ("4 no plugin", item(json!({ "installed": false, "enabled": false }), none.clone()), "missing"),
-        ("5 disabled", item(json!({ "enabled": false }), json!({ "bunOnAppServerPath": false })), "off"),
-        ("6 no bun", item(json!({ "versionMatches": false }), json!({ "bunOnAppServerPath": false })), "nobun"),
-        ("6 bun unknown is not nobun", item(none.clone(), json!({ "bunOnAppServerPath": null })), "ready"),
-        ("7 old version", item(json!({ "versionMatches": false }), json!({ "hooks": {} })), "update"),
-        ("7 old skill", item(none.clone(), json!({ "skillCurrent": false })), "update"),
-        ("7 skill current unknown", item(none.clone(), json!({ "skillCurrent": null })), "update"),
-        ("8 hooks", item(none.clone(), json!({ "hooks": { "session_start": true, "session_end": false } })), "hooks"),
-        ("9 ready", item(none.clone(), none.clone()), "ready"),
+        ("5 disabled", item(json!({ "enabled": false, "versionMatches": false }), none.clone()), "off"),
+        ("6 old version", item(json!({ "versionMatches": false }), json!({ "hooks": {} })), "update"),
+        ("6 old skill", item(none.clone(), json!({ "skillCurrent": false })), "update"),
+        ("6 skill current unknown", item(none.clone(), json!({ "skillCurrent": null })), "update"),
+        ("7 hooks", item(none.clone(), json!({ "hooks": { "session_start": true, "session_end": false } })), "hooks"),
+        ("8 ready", item(none.clone(), none.clone()), "ready"),
     ] {
         let app = only(&report(json!({ "codex": list })), &codex(), &[]);
         assert_eq!((app.state, app.can_install), (state, matches!(state, "missing" | "update")), "{name}");
@@ -391,7 +386,7 @@ fn the_check_runs_the_cli_once_per_ttl_again_with_force_and_once_for_parallel_ca
         let wanted = CliCall { args: status_args(&[CLAUDE, EXTRA]), timeout: Duration::from_secs(30), env: Vec::new() };
         assert_eq!(service.calls.borrow()[0], wanted);
         let found = first.found.as_ref().unwrap();
-        assert_eq!((&found.expected_version, found.has_bun), (&Some("1.2.0".into_lossless()), true));
+        assert_eq!(found.expected_version, Some("1.2.0".into_lossless()));
         assert_eq!((first.checked_at_ms, states(&first)), (1_000, vec!["ready"; 4]));
         service.advance(59_999);
         assert!(Rc::ptr_eq(&service.coverage.local(false).await, &first));
@@ -759,6 +754,10 @@ fn agy_coverage_is_local_without_changing_the_provider_list_of_the_v1_member_rep
         let status =
             report(json!({ "agy": { "detected": true, "listOk": true, "files": "ok", "bun": true, "hook": "installed",
             "registered": true, "enabled": true, "versionMatches": true, "liveReceivers": 1 } }));
+        let mut without_program = status.clone();
+        without_program["agy"]["bun"] = false.into();
+        let agy_app = only(&without_program, &agy, &[]);
+        assert_eq!((agy_app.state, agy_app.can_install), ("missing", true));
         let service = Service::new(|_| {}, &json!([codex(), agy]), always(status));
         let check = service.coverage.local(false).await;
         let list: Vec<_> = check.apps().iter().map(|app| (&*app.provider, app.state)).collect();

@@ -1,7 +1,7 @@
 //! `asb bridge` (`scripts/asb-bridge.mjs`): installs, removes, and checks ASB Bridge in the agent apps.
 //!
-//! In 2.0.0 the entries of the apps start `asb` itself, not Bun: Codex starts the program inside its plugin folder, and agy, mcode, and Pi start the
-//! private copy of `program_copy`. An entry of 1.26.0 still starts Bun, and `installed_copy_starts_bun` says so.
+//! The entries of the apps start `asb` itself: Codex starts the program inside its plugin folder, and agy, mcode, and Pi start the private copy of
+//! `program_copy`. An entry of 1.x starts Bun: it is never current, so an install replaces it.
 
 use std::fs::{self, Metadata};
 use std::io;
@@ -32,7 +32,7 @@ mod skill;
 mod status;
 
 pub use agy::{AgyStatus, status_agy};
-pub use codex::{CodexResult, codex_bun_on_path, has_old_plugin};
+pub use codex::{CodexResult, has_old_plugin};
 pub use main::{install, main, next_steps, run_bridge_process, uninstall};
 pub use mcode::{McodeStatus, status_mcode};
 pub use opencode::{OpencodeInstall, OpencodePaths, opencode_paths, parse_debug_paths};
@@ -40,8 +40,7 @@ pub use pi::{PiInstall, PiStatus, pi_doctor, status_pi};
 pub use registry::{LinkResult, link_claude_registry};
 pub use skill::{SkillState, skill_state};
 pub use status::{
-    ClaudeHomeStatus, ClaudeStatus, CodexStatus, OpencodeStatus, Status, Targets, detect_targets,
-    installed_copy_starts_bun, status,
+    ClaudeHomeStatus, ClaudeStatus, CodexStatus, OpencodeStatus, Status, Targets, detect_targets, status,
 };
 
 const PLUGIN_MANIFEST: &str = "bridge/.codex-plugin/plugin.json";
@@ -239,21 +238,15 @@ fn mcp_entry(config_file: &str) -> Option<(Lossless, String)> {
     Some((server, command))
 }
 
-/// As the entry of 1.26.0 does.
+/// The entry is one of 1.x.
 fn entry_starts_bun(config_file: &str) -> bool {
     mcp_entry(config_file).is_some_and(|(_, command)| is_bun(&command))
 }
 
-/// The program of the entry is there. Without an entry of ASB nothing is missing: an install needs no Bun.
-fn entry_can_start(
-    config_file: &str,
-    bundle: &str,
-    find_bun: impl FnOnce() -> io::Result<Option<String>>,
-) -> io::Result<bool> {
-    Ok(match mcp_entry(config_file) {
-        Some((_, command)) if is_bun(&command) => find_bun()?.is_some(),
-        Some((server, command)) if is_own_server(&server, bundle) => !path::is_absolute(&command) || is_file(&command),
-        _ => true,
+/// The program of the entry is there. Without an entry of ASB nothing is missing.
+fn entry_can_start(config_file: &str, bundle: &str) -> bool {
+    mcp_entry(config_file).is_none_or(|(server, command)| {
+        !is_own_server(&server, bundle) || !path::is_absolute(&command) || is_file(&command)
     })
 }
 

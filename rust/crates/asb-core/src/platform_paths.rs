@@ -5,8 +5,6 @@
 use std::fs;
 use std::io;
 
-use indexmap::IndexSet;
-
 use crate::path::{self, posix, win32};
 use crate::platform::{Env, Platform, env_text};
 use crate::process::error_code;
@@ -183,55 +181,6 @@ pub fn find_executable_in(
         }
     }
     Ok(None)
-}
-
-/// The folders where the Bun installer puts bun: <BUN_INSTALL>/bin, then <home>/.bun/bin (Windows: USERPROFILE, else HOME).
-/// Only an absolute path counts. The engine can start with a shorter PATH than the user shell (HKCU Run at sign-in, a systemd
-/// user service), and the installer adds this folder to the user PATH only.
-pub fn bun_folders(platform: Platform, env: &Env) -> Vec<String> {
-    let windows = platform.is_windows();
-    let join = if windows { win32::join } else { posix::join };
-    let is_absolute = if windows { win32::is_absolute } else { posix::is_absolute };
-    let home = env_text(env, if windows { "USERPROFILE" } else { "HOME" });
-    let home_root = if home.is_empty() { String::new() } else { join(&[home, ".bun"]) };
-    let folders: IndexSet<String> = [env_text(env, "BUN_INSTALL"), home_root.as_str()]
-        .into_iter()
-        .filter(|root| is_absolute(root))
-        .map(|root| join(&[root, "bin"]))
-        .collect();
-    folders.into_iter().collect()
-}
-
-/// ASB cannot start a `.cmd` file (for example the npm shim of Bun) without a shell, so on Windows only `bun.exe` counts.
-pub fn bun_on_path(platform: Platform, env: &Env) -> io::Result<Option<String>> {
-    let path_ext = if platform.is_windows() { ".EXE" } else { "" };
-    find_executable_in("bun", platform, path_ext, env_path(env, platform), &path::current_dir()?)
-}
-
-/// The Bun file for the engine: PATH first, then the folders of `bun_folders`. `check` tells if a file can run
-/// (`executable_file` outside tests).
-pub fn find_bun(
-    platform: Platform,
-    env: &Env,
-    check: impl Fn(&str, Platform) -> io::Result<bool>,
-) -> io::Result<Option<String>> {
-    if let Some(file) = bun_on_path(platform, env)? {
-        return Ok(Some(file));
-    }
-    for folder in bun_folders(platform, env) {
-        let file =
-            if platform.is_windows() { win32::join(&[&folder, "bun.exe"]) } else { posix::join(&[&folder, "bun"]) };
-        if check(&file, platform)? {
-            return Ok(Some(file));
-        }
-    }
-    Ok(None)
-}
-
-/// The text for "no Bun": it names the folders that `find_bun` tried after PATH.
-pub fn bun_not_found(folders: &[String]) -> String {
-    let places = if folders.is_empty() { String::new() } else { format!(" or in {}", folders.join(" or ")) };
-    format!("Bun was not found on PATH{places}.")
 }
 
 /// Codex on Windows saves verbatim paths (`\\?\C:\x`, `\\?\UNC\server\share`).

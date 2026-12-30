@@ -890,7 +890,6 @@ fn a_receipt_checks_the_shape_then_the_attempt_the_caller_the_time_and_the_count
 async fn windows_relay(plan: ChildPlan) -> (World, RelaySupervisor) {
     let world = World::new(&[B, C]);
     member_answers(&world, &answers(|_| ready_reply()), &answers(submits), &Rc::default());
-    fs::write(world.at("bin/bun.exe"), "").unwrap();
     fs::write(world.at("findstr.exe"), "").unwrap();
     let options = RelayOptions {
         platform: Platform::Windows,

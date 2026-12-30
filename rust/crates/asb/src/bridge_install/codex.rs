@@ -3,21 +3,18 @@
 use std::io::{self, Read as _};
 use std::sync::LazyLock;
 
-use asb_core::folder::{read_dir_entries, read_dir_sorted};
+use asb_core::folder::read_dir_entries;
 use asb_core::js::{self, Lossless, Units, utf16_len, utf16_slice};
 use asb_core::path;
-use asb_core::platform::{Env, Platform, env_text};
-use asb_core::platform_paths::{find_executable_in, strip_windows_verbatim_path};
+use asb_core::platform::{Env, Platform};
+use asb_core::platform_paths::strip_windows_verbatim_path;
 use asb_core::process::Runner;
-use asb_core::runtime_text::{read_text, uninterrupted};
 use asb_core::safe_file::{contents, open_no_follow, remove_all, safe_parents};
 use indexmap::IndexMap;
 use regex::Regex;
 
 use super::skill::{check_skill, copy_skill, skill_files};
-use super::{
-    BridgeOptions, CODEX_SKILL, PLUGIN_PROGRAM, absolute, info, is_bun, package_version, read_json, run_program,
-};
+use super::{BridgeOptions, CODEX_SKILL, PLUGIN_PROGRAM, absolute, info, package_version, run_program};
 
 const OLD_PLUGIN: &str = r#"plugins."claude-uds-bridge@leonkohli""#;
 pub(super) const OLD_WARNING: &str =
@@ -114,19 +111,6 @@ pub(super) fn cached_versions(home: &str) -> io::Result<Vec<String>> {
     Ok(versions)
 }
 
-/// The installed plugin of this home is one of 1.x, whose MCP server and hook start Bun.
-pub(super) fn plugin_starts_bun(home: &str, config: &IndexMap<String, String>, versions: &[String]) -> bool {
-    let Some(version) = versions.last().filter(|_| config.contains_key(PLUGIN)) else { return false };
-    let file = path::join(&[home, "plugins/cache/asb/asb-bridge", version, ".mcp.json"]);
-    let manifest = read_json(&file);
-    let Some(Lossless::Object(servers)) = manifest.as_ref().and_then(|manifest| manifest.get("mcpServers")) else {
-        return false;
-    };
-    servers.values().any(
-        |server| matches!(server.get("command"), Some(Lossless::String(command)) if is_bun(&command.to_string_lossy())),
-    )
-}
-
 /// The Codex homes of a user: `.codex` and `.codex-*` with a `config.toml`.
 pub(super) fn detect_homes(home: &str) -> io::Result<Vec<String>> {
     static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\.codex(?:-[^\n\r\u{2028}\u{2029}]+)?$").unwrap());
@@ -142,92 +126,6 @@ pub(super) fn detect_homes(home: &str) -> io::Result<Vec<String>> {
     }
     homes.sort_by(|a, b| js::utf16_compare(a, b));
     Ok(homes)
-}
-
-/// Whether each running Codex app-server of this home finds Bun: `None` for no such process, or for one that ASB cannot read. Only for a home whose
-/// plugin starts Bun. The environment of a process can have secrets: only three names of it are read, and no error has its text.
-pub fn codex_bun_on_path(home: &str, options: &BridgeOptions) -> io::Result<Option<bool>> {
-    if options.platform != Platform::Linux {
-        return Ok(None);
-    }
-    let home = absolute(home)?;
-    let Ok(processes) = read_dir_sorted(options.proc_root) else { return Ok(None) };
-    let (mut is_found, mut is_unknown) = (false, false);
-    for pid in processes.iter().filter(|name| !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit())) {
-        match app_server_finds_bun(&path::join(&[options.proc_root, pid]), &home) {
-            Check::OtherProcess => {}
-            Check::Unknown { is_of_home } => {
-                is_unknown = true;
-                is_found |= is_of_home;
-            }
-            Check::Bun(true) => is_found = true,
-            Check::Bun(false) => return Ok(Some(false)),
-        }
-    }
-    Ok((is_found && !is_unknown).then_some(true))
-}
-
-enum Check {
-    OtherProcess,
-    Unknown { is_of_home: bool },
-    Bun(bool),
-}
-
-fn app_server_finds_bun(directory: &str, home: &str) -> Check {
-    let Ok(line) = read_text(path::join(&[directory, "cmdline"])) else { return Check::OtherProcess };
-    let mut args = line.split('\0');
-    if path::basename(args.next().unwrap_or_default()) != "codex" || !args.any(|arg| arg == "app-server") {
-        return Check::OtherProcess;
-    }
-    let Ok(text) = read_text(path::join(&[directory, "environ"])) else { return Check::Unknown { is_of_home: false } };
-    let env = known_variables(&text);
-    let process_home = match (env_text(&env, "CODEX_HOME"), env_text(&env, "HOME")) {
-        ("", home) if path::is_absolute(home) => path::join(&[home, ".codex"]),
-        (home, _) => home.to_owned(),
-    };
-    if !path::is_absolute(&process_home) {
-        return Check::Unknown { is_of_home: false };
-    }
-    if !path::resolve_here(&process_home).is_ok_and(|process_home| process_home == home) {
-        return Check::OtherProcess;
-    }
-    let find = || {
-        let search_path = env.get("PATH")?;
-        let mut cwd = "/".to_owned();
-        if search_path.split(path::DELIMITER).any(|part| !path::is_absolute(part)) {
-            let link = path::join(&[directory, "cwd"]);
-            cwd = uninterrupted(|| std::fs::read_link(&link)).ok()?.to_string_lossy().into_owned();
-            if !path::is_absolute(&cwd) {
-                return None;
-            }
-        }
-        find_executable_in("bun", Platform::Linux, "", search_path, &cwd).ok()
-    };
-    find().map_or(Check::Unknown { is_of_home: true }, |file| Check::Bun(file.is_some()))
-}
-
-fn known_variables(text: &str) -> Env {
-    let mut env = Env::new();
-    for field in text.split('\0') {
-        // A field with no `=` loses its last character here, as in the baseline.
-        let name = match field.find('=') {
-            Some(end) => field[..end].into(),
-            None => utf16_slice(field, 0, Some(-1)),
-        };
-        if ["HOME", "CODEX_HOME", "PATH"].contains(&&*name) {
-            let value = field.get(name.len() + 1..).unwrap_or_default().to_owned();
-            env.insert(name.into_owned(), value);
-        }
-    }
-    env
-}
-
-pub(super) fn warn_bun(home: &str, print_error: &dyn Fn(&str)) {
-    let quoted = home.replace('\'', "'\\''");
-    print_error(&format!(
-        "Warning: {home}: bun is missing from a running Codex app-server PATH. Codex cannot start or resume tasks. \
-         Run asb bridge uninstall --codex-home '{quoted}', then make bun visible to desktop apps and restart Codex."
-    ));
 }
 
 /// `file` is the codex that PATH gave; Windows needs it to see a codex.cmd.

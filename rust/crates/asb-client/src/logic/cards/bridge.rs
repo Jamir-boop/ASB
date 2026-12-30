@@ -30,12 +30,11 @@ const fn state(
 }
 
 const UNKNOWN: BridgeState = state("unknown", "Unknown", "dialog-question-symbolic", "dim-label", "unknown");
-pub const BRIDGE_STATES: [BridgeState; 9] = [
+pub const BRIDGE_STATES: [BridgeState; 8] = [
     state("ready", "Ready", "object-select-symbolic", "success", "ready"),
     state("update", "Old version", "software-update-available-symbolic", "warning", "old version"),
     state("hooks", "Hooks not trusted", "dialog-warning-symbolic", "warning", "hooks not trusted"),
     state("off", "Turned off in Codex", "dialog-warning-symbolic", "warning", "turned off"),
-    state("nobun", "Codex cannot find Bun", "dialog-error-symbolic", "error", "cannot find Bun"),
     state("missing", "Not installed", "action-unavailable-symbolic", "dim-label", "not installed"),
     state("conflict", "Needs a manual fix", "dialog-error-symbolic", "error", "needs a manual fix"),
     state("old-app", "OpenCode is too old", "dialog-warning-symbolic", "warning", "app too old"),
@@ -69,7 +68,6 @@ pub fn bridge_detail(app: &Row) -> Option<&'static str> {
     Some(match (app.text("provider"), app.text("state")) {
         ("antigravity", "hooks") => "Run asb agent agy-hook install.",
         ("antigravity", "off") => "Turn on asb-bridge in agy.",
-        ("antigravity", "nobun") => "Put Bun on PATH, then start a new agy session.",
         ("antigravity", "update") => "Update. New agy sessions use it.",
         ("codex", "update") => "Update, then restart Codex.",
         ("opencode", "update") => "Update, then restart OpenCode.",
@@ -77,7 +75,6 @@ pub fn bridge_detail(app: &Row) -> Option<&'static str> {
         (_, "ready" | "update") => return None,
         (_, "hooks") => "In Codex, open Plugins > ASB Bridge, trust both hooks, and restart Codex.",
         (_, "off") => "In Codex, open Plugins > ASB Bridge and turn it on.",
-        (_, "nobun") => "Codex cannot start or resume tasks. Make Bun visible to desktop apps, then restart Codex.",
         (_, "missing") => BRIDGE_NONE_BODY,
         (_, "conflict") => "Run asb bridge status in a terminal to see what is in the way.",
         (_, "old-app") => "ASB Bridge needs OpenCode 2.1.2 or later. Update OpenCode.",

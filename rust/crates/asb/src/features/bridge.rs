@@ -14,8 +14,6 @@ pub struct CodexHome {
     pub home: String,
     pub is_installed: bool,
     pub warning: Option<String>,
-    /// A running Codex starts the plugin of 1.x and has no Bun on its PATH.
-    pub is_without_bun: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,7 +113,6 @@ impl Bridge for AsbBridge<'_> {
                     home: codex.home,
                     is_installed: codex.is_installed,
                     warning: codex.warning.map(str::to_owned),
-                    is_without_bun: codex.bun_on_app_server_path == Some(false),
                 })
                 .collect(),
             claude: claude.detected.then_some(ClaudeHome { home: claude.home, skill: claude.skill }),
@@ -207,17 +204,12 @@ pub fn setup_bridge(state: &BridgeState, bridge: &dyn Bridge, print: &dyn Fn(&st
         print(&format!("Warning: {place}: {message}"));
         has_failure = true;
     };
-    for CodexHome { home, is_installed, warning, is_without_bun } in &state.codex {
+    for CodexHome { home, is_installed, warning } in &state.codex {
         if *is_installed {
             print(&format!("Codex {home}: already installed"));
             has_existing = true;
         } else if let Some(warning) = warning {
             warn(home, warning);
-        } else if *is_without_bun {
-            warn(
-                home,
-                "a running Codex cannot find Bun. Make Bun visible to desktop apps and restart Codex, then run asb setup --only bridge.",
-            );
         } else {
             match bridge.install_codex(home) {
                 Ok(Some(CodexResult::Skipped { warning, .. })) => warn(home, &warning),

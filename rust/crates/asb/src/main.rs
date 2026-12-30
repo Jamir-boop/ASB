@@ -173,9 +173,7 @@ async fn engine_command(
 /// What `asb doctor` shows of ASB Bridge.
 fn with_bridge_state<T>(env: &Env, work: impl FnOnce(BridgeState<'_>) -> T) -> T {
     let options = BridgeOptions::new(env);
-    // An error keeps the row, as in 1.26.0, which always has it.
-    let starts_bun = || bridge_install::installed_copy_starts_bun(&options).unwrap_or(true);
-    work(BridgeState { starts_bun: &starts_bun, pi: &|| bridge_install::pi_doctor(&options) })
+    work(BridgeState { pi: &|| bridge_install::pi_doctor(&options) })
 }
 
 const PANEL: Panel<'static> = Panel {

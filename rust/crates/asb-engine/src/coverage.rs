@@ -26,8 +26,7 @@ use crate::snapshot::SharedBoard;
 use crate::tasks::run_to_end;
 use crate::usage::{Clock, LocalFuture, Shared};
 
-pub const BRIDGE_STATES: [&str; 9] =
-    ["ready", "update", "hooks", "off", "nobun", "missing", "conflict", "old-app", "unknown"];
+pub const BRIDGE_STATES: [&str; 8] = ["ready", "update", "hooks", "off", "missing", "conflict", "old-app", "unknown"];
 /// The providers of the v1 member route. Older members reject new ones.
 const MEMBER_PROVIDERS: [&str; 3] = [CODEX, CLAUDE, OPENCODE];
 const CODEX: &str = "codex";
@@ -222,8 +221,6 @@ fn codex_app(
         "missing"
     } else if !truthy(optional(plugin, "enabled")) {
         "off"
-    } else if optional(item, "bunOnAppServerPath") == Some(&Lossless::Bool(false)) {
-        "nobun"
     } else if !truthy(optional(plugin, "versionMatches")) || !is_true(optional(item, "skillCurrent")) {
         "update"
     } else {
@@ -325,7 +322,8 @@ fn agy_app(status: Option<&Lossless>) -> Result<AppState, CheckFailed> {
     } else if is_conflict(files) {
         "conflict"
     } else if !has("bun") {
-        "nobun"
+        // The program of the entry is gone. The field has its name from 1.x.
+        "missing"
     } else if !is_text(optional(app, "hook"), "installed") {
         "hooks"
     } else if !has("registered") || is_text(files, "missing") {
@@ -611,7 +609,6 @@ pub struct Check {
 pub struct Found {
     /// As `asb bridge status` gives it.
     pub expected_version: Option<Lossless>,
-    pub has_bun: bool,
     pub apps: Vec<CoverageApp>,
 }
 
@@ -739,11 +736,10 @@ impl Coverage {
         let checked_at_ms = self.now();
         let opencode = field(Some(&status), "opencode").ok()?;
         let expected_version = field(opencode, "expectedVersion").ok()?.cloned();
-        let has_bun = truthy(optional(status.get("versions"), "bun"));
         let board = (options.read_board)().await.ok()?;
         let board = board.borrow();
         let apps = coverage_apps(&status, &sources, &board.threads, options.platform, &options.home).ok()?;
-        Some((checked_at_ms, Found { expected_version, has_bun, apps }))
+        Some((checked_at_ms, Found { expected_version, apps }))
     }
 
     /// The state of this machine: the last one for a minute, or a new check. `is_forced` always checks. The calls during a check share it.

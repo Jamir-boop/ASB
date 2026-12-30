@@ -19,8 +19,8 @@ use super::program_copy::ProgramCopy;
 use super::skill::{SkillState, check_skill, copy_skill, skill_state};
 use super::status::{LiveRows, session_ids};
 use super::{
-    BridgeOptions, absolute, bundle_version, entry_can_start, info, is_own_server, json, object, run_program,
-    runtime_file,
+    BridgeOptions, absolute, bundle_version, entry_can_start, entry_starts_bun, info, is_own_server, json, object,
+    run_program, runtime_file,
 };
 
 const BUNDLE: &str = "bridge/dist/agy.js";
@@ -50,7 +50,7 @@ pub(super) struct Target {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgyStatus {
     pub detected: bool,
-    /// The program that the installed entry starts is there: the private copy of ASB, or Bun for an entry of 1.x. True without an entry of ASB.
+    /// The program that the installed entry starts is there: the private copy of ASB. True without an entry of ASB. The name is the one of 1.x.
     pub bun: bool,
     pub hook: &'static str,
     pub files: SkillState,
@@ -237,8 +237,6 @@ pub fn status_agy(
         Platform::Linux => find_executable("agy", Platform::CURRENT, &paths.env)?,
         _ => None,
     };
-    let has_bun = agy.is_some()
-        && entry_can_start(&paths.config, &paths.bundle, || find_executable("bun", Platform::CURRENT, &paths.env))?;
     let files = if agy.is_some() { skill_state(&paths.directory)? } else { SkillState::Missing };
     let (mut registered, mut enabled, mut list_ok) = (false, false, false);
     if let Some(agy) = &agy
@@ -252,7 +250,7 @@ pub fn status_agy(
     }
     let shipped = if files == SkillState::Ok { contents(&path::join(&[root, BUNDLE]))? } else { None };
     let installed = if files == SkillState::Ok { contents(&paths.bundle).unwrap_or_default() } else { None };
-    let version_matches = shipped.is_some() && installed == shipped;
+    let version_matches = shipped.is_some() && installed == shipped && !entry_starts_bun(&paths.config);
     let expected_version = expected_version.cloned().unwrap_or(Lossless::Null);
     let package_version = bundle_version(shipped.as_deref()).unwrap_or(expected_version);
     let version = if version_matches {
@@ -267,7 +265,7 @@ pub fn status_agy(
     };
     Ok(AgyStatus {
         detected: agy.is_some(),
-        bun: has_bun,
+        bun: agy.is_some() && entry_can_start(&paths.config, &paths.bundle),
         hook,
         files,
         list_ok,
