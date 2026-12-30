@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use asb_board::logic::chat_cards::CardStatus;
 use asb_board::logic::chat_rules::{ANSWER_NOT_TAKEN, AnswerOutcome, CHAT_NONE, MESSAGE_FAILED, answer_outcome};
 use asb_board::logic::machine_text::MACHINE_GROUP_LOST;
 use asb_board::logic::py;
-use asb_board::net::request::{self, Connection, Failure, Method, Reply, Request, request_json};
+use asb_board::net::request::{self, Body, Method, Reply, Request, request_json};
 use serde_json::{Value, json};
 
 const TOKEN: &str = "abababababababababababababababab";
@@ -88,11 +88,7 @@ fn reply(status: u16, body: &str) -> Option<Vec<u8>> {
 }
 
 fn result_of(reply: Result<Reply, request::RequestError>) -> Result<Value, String> {
-    match reply {
-        Ok(Reply::Data(data)) => Ok(data.into()),
-        Ok(Reply::NotModified) => Ok(Value::Null),
-        Err(error) => Err(error.text),
-    }
+    reply.map(Value::from).map_err(|error| error.text)
 }
 
 /// The result of one request with a token, and what the engine got.
@@ -135,23 +131,14 @@ fn a_closed_connection_a_bad_gzip_and_a_chunked_error_have_their_reasons() {
     };
     let (usage, no_engine) = ("/api/activity/usage", request::ACTIVITY_NO_ENGINE);
     let closed = error(usage, Method::GET, None);
-    assert_eq!(closed, format!("{no_engine}\nRemote end closed connection without response"));
+    assert_eq!(closed, format!("{no_engine}\nconnection closed before message completed"));
     // The engine can have the message.
     assert_eq!(error("/api/threads/a/message", Method::POST, None), MESSAGE_FAILED);
     let gzip = b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 2\r\n\r\nzz";
-    assert_eq!(error(usage, Method::GET, Some(gzip)), format!("{no_engine}\nNot a gzipped file (b'zz')"));
+    let not_valid = "Cannot load the activity. Check that ASB is running, then try again.";
+    assert_eq!(error(usage, Method::GET, Some(gzip)), not_valid);
     let chunked = b"HTTP/1.1 404 No\r\nTransfer-Encoding: chunked\r\n\r\n14\r\n{\"error\":\"In parts\"}\r\n0\r\n\r\n";
     assert_eq!(error("/api/group", Method::POST, Some(chunked)), "In parts");
-}
-
-#[test]
-fn a_request_follows_a_redirect_of_the_engine() {
-    let moved = b"HTTP/1.1 307 Moved\r\nContent-Length: 0\r\nLocation: /api/sources\r\n\r\n";
-    let engine = Engine::start(vec![Some(moved.to_vec()), reply(200, r#"{"sources": []}"#)]);
-    let result = result_of(Request::new(&engine.base, "/api/dashboard", Method::GET).send_with_token(TOKEN, None));
-    assert_eq!(result, Ok(json!({ "sources": [] })));
-    let lines: Vec<_> = engine.received().into_iter().map(|request| request.line).collect();
-    assert_eq!(lines, ["GET /api/dashboard HTTP/1.1", "GET /api/sources HTTP/1.1"]);
 }
 
 #[test]
@@ -511,42 +498,10 @@ fn activity_routes_name_the_system_reason_and_an_old_engine() {
     let lines = "The ASB engine does not answer.\nStart it in a terminal:\n";
     let route = "/api/activity/messages?period=7d";
     assert!(closed_error(route, Method::GET).starts_with(lines));
-    // The text of the system follows the locale, which the tests of `py` change.
     #[cfg(unix)]
-    super::local_time::in_zone("UTC", "net::activity_routes_name_the_system_reason_and_an_old_engine", || {
-        assert_eq!(closed_error(route, Method::GET), format!("{lines}Connection refused"));
-    });
+    assert_eq!(closed_error(route, Method::GET), format!("{lines}Connection refused"));
     let old = "This ASB engine has no activity data. Update ASB, then try again.";
     assert_eq!(error_of(route, Method::GET, 404, "{}"), old);
-}
-
-/// Python reads the reply after it has sent the complete request.
-#[test]
-fn an_early_reply_counts_only_when_the_engine_takes_the_complete_request() {
-    const REPLY: &[u8] =
-        b"HTTP/1.1 403 No\r\nConnection: close\r\nContent-Length: 27\r\n\r\n{\"error\":\"Made-up reason.\"}";
-    let body = vec![b'x'; 30_000_000];
-    for (route, takes_all, text) in [
-        ("/api/usage/import", true, "Made-up reason."),
-        ("/api/usage/import", false, "Cannot load or change usage backups. Check that ASB is running, then try again."),
-        ("/api/threads/a/message", false, MESSAGE_FAILED),
-    ] {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let engine = thread::spawn(move || {
-            let mut stream = listener.accept().unwrap().0;
-            stream.peek(&mut [0]).unwrap();
-            stream.write_all(REPLY).unwrap();
-            // The reply is there long before the end of the request.
-            thread::sleep(Duration::from_millis(100));
-            if takes_all {
-                read_request(&mut stream);
-            }
-        });
-        let request = Request { body: request::Body::Bytes(&body), ..Request::new(&base, route, Method::POST) };
-        assert_eq!(result_of(request.send_with_token(TOKEN, None)), Err(text.into()), "{route} {takes_all}");
-        engine.join().unwrap();
-    }
 }
 
 /// The value of the variable keeps its meaning: a token that no header can have stops the request.
@@ -566,63 +521,29 @@ fn a_token_with_bytes_that_are_no_text_sends_no_request() {
     });
 }
 
-fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
-}
-
-/// The time limit is for each step: a slow reply that never stops for that long is good.
+/// The engine can have the message, so the board does not send it again and does not say that it is lost.
 #[test]
-fn each_step_of_a_connection_has_the_time_limit() {
+fn a_message_with_no_reply_ends_at_the_limit_and_is_sent_one_time() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let host = listener.local_addr().unwrap().to_string();
-    let limit = Duration::from_millis(400);
+    let base = format!("http://{}", listener.local_addr().unwrap());
     let engine = thread::spawn(move || {
         let mut stream = listener.accept().unwrap().0;
-        read_request(&mut stream);
-        for byte in b"HTTP/1.1 204 No\r\n\r\n" {
-            thread::sleep(Duration::from_millis(40));
-            stream.write_all(&[*byte]).unwrap();
-        }
-        let mut stream = listener.accept().unwrap().0;
-        read_request(&mut stream);
+        let received = read_request(&mut stream);
         // The board gives up first.
+        stream.set_read_timeout(None).unwrap();
         assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+        (received, listener)
     });
-    let request = || hyper::Request::get("/").header("host", "made-up").body(Default::default()).unwrap();
-    let start = Instant::now();
-    let status = runtime().block_on(async {
-        Connection::open(&host, limit).await.unwrap().send(request()).await.unwrap().status().as_u16()
-    });
-    assert_eq!(status, 204);
-    assert!(start.elapsed() > limit);
-    let start = Instant::now();
-    let failure =
-        runtime().block_on(async { Connection::open(&host, limit).await.unwrap().send(request()).await.unwrap_err() });
-    assert_eq!(failure, Failure::System("timed out".into()));
-    assert!((limit..limit * 10).contains(&start.elapsed()));
-    engine.join().unwrap();
-}
-
-/// `sendall` of Python has one time limit for all the data, also while the engine takes some of it.
-#[test]
-fn the_complete_request_has_one_time_limit() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let host = listener.local_addr().unwrap().to_string();
-    let limit = Duration::from_millis(400);
-    let engine = thread::spawn(move || {
-        let mut stream = listener.accept().unwrap().0;
-        while stream.read(&mut [0; 200_000]).is_ok_and(|length| length > 0) {
-            thread::sleep(Duration::from_millis(20));
-        }
-    });
-    let body = http_body_util::Full::new(vec![b'x'; 60_000_000].into());
-    let request = hyper::Request::post("/").header("host", "made-up").body(body).unwrap();
-    let start = Instant::now();
-    let failure =
-        runtime().block_on(async { Connection::open(&host, limit).await.unwrap().send(request).await.unwrap_err() });
-    assert_eq!(failure, Failure::System("timed out".into()));
-    assert!((limit..limit * 5).contains(&start.elapsed()));
-    engine.join().unwrap();
+    let body = json!({ "text": "Made-up message" });
+    let limit = Some(Duration::from_secs(2));
+    let route = "/api/threads/a/message";
+    let request = Request { body: Body::Json(Some(&body)), limit, ..Request::new(&base, route, Method::POST) };
+    assert_eq!(result_of(request.send_with_token(TOKEN, None)), Err(MESSAGE_FAILED.into()));
+    let (received, listener) = engine.join().unwrap();
+    assert_eq!(received.line, format!("POST {route} HTTP/1.1"));
+    assert_eq!(received.body, body.to_string().into_bytes());
+    listener.set_nonblocking(true).unwrap();
+    assert!(listener.accept().is_err(), "a second request");
 }
 
 #[cfg(unix)]

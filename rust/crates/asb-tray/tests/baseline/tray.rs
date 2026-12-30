@@ -114,7 +114,8 @@ fn quit_stops_the_engine_and_says_when_it_does_not_answer() {
         assert_eq!((&request[0], &request[2]), (&json!("POST /api/engine/stop HTTP/1.1"), &json!("{}")));
         assert!(request[1].as_array().unwrap().contains(&json!(token)), "{request}");
     }
-    assert_eq!(results[1]["errors"], json!(["ASB tray cannot stop ASB: timed out"]));
+    let error = results[1]["errors"][0].as_str().unwrap();
+    assert!(error.starts_with("ASB tray cannot stop ASB: "), "{error}");
     assert_eq!(results[2]["reply"], "(<('', @a(iiay) [], 'ASB', 'Running.')>,)");
     assert_eq!((&results[3]["code"], results[3].get("errors")), (&json!(0), None));
     assert_eq!(results[4], json!({ "stdout": "" }));

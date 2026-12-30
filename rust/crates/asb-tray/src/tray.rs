@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use asb_client::net::request::{Method, open_json};
+use asb_client::net::request::{Body, Method, Request};
 use asb_core::{process, program};
 use gio::prelude::*;
 use gio::{Cancellable, DBusCallFlags, DBusConnection, DBusMethodInvocation, DBusNodeInfo};
@@ -259,14 +259,10 @@ impl Tray {
     }
 
     fn request(&self, method: Method, route: &str, seconds: u64, body: &Value) -> Result<Value, String> {
-        let is_post = method == Method::POST;
-        let mut headers = vec![("x-asb-source-token", self.settings.token.as_str()), ("accept", "application/json")];
-        if is_post {
-            headers.extend([("origin", self.settings.url.as_str()), ("content-type", "application/json")]);
-        }
-        let body = is_post.then(|| body.to_string().into_bytes());
-        let url = format!("{}{route}", self.settings.url);
-        open_json(&url, method, &headers, body, Duration::from_secs(seconds))
+        let limit = Some(Duration::from_secs(seconds));
+        let request =
+            Request { body: Body::Json(Some(body)), limit, ..Request::new(&self.settings.url, route, method) };
+        request.send_with_token(&self.settings.token, None).map(Value::from).map_err(|error| error.text)
     }
 
     fn in_background(self: &Arc<Self>, work: impl FnOnce(Arc<Self>) + Send + 'static) {

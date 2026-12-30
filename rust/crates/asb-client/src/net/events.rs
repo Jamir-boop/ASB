@@ -12,7 +12,7 @@ use hyper::{Request, StatusCode, header};
 use serde_json::Value;
 use tokio::sync::Notify;
 
-use super::request::Connection;
+use super::request::send_request;
 use crate::logic::cards::start::BOARD_SOUND_FILES;
 use crate::logic::py;
 use crate::logic::row::{Row, RowRead};
@@ -134,7 +134,7 @@ impl Drop for EventStream {
     }
 }
 
-/// `urllib.parse.quote(text)`
+/// The text for a query value of an address
 fn quote(text: &str) -> String {
     text.bytes().fold(String::new(), |mut quoted, byte| {
         if byte.is_ascii_alphanumeric() || b"_.-~/".contains(&byte) {
@@ -202,22 +202,10 @@ impl<F: Fn(BoardEvent) + Send + 'static> Reader<F> {
             .header(header::HOST, &self.host)
             .header(header::ACCEPT_ENCODING, "identity")
             .header(header::ACCEPT, "text/event-stream");
-        let mut connection = Connection::open(&self.host, self.times.reply).await.ok()?;
-        let mut request = request.body(Full::default()).ok()?;
-        // Python skips only a 100 and takes each other early head as the reply.
-        let early_reply = Arc::new(Notify::new());
-        let callback = early_reply.clone();
-        hyper::ext::on_informational(&mut request, move |head| {
-            if head.status() != StatusCode::CONTINUE {
-                callback.notify_one();
-            }
-        });
-        let mut reply = tokio::select! {
-            biased;
-            () = early_reply.notified() => return None,
-            reply = connection.send(request) => reply.ok()?,
-        };
-        connection.clear_time_limit();
+        let request = request.body(Full::default()).ok()?;
+        // Only the reply has a time limit: a silent stream stays open.
+        let reply = tokio::time::timeout(self.times.reply, send_request(&self.host, request));
+        let mut reply = reply.await.ok()?.ok()?;
         let kinds = reply.headers().get_all(header::CONTENT_TYPE).iter();
         let kinds: Vec<_> = kinds.map(|kind| String::from_utf8_lossy(kind.as_bytes())).collect();
         let is_stream = kinds.join(", ").split(';').next() == Some("text/event-stream");

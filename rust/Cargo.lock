@@ -73,14 +73,11 @@ dependencies = [
  "asb-core",
  "flate2",
  "gtk4",
- "http-body-util",
- "hyper",
  "libadwaita",
  "libc",
  "regex",
  "serde_json",
  "tempfile",
- "tokio",
  "windows-sys 0.61.2",
 ]
 

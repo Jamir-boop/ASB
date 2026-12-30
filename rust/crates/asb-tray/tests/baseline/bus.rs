@@ -505,11 +505,8 @@ impl<'a> Run<'a> {
     }
 
     fn clean_request(&self, request: &Value) -> Value {
-        let version = |header: &str| header.strip_prefix("user-agent: Python-urllib/").map(str::to_owned);
         let headers = request[1].as_array().unwrap().iter().map(|header| self.clean(header.as_str().unwrap()));
-        let headers: Vec<String> = headers
-            .map(|header| version(&header).map_or(header, |_| "user-agent: Python-urllib/<version>".to_owned()))
-            .collect();
+        let headers: Vec<String> = headers.collect();
         json!([request[0], headers, request[2]])
     }
 
