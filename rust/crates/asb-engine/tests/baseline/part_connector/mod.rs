@@ -264,13 +264,7 @@ struct Reply {
 
 impl Reply {
     fn json(&self) -> Value {
-        let (head, body) = self.text.split_once("\r\n\r\n").unwrap();
-        let body = if head.contains("Transfer-Encoding: chunked") {
-            body.split_once("\r\n").unwrap().1.rsplit_once("\r\n0\r\n").unwrap().0
-        } else {
-            body
-        };
-        js::parse(body).unwrap()
+        js::parse(self.text.split_once("\r\n\r\n").unwrap().1).unwrap()
     }
 }
 

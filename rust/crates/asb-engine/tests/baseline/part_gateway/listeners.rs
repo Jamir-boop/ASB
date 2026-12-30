@@ -445,7 +445,7 @@ fn a_reply_that_is_ready_gets_to_the_phone_when_the_listener_closes_directly_beh
                 drop(free);
                 let reply = socket.rest().await;
                 assert!(reply.starts_with(&format!("HTTP/1.1 {status} ")), "{change} {path} {status}: {reply:?}");
-                assert!(reply.ends_with("\r\n0\r\n\r\n"), "{change} {path} {status}: {reply:?}");
+                assert!(is_whole(&reply), "{change} {path} {status}: {reply:?}");
                 first.await.unwrap();
                 next.await.unwrap();
                 let devices = f.gateway.devices().await.unwrap();
@@ -507,9 +507,10 @@ fn a_refusal_that_needs_the_body_comes_behind_a_stop_that_is_next_in_the_queue()
                 if is_stop {
                     assert_eq!(reply, "", "{path} {status}");
                 } else {
-                    let is_whole =
-                        reply.starts_with(&format!("HTTP/1.1 {status} ")) && reply.ends_with("\r\n0\r\n\r\n");
-                    assert!(is_whole, "{path} {status}: {reply:?}");
+                    assert!(
+                        reply.starts_with(&format!("HTTP/1.1 {status} ")) && is_whole(&reply),
+                        "{path} {status}: {reply:?}"
+                    );
                 }
                 first.await.unwrap();
                 next.await.unwrap();

@@ -678,7 +678,12 @@ fn fetch_follows_redirects_unpacks_gzip_and_has_a_size_limit() {
                         .sized(names.map(|name| request.header(name).map_or('-', |_| '+')).iter().collect::<String>())
                 }
                 "/packed" => Reply::new(200).header("content-encoding", "gzip").sized(gzip(&"x".repeat(1000))),
-                "/chunked" => Reply::new(200).chunked("x".repeat(1000)),
+                "/chunked" => {
+                    let (parts, body) = stream();
+                    parts.write("x".repeat(1000));
+                    parts.end();
+                    Reply::new(200).stream(body)
+                }
                 _ => Reply::new(404).sized("x".repeat(1000)),
             });
         });

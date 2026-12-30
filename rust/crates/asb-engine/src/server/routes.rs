@@ -106,7 +106,7 @@ impl Exchange {
     fn send(self, answer: Answer) -> Sent {
         let start = self.reply(answer.status);
         let reply = answer.headers.iter().fold(start, |reply, (name, value)| reply.header(name, value));
-        self.response.send(reply.chunked(answer.body))
+        self.response.send(reply.sized(answer.body))
     }
 
     /// What an event stream needs: the query, and the start of its reply.

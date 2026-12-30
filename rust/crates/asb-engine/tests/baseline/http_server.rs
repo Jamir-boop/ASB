@@ -163,29 +163,6 @@ fn a_client_that_leaves_does_not_stop_the_handler() {
     });
 }
 
-/// As in Node.js: the other requests of the packet get no reply, and their handlers run.
-#[test]
-fn the_requests_after_the_last_reply_of_a_packet_still_get_to_the_handler() {
-    local(async {
-        let seen = Rc::<RefCell<Vec<String>>>::default();
-        let targets = seen.clone();
-        let server = Server::listen(ANY.into(), ServerSettings::LOOPBACK, None, move |request, response| {
-            let reply = Reply::new(200).sized("ok");
-            response.send(if request.target == "/last" { reply.header("connection", "close") } else { reply });
-            targets.borrow_mut().push(request.target.clone());
-            async {}
-        });
-        let server = server.await.unwrap();
-        let mut stream = TcpStream::connect(server.address()).await.unwrap();
-        let post = |target: &str| format!("POST {target} HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nabc");
-        stream.write_all((post("/last") + &post("/next") + &post("/third")).as_bytes()).await.unwrap();
-        let mut text = String::new();
-        stream.read_to_string(&mut text).await.unwrap();
-        assert_eq!(text.matches("HTTP/1.1 200 OK").count(), 1, "{text}");
-        assert_eq!(*seen.borrow(), ["/last", "/next", "/third"]);
-    });
-}
-
 #[test]
 fn a_stream_ends_when_either_side_leaves() {
     local(async {
@@ -253,31 +230,6 @@ fn a_stream_that_is_written_at_once_comes_whole() {
     });
 }
 
-/// The gateway waits there before the next file of a phone.
-#[test]
-fn a_reply_behind_another_one_is_done_when_the_client_leaves() {
-    local(async {
-        let done = Rc::new(Notify::new());
-        let handlers = done.clone();
-        let server = Server::listen(ANY.into(), ServerSettings::LOOPBACK, None, move |request, response| {
-            let done = handlers.clone();
-            async move {
-                if request.target == "/hold" {
-                    std::future::pending::<()>().await;
-                }
-                response.send(Reply::new(200).sized("ok")).done().await;
-                done.notify_one();
-            }
-        });
-        let server = server.await.unwrap();
-        let mut stream = TcpStream::connect(server.address()).await.unwrap();
-        stream.write_all(b"GET /hold HTTP/1.1\r\nHost: h\r\n\r\nGET / HTTP/1.1\r\nHost: h\r\n\r\n").await.unwrap();
-        assert!(timeout(MS(100), done.notified()).await.is_err());
-        drop(stream);
-        timeout(MS(5000), done.notified()).await.unwrap();
-    });
-}
-
 /// Writes `start`, and then `text` with no pause until the server ends the connection, at most for 5 s.
 fn send_with_no_pause(server: &Server, start: &'static str, text: &'static str) -> thread::JoinHandle<Duration> {
     let address = server.address();
@@ -300,7 +252,7 @@ fn twice(play: impl Fn()) {
 }
 
 #[test]
-fn a_client_that_sends_with_no_pause_still_meets_the_end_of_node() {
+fn a_client_that_sends_with_no_pause_still_meets_the_end() {
     twice(|| {
         local(async {
             let limits = ServerSettings { head_limit: MS(500), request_limit: MS(500), ..ServerSettings::LOOPBACK };
@@ -321,61 +273,9 @@ fn a_client_that_sends_with_no_pause_still_meets_the_end_of_node() {
                     timeout(MS(3000), server.close()).await.expect("the server closes");
                 }
                 let elapsed = tokio::task::spawn_blocking(move || client.join().unwrap()).await.unwrap();
-                // After the reply 408, the server reads on for one second.
                 assert!(elapsed < MS(4000), "{start:?}: {elapsed:?}");
             }
         });
-    });
-}
-
-/// One request that waits, and many whose replies are ready.
-#[test]
-fn replies_that_wait_behind_another_one_stop_the_reading() {
-    const COUNT: usize = 500;
-    const SIZE: usize = 20_000;
-    local(async {
-        for is_stream in [false, true] {
-            let (handled, go_on) = (Rc::<Cell<usize>>::default(), Rc::new(Notify::new()));
-            let (count, held) = (handled.clone(), go_on.clone());
-            let server = Server::listen(ANY.into(), ServerSettings::LOOPBACK, None, move |request, response| {
-                let (count, held) = (count.clone(), held.clone());
-                async move {
-                    count.set(count.get() + 1);
-                    if request.target == "/hold" {
-                        held.notified().await;
-                    }
-                    if is_stream {
-                        let (parts, body) = stream();
-                        parts.write(vec![b'x'; SIZE / 2]);
-                        response.send(Reply::new(200).stream(body));
-                        parts.write(vec![b'x'; SIZE / 2]);
-                        parts.end();
-                    } else {
-                        response.send(Reply::new(200).sized(vec![b'x'; SIZE]));
-                    }
-                }
-            });
-            let server = server.await.unwrap();
-            let (mut reader, mut writer) = TcpStream::connect(server.address()).await.unwrap().into_split();
-            let padding = "a".repeat(1000);
-            let request = |target: &str| format!("GET {target} HTTP/1.1\r\nHost: h\r\nA: {padding}\r\n\r\n");
-            let text = request("/hold") + &request("/").repeat(COUNT);
-            let writing =
-                tokio::task::spawn_local(async move { writer.write_all(text.as_bytes()).await.map(|()| writer) });
-            tokio::time::sleep(MS(300)).await;
-            // At most those of the packet that brought the first replies, and of the one before it.
-            assert!((2..150).contains(&handled.get()), "{} handlers", handled.get());
-            go_on.notify_one();
-            let mut size = 0;
-            let mut buffer = vec![0; 64 * 1024];
-            while size < COUNT * SIZE {
-                let read = timeout(MS(10_000), reader.read(&mut buffer)).await;
-                size += read.unwrap_or_else(|_| panic!("the replies stopped after {size} bytes")).unwrap();
-            }
-            writing.await.unwrap().unwrap();
-            tokio::time::sleep(MS(50)).await;
-            assert_eq!(handled.get(), COUNT + 1);
-        }
     });
 }
 
@@ -404,6 +304,57 @@ fn a_client_that_leaves_after_a_long_body_that_nobody_reads_is_seen() {
     });
 }
 
+/// The phone keeps its connections: the idle time does not count for the limit of a head.
+#[test]
+fn a_connection_can_be_idle_for_longer_than_the_limit_of_a_head() {
+    local(async {
+        let settings = ServerSettings { head_limit: MS(300), idle_limit: MS(2000), ..ServerSettings::LOOPBACK };
+        let server = Server::listen(ANY.into(), settings, None, |_, response| async {
+            response.send(Reply::new(200).sized("ok"));
+        });
+        let server = server.await.unwrap();
+        let mut stream = TcpStream::connect(server.address()).await.unwrap();
+        for _ in 0..2 {
+            stream.write_all(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").await.unwrap();
+            let mut text = String::new();
+            while !text.ends_with("ok") {
+                let part = read(&mut stream).await;
+                assert!(!part.is_empty(), "{text}");
+                text += &String::from_utf8(part).unwrap();
+            }
+            tokio::time::sleep(MS(1000)).await;
+        }
+        let started = Instant::now();
+        stream.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+        assert_eq!(rest(Box::new(stream)).await, "");
+        assert!(started.elapsed() < MS(1000), "{:?}", started.elapsed());
+    });
+}
+
+/// No time limit ends a reply on its way, also when its last part is in the buffer already.
+#[test]
+fn a_client_that_reads_a_large_reply_slowly_gets_all_of_it() {
+    // More than the buffers of the system take.
+    const SIZE: usize = 32 * 1024 * 1024;
+    local(async {
+        let settings = ServerSettings { idle_limit: MS(200), ..ServerSettings::LOOPBACK };
+        let server = Server::listen(ANY.into(), settings, None, |_, response| async {
+            response.send(Reply::new(200).header("connection", "close").sized(vec![b'x'; SIZE]));
+        });
+        let server = server.await.unwrap();
+        let mut stream = TcpStream::connect(server.address()).await.unwrap();
+        stream.write_all(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").await.unwrap();
+        let mut bytes = Vec::new();
+        for _ in 0..2 {
+            tokio::time::sleep(MS(500)).await;
+            assert!(stream.read_buf(&mut bytes).await.unwrap() > 0);
+        }
+        stream.read_to_end(&mut bytes).await.unwrap();
+        let head = bytes.windows(4).position(|part| part == b"\r\n\r\n").unwrap() + 4;
+        assert_eq!(bytes.len() - head, SIZE);
+    });
+}
+
 trait Wire: AsyncRead + AsyncWrite + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Unpin> Wire for T {}
 
@@ -429,13 +380,12 @@ fn a_raw_request_gets_its_reply_or_a_refusal_and_then_the_end() {
         let chunked =
             "Host: h\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\n4\r\ndefg\r\n0\r\n\r\n";
         for (text, status, body) in [
-            (format!("GET / HTTP/1.1\r\n{twice}\r\nConnection: close\r\n\r\n"), "200 OK", "a|a|a; b|a, b "),
+            (format!("GET / HTTP/1.1\r\n{twice}\r\nConnection: close\r\n\r\n"), "200 OK", "a, b|a, b|a, b|a, b "),
             (format!("POST / HTTP/1.1\r\n{chunked}"), "200 OK", "h abcdefg"),
             ("HEAD / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n".into(), "200 OK", ""),
             ("GET / HTTP/1.0\r\nHost: h\r\n\r\n".into(), "200 OK", "h "),
             ("hello\r\n\r\n".into(), "400 Bad Request", ""),
             (format!("GET / HTTP/1.1\r\n{}\r\n", "a: b\r\n".repeat(3_000)), "431 Request Header Fields Too Large", ""),
-            (String::new(), "408 Request Timeout", ""),
         ] {
             let mut stream = TcpStream::connect(server.address()).await.unwrap();
             stream.write_all(text.as_bytes()).await.unwrap();
@@ -443,6 +393,8 @@ fn a_raw_request_gets_its_reply_or_a_refusal_and_then_the_end() {
             let (head, got) = reply.split_once("\r\n\r\n").unwrap();
             assert_eq!((head.lines().next().unwrap().split_once(' ').unwrap().1, got), (status, body), "{reply}");
         }
+        // At a time limit, the connection ends with no reply.
+        assert_eq!(rest(Box::new(TcpStream::connect(server.address()).await.unwrap())).await, "");
     });
 }
 
@@ -457,7 +409,6 @@ fn plain_http_on_the_tls_port_gets_the_end_and_no_reply() {
     });
 }
 
-/// 1.26.0 writes a reply in the step that makes it, so a cut directly behind it cannot take it back.
 #[test]
 fn the_end_of_all_connections_first_writes_the_replies_that_are_ready() {
     local(async {
@@ -470,7 +421,7 @@ fn the_end_of_all_connections_first_writes_the_replies_that_are_ready() {
                 async {}
             });
             let server = server.await.unwrap();
-            let open = async |targets: &[&str]| -> Box<dyn Wire> {
+            let open = async |target: &str| -> Box<dyn Wire> {
                 let stream = TcpStream::connect(server.address()).await.unwrap();
                 let mut wire: Box<dyn Wire> = if is_secure {
                     let connector = TlsConnector::from(tls::pinned_client(None).unwrap());
@@ -478,45 +429,36 @@ fn the_end_of_all_connections_first_writes_the_replies_that_are_ready() {
                 } else {
                     Box::new(stream)
                 };
-                let text: String =
-                    targets.iter().map(|path| format!("GET {path} HTTP/1.1\r\nHost: h\r\n\r\n")).collect();
-                wire.write_all(text.as_bytes()).await.unwrap();
+                wire.write_all(format!("GET {target} HTTP/1.1\r\nHost: h\r\n\r\n").as_bytes()).await.unwrap();
                 wire.flush().await.unwrap();
                 wire
             };
-            let ready = open(&["/ready"]).await;
-            let last = open(&["/last"]).await;
-            let two = open(&["/first", "/none"]).await;
-            let behind = open(&["/slow", "/second"]).await;
-            let after = open(&["/after"]).await;
-            let parts_wire = open(&["/parts"]).await;
-            let big = open(&["/big"]).await;
+            let ready = open("/ready").await;
+            let last = open("/last").await;
+            let after = open("/after").await;
+            let parts_wire = open("/parts").await;
+            let big = open("/big").await;
             for _ in 0..200 {
-                if responses.borrow().len() == 9 {
+                if responses.borrow().len() == 5 {
                     break;
                 }
                 tokio::time::sleep(MS(10)).await;
             }
             let take = |path: &str| responses.borrow_mut().remove(path).unwrap_or_else(|| panic!("no {path}"));
-            let (slow, none, late) = (take("/slow"), take("/none"), take("/after"));
+            let late = take("/after");
             // No other task runs between these replies and the end.
             take("/ready").send(Reply::new(200).sized("ready"));
             take("/last").send(Reply::new(403).header("connection", "close").sized("last"));
-            take("/first").send(Reply::new(200).sized("first"));
-            take("/second").send(Reply::new(200).sized("second"));
             let size = 64 * 1024 * 1024;
             take("/big").send(Reply::new(200).sized(vec![b'x'; size]));
             let (parts, body) = stream();
             take("/parts").send(Reply::new(200).stream(body));
             assert!(parts.write("one"));
             server.close_all_connections();
-            assert!(!parts.write("two"));
-            for response in [slow, none, late] {
-                response.send(Reply::new(200).sized("too late")).done().await;
-            }
+            late.send(Reply::new(200).sized("too late")).done().await;
             // The client of `/big` reads nothing.
             timeout(MS(500), server.close()).await.expect("no wait for a client");
-            for (wire, status, end) in [(ready, 200, "ready"), (last, 403, "last"), (two, 200, "first")] {
+            for (wire, status, end) in [(ready, 200, "ready"), (last, 403, "last")] {
                 let text = rest(wire).await;
                 assert!(
                     text.starts_with(&format!("HTTP/1.1 {status} ")) && text.ends_with(end),
@@ -524,12 +466,9 @@ fn the_end_of_all_connections_first_writes_the_replies_that_are_ready() {
                 );
                 assert_eq!(text.matches("HTTP/1.1").count(), 1, "{is_secure} {text:?}");
             }
-            assert_eq!((rest(behind).await, rest(after).await), (String::new(), String::new()), "{is_secure}");
+            assert_eq!(rest(after).await, "", "{is_secure}");
             let text = rest(parts_wire).await;
-            assert!(
-                text.contains("one") && !text.contains("two") && !text.ends_with("0\r\n\r\n"),
-                "{is_secure} {text:?}"
-            );
+            assert!(text.contains("one") && !text.ends_with("0\r\n\r\n"), "{is_secure} {text:?}");
             let text = rest(big).await;
             // Windows takes a write of any size at once.
             let is_cut = text.len() < size || cfg!(windows);
@@ -585,39 +524,6 @@ async fn read(stream: &mut TcpStream) -> Vec<u8> {
     let count = stream.read(&mut buffer).await.unwrap();
     buffer.truncate(count);
     buffer
-}
-
-/// The relay of the baseline runs on Bun, which looks at `Content-Length` before the handler. These are its bytes with the same limit.
-#[test]
-fn a_server_with_a_limit_for_the_declared_body_refuses_a_longer_one_before_the_handler() {
-    const REFUSAL: &str = "HTTP/1.1 413 Request Entity Too Large\r\nConnection: close\r\n\r\n";
-    const EXPECT: &str = "Expect: 100-continue\r\n";
-    const CONTINUE: &str = "HTTP/1.1 100 Continue\r\n\r\n";
-    local(async {
-        let settings = ServerSettings { max_declared_body: Some(10), ..ServerSettings::LOOPBACK };
-        let server = Server::listen(ANY.into(), settings, None, |mut request, response| async move {
-            response.send(Reply::new(200).sized(request.body.bytes(100).await.unwrap()));
-        });
-        let server = server.await.unwrap();
-        let after_continue = format!("{CONTINUE}{REFUSAL}");
-        for (method, size, line, wanted, ends) in [
-            ("POST", 10, "", "HTTP/1.1 200 OK\r\n", false),
-            ("POST", 11, "", REFUSAL, true),
-            ("DELETE", 11, "", REFUSAL, true),
-            ("GET", 11, "", "HTTP/1.1 200 OK\r\n", false),
-            ("POST", 11, EXPECT, &after_continue, true),
-        ] {
-            let mut stream = TcpStream::connect(server.address()).await.unwrap();
-            let head = format!("{method} / HTTP/1.1\r\nHost: h\r\nContent-Length: {size}\r\n{line}\r\n");
-            stream.write_all((head + &"x".repeat(size)).as_bytes()).await.unwrap();
-            let mut text = String::new();
-            let mut buffer = [0; 1024];
-            while let Ok(Ok(count @ 1..)) = tokio::time::timeout(MS(100), stream.read(&mut buffer)).await {
-                text += &String::from_utf8_lossy(&buffer[..count]);
-            }
-            assert!(if ends { text == wanted } else { text.starts_with(wanted) }, "{method} {size}: {text}");
-        }
-    });
 }
 
 /// A new process has a copy of the closed listener until its `exec`.

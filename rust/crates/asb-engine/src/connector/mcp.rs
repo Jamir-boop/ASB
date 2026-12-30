@@ -381,7 +381,7 @@ fn tool_env(state: &State, call: &MethodCall) -> ToolEnv {
 
 fn send_json(response: Response, reply: Reply, value: &Lossless) {
     let reply = reply.header("cache-control", "no-store").header("content-type", "application/json");
-    response.send(reply.chunked(js::stringify_lossless(value).into_bytes()));
+    response.send(reply.sized(js::stringify_lossless(value).into_bytes()));
 }
 
 fn send_result(response: Response, id: &Lossless, modern: bool, value: Lossless) {

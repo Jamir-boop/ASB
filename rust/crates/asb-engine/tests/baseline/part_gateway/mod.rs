@@ -491,10 +491,10 @@ impl Socket {
         String::from_utf8_lossy(&bytes).into_owned()
     }
 
-    /// The bytes of one chunked reply, or `None` when the connection ended.
+    /// The bytes of one reply, or `None` when the connection ended.
     async fn reply(&mut self) -> Option<String> {
         let mut bytes = Vec::new();
-        while !bytes.ends_with(b"0\r\n\r\n") {
+        while !is_whole(&String::from_utf8_lossy(&bytes)) {
             let count = tokio::time::timeout(LIMIT, self.0.read_buf(&mut bytes)).await.expect("a reply").ok()?;
             if count == 0 {
                 return None;
@@ -502,6 +502,14 @@ impl Socket {
         }
         Some(String::from_utf8(bytes).unwrap())
     }
+}
+
+/// The body has all the bytes that `Content-Length` promises.
+fn is_whole(reply: &str) -> bool {
+    reply.to_ascii_lowercase().split_once("\r\n\r\n").is_some_and(|(head, body)| {
+        let length = head.lines().find_map(|line| line.strip_prefix("content-length: "));
+        length.and_then(|length| length.parse().ok()) == Some(body.len())
+    })
 }
 
 /// Waits for a state of the gateway that another task changes.

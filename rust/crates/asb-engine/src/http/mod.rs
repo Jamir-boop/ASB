@@ -1,19 +1,16 @@
-//! The HTTP servers and clients of ASB, with the limits and the connection rules of Node.js 24.
-//!
-//! The messages are read and written here, because hyper has other rules than the parser of Node.js: what a good message is, the
-//! errors, the time limits, the end of a connection, and the framing of a reply. Only the types `Bytes`, `StatusCode`, and `Response`
-//! come from hyper.
+//! The HTTP servers and clients of ASB. The time limits, the pin of a certificate, and the end of a connection are here.
 //!
 //! All of it runs on one thread, inside a `tokio::task::LocalSet`.
 
 mod certificate;
 mod chain;
 mod client;
-mod connection;
 mod der;
 mod flag;
 mod message;
 mod name_constraints;
+// The next change of the client removes it.
+#[allow(dead_code)]
 mod parser;
 mod server;
 mod target;

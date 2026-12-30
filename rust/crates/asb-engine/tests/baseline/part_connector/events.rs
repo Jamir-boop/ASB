@@ -539,7 +539,7 @@ fn an_unreadable_events_file_is_not_replaced() {
             let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": world.params(json!({})) });
             let reply = service.post("c", &[], &js::stringify(&body)).await;
             assert_eq!(reply.status, 500);
-            assert!(reply.text.ends_with("\r\n\r\n0\r\n\r\n") || reply.text.ends_with("\r\n\r\n"), "{}", reply.text);
+            assert!(reply.text.ends_with("\r\n\r\n"), "{}", reply.text);
         }
         assert!(world.file.join("kept").is_dir());
 

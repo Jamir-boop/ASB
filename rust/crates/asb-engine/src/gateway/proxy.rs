@@ -82,7 +82,7 @@ impl Exchange {
     }
 
     fn send(self, status: u16, headers: Headers, body: impl Into<Vec<u8>>) -> Sent {
-        self.response.send(Self::reply(status, headers).chunked(body))
+        self.response.send(Self::reply(status, headers).sized(body))
     }
 
     pub fn json(self, status: u16, body: &Lossless) -> Sent {

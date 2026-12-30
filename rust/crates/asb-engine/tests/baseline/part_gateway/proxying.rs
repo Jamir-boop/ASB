@@ -71,7 +71,7 @@ fn the_route_allowlist_blocks_other_apis_and_checks_methods_before_bearer_auth()
             assert_eq!(reply.both(), error(405, "Method not allowed."));
             assert_eq!(reply.header("allow").as_deref(), Some(allow));
         }
-        assert_eq!(f.ask("http://[", Ask::default()).await.both(), error(400, "Invalid request URL."));
+        assert_eq!(f.ask("//", Ask::default()).await.both(), error(400, "Invalid request URL."));
         assert!(f.seen().is_empty());
     });
 }
@@ -134,7 +134,7 @@ fn the_proxy_adds_local_host_and_origin_strips_other_headers_and_preserves_etag_
                 .header("cache-control", "public, max-age=3600")
                 .header("set-cookie", "private=1")
                 .header("x-private", "hidden")
-                .chunked(r#"{"ok":true}"#)
+                .sized(r#"{"ok":true}"#)
         });
         let f = fixture(Setup { answer, ..Setup::default() }).await;
         let token = f.token().await;
@@ -199,11 +199,11 @@ fn the_dashboard_reply_is_gzip_only_when_the_phone_accepts_it_and_has_vary_when_
         let text = dashboard.clone();
         let answer = answer(move |record| {
             if record.url.starts_with("/api/threads/") {
-                return json_reply(200).chunked(text.clone());
+                return json_reply(200).sized(text.clone());
             }
             let is_cached = record.header("if-none-match") == Some("\"v1\"");
             let head = json_reply(if is_cached { 304 } else { 200 }).header("etag", "\"v1\"");
-            if is_cached { head } else { head.chunked(text.clone()) }
+            if is_cached { head } else { head.sized(text.clone()) }
         });
         let f = fixture(Setup { answer, ..Setup::default() }).await;
         let token = f.token().await;
@@ -392,7 +392,7 @@ fn the_thread_route_exists_only_while_the_pc_switch_for_message_text_is_on() {
         let big = is_big.clone();
         let answer = answer(move |_| {
             if big.get() {
-                return json_reply(200).header("etag", "\"big\"").chunked(vec![b'x'; 64 * 1024 * 1024 + 1]);
+                return json_reply(200).header("etag", "\"big\"").sized(vec![b'x'; 64 * 1024 * 1024 + 1]);
             }
             json_reply(200).sized(r#"{"total":1,"messages":[{"id":"m-1","text":"Synthetic text."}]}"#)
         });
@@ -654,8 +654,8 @@ fn a_chat_and_a_thread_are_gzip_only_when_the_phone_accepts_it_and_only_with_a_2
             let head = json_reply(if is_cached { 304 } else { 200 }).header("etag", "\"x\"");
             match (is_cached, is_gone) {
                 (true, _) => head,
-                (_, true) => json_reply(404).chunked("gone"),
-                _ => head.chunked(vec![b' '; SIZE]),
+                (_, true) => json_reply(404).sized("gone"),
+                _ => head.sized(vec![b' '; SIZE]),
             }
         }))
         .await;
