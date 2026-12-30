@@ -563,6 +563,33 @@ fn a_codex_approval_that_a_phone_holds_shows_on_the_row_and_plays_the_input_soun
     });
 }
 
+#[test]
+fn an_open_codex_approval_stays_when_a_scan_cannot_read_codex_and_closes_when_its_session_is_gone() {
+    run(async {
+        let home = Home::new();
+        let rollout = home.at("rollout.jsonl");
+        home.put("<home>/rollout.jsonl", &jsonl(&[codex_event("task_started", -10_000)]), NOW - 10_000, 0o600);
+        let row = codex_row(ID, &rollout, "Synthetic", "cli", NOW - 10_000);
+        home.sql("<home>/.codex/state_5.sqlite", &format!("{CODEX_TABLE}{row}"));
+        let world = World::of(home, TestClock::new(), Rows::default(), with_phone).await;
+        let id = world.hold("codex", ID, "approval", approval()).await;
+        let is_open = async || {
+            world.clock.add(1);
+            world.scan().await;
+            world.open_id("codex", ID, APPROVAL).as_ref() == Some(&id)
+        };
+        assert!(is_open().await);
+        let store = world.home.at(".codex/state_5.sqlite");
+        let good = std::fs::read(&store).unwrap();
+        std::fs::write(&store, "no database").unwrap();
+        assert!(is_open().await, "the store cannot be read");
+        std::fs::write(&store, good).unwrap();
+        world.home.sql("<home>/.codex/state_5.sqlite", "DELETE FROM threads;");
+        assert!(!is_open().await, "the session is gone");
+        world.stop().await;
+    });
+}
+
 /// `claude-questions.test.mjs` 260
 #[test]
 fn with_no_client_the_engine_closes_a_question_that_the_pc_answered_and_makes_no_scan_without_a_request() {

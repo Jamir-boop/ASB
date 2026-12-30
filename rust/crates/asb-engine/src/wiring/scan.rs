@@ -443,7 +443,9 @@ impl Switchboard {
         let requests = &self.options().requests;
         let mut open = requests.open_requests();
         open.retain(|request| request.provider == "codex" && request.kind() == RequestKind::Approval);
-        if open.is_empty() {
+        // A scan that cannot read Codex has no rows of it, and that is not the end of a session.
+        let is_unread = |entry: &ProviderEntry| entry.provider.as_deref() == Some("codex") && entry.status == "error";
+        if open.is_empty() || board.providers.iter().any(is_unread) {
             return;
         }
         let local = external_ids(rows_of(&board.threads, "codex"));
