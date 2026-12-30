@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import local.asb.companion.data.PhoneAnswer
 import local.asb.companion.data.PhoneApproval
 import local.asb.companion.data.PhoneQuestion
 import local.asb.companion.data.Thread
@@ -105,7 +106,7 @@ internal fun QuestionCardPanel(
     rowId: String, question: PhoneQuestion, closed: Boolean, offline: Boolean, viewModel: SessionsViewModel,
     text: Color, muted: Color, group: Color, draft: MutableState<QuestionCard>?,
     showResultOnCard: (() -> Boolean)? = null, announced: MutableState<Boolean>? = null,
-    onPost: () -> Unit = {}, onDone: () -> Unit,
+    onPost: (List<PhoneAnswer>) -> Unit = {}, onDone: () -> Unit,
 ) {
     val cardState: MutableState<QuestionCard> = draft ?: remember(rowId, question.requestId) { mutableStateOf(QuestionCard(question)) }
     var card by cardState
@@ -209,7 +210,7 @@ internal fun QuestionCardPanel(
             if (answers != null && card.canSend(question, offline, closed) && (!inChat || card.status == CardStatus.Ready)) {
                 keyboard?.hide()
                 haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                onPost()
+                onPost(answers)
                 card = card.sending()
                 viewModel.answer(rowId, card.requestId, answers, nextStep, showResultOnCard,
                     onError = { card = card.replied(AnswerReply.Text(it)) }) { reply ->

@@ -516,7 +516,8 @@ close the chat.
 
 In chat the answer result stays on the card, not in a list banner. A request
 that clears stays closed with its result or closed line. A sent next-step card
-gives way to its reply when it shows as a Phone turn. In the inspector,
+goes away when its answer shows as a turn in the chat, or when the PC no longer has the
+question. If the answer failed, the card stays. In the inspector,
 `Answer sent`, `Answered on the PC`, or `Replaced by a newer request.` can show
 in a list banner. `Answer sent` means the hook has the answer, not that Claude took it. A PC
 answer at the same moment wins. The inspector card was checked on a real

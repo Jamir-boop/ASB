@@ -66,7 +66,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -461,12 +460,13 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     val questionDraft = remember(id, engine, question?.requestId) { question?.let { mutableStateOf(QuestionCard(it)) } }
     val approvalAnnounced = remember(approvalDraft) { mutableStateOf(false) }
     val questionAnnounced = remember(questionDraft) { mutableStateOf(false) }
-    var nextStepAfter by remember(questionDraft) { mutableLongStateOf(Long.MAX_VALUE) }
-    var nextStepDelivered by remember(questionDraft) { mutableStateOf(false) }
-    val phoneAnswerShown = nextStepDelivered || (question?.kind == "next-step" && questionDraft?.value?.status == CardStatus.Sent &&
-        state.reply?.turns.orEmpty().any { it.isNextStepAnswer(question, nextStepAfter) })
+    // A next-step card ends when its sent answer shows as a turn, or when the PC no longer has the question.
+    var nextStepAnswer by remember(questionDraft) { mutableStateOf<ChatTurn?>(null) }
+    var nextStepDone by remember(questionDraft) { mutableStateOf(false) }
+    val nextStepEnds = nextStepDone || (question?.kind == "next-step" && questionDraft?.value?.status == CardStatus.Sent &&
+        (row?.question == null || nextStepAnswer?.let { sent -> state.reply?.turns.orEmpty().any { chatShowsPending(sent, it) } } == true))
     val approvalKey = approval?.let { "approval:${it.requestId}" }.takeIf { requestModel != null }
-    val questionKey = question?.let { "question:${it.requestId}" }.takeIf { requestModel != null && !phoneAnswerShown }
+    val questionKey = question?.let { "question:${it.requestId}" }.takeIf { requestModel != null && !nextStepEnds }
     val requestKeys = listOfNotNull(approvalKey, questionKey)
     val liveRequestKeys = listOfNotNull(approvalKey.takeIf { row?.approval != null }, questionKey.takeIf { row?.question != null })
     val latestRequestKeys by rememberUpdatedState(requestKeys)
@@ -482,7 +482,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     // Read the previous list layout before the new items make it scrollable.
     val followArrival = !fingerDown && (glides > 0 || (!list.canScrollForward && !list.isScrollInProgress))
     SideEffect {
-        if (phoneAnswerShown) nextStepDelivered = true
+        if (nextStepEnds) nextStepDone = true
         kept.liveKeys = liveRequestKeys
         kept.approval = row?.approval ?: kept.approval
         kept.question = row?.question ?: kept.question
@@ -861,7 +861,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                                 colors.text, colors.muted, colors.track, questionDraft,
                                                 showResultOnCard = { active.value && questionKey in latestRequestKeys },
                                                 announced = questionAnnounced, onDone = {},
-                                                onPost = { nextStepAfter = state.reply?.turns?.maxOfOrNull { it.atMs } ?: Long.MIN_VALUE })
+                                                onPost = { answers ->
+                                                    val answer = answers.first()
+                                                    nextStepAnswer = pendingPhoneTurn(answer.other ?: answer.selected.first(), emptyList(), state.reply?.turns)
+                                                })
                                         }
                                     }
                                 }
@@ -946,13 +949,6 @@ private class ChatRequests {
     var approval: PhoneApproval? = null
     var question: PhoneQuestion? = null
     var liveKeys: List<String> = emptyList()
-}
-
-private fun ChatTurn.isNextStepAnswer(question: PhoneQuestion, after: Long): Boolean {
-    if (!fromPhone || atMs <= after) return false
-    val ask = question.questions.firstOrNull()?.question?.replace('\n', ' ')?.replace('\t', ' ')?.trim() ?: return false
-    val head = ask.take(ask.offsetByCodePoints(0, minOf(200, ask.codePointCount(0, ask.length))))
-    return text.substringBefore('\n').endsWith(" through ASB. It answers your question: \"$head\"]")
 }
 
 private suspend fun scrollToEnd(list: LazyListState) {

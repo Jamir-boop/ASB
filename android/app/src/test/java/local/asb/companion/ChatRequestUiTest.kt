@@ -163,4 +163,49 @@ class ChatRequestUiTest {
         waitForText("Sent")
         assertPost(1, """{"requestId":"${question.requestId}","answers":[{"selected":["Yes"],"other":"An answer"}]}""")
     }
+    private val nextStep = question.copy(questions = listOf(question.questions[0].copy(multiSelect = false)), kind = "next-step")
+    private fun turns(vararg owner: Int) = (listOf("""{"role":"assistant","text":"Last turn","atMs":5,"cut":false}""") +
+        owner.map { """{"role":"user","text":"Yes","atMs":$it,"cut":false}""" }).joinToString(",", """{"turns":[""", """],"more":false}""")
+    private fun answerNextStep() {
+        transcript = turns(1)
+        show(row.copy(question = nextStep))
+        waitForText("Last turn")
+        compose.onNode(hasText("Yes") and hasClickAction()).performClick()
+        enabledSend().performClick()
+    }
+    private fun waitForChatReads(count: Int) = (chats.get() + count).let { target -> waitFor { chats.get() >= target } }
+
+    @Test fun aSentNextStepCardEndsWhenItsAnswerIsATurn() {
+        answerNextStep()
+        waitForText("Sent")
+        // The same words in an older turn are not the answer.
+        waitForChatReads(2)
+        compose.onNodeWithText("Proceed?").assertExists()
+        transcript = turns(1, 6)
+        waitFor { !displayed("Proceed?") }
+        assertNotNull(model.state.value.dashboard?.threads?.single()?.question)
+        // The end stays when the turn leaves the page.
+        transcript = turns()
+        waitForChatReads(2)
+        compose.onNodeWithText("Proceed?").assertDoesNotExist()
+    }
+
+    @Test fun aSentNextStepCardEndsWhenThePcHasNoQuestionMore() {
+        clearOnAnswer = true
+        answerNextStep()
+        waitFor { posts.size == 1 && !displayed("Proceed?") }
+    }
+
+    @Test fun aNextStepAnswerThatFailedKeepsItsCard() {
+        answerError = 409 to "Cannot send now. Answer on the PC."
+        answerNextStep()
+        waitForText("Cannot send now. Answer on the PC.")
+        transcript = turns(1, 6)
+        dashboardRow = row
+        model.refresh()
+        waitForChatReads(2)
+        waitFor { model.state.value.dashboard?.threads?.single()?.question == null }
+        compose.onNodeWithText("Proceed?").assertExists()
+        compose.onNodeWithText("Cannot send now. Answer on the PC.").assertExists()
+    }
 }
