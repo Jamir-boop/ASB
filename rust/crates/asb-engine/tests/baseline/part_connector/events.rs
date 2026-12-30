@@ -525,6 +525,9 @@ fn connector_events_path_is_in_the_asb_state_folder() {
     assert_eq!(events_path(&env, Platform::Linux, "/home/x"), "/tmp/state/asb/connector-events.json");
 }
 
+const READ_OF_A_FOLDER_FAILED: &str =
+    if cfg!(windows) { "events work delivery failed - OS error 1" } else { "events work delivery failed - EISDIR" };
+
 /// Finding 41 and the first worker's rule: an events file that cannot be read stays, and the request gets an empty HTTP 500.
 #[test]
 fn an_unreadable_events_file_is_not_replaced() {
@@ -542,7 +545,7 @@ fn an_unreadable_events_file_is_not_replaced() {
 
         // Finding 42: a round tells the code of its error, and the service goes on.
         world.message(&service, "work", "Session");
-        until(|| world.has_log("events work delivery failed - EISDIR")).await;
+        until(|| world.has_log(READ_OF_A_FOLDER_FAILED)).await;
         assert!(world.posts.borrow().is_empty());
         std::fs::remove_dir_all(&world.file).unwrap();
         world.subscribe(&service, "c", CALLBACK).await;
@@ -563,7 +566,7 @@ fn a_round_with_a_bad_inbox_tells_the_error() {
         std::fs::remove_file(world.world.inbox().join("work.json")).unwrap();
         std::fs::create_dir(world.world.inbox().join("work.json")).unwrap();
         poke(&service, "work");
-        until(|| world.has_log("events work delivery failed - EISDIR")).await;
+        until(|| world.has_log(READ_OF_A_FOLDER_FAILED)).await;
         assert!(world.events().is_empty());
     });
 }
