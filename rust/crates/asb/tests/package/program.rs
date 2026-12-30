@@ -18,7 +18,7 @@ impl Package {
         fs::hard_link(env!("CARGO_BIN_EXE_asb"), package.path("source/bin/asb")).unwrap();
         let probe = r#"{"gtk":[4,18,6],"adw":[1,7,6],"glib":[2,84,4],"trayHost":null}"#;
         write_program(package.path("source/bin/asb-tray"), &format!("#!/bin/sh\necho '{probe}'\n"));
-        for name in ["openssl", "xdg-open", "node"] {
+        for name in ["openssl", "xdg-open"] {
             write_program(package.path(&format!("programs/{name}")), "#!/bin/sh\nexit 0\n");
         }
         write_program(package.path("programs/gnome-shell"), "#!/bin/sh\necho GNOME Shell 48.7\n");
@@ -79,7 +79,6 @@ fn install_check_stage_and_uninstall_work_in_the_program_with_each_umask() {
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         let result = json_of(&output);
         assert_eq!(result["directory"], package.path("data/asb/releases/2.0.0"));
-        assert_eq!(result["nodeExecutable"], package.path("programs/node"));
         assert_eq!(result["panel"], "added");
         let release = tree(package.path("data/asb/releases/2.0.0"));
         assert_eq!(release.keys().cloned().collect::<Vec<_>>(), release_files(SYSTEM));
@@ -92,13 +91,13 @@ fn install_check_stage_and_uninstall_work_in_the_program_with_each_umask() {
 
         let staged = package.path("new/nested");
         for folder in ["new/nested", &staged] {
-            let output = package.command(&["asb-package", "stage", folder], umask);
+            let output = package.command(&["--package", "stage", folder], umask);
             assert_eq!(json_of(&output), json!({ "directory": staged, "files": release.len() }));
             assert_eq!(tree(&staged), release);
         }
         let check = json_of(&package.command(&["--package", "check"], umask));
         let keys: Vec<_> = check.as_object().unwrap().keys().cloned().collect();
-        assert_eq!(keys, ["nodeExecutable", "pythonExecutable", "boardOk", "gnomeShell"]);
+        assert_eq!(keys, ["boardOk", "gnomeShell"]);
         assert_eq!(check["gnomeShell"], 48);
         let output = package.command(&["--package", "uninstall"], umask);
         assert_eq!(json_of(&output)["kept"], json!([]));
@@ -235,71 +234,31 @@ fn the_build_stamp_comes_from_git_when_the_package_has_none() {
     assert_eq!(stamp(&own, &git), own);
 }
 
-/// The end of the program of a Node.js is the end of its check, also when it leaves a process that keeps its output open, and its other output does not count.
 /// `gnome-shell` and `git` have no stderr that can count or keep ASB waiting.
 #[test]
 fn a_program_with_much_output_or_a_process_that_stays_stops_nothing() {
     let package = Package::new();
     let started = std::time::Instant::now();
-    let stay = |redirect: &str| format!("sleep 60 {redirect} &\necho $! >> '{}'\n", package.path("stay"));
+    let stay = format!("sleep 60 >/dev/null &\necho $! >> '{}'\n", package.path("stay"));
     // More than 1 MiB.
     let much = "printf '%2000000d' 1 >&2\n";
-    let node = package.path("programs/node");
     let commit = "0123456789abcdef0123456789abcdef01234567";
-    write_program(
-        &node,
-        &format!("#!/bin/sh\n{}{much}printf '%2000000d' 1\necho Version 24\nprintf '\\0/real/node\\0'\n", stay("")),
-    );
-    write_program(
-        package.path("programs/gnome-shell"),
-        &format!("#!/bin/sh\n{}{much}echo GNOME Shell 48.7\n", stay(">/dev/null")),
-    );
-    write_program(
-        package.path("programs/git"),
-        &format!("#!/bin/sh\n{}{much}echo {commit} 1790000000\n", stay(">/dev/null")),
-    );
+    write_program(package.path("programs/gnome-shell"), &format!("#!/bin/sh\n{stay}{much}echo GNOME Shell 48.7\n"));
+    write_program(package.path("programs/git"), &format!("#!/bin/sh\n{stay}{much}echo {commit} 1790000000\n"));
     write(package.path("source/src/build.txt"), "$Format:%H %ct$\n");
     for panel in ["added", "same"] {
         let output = package.command(&["--package", "install"], "022");
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-        let result = json_of(&output);
-        assert_eq!((&result["nodeExecutable"], &result["panel"]), (&json!(node), &json!(panel)));
+        assert_eq!(json_of(&output)["panel"], panel);
         let stamp = fs::read_to_string(package.path("data/asb/releases/2.0.0/src/build.txt")).unwrap();
         assert_eq!(stamp, format!("{commit} 1790000000\n"));
     }
     let check = json_of(&package.command(&["--package", "check"], "022"));
-    assert_eq!((&check["nodeExecutable"], &check["gnomeShell"]), (&json!("/real/node"), &json!(48)));
+    assert_eq!(check["gnomeShell"], 48);
     assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
     let left = fs::read_to_string(package.path("stay")).unwrap();
-    assert_eq!(left.lines().count(), 8);
+    assert_eq!(left.lines().count(), 5);
     assert!(Command::new("kill").args(left.lines()).status().unwrap().success());
-}
-
-/// `$(command -v node)`: the shell joins the entry of `PATH` and the name, and nothing makes the path simple. A path that is not absolute is the running program.
-#[test]
-fn a_node_on_the_path_keeps_the_text_of_its_entry() {
-    let package = Package::new();
-    write_program(package.path("node"), "#!/bin/sh\nprintf '\\0/real/node\\0'\n");
-    fs::copy(package.path("node"), package.path("programs/node")).unwrap();
-    let folder = package.path("programs");
-    let (up, double) = (format!("{folder}/../programs"), format!("/{folder}"));
-    let cases = [
-        (folder.clone(), format!("{folder}/node")),
-        (up.clone(), format!("{up}/node")),
-        (double.clone(), format!("{double}/node")),
-        (format!("programs:{folder}"), "/real/node".into()),
-        (format!("source/../programs:{folder}"), "/real/node".into()),
-        (format!(":{folder}"), "/real/node".into()),
-        (format!("/nonexistent:{folder}"), format!("{folder}/node")),
-    ];
-    for (search, wanted) in cases {
-        let output = package.command_with(&[("PATH", &search)], &["--package", "install"], "022");
-        assert_eq!(json_of(&output)["nodeExecutable"], *wanted, "{search}: {}", stderr(&output));
-        let launcher = fs::read_to_string(package.path("home/.local/bin/asb")).unwrap();
-        assert!(launcher.contains(&format!("export ASB_NODE='{wanted}'\n")), "{search}");
-        let record: Value = serde_json::from_slice(&fs::read(package.path("data/asb/install.json")).unwrap()).unwrap();
-        assert_eq!(record["files"]["launcher"], sha256_hex(launcher.as_bytes()));
-    }
 }
 
 /// One `mkdir` for each folder, so the first folder that is made keeps its mode, and the next one is the one in the error.
@@ -381,7 +340,7 @@ fn a_failed_program_of_the_build_shows_its_errors() {
 fn the_program_refuses_wrong_arguments_and_names_a_missing_archive_of_the_build() {
     let package = Package::new();
     let output = package.command(&["--package"], "022");
-    let usage = "ASB package failed: Use: asb-package.mjs build|install|uninstall|check|stage <folder>\n";
+    let usage = "ASB package failed: Use: asb --package build|install|uninstall|check|stage <folder>\n";
     assert_eq!((output.status.code(), stderr(&output)), (Some(1), usage.into()));
     fs::remove_file(package.path("source/programs/win32-x64.tar.gz")).unwrap();
     let output = package.command(&["--package", "build"], "022");

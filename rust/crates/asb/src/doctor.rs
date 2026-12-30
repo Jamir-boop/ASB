@@ -19,7 +19,7 @@ use asb_core::linux_system::{
     package_program, shell_text, short_version,
 };
 use asb_core::machine_group::{object, text};
-use asb_core::path::{posix, win32};
+use asb_core::path::posix;
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::platform_paths::{find_executable, runtime_dir};
 use asb_core::process::{RunOptions, Runner, run_command};
@@ -383,14 +383,7 @@ fn collect_windows(options: &DoctorOptions<'_>) -> io::Result<Report> {
     // Commands. ASB only prints them. Old libraries need -Syu, because pacman does not support a partial update.
     let mut commands = Commands::default();
     if !board.ok {
-        // The Python of the user gives the MSYS2 folder only as python.exe.
-        let chosen = env_text(options.env, "ASB_PYTHON");
-        let root = if win32::is_absolute(chosen) {
-            msys2_root(chosen, "\\ucrt64\\bin\\python.exe")
-        } else {
-            board.folder.iter().chain(&folders).find_map(|folder| msys2_root(folder, "\\ucrt64\\bin"))
-        };
-        let root = root.unwrap_or(MSYS2_ROOT);
+        let root = board.folder.iter().chain(&folders).find_map(|folder| msys2_root(folder)).unwrap_or(MSYS2_ROOT);
         let pacman = format!("{root}\\usr\\bin\\pacman.exe");
         let mut required = vec![pacman.clone(), if is_old { "-Syu" } else { "-S" }.to_owned(), "--needed".to_owned()];
         required.extend(MSYS2_PACKAGES.map(str::to_owned));
@@ -412,9 +405,10 @@ fn collect_windows(options: &DoctorOptions<'_>) -> io::Result<Report> {
 }
 
 /// The MSYS2 folder of a path with this end.
-fn msys2_root<'a>(path: &'a str, wanted_end: &str) -> Option<&'a str> {
-    let (root, end) = path.split_at_checked(path.len().checked_sub(wanted_end.len())?)?;
-    (!root.is_empty() && end.eq_ignore_ascii_case(wanted_end)).then_some(root)
+fn msys2_root(folder: &str) -> Option<&str> {
+    const END: &str = "\\ucrt64\\bin";
+    let (root, end) = folder.split_at_checked(folder.len().checked_sub(END.len())?)?;
+    (!root.is_empty() && end.eq_ignore_ascii_case(END)).then_some(root)
 }
 
 /// Doctor only reads the two autostart files. A file counts when it has the ASB marker.
@@ -673,7 +667,6 @@ fn json(report: &Report) -> Lossless {
     let mut commands = vec![
         ("required", command(required)),
         ("optional", command(optional)),
-        ("node", Lossless::Null),
         ("firewall", Lossless::Array(firewall.iter().map(words).collect())),
     ];
     if *family == Some("windows") {

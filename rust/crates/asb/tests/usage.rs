@@ -287,7 +287,6 @@ fn backup_commands_status_formatting_options_errors_and_null_made_bug() {
             (200, updated_status),
             (200, r#"{"made":{"machines":1,"hours":1201,"path":"/cfg/backups/f.json"}}"#.into()),
             (200, r#"{"made":null}"#.into()),
-            (404, r#"{"error":"Not found"}"#.into()),
         ])
         .await;
 
@@ -329,12 +328,7 @@ fn backup_commands_status_formatting_options_errors_and_null_made_bug() {
         assert_eq!(code, 1);
         assert_eq!(err, vec!["asb usage: Cannot read properties of null (reading 'machines')"]);
 
-        // 5. 404 gives NO_BACKUPS text.
-        let (code, _, err) = engine.run(&["backup"], Some(now_ms), None).await;
-        assert_eq!(code, 1);
-        assert_eq!(err, vec!["asb usage: This ASB engine has no usage backups. Update ASB, then start it again."]);
-
-        // 6. CLI argument validation -> exit code 2 without hitting engine.
+        // 5. CLI argument validation -> exit code 2 without hitting engine.
         for bad_args in [
             vec![],
             vec!["export"],
@@ -358,7 +352,6 @@ fn backup_commands_status_formatting_options_errors_and_null_made_bug() {
 }
 
 const USAGE: &str = "Usage: asb usage export <file> | import <file> | backup [now | on | off] [--time HH:MM] [--keep N] [--folder <path>|default]";
-const NO_BACKUPS: &str = "asb usage: This ASB engine has no usage backups. Update ASB, then start it again.";
 
 /// `asb-usage.test.mjs` 51 and 181: a wrong word or value asks the engine nothing.
 #[test]
@@ -409,8 +402,6 @@ fn an_error_of_the_engine_is_the_only_line_and_an_export_leaves_no_file() {
             error(400, "This file is not an ASB usage export."),
             error(500, unsaved),
             error(409, no_id),
-            error(404, "Route is not available in ASB."),
-            error(404, "Route is not available in ASB."),
             (200, r#"{"enabled":true,"time":"03:00","keep":5,"folder":"/old"}"#.to_owned()),
             error(400, "This folder does not exist."),
         ])
@@ -423,8 +414,6 @@ fn an_error_of_the_engine_is_the_only_line_and_an_export_leaves_no_file() {
             (&["import", &export], "asb usage: This file is not an ASB usage export.".to_owned()),
             (&["import", &export], format!("asb usage: {unsaved}")),
             (&["backup", "now"], format!("asb usage: {no_id}")),
-            (&["backup", "now"], NO_BACKUPS.to_owned()),
-            (&["backup", "on"], NO_BACKUPS.to_owned()),
             (&["backup", "on", "--folder", "default"], "asb usage: This folder does not exist.".to_owned()),
         ] {
             assert_eq!(engine.run(words, None, None).await, (1, vec![], vec![message]), "{words:?}");

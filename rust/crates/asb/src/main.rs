@@ -89,8 +89,6 @@ fn dispatch(args: &[String], words: &[&str], platform: Platform) -> i32 {
             block_on("ASB service: ", service::main(rest, &ServiceOptions::new(&env, &home, platform)))
         }),
         "--package" if !platform.is_windows() => caught("ASB package failed: ", || run_package(rest, &env)),
-        // The word of the shim `scripts/asb-package.mjs`, which has its own refusal on Windows.
-        "asb-package" => caught("ASB package failed: ", || run_package(rest, &env)),
         UPDATER_COMMAND => {
             let home = home_or_end();
             caught("Error: ", || updater::main(rest, (&env, &home, platform), &system_name()))
@@ -315,8 +313,6 @@ mod tests {
         for words in [&["service"][..], &["service", "install"], &["--package"], &["bogus"], &["--help"]] {
             assert_eq!(run(words, Platform::Windows), 2, "{words:?}");
         }
-        // `scripts/asb-package.mjs` works there, up to the refusal of the installer (`package::main`).
-        assert_eq!(run(&["asb-package", "bogus"], Platform::Windows), 1);
         assert_eq!(run(&[], Platform::MacOs), 1);
         for usage in [WINDOWS_USAGE, LINUX_USAGE] {
             assert!(usage.contains("|phone|usage|"));

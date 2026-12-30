@@ -10,7 +10,7 @@ use asb::panel::{
     gnome_shell_major, parse_string_list,
 };
 use asb_core::package_files::panel_files;
-use asb_core::process::Input;
+use asb_core::process::{Input, run_command};
 
 use super::*;
 
@@ -252,8 +252,7 @@ fn main_leaves_the_panel_setting_alone_on_first_install_and_upgrade_on_gnome_46(
     let changed = "The ASB top-bar extension changed. GNOME Shell loads the new version when it starts again.";
     assert_eq!(last_line(), changed);
     assert!(last_line().ends_with("\n}"));
-    // The shell looks for a Node.js.
-    assert_eq!(calls.into_inner().unwrap(), ["/bin/sh", "gnome-shell"].repeat(3));
+    assert_eq!(calls.into_inner().unwrap(), ["gnome-shell"; 3]);
 }
 
 #[test]

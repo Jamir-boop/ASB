@@ -3,10 +3,9 @@
 /// Every file of a package but its programs, in the order of JavaScript `sort()`. Keep this list explicit: a source checkout can contain private local
 /// files. It has the Windows files too, because a machine of a group sends these files to a member with the other system.
 ///
-/// The scripts are the ones that files of 1.26.0 on a disk still start, and the ones that an engine of 1.x asks for (C-05 of the allowed differences).
 /// The programs are not in this list, because a package can lack the archives of the other systems: `machine_update::PROGRAM_HASHES` and
 /// `program_archive`, and in an installed ASB also `installed_programs`.
-pub const RUNTIME_FILES: [&str; 79] = [
+pub const RUNTIME_FILES: [&str; 76] = [
     ".agents/plugins/marketplace.json",
     "LICENSE",
     "README.md",
@@ -79,10 +78,7 @@ pub const RUNTIME_FILES: [&str; 79] = [
     "package.json",
     "scripts/asb",
     "scripts/asb-console-input.ps1",
-    "scripts/asb-desktop.mjs",
     "scripts/asb-package.mjs",
-    "scripts/asb-tray.ps1",
-    "scripts/asb-update.mjs",
     "scripts/asb.mjs",
     "src/build.txt",
     "uninstall.sh",

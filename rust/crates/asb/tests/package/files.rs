@@ -10,7 +10,7 @@ fn repository(file: &str) -> Vec<u8> {
     fs::read(Path::new(REPOSITORY).join(file)).unwrap()
 }
 
-/// The board of 2.0.0 has its icons in its program: the package has them for the engine, the phone, and the way back to 1.26.0.
+/// The board has its icons in its program: the package has them for the engine and the phone.
 #[test]
 fn release_runtime_includes_every_asb_symbolic_icon() {
     let icons: Vec<_> = names(Path::new(REPOSITORY).join("assets/icons"));
@@ -60,28 +60,16 @@ fn imports(source: &str) -> Vec<&str> {
     found
 }
 
-/// Each script of a package works alone, except the one of the desktop entry, which only a package starts.
+/// The start script of npm works alone.
 #[test]
 fn asb_payload_imports_are_complete() {
     assert_eq!(
         imports("import a from './a';\nimport { b } from \"b\"; await import( 'c' ); import 'd'; reimport('e')"),
         ["./a", "b", "c", "d"]
     );
-    let scripts: Vec<_> = RUNTIME_FILES.into_iter().filter(|file| file.ends_with(".mjs")).collect();
-    assert_eq!(scripts.len(), 4);
-    let sources = scripts.iter().map(|script| String::from_utf8(repository(script)).unwrap()).collect::<Vec<_>>();
-    let shared = |source: &str| {
-        let (_, part) = source.split_once("// The next part is the same in ").unwrap();
-        part.split_once("// The end of the same part.\n").unwrap().0.to_owned()
-    };
-    for (script, source) in scripts.iter().zip(&sources) {
-        let own: Vec<_> = imports(source).into_iter().filter(|path| !path.starts_with("node:")).collect();
-        if *script == "scripts/asb-desktop.mjs" {
-            assert_eq!(own, ["./asb.mjs"]);
-            continue;
-        }
-        assert_eq!(own, <[&str; 0]>::default(), "{script}");
-        assert_eq!(shared(source), shared(sources.last().unwrap()), "{script}");
+    for script in RUNTIME_FILES.into_iter().filter(|file| file.ends_with(".mjs")) {
+        let source = String::from_utf8(repository(script)).unwrap();
+        assert_eq!(imports(&source).into_iter().find(|path| !path.starts_with("node:")), None, "{script}");
     }
 }
 

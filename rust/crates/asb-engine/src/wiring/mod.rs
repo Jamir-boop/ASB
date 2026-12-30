@@ -725,10 +725,8 @@ fn coverage(options: &SwitchboardOptions, server: &ServerCell) -> Option<Coverag
     let run_bridge = options.run_bridge.clone()?;
     let (registry, machine, server) = (options.registry.clone(), options.machine.clone(), server.clone());
     let asb_version = options.asb.version.clone();
-    let relay = options.relay.clone();
     Some(Coverage::new(CoverageOptions {
         group: options.group.clone().map(|group| Rc::new(group) as _),
-        remote_peers: relay.map(|relay| Box::new(move || relay.remote_peers()) as _),
         now: options.now.clone(),
         ..CoverageOptions::new(
             Box::new(move |call| run_bridge(call)),

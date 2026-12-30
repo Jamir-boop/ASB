@@ -890,26 +890,13 @@ fn a_member_body_that_asb_cannot_read_is_an_error_with_the_exact_text() {
 }
 
 #[test]
-fn member_replies_map_to_error_old_checking_and_error_texts() {
+fn member_replies_map_to_error_checking_and_error_texts() {
     run(async {
         let lap = [member("lap", "Lap")];
         let failed = member_body(json!({ "apps": [], "expectedVersion": "", "error": "check" }));
         let value = Service::with_group(&group(&lap, answers(200, failed))).machine("lap", false).await;
         let wanted = json!(["error", "ASB on Lap cannot check ASB Bridge.", 900, []]);
         assert_eq!(json!([value["state"], value["error"], value["checkedAtMs"], value["apps"]]), wanted);
-
-        let old = group(&lap, answers(404, json!({ "error": "Route is not available." })));
-        let peers = json!({ "peers": [{ "machineId": "lap" }, { "machineId": "lap" }, { "machineId": "other" }] });
-        let change = |options: &mut CoverageOptions| {
-            options.group = Some(old);
-            options.remote_peers = Some(Box::new(move || peers.clone().into()));
-        };
-        let service = Service::new(change, &all_sources(), always(report(json!({}))));
-        let wanted = json!({ "machineId": "lap", "name": "Lap", "isSelf": false, "online": true, "lastOkAtMs": 500, "asbVersion": "1.11.0",
-            "expectedVersion": "", "state": "old", "checking": false, "checkedAtMs": null, "apps": [], "live": 2 });
-        assert_eq!(service.machine("lap", false).await, wanted);
-        let no_relay = Service::with_group(&group(&lap, answers(404, json!({}))));
-        assert_eq!(no_relay.machine("lap", false).await["live"], Value::Null);
 
         let answer: Answer = Box::new(|_, call| {
             let (status, body) = if call == 1 { error(503, CHECKING) } else { (200, member_body(json!({}))) };

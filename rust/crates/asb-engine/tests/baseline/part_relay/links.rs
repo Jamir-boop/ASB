@@ -212,7 +212,7 @@ fn a_receipt_control_from_the_target_member_reaches_the_outbox_of_the_sending_ta
 
 #[test]
 fn a_member_installs_the_asb_of_another_member_over_the_member_connection() {
-    const FILES: [&str; 5] = ["install.sh", "package.json", "scripts/asb-package.mjs", "src/build.txt", "uninstall.sh"];
+    const FILES: [&str; 4] = ["install.sh", "package.json", "src/build.txt", "uninstall.sh"];
     run(async {
         // A has a stamped copy of some runtime files; B has an older build and starts no updater.
         let system = asb_core::machine_update::program_system(&asb_engine::group::version::system_name()).unwrap();

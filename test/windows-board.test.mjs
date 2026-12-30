@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 // Needs GTK of MSYS2 in a signed-in desktop session, and the finished programs in bin/ or programs/ (rust/release/get-programs.sh).
 const program = fileURLToPath(new URL('../bin/asb.exe', import.meta.url));
 const asb = fileURLToPath(new URL('../scripts/asb.mjs', import.meta.url));
-const tray = fileURLToPath(new URL('../scripts/asb-tray.ps1', import.meta.url));
+const tray = fileURLToPath(new URL('../bin/asb-tray.exe', import.meta.url));
 const now = Date.now();
 const row = (id, provider, title, cwd, state, age, extra = {}) => ({ id, provider, canOpen: true, title, cwd, state, updatedAtMs: now - age,
   providerLabel: provider === 'codex' ? 'Codex' : 'Claude Desktop Code', projectName: cwd.split('\\').pop(), ...extra });
@@ -57,8 +57,8 @@ server.listen(0, '127.0.0.1', () => {
 
 // The ids of the board processes below one root process. A board gets its engine URL and token on stdin, so nothing in the process list tells it
 // from the board of the user's own ASB. It is found by ancestry instead. A process that has ended still shows as the ParentProcessId of its
-// children, so the walk also starts from the PID of a process that has ended (the PowerShell process of the Start menu command waits at most
-// 30 s for the launcher, so it can end before the board).
+// children, so the walk also starts from the PID of a process that has ended (the Start menu command waits at most 30 s for the launcher, so it can
+// end before the board).
 const descendantBoards = (processes, rootPid) => {
   const children = new Map();
   for (const { ProcessId: pid, ParentProcessId: parent } of processes) children.set(parent, [...(children.get(parent) ?? []), pid]);
@@ -115,8 +115,8 @@ test('the board opens its window against an engine and closes after the reconnec
   const children = [];
   const roots = [];
   // On Windows, child.kill() ends only that process, so taskkill /t also ends the board that a failed run leaves. The launcher that the
-  // Start menu command starts is not a child of this test, so its board is found by ancestry from the PowerShell process that the test
-  // starts for the command (the root); the launcher then ends too. No other board is touched, also not the board of the user's own ASB.
+  // Start menu command starts is not a child of this test, so its board is found by ancestry from the command (the root); the launcher then
+  // ends too. No other board is touched, also not the board of the user's own ASB.
   t.after(async () => {
     for (const child of children) {
       if (child.exitCode === null && child.signalCode === null) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' });
@@ -166,13 +166,11 @@ test('the board opens its window against an engine and closes after the reconnec
   assert.deepEqual(closed, { code: 0, signal: null }, `The launcher did not exit with code 0 within 25 s after the engine stopped.\n${output}`);
   assert.deepEqual(await boardsLeft(launcher.pid), [], 'The board of the launcher did not close within 25 s after its engine stopped.');
 
-  // The Start menu link runs this command. The tray script starts the launcher with no console and waits at most 30 s for its exit, and an
-  // open board keeps the launcher running, so the test waits for the image.
-  // The launcher is a child of the PowerShell process (the root), and the board is a child of the launcher.
+  // The Start menu link runs this command. It starts the launcher with no console and waits at most 30 s for its exit, and an open board
+  // keeps the launcher running, so the test waits for the image. The launcher is a child of the command, and the board is a child of the launcher.
   const startMenuImage = path.join(directory, 'board-start-menu.png');
   const { child: second } = await startEngine();
-  const menu = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', tray, process.execPath, '-Open'],
-    { stdio: 'ignore', windowsHide: true, env: environment(startMenuImage) });
+  const menu = spawn(tray, ['-Open'], { stdio: 'ignore', windowsHide: true, env: environment(startMenuImage) });
   assert.ok(menu.pid, 'The Start menu command did not start.');
   // After a failure the command can still wait for its launcher or show its message box, so the cleanup ends it too.
   children.push(menu);

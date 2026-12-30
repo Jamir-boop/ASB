@@ -1,8 +1,6 @@
 //! A made-up machine for the updater: a clock, `/proc`, programs, and an engine. No program starts, and no process
 //! gets a signal.
 
-use std::io;
-use std::os::unix::fs::symlink;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 use std::time::Duration;
@@ -18,13 +16,32 @@ use super::*;
 
 /// The engine that started the update. It is above the largest PID of Linux.
 const ENGINE_PID: f64 = 5_000_077.0;
-const OLD_TRAY: &str = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"<root>/scripts/asb-tray.ps1\" \"C:/node/node.exe\" -Open";
 
-/// Which names the old install and its processes have.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Names {
-    Of1x,
-    Of2x,
+/// The command line of a process, as `/proc` or `Win32_Process` has it.
+fn line_of(is_windows: bool, name: &str) -> &'static str {
+    if is_windows {
+        return match name {
+            "board" => r#""<root>\bin\asb-board.exe" -"#,
+            "tray" => r#""<root>\bin\asb-tray.exe""#,
+            "engine" => r#""<root>\bin\asb.exe" engine run"#,
+            // The `asb` of npm, which waits for the program.
+            "npmEngine" => r#"node.exe "<root>\scripts\asb.mjs" engine run"#,
+            "npmLauncher" => r#"node.exe "<root>\scripts\asb.mjs""#,
+            "relay" => r"<root>\bin\asb.exe bridge-process relay",
+            "opener" => r"<root>\bin\asb-tray.exe -Open ",
+            "connector" => r#""<root>\bin\asb.exe" connector run"#,
+            _ => panic!("{name}"),
+        };
+    }
+    match name {
+        "board" => "<root>/bin/asb-board\0-\0",
+        "tray" => "<root>/bin/asb-tray\0",
+        "newEngine" => "<new>/bin/asb\0service\0run\0",
+        "connector" => "<root>/bin/asb\0connector\0run\0",
+        "otherBoard" => "/other/bin/asb-board\0-\0",
+        "otherEngine" => "/other/bin/asb\0engine\0run\0",
+        _ => panic!("{name}"),
+    }
 }
 
 struct Process {
@@ -40,7 +57,7 @@ struct Process {
 }
 
 pub struct Played {
-    /// The commands, signals, and starts, with the names of 1.26.0.
+    /// The commands, signals, and starts.
     pub calls: Vec<String>,
     pub is_done: bool,
     pub state: String,
@@ -50,7 +67,6 @@ pub struct Played {
 
 pub struct World<'a> {
     story: &'a Value,
-    names: Names,
     home: TempDir,
     pub root: String,
     pub directory: String,
@@ -67,24 +83,21 @@ fn millis(value: &Value) -> Option<i64> {
 }
 
 impl<'a> World<'a> {
-    pub fn new(story: &'a Value, lines: &Value, names: Names) -> Self {
+    pub fn new(story: &'a Value) -> Self {
         let home = tempfile::tempdir().unwrap();
         let at = |name: &str| text(home.path().join(name));
         let is_windows = story["platform"] == "win32";
         let root = at(match (story["kind"] == "npm", is_windows) {
             (true, true) => "npm/node_modules/agent-switch-board",
             (true, false) => "npm/lib/node_modules/agent-switch-board",
-            _ => "share/asb/releases/1.26.0",
+            _ => "share/asb/releases/2.0.0",
         });
         let directory = at("state/update");
         let new = format!("{}/9.9.9", root.rsplit_once('/').unwrap().0);
-        let line = |name: &str, names: Names| {
-            let line = lines[story["platform"].as_str().unwrap()][name][names as usize].as_str().unwrap();
-            line.replace("<root>", &root).replace("<new>", &new).replace("<update>", &directory)
-        };
+        let line = |name: &str| line_of(is_windows, name).replace("<root>", &root).replace("<new>", &new);
         let process = |item: &Value| Process {
             pid: item["pid"].as_i64().unwrap() as i32,
-            line: line(item["name"].as_str().unwrap(), names),
+            line: line(item["name"].as_str().unwrap()),
             term: millis(&item["term"]),
             kill: millis(&item["kill"]),
             stop: millis(&item["stop"]),
@@ -95,20 +108,11 @@ impl<'a> World<'a> {
         let launcher = if story["launcher"] == true { at("bin/asb") } else { String::new() };
         fs::create_dir_all(at("proc/self")).unwrap();
         fs::create_dir_all(at("bin")).unwrap();
-        if !launcher.is_empty() && story["noLauncherFile"] != true {
+        if !launcher.is_empty() {
             write(&launcher, "old launcher");
-        }
-        if story["npm"] == "path" {
-            if is_windows {
-                write(at("bin/npm.cmd"), "");
-            } else {
-                write_program(at("npm-cli.js"), "");
-                symlink("../npm-cli.js", at("bin/npm")).unwrap();
-            }
         }
         let world = Self {
             story,
-            names,
             root,
             directory,
             launcher,
@@ -120,7 +124,6 @@ impl<'a> World<'a> {
             home,
         };
         world.write_old();
-        world.add_entry();
         world.add_program(&format!("{}/{NEW}/package", world.directory));
         world.show_processes();
         world
@@ -142,27 +145,8 @@ impl<'a> World<'a> {
         write(format!("{}/src/build.txt", self.root), OLD);
         write(format!("{}/README.md", self.root), "old");
         let _ = fs::remove_dir_all(format!("{}/bin", self.root));
-        if self.names == Names::Of2x {
+        if self.story["programs"] == true {
             self.add_program(&self.root);
-        }
-    }
-
-    /// An entry of the install that a copy cannot take.
-    fn add_entry(&self) {
-        let extra = format!("{}/x", self.root);
-        let mode = |mode| fs::Permissions::from_mode(mode);
-        match self.story["entry"].as_str() {
-            Some("pipe") => rustix::fs::mkfifoat(rustix::fs::CWD, &extra, rustix::fs::Mode::RWXU).unwrap(),
-            Some("socket") => drop(std::os::unix::net::UnixListener::bind(&extra).unwrap()),
-            Some("file") => {
-                write(&extra, "x");
-                fs::set_permissions(&extra, mode(0)).unwrap();
-            }
-            Some(name) => {
-                write(format!("{extra}/y"), "y");
-                fs::set_permissions(&extra, mode(if name == "names" { 0o400 } else { 0 })).unwrap();
-            }
-            None => {}
         }
     }
 
@@ -175,41 +159,15 @@ impl<'a> World<'a> {
             }
             return;
         }
-        let changes = |name: &str| self.story["changes"].as_array().unwrap().iter().any(|change| change == name);
-        if changes("build") {
-            self.is_new.store(true, Relaxed);
-            write(format!("{}/src/build.txt", self.root), NEW);
-            self.add_program(&self.root);
-        }
-        if changes("launcher") && !self.launcher.is_empty() {
-            write(&self.launcher, "new launcher");
-        }
-        if changes("gone") {
-            fs::remove_file(format!("{}/README.md", self.root)).unwrap();
-        }
-        if changes("new") {
-            self.is_new.store(true, Relaxed);
-            write(format!("{}/new.txt", self.root), "new");
-        }
+        self.is_new.store(true, Relaxed);
+        write(format!("{}/src/build.txt", self.root), NEW);
+        self.add_program(&self.root);
     }
 
-    /// The text with `/` and placeholders, and with the names of 1.26.0.
+    /// The text with `/` and placeholders.
     fn plain(&self, text: &str) -> String {
         let text = text.replace('\\', "/").replace(&self.root, "<root>").replace(&self.directory, "<update>");
-        let text = text.replace(self.home.path().to_str().unwrap(), "<home>");
-        let node = if self.is_windows() { "C:/node/node.exe" } else { "/node/bin/node" };
-        let mut text = text.replace("<root>/bin/asb-tray.exe -Open", OLD_TRAY);
-        text = text.replace("spawn <root>/bin/asb-tray.exe ", "spawn powershell.exe ");
-        text = text.replace("spawn <root>/scripts/asb ", &format!("spawn {node} "));
-        for folder in ["package", "previous"].map(|name| format!("<update>/{NEW}/{name}")) {
-            let new = format!("{folder}/scripts/asb --package install");
-            text = text.replace(&new, &format!("{node} {folder}/scripts/asb-package.mjs install"));
-        }
-        for program in ["<root>/scripts/asb ", "<root>/bin/asb.exe "] {
-            text = text.replace(program, &format!("{node} <root>/scripts/asb.mjs "));
-        }
-        // The board of an npm install.
-        if text == "open <root>/scripts/asb" { format!("open {node} <root>/scripts/asb.mjs") } else { text }
+        text.replace(self.home.path().to_str().unwrap(), "<home>")
     }
 
     fn is_alive(&self, process: &Process) -> bool {
@@ -265,7 +223,7 @@ impl<'a> World<'a> {
         let is_old = |old: &str| line.contains(old);
         match line {
             _ if line.contains("MainPID") => "show",
-            _ if line.ends_with("asb-package.mjs install") => {
+            _ if line.ends_with("/scripts/asb --package install") => {
                 ["install-new", "install-old"][usize::from(is_old("/previous/"))]
             }
             _ if line.contains(" pack ") => ["pack-new", "pack-old"][usize::from(is_old("/previous "))],
@@ -320,7 +278,7 @@ impl<'a> World<'a> {
                 stdout = alive.map(|process| format!("{} {}\r\n", process.pid, process.line)).collect();
             }
             "taskkill" => self.end(args.last().unwrap().parse().unwrap(), args.contains(&"/F")),
-            "pack-new" | "pack-old" if self.story["packs"][&step[5..]] == true => {
+            "pack-new" | "pack-old" => {
                 write(format!("{}/agent-switch-board-1.0.0.tgz", args.last().unwrap()), "");
             }
             "install-new" | "install-old" => self.install(step == "install-old"),
@@ -337,15 +295,7 @@ impl<'a> World<'a> {
 
     pub fn play(&self) -> Played {
         let is_windows = self.is_windows();
-        let npm = match (self.story["npm"].as_str().unwrap(), is_windows) {
-            ("next", true) => "C:/node/node_modules/npm/bin/npm-cli.js",
-            ("next", false) => "/node/bin/node_modules/npm/bin/npm-cli.js",
-            ("lib", true) => "C:/lib/node_modules/npm/bin/npm-cli.js",
-            ("lib", false) => "/node/lib/node_modules/npm/bin/npm-cli.js",
-            ("path", true) => "<home>/bin/node_modules/npm/bin/npm-cli.js",
-            ("path", false) => "<home>/npm-cli.js",
-            _ => "",
-        };
+        let npm = if self.story["npm"] == true { "C:/node/node_modules/npm/bin/npm-cli.js" } else { "" };
         let plan = UpdatePlan {
             kind: if self.story["kind"] == "npm" { InstallKind::Npm } else { InstallKind::User },
             root: self.root.clone(),
@@ -365,14 +315,12 @@ impl<'a> World<'a> {
                 env: &env,
                 home: &home,
                 system: "linux-x64",
-                node: Some(if is_windows { "C:\\node\\node.exe" } else { "/node/bin/node" }),
+                node: is_windows.then_some("C:\\node\\node.exe"),
                 run: &runner,
-                start: &|board| {
-                    let line = [&[board.program], board.args].concat().join(" ");
-                    let line = board.env.get("ASB_TRAY_ARGS").filter(|_| board.waits).unwrap_or(&line);
-                    self.calls.lock().unwrap().push(self.plain(&format!("open {line}")));
-                    let is_error = self.story["spawnError"] == true;
-                    if is_error { Err(io::Error::from_raw_os_error(libc::EACCES)) } else { Ok(()) }
+                start: &|program, args| {
+                    let line = [&["open", program], args].concat().join(" ");
+                    self.calls.lock().unwrap().push(self.plain(&line));
+                    Ok(())
                 },
                 kill: &|pid, is_forced| {
                     let signal = if is_forced { "SIGKILL" } else { "SIGTERM" };
@@ -380,8 +328,7 @@ impl<'a> World<'a> {
                     self.end(pid, is_forced);
                 },
                 engine_build: &|| {
-                    self.pass(self.story["replyMs"].as_i64().unwrap());
-                    // As in the tests of 1.26.0: this engine needs no start command.
+                    // This engine needs no start command.
                     let is_alone = self.story["startsAlone"] == true
                         && (self.is_new.load(Relaxed) == (self.story["starts"]["old"] == Value::Null));
                     let answers = is_alone || self.clock.load(Relaxed) >= self.answers_at.load(Relaxed);
@@ -395,8 +342,6 @@ impl<'a> World<'a> {
             },
         );
         assert!(!Path::new(&format!("{}/{NEW}", self.directory)).exists());
-        // So that the temporary folder can go away.
-        let _ = fs::set_permissions(format!("{}/x", self.root), fs::Permissions::from_mode(0o700));
         Played {
             is_done: is_done.unwrap(),
             state: fs::read_to_string(format!("{}/state.json", self.directory)).unwrap(),

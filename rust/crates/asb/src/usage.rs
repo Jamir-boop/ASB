@@ -15,7 +15,6 @@ use asb_engine::instance::{RequestOptions, read_service_runtime, request_instanc
 use indexmap::IndexMap;
 
 const USAGE: &str = "Usage: asb usage export <file> | import <file> | backup [now | on | off] [--time HH:MM] [--keep N] [--folder <path>|default]";
-const NO_BACKUPS: &str = "This ASB engine has no usage backups. Update ASB, then start it again.";
 pub const MAX_BYTES: usize = 64 * 1024 * 1024;
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -102,20 +101,14 @@ pub fn format_size(bytes: f64) -> String {
     format!("{}.{} MB", tenths / 10, tenths % 10)
 }
 
-async fn request_json(
-    options: &UsageOptions<'_>,
-    route: &str,
-    request: RequestOptions,
-    not_found: Option<&str>,
-) -> Result<Lossless, String> {
+async fn request_json(options: &UsageOptions<'_>, route: &str, request: RequestOptions) -> Result<Lossless, String> {
     let runtime = read_service_runtime(options.env, options.platform, options.home?);
     let runtime = runtime.ok_or("ASB is not running. Start it: asb engine start.")?;
     let reply = request_instance(&runtime, route, request).await.map_err(|error| error.message)?;
-    match (reply.status_code, not_found, reply.body.get("error")) {
-        (200, ..) => Ok(reply.body),
-        (404, Some(message), _) => Err(message.into()),
-        (_, _, Some(Lossless::String(message))) => Err(message.to_string_lossy()),
-        (status, ..) => Err(format!("ASB returned HTTP {status}.")),
+    match (reply.status_code, reply.body.get("error")) {
+        (200, _) => Ok(reply.body),
+        (_, Some(Lossless::String(message))) => Err(message.to_string_lossy()),
+        (status, _) => Err(format!("ASB returned HTTP {status}.")),
     }
 }
 
@@ -130,7 +123,7 @@ async fn export_usage(file: &str, options: &UsageOptions<'_>) -> Result<(), Stri
         return Err(format!("{file} exists. Choose a new file name."));
     }
     let request = RequestOptions { timeout: MINUTE, max_bytes: MAX_BYTES, ..RequestOptions::default() };
-    let document = request_json(options, "/api/usage/export", request, None).await?;
+    let document = request_json(options, "/api/usage/export", request).await?;
     write_new_file(file, js::stringify_lossless(&document).as_bytes(), 0o600).map_err(|error| error.to_string())?;
     let Some(Lossless::Array(machines)) = document.get("machines") else {
         return Err("Cannot read properties of undefined (reading 'reduce')".into());
@@ -159,7 +152,7 @@ async fn import_usage(file: &str, options: &UsageOptions<'_>) -> Result<(), Stri
     let document = runtime_text::read_text(file).ok().and_then(|text| js::parse_lossless(&text).ok());
     let document = document.ok_or("This file is not an ASB usage export.")?;
     let request = RequestOptions { method: "POST", body: Some(document), timeout: MINUTE, ..RequestOptions::default() };
-    let reply = request_json(options, "/api/usage/import", request, None).await?;
+    let reply = request_json(options, "/api/usage/import", request).await?;
     let Some(Lossless::Array(machines)) = reply.get("machines") else {
         return Err("Cannot read properties of undefined (reading 'length')".into());
     };
@@ -305,7 +298,6 @@ async fn backup_command(
                 timeout: Duration::from_secs(120),
                 ..RequestOptions::default()
             },
-            Some(NO_BACKUPS),
         )
         .await?;
         // Baseline bug (`scripts/asb-usage.mjs:78-79`): `made == null` prints V8's TypeError text.
@@ -324,13 +316,9 @@ async fn backup_command(
         ));
         return Ok(());
     }
-    let mut status = request_json(
-        options,
-        "/api/usage/backup",
-        RequestOptions { timeout: MINUTE, ..RequestOptions::default() },
-        Some(NO_BACKUPS),
-    )
-    .await?;
+    let mut status =
+        request_json(options, "/api/usage/backup", RequestOptions { timeout: MINUTE, ..RequestOptions::default() })
+            .await?;
     if let Some(action_name) = action {
         let mut body = IndexMap::new();
         body.insert("enabled".into(), Lossless::Bool(action_name == "on"));
@@ -365,7 +353,6 @@ async fn backup_command(
                 timeout: MINUTE,
                 ..RequestOptions::default()
             },
-            Some(NO_BACKUPS),
         )
         .await?;
     }

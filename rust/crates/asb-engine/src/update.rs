@@ -44,12 +44,11 @@ use crate::relay::RelayGroup;
 use crate::tasks::{blocking, run_to_end};
 use crate::usage::{Clock, LocalFuture};
 
-const REQUIRED_FILES: [&str; 3] = ["package.json", "src/build.txt", "scripts/asb-package.mjs"];
+const REQUIRED_FILES: [&str; 2] = ["package.json", "src/build.txt"];
 const BAD_PACKAGE: &str = "The other machine sent a package that ASB cannot use.";
 const NOT_STARTED: &str = "ASB cannot save or start the new version.";
 const NO_BUILD: &str = "The other machine has no ASB build record, so it cannot send an update.";
 // The next texts are on the boards of both machines, so they say which machine they are about.
-const NO_SYSTEM: &str = "The machine that gets this update has an ASB that cannot change to ASB 2 by itself. Install ASB 2.0.0 there by hand.";
 const UNKNOWN_SYSTEM: &str = "ASB has no programs for the system of the machine that gets this update.";
 const NOT_YET: &str = "The machine that sends this update does not have the programs for the system of the machine that gets it. Try again in some minutes.";
 const TRIED_BUILDS: usize = 50;
@@ -512,7 +511,7 @@ impl MachineUpdate {
         if options.asb.build.is_empty() {
             return refused(409, NO_BUILD);
         }
-        let Some(system) = system else { return refused(409, NO_SYSTEM) };
+        let system = system.unwrap_or_default();
         if !is_system_name(&system) {
             return refused(400, "Invalid system.");
         }

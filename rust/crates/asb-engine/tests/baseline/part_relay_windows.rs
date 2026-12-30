@@ -80,7 +80,6 @@ fn package(program: &[u8]) -> Value {
     let files = [
         ("package.json", b"{}".to_vec()),
         ("src/build.txt", format!("{} 2\n", build("b")).into_bytes()),
-        ("scripts/asb-package.mjs", b"//".to_vec()),
         ("programs/sha256.json", hashes.into_bytes()),
         (&program_archive(SYSTEM), archive),
     ];

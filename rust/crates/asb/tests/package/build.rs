@@ -603,18 +603,13 @@ fn the_build_refuses_a_missing_a_damaged_and_a_wrong_archive_of_each_system() {
     assert_eq!(factory.error(), "Missing runtime file: programs/sha256.json");
 }
 
-/// The build of 1.26.0 puts the version only into texts, so there the list is no error as in an install. In a folder with no write permission it leaves an empty
-/// temporary folder.
+/// It leaves an empty temporary folder.
 #[test]
-fn the_build_takes_a_version_in_a_list_and_refuses_a_source_with_no_write_permission() {
-    let factory = Factory { version: "1.2.3".into(), ..Factory::new() };
-    write(factory.path("source/package.json"), "{\"version\":[\"1.2.3\"]}");
-    write_program(factory.path("programs/dpkg-deb"), "#!/bin/sh\n: > \"$6\"\n");
-    let artifacts = factory.build("dist");
-    assert_eq!(base_names(&artifacts), factory.names(has("rpmbuild")));
+fn the_build_refuses_a_source_with_no_write_permission() {
     if rustix::process::geteuid().is_root() {
         return;
     }
+    let factory = Factory::new();
     chmod(factory.path("source"), 0o555);
     let error = factory.try_build("source/dist").unwrap_err().to_string();
     chmod(factory.path("source"), 0o755);
@@ -622,7 +617,7 @@ fn the_build_takes_a_version_in_a_list_and_refuses_a_source_with_no_write_permis
     assert!(matches!(&names(factory.path("tmp"))[..], [left] if left.starts_with("asb-build-")));
 }
 
-/// SYN-348: a machine with ASB 1.x takes at most 32 MiB of JSON, with the files in Base64.
+/// SYN-348: a machine of a group takes at most 32 MiB of JSON, with the files in Base64.
 #[test]
 fn the_build_refuses_a_package_of_more_than_30_mib_for_a_system() {
     let factory = Factory::new();

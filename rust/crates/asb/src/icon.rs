@@ -148,7 +148,7 @@ fn replace_file(file: &str, contents: &[u8], previous: Option<&[u8]>) -> io::Res
 
 /// True when `exec_line` (`Exec=...`) is the entry of a source run, of this folder or of another one.
 fn is_source_exec(exec_line: &str) -> bool {
-    exec_line.ends_with("/scripts/asb\"") || exec_line.ends_with("/scripts/asb-desktop.mjs\"")
+    exec_line.ends_with("/scripts/asb\"")
 }
 
 /// `registerAppIcon(options)`: installs or updates the ASB SVG icon and `.desktop` file under `data_dir`.
@@ -170,10 +170,7 @@ pub fn register_app_icon(options: &IconOptions<'_>) -> io::Result<IconResult> {
     };
     let mut command = exec_argument(&launcher);
     if launcher.contains('=') {
-        if installed.is_some() {
-            return Err(io::Error::other("The Desktop Entry executable path cannot contain \"=\"."));
-        }
-        // The rule is only for the first word, which was Node.js in 1.26.0. `is_source_exec` knows this line by its end.
+        // The first word cannot have this letter. Both launchers are shell scripts.
         command = format!("\"/bin/sh\" {command}");
     }
 

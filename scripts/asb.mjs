@@ -1,25 +1,23 @@
 #!/usr/bin/env node
-// Starts the `asb` program of this package. npm links this file as `asb`, and files that ASB 1.x left on a disk name it.
+// Starts the `asb` program of this package. npm links this file as `asb`.
 // An npm install from GitHub has no programs, only the list of their hashes. Then this script gets them one time from the release with the version of this
 // package. No other install downloads something.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
 import https from 'node:https';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
-// The next part is the same in asb.mjs, asb-package.mjs, and asb-update.mjs. Each of them works alone, with no import from ASB: an older ASB starts them from
-// its own files, under Node.js 20 or later.
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const windows = process.platform === 'win32';
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', ...(windows ? [] : ['SIGQUIT'])];
 const programFile = (name) => path.join(root, 'bin', windows ? `${name}.exe` : name);
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-// The system of this machine in the names of the archives. It is the same rule as in the request for a package (src/machine-update.mjs of 1.x).
+// The system of this machine in the names of the archives. It is the same rule as in the request for a package (`system_name` of asb-engine).
 function system() {
   if (windows) return 'win32-x64';
   const musl = process.platform === 'linux' && !process.report?.getReport().header.glibcVersionRuntime;
@@ -116,13 +114,6 @@ function startProbe() {
   return probe;
 }
 
-// The Node.js for the program. An ASB_NODE that names no program is from a Node.js that is gone, and 1.x runs with the one of this script then.
-function nodeProgram() {
-  const node = process.env.ASB_NODE;
-  try { accessSync(node, constants.X_OK); if (statSync(node).isFile()) return node; } catch { /* It is not there. */ }
-  return process.execPath;
-}
-
 // Runs the program in place of this script, with the same input, output, and environment, and ends as it ends.
 function start(args) {
   const [program, fallback] = [programFile('asb'), programFile('asb-musl')];
@@ -138,7 +129,7 @@ function start(args) {
   };
   // Before the program starts: a signal that ends only this script would leave the program alone.
   for (const signal of SIGNALS) process.on(signal, pass);
-  const child = spawn(command, args, { stdio: 'inherit', windowsHide: true, env: { ...process.env, ASB_NODE: nodeProgram() } });
+  const child = spawn(command, args, { stdio: 'inherit', windowsHide: true });
   // After the program, so that no signal is lost. A signal for the group between these two starts ends a program that is too new for a handler of its own.
   let probe = startProbe();
   return new Promise((resolve, reject) => {
@@ -151,7 +142,6 @@ function start(args) {
     });
   });
 }
-// The end of the same part.
 
 const NEWEST = 'npm install -g --install-links "github:Jamir-boop/ASB#semver:^2"';
 const MAX_ARCHIVE_BYTES = 128 * 1024 * 1024;
@@ -272,7 +262,7 @@ function neutralAnswer([word, hook, event]) {
   return { 'agy-hook': event === 'PreToolUse' ? '{"decision":"ask"}\n' : '{}\n', 'agy-title': 'agy', 'mcode-hook': '{}\n' }[hook] ?? null;
 }
 
-export async function main(args = process.argv.slice(2)) {
+async function main(args = process.argv.slice(2)) {
   if (args[0] === OTHER_ARCHIVES) { await getOtherArchives(); return 0; }
   const isPostinstall = args[0] === 'asb-features' && process.env.npm_lifecycle_event === 'postinstall';
   try {

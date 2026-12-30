@@ -11,7 +11,7 @@ use asb_engine::update::{MachineUpdate, UpdateOptions, UpdaterCommand, start_upd
 use super::update::{Updater, asb, build, install, package_reply, packed, programs};
 use super::*;
 
-const FILES: [&str; 3] = ["package.json", "src/build.txt", "scripts/asb-package.mjs"];
+const FILES: [&str; 2] = ["package.json", "src/build.txt"];
 
 /// A sender whose package has the programs for `system`.
 fn sender(updater: &Updater, system: &str) -> UpdateOptions {
@@ -31,9 +31,7 @@ fn a_sender_says_why_it_has_no_package_for_the_machine_that_asks() {
             assert!(js::utf16_len(&error) <= 200, "{error}");
             (reply.status, error)
         };
-        let by_hand = "The machine that gets this update has an ASB that cannot change to ASB 2 by itself. Install ASB 2.0.0 there by hand.";
-        assert_eq!(refusal(&[]).await, (409, by_hand.into()));
-        assert_eq!(refusal(&[("other", "linux-x64")]).await, (409, by_hand.into()));
+        assert_eq!(refusal(&[]).await, (400, "Invalid system.".into()));
         for system in [
             "",
             "linux",

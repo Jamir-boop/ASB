@@ -60,8 +60,9 @@ impl Machine {
         for name in FAKES {
             write_program(machine.path(&format!("programs/{name}")), "#!/bin/sh\nexit 1\n");
         }
-        // The install scripts of npm start `node` by its name.
-        std::os::unix::fs::symlink(&machine.node, machine.path("programs/node")).unwrap();
+        for (name, target) in [("node", &machine.node), ("npm", &npm)] {
+            std::os::unix::fs::symlink(target, machine.path(&format!("programs/{name}"))).unwrap();
+        }
         fs::create_dir_all(machine.path("run")).unwrap();
         fs::set_permissions(machine.path("run"), fs::Permissions::from_mode(0o700)).unwrap();
         fs::create_dir_all(machine.path("home")).unwrap();
@@ -71,7 +72,8 @@ impl Machine {
         let old = machine.path("old");
         fs::rename(package, &old).unwrap();
         if kind == "user" {
-            good(machine.node(&[&format!("{old}/scripts/asb-package.mjs"), "install"]));
+            fs::rename(machine.path("new-programs"), format!("{old}/bin")).unwrap();
+            good(machine.command(&format!("{old}/scripts/asb")).args(["--package", "install"]).output().unwrap());
             machine.root = machine.path("data/asb/releases/2.0.0");
             machine.launcher = machine.path("home/.local/bin/asb");
         } else {
@@ -113,7 +115,7 @@ impl Machine {
         ] {
             command.env(name, self.path(folder));
         }
-        command.env("PATH", format!("{}:/usr/bin:/bin", self.path("programs"))).env("ASB_NODE", &self.node);
+        command.env("PATH", format!("{}:/usr/bin:/bin", self.path("programs")));
         command.env("PORT", self.port.to_string()).env("ASB_TRAY", "0").stdin(Stdio::null());
         command
     }
@@ -144,12 +146,11 @@ impl Machine {
         output.status.success().then(|| String::from_utf8(output.stdout).unwrap())
     }
 
-    /// Saves the new package as an engine of 1.x does, with the real program. `stamp` is the build that its engine tells.
+    /// Saves the new package as an engine does, with the real program. `stamp` is the build that its engine tells.
     fn save_package(&self, stamp: &str, version: &str) -> String {
         let package = self.path(&format!("state/asb/update/{NEW}/package"));
         for file in RUNTIME_FILES {
             let bytes = fs::read(Path::new(REPOSITORY).join(file)).unwrap();
-            // An engine of 1.x gives only these files the execute bits.
             if executable(file) {
                 write_program(format!("{package}/{file}"), bytes);
             } else {
@@ -180,16 +181,16 @@ impl Machine {
     }
 
     fn update_to(&self, stamp: &str, version: &str) -> (Option<i32>, Value, Value) {
-        let package = self.save_package(stamp, version);
+        self.save_package(stamp, version);
         let directory = self.path("state/asb/update");
         let plan = json!({
             "kind": if self.launcher.is_empty() { "npm" } else { "user" }, "root": self.root, "launcher": self.launcher, "directory": directory,
             "build": NEW, "from": self.from, "pid": self.service().unwrap()["pid"],
         });
-        let mut updater = self.command(&self.node);
-        // An engine keeps the `ASB_NODE` of its start, also when this Node.js is gone.
-        updater.args([&format!("{package}/scripts/asb-update.mjs"), &plan.to_string()]).env("ASB_NODE", "/gone/node");
-        let output = updater.output().unwrap();
+        // The engine unpacks the updater of the new package next to it.
+        let program = format!("{directory}/{NEW}/program/1/asb");
+        write_program(&program, fs::read(self.path("new-programs/asb")).unwrap());
+        let output = self.command(&program).args(["asb-update", &plan.to_string()]).output().unwrap();
         println!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
         let left: Vec<_> = read_dir_entries(&directory).unwrap().into_iter().map(|entry| entry.name).collect();
         // Only the engine writes `history.json`.
@@ -207,7 +208,7 @@ impl Drop for Machine {
     }
 }
 
-/// 1.26.0 checks nothing here. The build names the folder that the updater deletes, so 2.0.0 does.
+/// The build names the folder that the updater deletes.
 #[test]
 fn a_bad_argument_changes_nothing() {
     let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
@@ -215,8 +216,7 @@ fn a_bad_argument_changes_nothing() {
     write(directory.join("keep.txt"), "keep\n");
     let plan = |build: &str, kind: &str| json!({ "kind": kind, "root": home.path(), "launcher": "", "directory": directory, "build": build, "from": OLD, "pid": 1 });
     let refused = [plan("..", "npm"), plan("", "npm"), plan(NEW, "other"), json!(null), json!({ "build": NEW })];
-    let refused = refused.map(|plan| (plan.to_string(), "Error: ASB cannot read this update.\n"));
-    for (argument, error) in refused.into_iter().chain([("{".into(), "SyntaxError")]) {
+    for argument in refused.map(|plan| plan.to_string()).into_iter().chain(["{".into()]) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_asb"));
         command.args(["asb-update", &argument]).env_clear().env("HOME", home.path()).env("PATH", home.path());
         for name in ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"] {
@@ -224,14 +224,13 @@ fn a_bad_argument_changes_nothing() {
         }
         let output = command.output().unwrap();
         assert_eq!(output.status.code(), Some(1), "{argument}");
-        assert!(String::from_utf8_lossy(&output.stderr).contains(error), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "Error: ASB cannot read this update.\n");
     }
     let names = |folder: &Path| read_dir_entries(text(folder)).unwrap().into_iter().map(|entry| entry.name);
     assert_eq!(names(home.path()).chain(names(&directory)).collect::<Vec<_>>(), ["update", "keep.txt"]);
 }
 
-/// The updater of an engine of 2.x with this `package.json` in the new package of an npm install. All its programs are made up, and `node` stands for a
-/// Node.js 20 with no SQLite.
+/// The updater with this `package.json` in the new package of an npm install. All its programs are made up, and `node` only writes its arguments and fails.
 struct NpmUpdate {
     home: TempDir,
     output: Output,
@@ -248,10 +247,7 @@ impl NpmUpdate {
         let path = |name: &str| text(home.path().join(name));
         write_program(path("bin/systemctl"), "#!/bin/sh\nexit 1\n");
         let node = path("bin/node");
-        let check = format!(
-            "*sqlite*) exit 1 ;; *execPath*) printf '\\0%s\\0' '{node}' ;; *) echo \"$*\" >> '{node}.log'; exit 1 ;;"
-        );
-        write_program(&node, format!("#!/bin/sh\ncase \"$*\" in {check} esac\n"));
+        write_program(&node, format!("#!/bin/sh\ncase \"$*\" in *) echo \"$*\" >> '{node}.log'; exit 1 ;; esac\n"));
         write(path("bin/node_modules/npm/bin/npm-cli.js"), "");
         write(path("npm/lib/node_modules/agent-switch-board/README.md"), "old\n");
         write(path(&format!("update/{NEW}/package/package.json")), package_json);
@@ -275,15 +271,13 @@ impl NpmUpdate {
     }
 }
 
-/// 1.26.0 has no check here, because its updater runs npm with its own Node.js. 2.x needs no SQLite.
 #[test]
-#[cfg(target_os = "linux")]
-fn an_npm_install_updates_with_a_node_that_has_no_sqlite() {
+fn an_npm_install_updates_with_the_npm_next_to_the_node_on_the_path() {
     let update = NpmUpdate::new("{\"version\":\"2.0.0\"}");
     let path = |name: &str| text(update.home.path().join(name));
     let calls = update.read("bin/node.log").expect("a call of npm");
     let (npm, folder) = (path("bin/node_modules/npm/bin/npm-cli.js"), path(&format!("update/{NEW}")));
-    let pack = format!("{npm} pack {folder}/package/ --pack-destination {folder}/new");
+    let pack = format!("{npm} pack {folder}/package --pack-destination {folder}/new");
     let start = format!("{} engine start", path("npm/lib/node_modules/agent-switch-board/scripts/asb.mjs"));
     assert_eq!(calls.lines().collect::<Vec<_>>(), [pack, start]);
     let state: Value = serde_json::from_str(&update.read("update/state.json").unwrap()).unwrap();
@@ -294,16 +288,15 @@ fn an_npm_install_updates_with_a_node_that_has_no_sqlite() {
 #[test]
 fn a_damaged_package_json_ends_the_updater_before_its_first_step() {
     for (package_json, error) in [
-        ("{\"version\": }", "SyntaxError: Unexpected token '}', \"{\"version\": }\" is not valid JSON\n"),
-        ("{\"version\":", "SyntaxError: Unexpected end of JSON input\n"),
-        ("", "SyntaxError: Unexpected end of JSON input\n"),
-        ("null", "TypeError: Cannot read properties of null (reading 'version')\n"),
+        ("{\"version\":", "/package/package.json: "),
+        ("", "/package/package.json: "),
+        ("null", "Error: ASB package version must use MAJOR.MINOR.PATCH.\n"),
     ] {
         let update = NpmUpdate::new(package_json);
         let output = &update.output;
         assert_eq!((output.status.code(), &output.stdout[..]), (Some(1), &b""[..]), "{package_json}");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.ends_with(error), "{stderr}");
+        assert!(stderr.starts_with("Error: ") && stderr.contains(error), "{stderr}");
         assert_eq!((update.read("bin/node.log"), update.read("update/state.json")), (None, None));
         let names = read_dir_entries(text(update.home.path().join(format!("update/{NEW}")))).unwrap();
         assert_eq!(names.into_iter().map(|entry| entry.name).collect::<Vec<_>>(), ["package"]);
@@ -336,13 +329,12 @@ fn an_error_that_ends_the_updater_has_its_name() {
     }
 }
 
-/// `test/machine-update.test.mjs:422`: the board that the updater opens lives on without it.
+/// The board that the updater opens lives on without it.
 #[test]
-#[cfg(target_os = "linux")]
 fn the_board_opens_detached_with_no_stdio() {
     let mut board = None;
     let update = NpmUpdate::with("{\"version\":\"2.0.0\"}", |home| {
-        let script = text(home.join("npm/lib/node_modules/agent-switch-board/scripts/asb-board.py"));
+        let script = text(home.join("npm/lib/node_modules/agent-switch-board/bin/asb-board"));
         write(&script, "read -r line\n");
         let start = Command::new("/bin/sh").args([&*script, "-"]).stdin(Stdio::piped()).spawn().unwrap();
         // npm fails after the end of the open board, so the updater opens it again.
@@ -372,7 +364,7 @@ fn the_board_opens_detached_with_no_stdio() {
     assert_eq!(opened, "1 0 1 2\n");
 }
 
-/// The way back of 2.x installs the copy of the old release. It takes three minutes, which are the waits for the new engine.
+/// The way back installs the copy of the old release. It takes three minutes, which are the waits for the new engine.
 #[test]
 #[ignore = "needs Node.js with npm and runs a temporary engine"]
 fn a_real_2_0_comes_back_from_the_same_version_and_from_a_higher_version() {

@@ -21,7 +21,7 @@ use crate::package::{
 };
 use crate::panel::PANEL_UUID;
 
-/// A 1.x engine takes a package of at most 32 MiB of JSON from another machine (C-06 of the allowed differences). The rest is a reserve.
+/// An engine takes a package of at most 32 MiB of JSON from another machine (`asb_engine::group::version::MAX_PACKAGE_BYTES`). The rest is a reserve.
 const MAX_PACKAGE_BYTES: u64 = 30 * 1024 * 1024;
 
 pub const DEBIAN_DEPENDS: &str = "xdg-utils, openssl";
@@ -366,7 +366,7 @@ impl Build<'_> {
 
 /// Writes the packages for each processor type to the output folder. The result is their paths, without `SHA256SUMS`.
 pub fn build(options: &BuildOptions) -> io::Result<Vec<String>> {
-    let (release, _) = version(options.source_root)?;
+    let release = version(options.source_root)?;
     let epoch = match env_text(options.env, "SOURCE_DATE_EPOCH") {
         "" => 0.0,
         epoch => js::parse_number(epoch),

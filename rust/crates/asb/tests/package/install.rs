@@ -46,7 +46,6 @@ fn the_user_installer_preserves_other_files_and_asb_state() {
     }
     let result = home.install();
     assert_eq!((&result.directory, &result.launcher), (&home.release(), &launcher));
-    assert_eq!(result.node_executable, Some(home.path("programs/node")));
     assert_eq!((result.panel, result.retained_backup), (PanelResult::None, None));
     assert_eq!(mode(&launcher), 0o755);
     assert_eq!(mode(home.record_file()), 0o600);
@@ -192,7 +191,7 @@ fn package_commands_reject_extra_arguments_before_checks_or_writes_and_install_s
     ];
     for args in refused {
         let command = args.first().filter(|command| !command.is_empty()).unwrap_or(&"package");
-        let usage = "Use: asb-package.mjs build|install|uninstall|check|stage <folder>";
+        let usage = "Use: asb --package build|install|uninstall|check|stage <folder>";
         assert_eq!(home.main(args), (1, vec![], vec![format!("ASB {command} failed: {usage}")]), "{args:?}");
         for folder in ["home", "data", "staged", "source/dist"] {
             assert!(!is_there(home.path(folder)), "{folder}");
@@ -201,8 +200,7 @@ fn package_commands_reject_extra_arguments_before_checks_or_writes_and_install_s
     let (code, lines, warnings) = home.main(&["install"]);
     assert_eq!((code, lines[0].as_str(), lines.len()), (0, FEATURES_LINE, 2));
     let result = json!({
-        "version": VERSION, "directory": home.release(), "launcher": home.launcher(),
-        "nodeExecutable": home.path("programs/node"), "panel": "none"
+        "version": VERSION, "directory": home.release(), "launcher": home.launcher(), "panel": "none"
     });
     assert_eq!(lines[1], serde_json::to_string_pretty(&result).unwrap());
     assert_eq!(warnings, ["ASB will run without its window: GTK 4 is not installed. Run asb doctor for details."]);
@@ -231,21 +229,10 @@ fn a_failure_of_the_default_features_is_a_warning() {
 #[test]
 fn the_install_check_refuses_without_the_engine_tier_and_continues_without_the_window() {
     let mut home = Home::with_panel();
-    let real = fs::canonicalize(home.path("programs/node")).unwrap();
-    fs::remove_file(home.path("programs/node")).unwrap();
-    write_program(home.path("node 24"), "#!/bin/sh\n");
-    symlink(home.path("node 24"), home.path("programs/node")).unwrap();
     let check = home.with(|options| check_runtime(&options).unwrap());
     assert_eq!((check.board_ok, check.gnome_shell), (false, 48.0));
-    // The launcher gets the link, which stays right after an update of Node.js; the command prints the real file.
-    assert_eq!(check.node_executable, Some(home.path("programs/node")));
-    assert_eq!(
-        check.node_program,
-        Some(text(real.with_file_name("programs").parent().unwrap().with_file_name("node 24")))
-    );
     let (code, lines, warnings) = home.main(&["check"]);
-    let node = text(real.with_file_name("programs").parent().unwrap().parent().unwrap().join("node 24"));
-    let result = json!({ "nodeExecutable": node, "pythonExecutable": null, "boardOk": false, "gnomeShell": 48 });
+    let result = json!({ "boardOk": false, "gnomeShell": 48 });
     assert_eq!((code, lines), (0, vec![serde_json::to_string_pretty(&result).unwrap()]));
     assert_eq!(warnings, ["ASB will run without its window: GTK 4 is not installed. Run asb doctor for details."]);
     home.board = "";
@@ -260,7 +247,7 @@ fn the_install_check_refuses_without_the_engine_tier_and_continues_without_the_w
     assert_eq!((code, warnings), (1, vec![format!("ASB check failed: {both}")]));
     for platform in [Platform::MacOs, Platform::Windows] {
         let error = home.with(|options| package::install(&PackageOptions { platform, ..options }).unwrap_err());
-        assert_eq!(error.to_string(), "ASB needs Linux and Node.js 20 or later.");
+        assert_eq!(error.to_string(), "The per-user install of ASB needs Linux.");
     }
     assert!(!is_there(home.path("data")) && !is_there(home.path("home")));
 }
@@ -317,7 +304,6 @@ fn an_older_release_stays_next_to_the_new_one_until_the_uninstall() {
 fn a_package_needs_its_version() {
     let home = Home::new();
     let refused = "ASB package version must use MAJOR.MINOR.PATCH.";
-    let null = "Cannot read properties of null (reading 'version')";
     let cases = [
         ("{}", refused),
         ("[]", refused),
@@ -327,7 +313,8 @@ fn a_package_needs_its_version() {
         ("{\"version\":\"2.0.0\\n\"}", refused),
         ("{\"version\":\"\u{662}.0.0\"}", refused),
         ("{\"version\":2}", refused),
-        ("null", null),
+        ("{\"version\":[\"2.0.0\"]}", refused),
+        ("null", refused),
     ];
     for (package, error) in cases {
         write(home.path("source/package.json"), package);
@@ -417,13 +404,12 @@ fn a_folder_that_cannot_be_written_gives_back_the_previous_install() {
         return;
     }
     for had_install in [false, true] {
-        let mut home = Home { gnome_shell: "GNOME Shell 48.7\n", ..Home::with_board() };
+        let home = Home { gnome_shell: "GNOME Shell 48.7\n", ..Home::with_board() };
         if had_install {
             home.install();
         }
         write(home.path("source/gnome-shell/model.js"), "New.\n");
         write(home.path("source/README.md"), "New.\n");
-        home.env["ASB_NODE"] = home.path("programs/openssl");
         // The desktop entry comes after the launcher and the extension.
         fs::create_dir_all(home.data("applications")).unwrap();
         fs::remove_file(home.desktop()).ok();
@@ -435,10 +421,6 @@ fn a_folder_that_cannot_be_written_gives_back_the_previous_install() {
         assert_eq!(tree(home.path("data")), before);
         assert_eq!(is_there(home.launcher()), had_install);
         assert!(!is_there(home.data("asb/.install-lock")));
-        if had_install {
-            let launcher = fs::read_to_string(home.launcher()).unwrap();
-            assert!(launcher.contains(&home.path("programs/node")), "{launcher}");
-        }
     }
 }
 
@@ -476,6 +458,28 @@ fn a_replaced_release_that_cannot_be_deleted_stays_as_a_backup() {
     assert!(!lines[1].contains("retainedBackup"));
     assert_eq!(home.uninstall().kept, <[String; 0]>::default());
     assert!(is_there(backup));
+}
+
+/// An older 2.0.0 wrote a Node.js in its launcher, and its release has three scripts that this build does not have. The updater installs over it.
+#[test]
+fn an_install_of_an_older_2_0_is_replaced_with_all_its_files() {
+    let home = Home::new();
+    home.install();
+    let mut record = home.record();
+    let launcher = fs::read_to_string(home.launcher()).unwrap();
+    let old = launcher.replace("set -eu\n", "set -eu\nexport ASB_NODE='/usr/bin/node'\n");
+    assert_ne!(launcher, old);
+    write(home.launcher(), &old);
+    record["files"]["launcher"] = json!(sha256_hex(old.as_bytes()));
+    for script in ["scripts/asb-desktop.mjs", "scripts/asb-tray.ps1", "scripts/asb-update.mjs"] {
+        write(format!("{}/{script}", home.release()), script);
+        record["releases"][VERSION][script] = json!(sha256_hex(script.as_bytes()));
+    }
+    write(home.record_file(), record.to_string());
+    home.install();
+    assert_eq!(fs::read_to_string(home.launcher()).unwrap(), launcher);
+    assert_eq!(tree(home.release()).into_keys().collect::<Vec<_>>(), release_files(SYSTEM));
+    assert_eq!(home.uninstall().kept, <[String; 0]>::default());
 }
 
 /// `test/machine-update.test.mjs:468`. The copy is the one of the updater, and `program.rs` starts the installer of such a copy.

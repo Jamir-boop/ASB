@@ -9,8 +9,8 @@ case "${0##*/} ${1:-}" in
   *) role="unknown $0 $*" ;;
 esac
 say() { printf '%s\n' "$role: $*" >>"$FAKE_LOG"; }
-# The names that ASB gives, without the ones of the test and of the shell. ASB_NODE goes away in 2.0.0 (D-08).
-names() { env | sed 's/=.*//' | grep -v '^FAKE_\|^ASB_NODE$\|^ASB_PYTHON$\|^PWD$\|^OLDPWD$\|^SHLVL$\|^_$' | sort | tr '\n' ' '; }
+# The names that ASB gives, without the ones of the test and of the shell.
+names() { env | sed 's/=.*//' | grep -v '^FAKE_\|^ASB_PYTHON$\|^PWD$\|^OLDPWD$\|^SHLVL$\|^_$' | sort | tr '\n' ' '; }
 is_there() { if [ -e "$1" ]; then echo yes; else echo no; fi; }
 listens() { if grep -q ":$(printf '%04X' "$PORT") 00000000:0000 0A" /proc/net/tcp; then echo yes; else echo no; fi; }
 case "$role" in

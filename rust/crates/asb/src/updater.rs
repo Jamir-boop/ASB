@@ -1,11 +1,9 @@
-//! `asb asb-update <JSON>`: the detached updater of the machine group (port of `scripts/asb-update.mjs`). The engine, or the script of the package for an
-//! engine of 1.x, starts it from the package that came from a member, so it runs outside the install that it replaces. It installs that package,
-//! restarts the engine, and opens the board again if it was open. When the new engine does not start, it installs a copy of the old ASB again. Its output is in
-//! `<state dir>/update/update.log`.
+//! `asb asb-update <JSON>`: the detached updater of the machine group. The engine starts it from the package that came from a member, so it runs outside the
+//! install that it replaces. It installs that package, restarts the engine, and opens the board again if it was open. When the new engine does not start, it
+//! installs a copy of the old ASB again. Its output is in `<state dir>/update/update.log`.
 //!
-//! The old and the new ASB can be 1.26.0 or 2.x: a folder with `bin/asb` starts its own programs, and each other one needs Node.js.
+//! The engine that starts it is always an older build, so the JSON keeps its fields, and the old ASB has the same commands as this one. Only npm needs Node.js.
 
-use std::cell::OnceCell;
 use std::fmt;
 use std::io;
 use std::process::{Command, Stdio};
@@ -17,10 +15,10 @@ use asb_core::js::{self, Lossless};
 use asb_core::machine_group::{object, text, text_of};
 use asb_core::machine_update::write_update_state;
 use asb_core::path::{self, join, posix, win32};
-use asb_core::platform::{Env, Platform, env_text};
+use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::find_executable;
 use asb_core::process::{RunOptions, Runner, error_code, ignored_output, run_command, start};
-use asb_core::program::{self, Origin};
+use asb_core::program;
 use asb_core::resume::detach;
 use asb_core::runtime_text::{read_file, read_text, spawn_message};
 use asb_core::safe_file::{create_dir, remove_all};
@@ -29,19 +27,10 @@ use asb_engine::update::InstallKind;
 use regex::Regex;
 use tokio::task::LocalSet;
 
-use crate::package::{
-    KeptInstall, PackageOptions, check_npm_node, copy_folder, find_node, is_hex, tree_files, unpack_programs,
-};
+use crate::package::{copy_folder, is_hex, tree_files, unpack_programs, version};
 
 /// No double quotes: Windows PowerShell 5.1 drops them from -Command.
 pub const PROCESS_SCRIPT: &str = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($env:ASB_UPDATE_ROOT, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine }";
-/// A detached child has no console, and powershell.exe then exits at once. A short PowerShell starts the tray of 1.26.0 with Start-Process instead.
-const TRAY_START_ARGUMENTS: [&str; 4] = [
-    "-NoProfile",
-    "-NonInteractive",
-    "-Command",
-    "Start-Process -FilePath powershell.exe -ArgumentList $env:ASB_TRAY_ARGS -WindowStyle Hidden",
-];
 pub const WENT_BACK: &str = "The new version did not start. This machine uses the old version again.";
 pub const NOT_BACK: &str = "The new version did not start, and ASB cannot install the old one again.";
 const NOT_INSTALLED: &str = "The installation failed.";
@@ -53,7 +42,7 @@ const ENGINE_LIMIT_MS: i64 = 60_000;
 const STOP_LIMIT_MS: i64 = 30_000;
 const CLOSE_LIMIT_MS: i64 = 10_000;
 
-/// A command line, with a space after each argument on Linux, belongs to a process of this kind. Each kind has the names of 1.26.0 and of 2.x.
+/// A command line, with a space after each argument on Linux, belongs to a process of this kind.
 type ProcessKind = fn(&str) -> bool;
 
 fn pattern(text: &str) -> Regex {
@@ -61,8 +50,7 @@ fn pattern(text: &str) -> Regex {
 }
 
 fn is_board(line: &str) -> bool {
-    static BOARD: LazyLock<Regex> =
-        LazyLock::new(|| pattern(r#"asb-board\.py|[\\/]bin[\\/]asb-board(?:\.exe)?"?(?: |$)"#));
+    static BOARD: LazyLock<Regex> = LazyLock::new(|| pattern(r#"[\\/]bin[\\/]asb-board(?:\.exe)?"?(?: |$)"#));
     BOARD.is_match(line)
 }
 
@@ -70,24 +58,19 @@ fn is_board(line: &str) -> bool {
 fn is_engine(line: &str) -> bool {
     static ENGINE: LazyLock<Regex> = LazyLock::new(|| {
         pattern(concat!(
-            r#"asb(?:-engine)?\.mjs"? (?:(?:engine|service) )?run|relay\.js"#,
+            r#"asb\.mjs"? (?:engine|service) run"#,
             r#"|[\\/]bin[\\/]asb(?:-musl)?(?:\.exe)?"? (?:(?:engine|service) run|bridge-process relay)"#
         ))
     });
-    static TRAY: LazyLock<Regex> = LazyLock::new(|| pattern(r"asb-tray\.(?:ps1|exe)"));
-    static OPENS_BOARD: LazyLock<Regex> =
-        LazyLock::new(|| pattern(r"^[^\n\r\u{2028}\u{2029}]* -Open[\s\u{feff}--\u{85}]*$"));
+    static TRAY: LazyLock<Regex> = LazyLock::new(|| pattern(r"asb-tray\.exe"));
+    static OPENS_BOARD: LazyLock<Regex> = LazyLock::new(|| pattern(r" -Open\s*$"));
     ENGINE.is_match(line) || TRAY.find_iter(line).any(|tray| !OPENS_BOARD.is_match(&line[tray.end()..]))
 }
 
 /// The Windows helpers of a board: the Start menu command, its launcher, and the follow mode. Their working folder can be the npm folder.
 fn is_board_helper(line: &str) -> bool {
-    static HELPER: LazyLock<Regex> = LazyLock::new(|| {
-        pattern(concat!(
-            r#"asb-tray\.(?:ps1|exe)|asb\.mjs"?[\s\u{feff}--\u{85}]*$|asb-desktop\.mjs"#,
-            r#"|[\\/]bin[\\/]asb\.exe"?(?:[\s\u{feff}--\u{85}]*$| --follow)"#
-        ))
-    });
+    static HELPER: LazyLock<Regex> =
+        LazyLock::new(|| pattern(r#"asb-tray\.exe|asb\.mjs"?\s*$|[\\/]bin[\\/]asb\.exe"?(?:\s*$| --follow)"#));
     HELPER.is_match(line)
 }
 
@@ -150,16 +133,6 @@ impl UpdatePlan {
     }
 }
 
-/// A program that the updater starts and does not read: the board.
-#[derive(Clone, Copy, Debug)]
-pub struct BoardStart<'a> {
-    pub program: &'a str,
-    pub args: &'a [&'a str],
-    pub env: &'a Env,
-    /// Waits for its end; else it is detached.
-    pub waits: bool,
-}
-
 /// What the updater uses. Tests give their own values.
 #[derive(Clone, Copy)]
 pub struct UpdaterTools<'a> {
@@ -168,10 +141,11 @@ pub struct UpdaterTools<'a> {
     pub home: &'a str,
     /// The system of this machine, as `asb_engine::group::version::system_name` gives it.
     pub system: &'a str,
-    /// The program of a Node.js, for npm and for 1.26.0.
+    /// The program of a Node.js, for npm.
     pub node: Option<&'a str>,
     pub run: Runner<'a>,
-    pub start: &'a dyn Fn(BoardStart<'_>) -> io::Result<()>,
+    /// Starts a detached program with its arguments: the board.
+    pub start: &'a dyn Fn(&str, &[&str]) -> io::Result<()>,
     /// Ends a process on Linux, by force when asked.
     pub kill: &'a dyn Fn(i32, bool),
     /// The build of the engine that answers now.
@@ -192,8 +166,6 @@ struct Updater<'a> {
     previous: String,
     /// The engine was the main process of the user service.
     is_service: bool,
-    /// For the way back to 1.26.0 on a PC with no Node.js.
-    kept: OnceCell<KeptInstall>,
 }
 
 impl Updater<'_> {
@@ -248,27 +220,21 @@ impl Updater<'_> {
         self.tools.node.unwrap_or("node")
     }
 
-    /// The folder is an ASB 2.x with its programs.
+    /// npm can install ASB without its programs. `asb.mjs` gets them at its first start.
     fn has_programs(&self, folder: &str) -> bool {
         is_file(&join(&[folder, "bin", if self.is_windows() { "asb.exe" } else { "asb" }]))
     }
 
-    /// The start of the ASB in this folder: its program, or `None` for 1.26.0. On Linux `scripts/asb` chooses the program that runs on this system.
-    fn own_command(&self, folder: &str) -> Option<String> {
-        let program: &[&str] = if self.is_windows() { &["bin", "asb.exe"] } else { &["scripts", "asb"] };
-        self.has_programs(folder).then(|| self.path(&[&[folder], program].concat()))
-    }
-
-    /// The ASB command of the install, which can be the old or the new ASB.
+    /// The ASB command of the install, which can be the old or the new ASB. On Linux `scripts/asb` chooses the program that runs on this system.
     fn command(&self) -> Vec<String> {
         let UpdatePlan { root, launcher, .. } = self.plan;
         if !launcher.is_empty() {
             return vec![launcher.clone()];
         }
-        match self.own_command(root) {
-            Some(program) => vec![program],
-            None => vec![self.node().to_owned(), self.path(&[root, "scripts", "asb.mjs"])],
+        if !self.has_programs(root) {
+            return vec![self.node().to_owned(), self.path(&[root, "scripts", "asb.mjs"])];
         }
+        vec![self.path(&if self.is_windows() { [root, "bin", "asb.exe"] } else { [root, "scripts", "asb"] })]
     }
 
     fn asb(&self, args: &[&str]) -> io::Result<()> {
@@ -402,8 +368,7 @@ impl Updater<'_> {
 
     /// Installs the ASB of this folder: the new package, or (with `is_back`) the copy of the old one.
     fn install(&self, from: &str, is_back: bool) -> io::Result<()> {
-        let UpdatePlan { kind, root, .. } = self.plan;
-        let npm = if *kind == InstallKind::Npm { Some(self.npm_cli()?) } else { None };
+        let npm = if self.plan.kind == InstallKind::Npm { Some(self.npm_cli()?) } else { None };
         if !is_back && !self.has_programs(from) {
             unpack_programs(from, self.tools.system)?;
         }
@@ -423,18 +388,10 @@ impl Updater<'_> {
                 [&[self.node(), npm, "install", "-g", "--prefix", &prefix], &options[..], &[archive]].concat();
             return self.run(&command, &[], INSTALL_LIMIT).map(drop);
         }
-        if let Some(kept) = self.kept.get().filter(|_| is_back) {
-            return kept.restore(root, from);
-        }
         // <data>/asb/releases/<version>
         let data = self.above_root(3);
-        let script = join(&[from, "scripts", "asb-package.mjs"]);
-        let own = self.own_command(from);
-        let command = match &own {
-            Some(program) => vec![program, "--package", "install"],
-            None => vec![self.node(), &script, "install"],
-        };
-        self.run(&command, &[("XDG_DATA_HOME", &data)], INSTALL_LIMIT).map(drop)
+        let program = join(&[from, "scripts", "asb"]);
+        self.run(&[&program, "--package", "install"], &[("XDG_DATA_HOME", &data)], INSTALL_LIMIT).map(drop)
     }
 
     fn restart(&self) -> io::Result<()> {
@@ -483,25 +440,15 @@ impl Updater<'_> {
     }
 
     fn open_board(&self) {
-        let UpdaterTools { env, start, log, .. } = self.tools;
-        let root = &self.plan.root;
-        let tray = self.path(&[root, "bin", "asb-tray.exe"]);
-        let command = self.command();
-        let args: Vec<&str> = command[1..].iter().map(String::as_str).collect();
-        let mut tray_env = env.clone();
-        let board = if !self.is_windows() {
-            BoardStart { program: &command[0], args: &args, env, waits: false }
-        } else if self.has_programs(root) {
+        let command = if self.is_windows() {
             // The same start as the Start menu link.
-            BoardStart { program: &tray, args: &["-Open"], env, waits: false }
+            vec![self.path(&[&self.plan.root, "bin", "asb-tray.exe"]), "-Open".to_owned()]
         } else {
-            let script = win32::join(&[root, "scripts", "asb-tray.ps1"]);
-            let start = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File";
-            tray_env.insert("ASB_TRAY_ARGS".into(), format!("{start} \"{script}\" \"{}\" -Open", self.node()));
-            BoardStart { program: "powershell.exe", args: &TRAY_START_ARGUMENTS, env: &tray_env, waits: true }
+            self.command()
         };
-        if let Err(error) = start(board) {
-            log(&spawn_message(&error, board.program));
+        let args: Vec<&str> = command[1..].iter().map(String::as_str).collect();
+        if let Err(error) = (self.tools.start)(&command[0], &args) {
+            (self.tools.log)(&spawn_message(&error, &command[0]));
         }
     }
 
@@ -510,14 +457,8 @@ impl Updater<'_> {
         let UpdatePlan { root, launcher, build, .. } = self.plan;
         *boards = self.processes(is_board)?;
         copy_folder(root, &self.previous)?;
-        if self.plan.kind == InstallKind::User && self.tools.node.is_none() && !self.has_programs(root) {
-            let mut env = self.tools.env.clone();
-            env.insert("XDG_DATA_HOME".into(), self.above_root(3));
-            let _ = self.kept.set(KeptInstall::read(&env, self.tools.home)?);
-        }
         *old_launcher = Some(if launcher.is_empty() { Vec::new() } else { read_file(launcher)? });
-        // With a slash at its end, as 1.26.0 finds its own package. The log shows it.
-        self.install(&join(&[&self.folder, "package", "/"]), false)?;
+        self.install(&join(&[&self.folder, "package"]), false)?;
         // The check below decides: a slow start can make the command fail.
         let _ = self.restart();
         if self.answers(build)? { Ok(()) } else { Err(step("The new ASB engine did not start.")) }
@@ -577,14 +518,7 @@ fn process_id(text: &str) -> Option<i32> {
 pub fn run_update(plan: &UpdatePlan, tools: UpdaterTools<'_>) -> io::Result<bool> {
     let started_at_ms = (tools.now)();
     let folder = join(&[&plan.directory, &plan.build]);
-    let mut updater = Updater {
-        plan,
-        tools,
-        previous: join(&[&folder, "previous"]),
-        folder,
-        is_service: false,
-        kept: OnceCell::new(),
-    };
+    let mut updater = Updater { plan, tools, previous: join(&[&folder, "previous"]), folder, is_service: false };
     if !updater.is_windows() {
         let main = updater.systemctl(&["show", "-p", "MainPID", "--value", "asb.service"]).unwrap_or_default();
         updater.is_service = js::trim(&main) == js::number_text(plan.pid);
@@ -611,20 +545,12 @@ pub fn run_update(plan: &UpdatePlan, tools: UpdaterTools<'_>) -> io::Result<bool
     Ok(error.is_empty())
 }
 
-fn start_board(board: BoardStart<'_>) -> io::Result<()> {
-    let mut command = Command::new(board.program);
-    command.args(board.args).env_clear().envs(board.env).stdin(Stdio::null());
+fn start_board(program: &str, args: &[&str], env: &Env) -> io::Result<()> {
+    let mut command = Command::new(program);
+    command.args(args).env_clear().envs(env).stdin(Stdio::null());
     command.stdout(ignored_output()?).stderr(ignored_output()?);
-    if !board.waits {
-        detach(&mut command);
-        return start(&mut command).map(drop);
-    }
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(
-        &mut command,
-        windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
-    );
-    start(&mut command)?.wait().map(drop)
+    detach(&mut command);
+    start(&mut command).map(drop)
 }
 
 #[cfg(unix)]
@@ -640,44 +566,12 @@ fn kill(id: i32, is_forced: bool) {
 #[cfg(not(unix))]
 fn kill(_id: i32, _is_forced: bool) {}
 
-/// The program of a Node.js, at the places of the launcher of 1.26.0. For npm each Node.js 20 or later is good. A per-user install needs one only for the
-/// way back to 1.26.0, so that one passes the whole check of 1.26.0.
-fn node_program(kind: InstallKind, env: &Env, home: &str, platform: Platform) -> Option<String> {
-    if platform == Platform::Linux {
-        let (board, features) = (String::new, |_: &Env| Ok(()));
-        let mut options = PackageOptions::new("", env, Ok(home), "", &board, &features);
-        if kind == InstallKind::Npm {
-            options.check_node = &check_npm_node;
-        }
-        return find_node(&options).map(|node| node.program);
-    }
-    let of_env = Some(env_text(env, "ASB_NODE")).filter(|node| path::is_absolute(node) && is_file(node));
-    of_env.map(str::to_owned).or_else(|| find_executable("node", platform, env).ok().flatten())
-}
-
-/// 1.26.0 reads the version of the new package when the updater loads. So a damaged file ends the program before its first step and with no saved state, and the
-/// engine says that the update did not finish.
-fn check_package(file: &str) -> io::Result<()> {
-    let info = read_text(file)?;
-    match js::parse_lossless(&info) {
-        Err(error) => program::uncaught(Origin::Exception, "SyntaxError", &error.to_string()),
-        Ok(Lossless::Null) => {
-            let message = "Cannot read properties of null (reading 'version')";
-            program::uncaught(Origin::Exception, "TypeError", message)
-        }
-        Ok(_) => Ok(()),
-    }
-}
-
 /// `asb asb-update <JSON>`. The result is the exit code.
 pub fn main(args: &[&str], (env, home, platform): (&Env, &str, Platform), system: &str) -> io::Result<i32> {
-    let json = args.first().copied().unwrap_or("undefined");
-    let value = js::parse_lossless(json)
-        .unwrap_or_else(|error| program::uncaught(Origin::Exception, "SyntaxError", &error.to_string()));
-    let Some(plan) = UpdatePlan::read(&value) else {
-        return Err(io::Error::other("ASB cannot read this update."));
-    };
-    check_package(&join(&[&plan.directory, &plan.build, "package", "package.json"]))?;
+    let plan = args.first().and_then(|json| js::parse_lossless(json).ok()).and_then(|value| UpdatePlan::read(&value));
+    let plan = plan.ok_or_else(|| io::Error::other("ASB cannot read this update."))?;
+    // A damaged package ends the update before its first step. The engine then says that the update did not finish.
+    version(&join(&[&plan.directory, &plan.build, "package"]))?;
     // The programs of the updater start in the home folder, and it can run in a folder that it replaces.
     let _ = std::env::set_current_dir(home);
     let runtime = asb_engine::runtime()?;
@@ -690,7 +584,7 @@ pub fn main(args: &[&str], (env, home, platform): (&Env, &str, Platform), system
         };
         LocalSet::new().block_on(&runtime, build)
     };
-    let node = node_program(plan.kind, env, home, platform);
+    let node = find_executable("node", platform, env).ok().flatten();
     let is_done = run_update(
         &plan,
         UpdaterTools {
@@ -700,7 +594,7 @@ pub fn main(args: &[&str], (env, home, platform): (&Env, &str, Platform), system
             system,
             node: node.as_deref(),
             run: &run_command,
-            start: &start_board,
+            start: &|program, args| start_board(program, args, env),
             kill: &kill,
             engine_build: &engine_build,
             exists: &|file| std::fs::metadata(file).is_ok(),
@@ -711,25 +605,4 @@ pub fn main(args: &[&str], (env, home, platform): (&Env, &str, Platform), system
         },
     )?;
     Ok(if is_done { 0 } else { 1 })
-}
-
-#[cfg(all(test, windows))]
-mod tests {
-    use super::*;
-
-    /// `test/machine-update.test.mjs:518`: the PowerShell that starts the tray of 1.26.0 has a console with no window.
-    #[test]
-    fn the_tray_starts_with_no_window() {
-        let folder = tempfile::tempdir().unwrap();
-        let [script, seen] =
-            ["window.ps1", "seen.txt"].map(|name| folder.path().join(name).to_str().unwrap().to_owned());
-        let text = r#"$own = Add-Type -PassThru -Name Own -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();'
-[IO.File]::WriteAllText($env:ASB_TEST_SEEN, [string]$own::GetConsoleWindow())"#;
-        std::fs::write(&script, text).unwrap();
-        let mut env = asb_core::platform::current_env();
-        env.insert("ASB_TEST_SEEN".into(), seen.clone());
-        let args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", &script];
-        start_board(BoardStart { program: "powershell.exe", args: &args, env: &env, waits: true }).unwrap();
-        assert_eq!(std::fs::read_to_string(seen).unwrap(), "0");
-    }
 }

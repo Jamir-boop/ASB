@@ -10,7 +10,6 @@ use asb_core::folder::read_dir_sorted;
 use asb_core::js::{self, Lossless};
 use asb_core::path::posix;
 use asb_core::platform::{Env, Platform, env_text};
-use asb_core::platform_paths::find_executable;
 use asb_core::process::{RunError, RunOptions, RunOutput, Runner, error_code, run_command};
 use asb_core::program::package_root;
 use asb_core::runtime_text::{self, SystemCall as _, uninterrupted};
@@ -45,34 +44,6 @@ impl AutostartMode {
     }
 }
 
-/// How `ASB_NODE` is chosen when rendering unit files and the XDG autostart entry.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum NodeChoice<'a> {
-    /// Use `ASB_NODE` from `env` if valid and executable, else `node` on `PATH`, else omit the variable.
-    #[default]
-    Auto,
-    /// Validate this exact Node.js path (strictly rejects invalid or non-executable paths).
-    Explicit(&'a str),
-    /// Omit `Environment=ASB_NODE=...` and `env ASB_NODE=...`.
-    Omit,
-}
-
-/// Validated paths written into the systemd units and XDG autostart entry.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EnginePaths {
-    pub node: Option<String>,
-    pub launcher: String,
-}
-
-/// Options for `service_unit`, `session_unit`, and `autostart_entry`.
-#[derive(Clone, Debug, Default)]
-pub struct UnitOptions<'a> {
-    pub node: NodeChoice<'a>,
-    pub launcher_executable: Option<&'a str>,
-    pub default_launcher: Option<&'a str>,
-    pub env: Option<&'a Env>,
-}
-
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 pub type RunEngineFn<'a> = &'a dyn Fn(&'a Env, &'a str, Platform) -> BoxFuture<'a, io::Result<()>>;
 pub type StartEngineFn<'a> = &'a dyn Fn(&'a Env, &'a str, Runner<'a>) -> BoxFuture<'a, io::Result<ServiceRuntime>>;
@@ -92,7 +63,6 @@ pub struct ServiceOptions<'a> {
     pub log: &'a dyn Fn(&str),
     pub log_error: &'a dyn Fn(&str),
     pub default_launcher: Option<&'a str>,
-    pub node: NodeChoice<'a>,
     pub run_engine: RunEngineFn<'a>,
     pub start: StartEngineFn<'a>,
     pub stop: StopEngineFn<'a>,
@@ -112,7 +82,6 @@ impl<'a> ServiceOptions<'a> {
             log: &asb_core::program::log,
             log_error: &asb_core::program::log_error,
             default_launcher: None,
-            node: NodeChoice::Auto,
             run_engine: &engine::run_of_service,
             start: &engine::start_of_service,
             stop: &engine::stop_of_service,
@@ -164,11 +133,11 @@ fn is_forbidden_exec_char(ch: char) -> bool {
 }
 
 /// Validates an absolute executable path with no whitespace, control characters, quotes, %, $, or backslashes.
-pub fn executable_path<'a>(value: &'a str, name: &str) -> io::Result<&'a str> {
+fn executable_path(value: &str) -> io::Result<&str> {
     if !posix::is_absolute(value) || value.chars().any(is_forbidden_exec_char) {
-        return Err(io::Error::other(format!(
-            "{name} must be absolute and contain no whitespace, control characters, quotes, %, $, or backslashes."
-        )));
+        return Err(io::Error::other(
+            "The launcher path must be absolute and contain no whitespace, control characters, quotes, %, $, or backslashes.",
+        ));
     }
     Ok(value)
 }
@@ -196,61 +165,21 @@ fn is_executable_file(file: &str) -> io::Result<bool> {
     }
 }
 
-/// Resolves and validates the Node (optional in Rust 2.0) and ASB launcher paths.
-pub fn engine_paths(options: &UnitOptions<'_>) -> io::Result<EnginePaths> {
-    let node = match options.node {
-        NodeChoice::Explicit(path) => {
-            executable_path(path, "The Node executable path")?;
-            if !is_executable_file(path)? {
-                return Err(io::Error::other("The Node executable must be an executable file."));
-            }
-            Some(path.to_owned())
-        }
-        NodeChoice::Omit => None,
-        NodeChoice::Auto => auto_node(options.env),
-    };
-    let mut launcher = default_launcher_path(options.default_launcher)?;
-    let candidate = options
-        .launcher_executable
-        .or_else(|| options.env.map(|env| env_text(env, "ASB_INSTALLED_LAUNCHER")))
-        .unwrap_or("");
-    if !candidate.is_empty() && posix::is_absolute(candidate) {
-        executable_path(candidate, "The launcher path")?;
-        if is_executable_file(candidate)? {
-            launcher = candidate.to_owned();
-        }
+/// The command that the units and the autostart entry start: the installed one, else `scripts/asb` of this package.
+fn engine_launcher(options: &ServiceOptions<'_>) -> io::Result<String> {
+    let installed = env_text(options.env, "ASB_INSTALLED_LAUNCHER");
+    if posix::is_absolute(installed) && is_executable_file(executable_path(installed)?)? {
+        return Ok(installed.to_owned());
     }
-    executable_path(&launcher, "The launcher path")?;
-    if !is_executable_file(&launcher)? {
+    let launcher = default_launcher_path(options.default_launcher)?;
+    if !is_executable_file(executable_path(&launcher)?)? {
         return Err(io::Error::other("The ASB launcher must be an executable file."));
     }
-    Ok(EnginePaths { node, launcher })
-}
-
-fn auto_node(env: Option<&Env>) -> Option<String> {
-    let env = env?;
-    let from_env = env_text(env, "ASB_NODE");
-    if !from_env.is_empty()
-        && executable_path(from_env, "The Node executable path").is_ok()
-        && is_executable_file(from_env).unwrap_or(false)
-    {
-        return Some(from_env.to_owned());
-    }
-    let found = find_executable("node", Platform::Linux, env).ok().flatten()?;
-    if executable_path(&found, "The Node executable path").is_ok() && is_executable_file(&found).unwrap_or(false) {
-        Some(found)
-    } else {
-        None
-    }
+    Ok(launcher)
 }
 
 /// Renders `asb.service` unit contents.
-pub fn render_unit(paths: &EnginePaths) -> String {
-    let env_line = match &paths.node {
-        Some(node) => format!("Environment=ASB_NODE={node}\n"),
-        None => String::new(),
-    };
-    let launcher = &paths.launcher;
+fn render_unit(launcher: &str) -> String {
     format!(
         "{UNIT_MARKER}\n\
          [Unit]\n\
@@ -262,7 +191,6 @@ pub fn render_unit(paths: &EnginePaths) -> String {
          \n\
          [Service]\n\
          Type=simple\n\
-         {env_line}\
          ExecStart={launcher} service run\n\
          Restart=on-failure\n\
          RestartSec=5\n\
@@ -275,12 +203,7 @@ pub fn render_unit(paths: &EnginePaths) -> String {
 }
 
 /// Renders `asb-session.service` unit contents.
-pub fn render_session_unit(paths: &EnginePaths) -> String {
-    let env_line = match &paths.node {
-        Some(node) => format!("Environment=ASB_NODE={node}\n"),
-        None => String::new(),
-    };
-    let launcher = &paths.launcher;
+fn render_session_unit(launcher: &str) -> String {
     format!(
         "{SESSION_UNIT_MARKER}\n\
          [Unit]\n\
@@ -292,7 +215,6 @@ pub fn render_session_unit(paths: &EnginePaths) -> String {
          [Service]\n\
          Type=oneshot\n\
          RemainAfterExit=yes\n\
-         {env_line}\
          ExecStart={launcher} service session-start\n\
          \n\
          [Install]\n\
@@ -301,12 +223,7 @@ pub fn render_session_unit(paths: &EnginePaths) -> String {
 }
 
 /// Renders `asb-engine.desktop` XDG autostart entry contents.
-pub fn render_autostart_entry(paths: &EnginePaths) -> String {
-    let launcher = &paths.launcher;
-    let exec = match &paths.node {
-        Some(node) => format!("env ASB_NODE={node} {launcher} engine start"),
-        None => format!("{launcher} engine start"),
-    };
+fn render_autostart_entry(launcher: &str) -> String {
     format!(
         "[Desktop Entry]\n\
          {AUTOSTART_MARKER}\n\
@@ -314,7 +231,7 @@ pub fn render_autostart_entry(paths: &EnginePaths) -> String {
          TryExec={launcher}\n\
          Name=ASB engine\n\
          Comment=Starts the ASB engine for the phone and your other machines\n\
-         Exec={exec}\n\
+         Exec={launcher} engine start\n\
          Icon=local.asb.AgentSwitchBoard\n\
          Terminal=false\n\
          NoDisplay=true\n\
@@ -322,17 +239,7 @@ pub fn render_autostart_entry(paths: &EnginePaths) -> String {
     )
 }
 
-/// `serviceUnit(options)`
-pub fn service_unit(options: &UnitOptions<'_>) -> io::Result<String> {
-    Ok(render_unit(&engine_paths(options)?))
-}
-
-/// `autostartEntry(options)`
-pub fn autostart_entry(options: &UnitOptions<'_>) -> io::Result<String> {
-    Ok(render_autostart_entry(&engine_paths(options)?))
-}
-
-/// 1.26.0 gives no environment, so `systemctl` has the one of this process.
+/// With the environment of this process.
 fn systemctl(run: Runner<'_>, args: &[&str]) -> Result<RunOutput, RunError> {
     run("systemctl", args, &RunOptions::default())
 }
@@ -401,9 +308,7 @@ fn has_tray(proc_dir: &str, read_file: ReadTextFn<'_>, read_dir: ReadDirFn<'_>) 
         let Ok(children) = read_file(&format!("{proc_dir}/task/{tid}/children")) else { return false };
         for pid in js::trim(&children).split(js::is_white_space).filter(|part| !part.is_empty()) {
             let Ok(cmdline) = read_file(&format!("/proc/{pid}/cmdline")) else { return false };
-            if cmdline.contains("asb-tray.py")
-                || cmdline.split('\0').any(|arg| arg == "asb-tray" || arg.ends_with("/asb-tray"))
-            {
+            if cmdline.split('\0').any(|arg| arg == "asb-tray" || arg.ends_with("/asb-tray")) {
                 running = true;
             }
         }
@@ -624,13 +529,7 @@ pub async fn main<'a>(args: &[&str], options: &ServiceOptions<'a>) -> io::Result
     }
 
     // `install`: validate paths first so a bad launcher changes no file and runs no systemctl.
-    let paths = engine_paths(&UnitOptions {
-        node: options.node,
-        launcher_executable: Some(env_text(options.env, "ASB_INSTALLED_LAUNCHER")),
-        default_launcher: options.default_launcher,
-        env: Some(options.env),
-    })?;
-    let launcher = &paths.launcher;
+    let launcher = &engine_launcher(options)?;
     let mode = autostart_mode(options.env, options.run_cmd);
     if mode == AutostartMode::None {
         (options.log)(&format!(
@@ -643,8 +542,8 @@ pub async fn main<'a>(args: &[&str], options: &ServiceOptions<'a>) -> io::Result
         let session = managed_unit(&session_file, SESSION_UNIT_MARKER)?;
         let entry = managed_entry(&entry_file).ok().flatten();
         create_private_dir(posix::dirname(&unit_file))?;
-        replace(&unit_file, render_unit(&paths).as_bytes(), unit.as_deref(), 0o644)?;
-        replace(&session_file, render_session_unit(&paths).as_bytes(), session.as_deref(), 0o644)?;
+        replace(&unit_file, render_unit(launcher).as_bytes(), unit.as_deref(), 0o644)?;
+        replace(&session_file, render_session_unit(launcher).as_bytes(), session.as_deref(), 0o644)?;
         if let Some(ref previous) = entry {
             remove_entry(&entry_file, previous, options.log)?;
         }
@@ -662,7 +561,7 @@ pub async fn main<'a>(args: &[&str], options: &ServiceOptions<'a>) -> io::Result
         let unit = managed_unit(&unit_file, UNIT_MARKER).ok().flatten();
         let session = managed_unit(&session_file, SESSION_UNIT_MARKER).ok().flatten();
         create_private_dir(posix::dirname(&entry_file))?;
-        replace(&entry_file, render_autostart_entry(&paths).as_bytes(), entry.as_deref(), 0o644)?;
+        replace(&entry_file, render_autostart_entry(launcher).as_bytes(), entry.as_deref(), 0o644)?;
         if let Some(ref previous) = session {
             remove_unit(&session_file, previous, options.run_cmd, options.log, true)?;
         }

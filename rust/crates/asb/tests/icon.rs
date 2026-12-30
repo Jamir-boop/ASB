@@ -151,20 +151,16 @@ fn exec_and_icon_escape_reserved_path_characters() {
 
 #[cfg(unix)]
 #[test]
-fn registration_is_idempotent_replaces_1_26_source_entry_and_preserves_installed_launcher() {
+fn registration_is_idempotent_replaces_a_source_entry_and_preserves_installed_launcher() {
     let f = IconFixture::new("project");
 
-    // First install from Rust 2.0 source, then re-run -> unchanged.
+    // First install from source, then re-run -> unchanged.
     let first = register_app_icon(&f.options()).unwrap();
     assert_eq!(first.status, IconStatus::Installed);
     assert_eq!(register_app_icon(&f.options()).unwrap().status, IconStatus::Unchanged);
 
-    // The source entry of another folder is replaced: of 1.26.0 (both forms) and of 2.0, also when that folder is gone.
-    for old_exec in [
-        format!("Exec=\"/made-up/node\" \"{}/scripts/asb-desktop.mjs\"", f.project_root.display()),
-        "Exec=\"/made-up/node\" \"/gone/asb/scripts/asb-desktop.mjs\"".to_owned(),
-        "Exec=\"/gone/asb/scripts/asb\"".to_owned(),
-    ] {
+    // The source entry of another folder is replaced, also when that folder is gone.
+    for old_exec in ["Exec=\"/gone/asb/scripts/asb\"", "Exec=\"/bin/sh\" \"/gone/a=b/scripts/asb\""] {
         let old_desktop =
             format!("[Desktop Entry]\n{GENERATED_MARKER}\nType=Application\nName=ASB\n{old_exec}\nIcon={ASB_APP_ID}\n");
         fs::write(&first.desktop_path, old_desktop).unwrap();
@@ -201,7 +197,6 @@ fn registration_is_idempotent_replaces_1_26_source_entry_and_preserves_installed
     assert_eq!(fs::read_to_string(&installed.icon_path).unwrap(), "<svg>v2</svg>\n");
 }
 
-/// 1.26.0 started a source run with Node.js, so its first word had no `=`.
 #[cfg(unix)]
 #[test]
 fn a_source_run_in_a_folder_with_an_equals_sign_gets_its_icon_and_its_entry_stays_a_source_entry() {
@@ -221,11 +216,10 @@ fn a_source_run_in_a_folder_with_an_equals_sign_gets_its_icon_and_its_entry_stay
     assert_eq!(register_app_icon(&f.options()).unwrap().status, IconStatus::Updated);
     assert!(entry().contains(&exec), "{}", entry());
 
-    // An installed launcher is the first word of its entry.
+    // An installed launcher gets the same first word.
     let launcher = f.project_root.join("scripts/asb");
     let installed = IconOptions { launcher_executable: Some(launcher.to_str().unwrap()), ..f.options() };
-    let error = register_app_icon(&installed).unwrap_err();
-    assert_eq!(error.to_string(), "The Desktop Entry executable path cannot contain \"=\".");
+    assert_eq!(register_app_icon(&installed).unwrap().status, IconStatus::Unchanged);
 }
 
 #[cfg(unix)]
@@ -271,17 +265,10 @@ fn conflicts_symlinks_fifo_check_only_and_invalid_paths() {
     assert_eq!(register_app_icon(&f.options()).unwrap().status, IconStatus::Conflict);
     fs::remove_file(&icon_path).unwrap();
 
-    // Invalid paths and `=` in executable path fail before writing anything.
+    // Invalid paths fail before writing anything.
     assert!(register_app_icon(&IconOptions { data_dir: Some("relative"), ..f.options() }).is_err());
     let bad_root = format!("{}\nExec=bad", f.project_root.display());
     assert!(register_app_icon(&IconOptions { project_root: Some(&bad_root), ..f.options() }).is_err());
-    let eq_launcher = f.root.join("asb=bad");
-    fs::write(&eq_launcher, "#!/bin/sh\n").unwrap();
-    chmod(&eq_launcher, 0o755);
-    let err =
-        register_app_icon(&IconOptions { launcher_executable: Some(eq_launcher.to_str().unwrap()), ..f.options() })
-            .unwrap_err();
-    assert!(err.to_string().contains("cannot contain \"=\""), "{err}");
 
     // Rollback when the second write (desktop file) fails: newly created icon is removed!
     fs::remove_dir_all(&f.data_dir).unwrap();
@@ -327,8 +314,6 @@ fn a_refused_registration_makes_no_folder() {
     };
     let bad_root = format!("{}\nExec=bad", f.project_root.display());
     assert!(refused(IconOptions { project_root: Some(&bad_root), ..f.options() }).contains("control characters"));
-    let launcher = IconOptions { launcher_executable: Some("/asb=bad"), ..f.options() };
-    assert!(refused(launcher).contains("cannot contain"));
     fs::remove_file(f.project_root.join(format!("assets/icons/{ASB_APP_ID}.svg"))).unwrap();
     assert!(refused(f.options()).starts_with("ENOENT"));
 

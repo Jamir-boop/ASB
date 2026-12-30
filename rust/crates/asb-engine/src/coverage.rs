@@ -322,7 +322,7 @@ fn agy_app(status: Option<&Lossless>) -> Result<AppState, CheckFailed> {
     } else if is_conflict(files) {
         "conflict"
     } else if !has("bun") {
-        // The program of the entry is gone. The field has its name from 1.x.
+        // The program of the entry is gone.
         "missing"
     } else if !is_text(optional(app, "hook"), "installed") {
         "hooks"
@@ -559,8 +559,6 @@ pub struct CoverageOptions {
     pub platform: Platform,
     pub home: String,
     pub group: Option<Rc<dyn CoverageGroup>>,
-    /// `MemberRelay::remote_peers`
-    pub remote_peers: Option<Box<dyn Fn() -> Lossless>>,
     pub now: Clock,
     pub ttl_ms: i64,
     pub member_ttl_ms: i64,
@@ -587,7 +585,6 @@ impl CoverageOptions {
             platform,
             home: home.to_owned(),
             group: None,
-            remote_peers: None,
             now: Arc::new(js::now_ms),
             ttl_ms: 60_000,
             member_ttl_ms: 60_000,
@@ -806,18 +803,6 @@ impl Coverage {
                     apps: Lossless::Array(apps.iter().map(member_app).collect()),
                     ..MemberValue::new("ok")
                 }
-            }
-            Some((404, _)) => {
-                // No relay list: no count.
-                let peers = self.0.options.remote_peers.as_ref().map(|peers| peers());
-                let live = match peers.as_ref().and_then(|value| value.get("peers")) {
-                    Some(Lossless::Array(peers)) => {
-                        let is_there = |peer: &&Lossless| peer.get("machineId") == member.get("machineId");
-                        Lossless::Number(peers.iter().filter(is_there).count() as f64)
-                    }
-                    _ => Lossless::Null,
-                };
-                MemberValue { live, ..MemberValue::new("old") }
             }
             Some((503, _)) => MemberValue::new("checking"),
             _ => MemberValue::error(&name, "ASB cannot get the bridge state of ", "."),

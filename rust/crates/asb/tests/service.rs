@@ -11,9 +11,8 @@ use std::sync::Mutex;
 
 use asb::instance::{InstanceReply, ServiceRuntime};
 use asb::service::{
-    AUTOSTART_MARKER, AutostartMode, BoxFuture, NodeChoice, SESSION_UNIT_MARKER, ServiceOptions, UNIT_MARKER,
-    UnitOptions, autostart_entry, autostart_mode, autostart_path, main as service_main, parse_engine_environment,
-    service_unit, session_restart_reason, session_unit_path, should_start_tray, unit_path,
+    AutostartMode, BoxFuture, ServiceOptions, UNIT_MARKER, autostart_mode, autostart_path, main as service_main,
+    parse_engine_environment, session_restart_reason, session_unit_path, should_start_tray, unit_path,
 };
 use asb_core::js;
 use asb_core::platform::{Env, Platform};
@@ -113,7 +112,6 @@ struct ModeFixture {
     home: PathBuf,
     env: Env,
     launcher: PathBuf,
-    node: PathBuf,
 }
 
 impl ModeFixture {
@@ -122,123 +120,41 @@ impl ModeFixture {
         let home = temp.path().to_path_buf();
         let launcher = home.join("fake-asb");
         fs::write(&launcher, "#!/bin/sh\nexit 0\n").unwrap();
-        let node = home.join("fake-node");
-        fs::write(&node, "#!/bin/sh\nexit 0\n").unwrap();
         chmod(&launcher, 0o755);
-        chmod(&node, 0o755);
         let env = env_with(&[
             ("HOME", home.to_str().unwrap()),
             ("XDG_CONFIG_HOME", home.join("config").to_str().unwrap()),
             ("XDG_RUNTIME_DIR", home.join("runtime").to_str().unwrap()),
             ("XDG_CURRENT_DESKTOP", "XFCE"),
         ]);
-        Self { _temp: temp, home, env, launcher, node }
+        Self { _temp: temp, home, env, launcher }
     }
 }
 
 #[test]
-fn service_unit_and_autostart_entry_validate_executables_and_omit_or_keep_asb_node() {
-    let f = ModeFixture::new();
-    let launcher_str = f.launcher.to_str().unwrap();
-    let node_str = f.node.to_str().unwrap();
-
-    // With explicit Node: includes Environment=ASB_NODE and env ASB_NODE.
-    let unit = service_unit(&UnitOptions {
-        node: NodeChoice::Explicit(node_str),
-        default_launcher: Some(launcher_str),
-        ..UnitOptions::default()
-    })
-    .unwrap();
-    assert!(unit.starts_with(&format!("{UNIT_MARKER}\n")));
-    assert!(unit.contains(&format!("ConditionFileIsExecutable={launcher_str}\n")));
-    assert!(unit.contains(&format!("Environment=ASB_NODE={node_str}\n")));
-    assert!(unit.contains(&format!("ExecStart={launcher_str} service run\n")));
-    assert!(unit.contains("KillMode=process\n"));
-    assert!(unit.contains("Restart=on-failure\n"));
-
-    let entry = autostart_entry(&UnitOptions {
-        node: NodeChoice::Explicit(node_str),
-        default_launcher: Some(launcher_str),
-        ..UnitOptions::default()
-    })
-    .unwrap();
-    assert!(entry.contains(&format!("Exec=env ASB_NODE={node_str} {launcher_str} engine start\n")));
-    assert!(entry.contains(&format!("TryExec={launcher_str}\n")));
-
-    // Without Node (NodeChoice::Omit): omits ASB_NODE cleanly in both unit and autostart entry.
-    let unit_no_node = service_unit(&UnitOptions {
-        node: NodeChoice::Omit,
-        default_launcher: Some(launcher_str),
-        ..UnitOptions::default()
-    })
-    .unwrap();
-    assert!(!unit_no_node.contains("ASB_NODE"));
-    assert!(unit_no_node.contains(&format!("Type=simple\nExecStart={launcher_str} service run\n")));
-
-    let entry_no_node = autostart_entry(&UnitOptions {
-        node: NodeChoice::Omit,
-        default_launcher: Some(launcher_str),
-        ..UnitOptions::default()
-    })
-    .unwrap();
-    assert!(!entry_no_node.contains("ASB_NODE"));
-    assert!(entry_no_node.contains(&format!("Exec={launcher_str} engine start\n")));
-
-    // Bad paths are rejected with exact messages.
-    for bad in [
-        "relative/node",
-        "/bad space/node",
-        "/bad$var/node",
-        "/bad%p/node",
-        "/bad\"q/node",
-        "/bad\\b/node",
-        "/bad\n/node",
-    ] {
-        let err = service_unit(&UnitOptions {
-            node: NodeChoice::Explicit(bad),
-            default_launcher: Some(launcher_str),
-            ..UnitOptions::default()
-        })
-        .unwrap_err();
-        assert!(err.to_string().contains("The Node executable path must be absolute"), "{bad}: {err}");
-    }
-    // The same check for the launcher, with a file that exists.
-    for bad in ["with space", "with\nnewline", "quote\"", "quote'", "percent%", "back\\slash", "dollar$"] {
-        let file = f.home.join(bad);
-        fs::copy(&f.launcher, &file).unwrap();
-        let file = file.to_str().unwrap();
-        let options = |node, launcher_executable| UnitOptions {
-            node,
-            launcher_executable,
-            default_launcher: Some(launcher_str),
-            ..UnitOptions::default()
-        };
-        for options in [options(NodeChoice::Omit, Some(file)), options(NodeChoice::Explicit(file), None)] {
-            let error = service_unit(&options).unwrap_err().to_string();
-            assert!(error.contains("path must be absolute"), "{bad}: {error}");
+fn a_launcher_with_a_letter_that_a_unit_cannot_have_is_refused_and_one_that_is_no_program_is_not_used() {
+    run_local(async {
+        let mut f = ModeFixture::new();
+        for bad in ["with space", "with\nnewline", "quote\"", "quote'", "percent%", "back\\slash", "dollar$"] {
+            let file = f.home.join(bad);
+            fs::copy(&f.launcher, &file).unwrap();
+            f.env.insert("ASB_INSTALLED_LAUNCHER".to_owned(), file.to_str().unwrap().to_owned());
+            let refused = f.run(&["install"], &FakeSystemctl::systemd(), false).await;
+            assert!(refused.error().starts_with("The launcher path must be absolute"), "{bad}");
+            assert_eq!(refused.calls, <[String; 0]>::default());
         }
-    }
-    // A launcher through a link keeps the path of the link, and a folder is no program.
-    let link = f.home.join("asb-link");
-    std::os::unix::fs::symlink(&f.launcher, &link).unwrap();
-    let linked = UnitOptions { node: NodeChoice::Omit, launcher_executable: link.to_str(), ..UnitOptions::default() };
-    let linked = service_unit(&UnitOptions { default_launcher: Some(launcher_str), ..linked }).unwrap();
-    assert!(linked.contains(&format!("ExecStart={} service run\n", link.display())), "{linked}");
-    let folder = service_unit(&UnitOptions {
-        node: NodeChoice::Explicit(f.home.to_str().unwrap()),
-        default_launcher: Some(launcher_str),
-        ..UnitOptions::default()
+        // A launcher through a link keeps the path of the link, and a folder is no program.
+        let link = f.home.join("asb-link").to_str().unwrap().to_owned();
+        std::os::unix::fs::symlink(&f.launcher, &link).unwrap();
+        for (installed, used) in [(&*link, &*link), (f.home.to_str().unwrap(), f.launcher.to_str().unwrap())] {
+            f.env.insert("ASB_INSTALLED_LAUNCHER".to_owned(), installed.to_owned());
+            f.run(&["install"], &FakeSystemctl::systemd(), false).await.result.unwrap();
+            assert_eq!(text_of(&f.files()[0]), Some(f.unit_text(used)));
+        }
+        chmod(&f.launcher, 0o644);
+        let refused = f.run(&["install"], &FakeSystemctl::systemd(), false).await;
+        assert_eq!(refused.error(), "The ASB launcher must be an executable file.");
     });
-    assert_eq!(folder.unwrap_err().to_string(), "The Node executable must be an executable file.");
-
-    let missing = f.home.join("does-not-exist");
-    let err = service_unit(&UnitOptions {
-        node: NodeChoice::Explicit(missing.to_str().unwrap()),
-        default_launcher: Some(launcher_str),
-        ..UnitOptions::default()
-    })
-    .unwrap_err();
-    assert_eq!(err.to_string(), "The Node executable must be an executable file.");
 }
 
 #[test]
@@ -357,7 +273,6 @@ impl ModeFixture {
         options.run_cmd = &run_cmd;
         options.log = &log;
         options.default_launcher = self.launcher.to_str();
-        options.node = NodeChoice::Explicit(self.node.to_str().unwrap());
         options.start = &start;
         options.find = Some(&find);
         options.stop = &stop;
@@ -385,7 +300,6 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-Environment=ASB_NODE={}
 ExecStart={launcher} service run
 Restart=on-failure
 RestartSec=5
@@ -394,8 +308,7 @@ KillMode=process
 
 [Install]
 WantedBy=graphical-session.target
-",
-            self.node.display()
+"
         )
     }
 
@@ -411,13 +324,11 @@ ConditionFileIsExecutable={launcher}
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-Environment=ASB_NODE={}
 ExecStart={launcher} service session-start
 
 [Install]
 WantedBy=graphical-session.target
-",
-            self.node.display()
+"
         )
     }
 
@@ -429,13 +340,12 @@ Type=Application
 TryExec={launcher}
 Name=ASB engine
 Comment=Starts the ASB engine for the phone and your other machines
-Exec=env ASB_NODE={} {launcher} engine start
+Exec={launcher} engine start
 Icon=local.asb.AgentSwitchBoard
 Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
-",
-            self.node.display()
+"
         )
     }
 }
@@ -469,7 +379,8 @@ fn an_install_writes_both_units_over_an_old_one_and_an_uninstall_disables_and_de
         let launcher = f.launcher.to_str().unwrap();
         let [unit, session, entry] = f.files();
         let text = f.unit_text(launcher);
-        write(&unit, &text.replacen("After=", "PartOf=graphical-session.target\nAfter=", 1));
+        // An older 2.0.0 named a Node.js in it.
+        write(&unit, &text.replacen("ExecStart=", "Environment=ASB_NODE=/usr/bin/node\nExecStart=", 1));
         let systemctl = FakeSystemctl::systemd();
         let installed = f.run(&["install"], &systemctl, false).await;
         assert_eq!(installed.result.unwrap(), 0);
@@ -605,7 +516,6 @@ fn a_change_of_the_mode_hands_an_open_board_to_the_next_engine() {
                 options.run_cmd = &run_cmd;
                 options.log = &|_| {};
                 options.default_launcher = f.launcher.to_str();
-                options.node = NodeChoice::Omit;
                 options.find = Some(&find);
                 options.request = Some(&request);
                 options.stop = &stop;

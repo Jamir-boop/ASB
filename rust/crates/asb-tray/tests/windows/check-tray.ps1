@@ -6,8 +6,7 @@
 #   rcargo build --release -p asb-tray --example fake-asb --target x86_64-pc-windows-gnu
 # Copy asb-tray.exe, fake-asb.exe, assets\icons\asb-tray-32.png, and this file to one folder on the PC. Run there, not through SSH:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File check-tray.ps1
-# -RestartExplorer also ends the Explorer for a moment. -Baseline <folder of ASB 1.26.0> only shows what Windows PowerShell 5.1 does with a refused pairing
-# and with the clipboard in scripts\asb-tray.ps1. Expected: "ErrorDetails [{"error":"A made-up refusal."}]", an empty clipboard, and an error.
+# -RestartExplorer also ends the Explorer for a moment.
 #
 # Each line starts with "ok" or "FAILED". The lines with "LOOK" need a person at the screen:
 #   LOOK 1  The icon is the ASB icon, sharp at 100%, and its hover text is "ASB".
@@ -15,20 +14,19 @@
 #           right click opens it again. The keys and Escape work.
 #   LOOK 3  Each balloon has the title "ASB" and the warning or the error icon.
 #
-# The board, with the complete package of 2.0.0 and MSYS2 (test/windows-board.test.mjs of 1.26.0 as steps for the CI job board-windows):
+# The board, with the complete package and MSYS2 (steps 1 to 4 are `test/windows-board.test.mjs` in the CI job board-windows):
 #   1  Start the made-up engine of that test (/api/service, /api/dashboard, /api/events) with a temporary LOCALAPPDATA and APPDATA.
 #   2  Start bin\asb.exe with ASB_SNAPSHOT=<file>. Expected in 90 s: the image, and an asb-board.exe below the launcher (find it by its ancestors, never by
 #      its name alone: the board of the user has the same one).
 #   3  End the engine. Expected in 25 s: the launcher ends with code 0, and no asb-board.exe is left below it.
 #   4  Start the engine again and "bin\asb-tray.exe -Open" with a new ASB_SNAPSHOT. Expected: the image, then as in 3.
-#   5  Do 4 with "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\asb-tray.ps1 <node.exe> -Open".
-#   6  LOOK: the board has its own taskbar button with the ASB icon in the taskbar, the title bar, and Alt+Tab, also the Messages and the Usage window. Pin
+#   5  LOOK: the board has its own taskbar button with the ASB icon in the taskbar, the title bar, and Alt+Tab, also the Messages and the Usage window. Pin
 #      it: the pin starts ASB, not asb-board.exe.
-#   7  In the board process, PATH does not start with the MSYS2 folder, and the SVG icons of the cards show (Process Explorer shows the environment).
-#   8  Send the event "sound" with opencode_staplebops_01.wav to the newest board. Expected: one sound, no wait of the board. With a renamed file:
+#   6  In the board process, PATH does not start with the MSYS2 folder, and the SVG icons of the cards show (Process Explorer shows the environment).
+#   7  Send the event "sound" with opencode_staplebops_01.wav to the newest board. Expected: one sound, no wait of the board. With a renamed file:
 #      no beep, and one line "ASB cannot play a sound: Failed to play sound" on stderr for the process.
-#   9  Preferences, Phone, Pair a phone: the QR code shows.
-param([string]$Baseline = '', [switch]$RestartExplorer)
+#   8  Preferences, Phone, Pair a phone: the QR code shows.
+param([switch]$RestartExplorer)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -104,26 +102,6 @@ function Send-Mouse([int[]]$messages) { foreach ($message in $messages) { [void]
 # Another program of the PC, for example a shared clipboard, can hold it for a moment.
 function Get-Text { try { [System.Windows.Forms.Clipboard]::GetText() } catch { '(shut)' } }
 function Set-Text([string]$text) { for ($i = 0; $i -lt 20; $i++) { try { if ($text) { [System.Windows.Forms.Clipboard]::SetText($text) } else { [System.Windows.Forms.Clipboard]::Clear() }; return } catch { Start-Sleep -Milliseconds 200 } } }
-
-if ($Baseline) {
-  # The answers of Windows PowerShell 5.1 itself, for the two places that need it: with no menu and no icon.
-  Set-Check 'reply' '409 {"error":"A made-up refusal."}'
-  $engine = Start-Process -PassThru -WindowStyle Hidden "$package\bin\asb.exe" 'engine run'
-  [void](Wait-For { (Get-Log) -contains 'ready' })
-  $text = [IO.File]::ReadAllText((Join-Path $Baseline 'scripts\asb-tray.ps1'))
-  $start = $text.IndexOf('function Read-Runtime'); $end = $text.IndexOf('# An open board shows the window itself')
-  . ([scriptblock]::Create($text.Substring($start, $end - $start)))
-  try { [void](Invoke-Engine '/api/phone/pairing') } catch { "1.26.0, a refusal: ErrorDetails [$($_.ErrorDetails.Message)], length $($_.Exception.Response.ContentLength)" }
-  Set-Clipboard -Value 'before'
-  Set-Check 'reply' '200 x'
-  try { Set-Clipboard -Value (Invoke-Engine '/api/phone/pairing').uri; "1.26.0, the clipboard after no uri: [$(Get-Text)]" } catch { "1.26.0, no uri is an error: $_" }
-  Set-Clipboard -Value 'before'
-  try { Set-Clipboard -Value ''; "1.26.0, the clipboard after an empty text: [$(Get-Text)]" } catch { "1.26.0, an empty text is an error: $_" }
-  Stop-Process -Force -InputObject $engine
-  Start-Sleep 1
-  Remove-Item -Recurse -Force $folder
-  exit 0
-}
 
 $isFree = $false
 $mutex = New-Object System.Threading.Mutex($true, 'Local\ASB-tray', [ref]$isFree)

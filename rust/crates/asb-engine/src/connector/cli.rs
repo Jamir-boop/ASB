@@ -16,13 +16,10 @@ use asb_core::connector_accounts::{
     CONNECTOR_APPS, ConnectorAccount, account_of, check_connector_title, valid_connector_app,
 };
 use asb_core::js::{self, Lossless, Units};
-use asb_core::path::{posix, win32};
 use asb_core::platform::{Env, Platform};
-use asb_core::platform_paths::state_dir;
 use asb_core::process::{self, RunOptions, run_command};
 use asb_core::resume::detach;
 use asb_core::runtime_text;
-use asb_core::safe_file;
 use regex::Regex;
 use url::Url;
 
@@ -680,7 +677,6 @@ async fn device_ids(runtime: &ServiceRuntime, name: &str) -> Result<Vec<String>,
 }
 
 async fn unpair(parsed: &Parsed, io: &mut MainIo<'_>) -> Result<(), Failure> {
-    remove_old_duet_lists(io)?;
     let names = |labels: &[String]| Lossless::Array(labels.iter().map(|label| text(label)).collect());
     let config = config_of(io)?.unwrap_or_else(empty_config);
     let mut labels = labels_of(&config);
@@ -828,7 +824,6 @@ fn public_url(parsed: &Parsed, io: &mut MainIo<'_>, exec: tunnel::Exec<'_>) -> R
 }
 
 async fn run(io: &mut MainIo<'_>) -> Result<(), Failure> {
-    remove_old_duet_lists(io)?;
     let config = config_of(io)?.filter(|config| !labels_of(config).is_empty());
     let config = config.ok_or_else(|| fail("The connector is not paired. Run: asb connector pair"))?;
     let port = port_of(&config);
@@ -1333,13 +1328,6 @@ fn random_secret() -> Result<String, Failure> {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).map_err(fail)?;
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
-}
-
-/// `rm(folder, { recursive: true, force: true })`, which also removes a file or a link at this name.
-fn remove_old_duet_lists(io: &MainIo<'_>) -> Result<(), Failure> {
-    let state = state_dir(io.env, io.platform, io.home);
-    let path = if io.platform.is_windows() { win32::join(&[&state, "duet"]) } else { posix::join(&[&state, "duet"]) };
-    safe_file::remove_all(&path).map_err(fail)
 }
 
 fn unknown_label(label: &str) -> Failure {

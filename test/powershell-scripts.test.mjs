@@ -12,11 +12,3 @@ test('the shipped helper compiles only its fixed C# text, downloads nothing, and
   assert.doesNotMatch(text, /\$args|param\(/i, 'no request in argv');
   assert.ok(/^[\x09\x0a\x0d\x20-\x7e]*$/.test(text), 'ASCII only');
 });
-
-// PowerShell names ignore case, and a parameter keeps its type: `$open = <menu item>` wrote to [switch]$Open, so the tray stopped before it started the engine.
-test('the tray script assigns no value to its switch parameter', async () => {
-  const script = (await readFile(new URL('../scripts/asb-tray.ps1', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
-  const switches = [...script.match(/^param\((.*)\)$/m)[1].matchAll(/\[switch\]\$(\w+)/gi)].map(([, name]) => name);
-  assert.deepEqual(switches, ['Open']);
-  for (const name of switches) assert.doesNotMatch(script, new RegExp(`\\$${name}\\s*=`, 'i'), name);
-});

@@ -26,7 +26,7 @@ use asb_core::folder::read_dir_entries;
 use asb_core::machine_update::sha256_hex;
 use asb_core::package_files::{RUNTIME_FILES, executable, installed_programs, program_names};
 use asb_core::platform::{Env, Platform};
-use asb_core::process::{RunError, RunOptions, RunOutput, run_command};
+use asb_core::process::{RunError, RunOptions, RunOutput};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -186,15 +186,11 @@ impl Home {
     fn new() -> Self {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path();
-        for name in ["openssl", "xdg-open", "node"] {
+        for name in ["openssl", "xdg-open"] {
             write_program(root.join("programs").join(name), "#!/bin/sh\nexit 0\n");
         }
         write_source(&root.join("source"), VERSION);
-        let env = [
-            ("PATH", root.join("programs")),
-            ("XDG_DATA_HOME", root.join("data")),
-            ("ASB_NODE", root.join("programs/node")),
-        ];
+        let env = [("PATH", root.join("programs")), ("XDG_DATA_HOME", root.join("data"))];
         Self {
             env: env.map(|(name, value)| (name.to_owned(), text(value))).into(),
             source: text(root.join("source")),
@@ -259,15 +255,8 @@ impl Home {
 
     fn with<T>(&self, call: impl FnOnce(PackageOptions) -> T) -> T {
         let gnome_shell = self.gnome_shell;
-        let root = fs::canonicalize(self.temporary.path()).unwrap();
-        // No Node.js of the PC counts. A made-up one with `exit 1` in its text is too old.
-        let made_up_node = |node: &str| {
-            let node = fs::canonicalize(node).ok().filter(|node| node.starts_with(&root))?;
-            (!fs::read_to_string(&node).unwrap().contains("exit 1")).then(|| text(node))
-        };
-        let run = move |program: &str, args: &[&str], options: &RunOptions| match (program, args) {
+        let run = move |program: &str, args: &[&str], _: &RunOptions| match (program, args) {
             ("gnome-shell", ["--version"]) if !gnome_shell.is_empty() => output(gnome_shell),
-            ("/bin/sh", ["-c", "command -v node"]) => run_command(program, args, options),
             _ => Err(RunError { message: format!("spawnSync {program} ENOENT"), ..RunError::default() }),
         };
         let home = self.path("home");
@@ -278,7 +267,6 @@ impl Home {
         };
         call(PackageOptions {
             run: &run,
-            check_node: &|node, _| made_up_node(node),
             log: &|line| self.lines.borrow_mut().push(line.to_owned()),
             warn: &|line| self.warnings.borrow_mut().push(line.to_owned()),
             platform: Platform::Linux,

@@ -14,22 +14,21 @@ fn install_until(home: &Home, step: usize, signal: i32) -> io::Result<Installed>
     home.with(|options| package::install(&PackageOptions { stop_signal: Some(&stop), ..options }))
 }
 
-fn change_source(home: &mut Home) {
+fn change_source(home: &Home) {
     write(home.path("source/README.md"), "New.\n");
     write(home.path("source/gnome-shell/model.js"), "New.\n");
     write(home.path(&format!("source/assets/icons/{APP_ID}.svg")), "<svg/>\n");
-    home.env["ASB_NODE"] = home.path("programs/openssl");
 }
 
 /// "SIGINT cleans this install lock and staging ..." and the same for SIGTERM, at each step.
 #[test]
 fn a_signal_at_each_step_cleans_the_lock_and_the_staging_and_preserves_a_previous_install() {
     for (had_install, signal, name) in [(false, 2, "SIGINT"), (true, 15, "SIGTERM")] {
-        let mut home = Home { gnome_shell: "GNOME Shell 48.7\n", ..Home::with_board() };
+        let home = Home { gnome_shell: "GNOME Shell 48.7\n", ..Home::with_board() };
         if had_install {
             home.install();
         }
-        change_source(&mut home);
+        change_source(&home);
         write(home.data("asb/releases/.install-other/owner"), "Other staging.\n");
         let state = |home: &Home| (tree(home.path("data")), tree(home.path("home")));
         let before = state(&home);

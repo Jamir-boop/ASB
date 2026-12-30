@@ -29,7 +29,6 @@ fn a_full_disk_leaves_the_previous_install() {
         }
         write(home.path("source/README.md"), "New.\n");
         write(home.path("source/gnome-shell/model.js"), "New.\n");
-        home.env["ASB_NODE"] = home.path("programs/openssl");
         let before = data();
         let launcher = fs::read(home.launcher()).ok();
         let filler = format!("{folder}/filler");

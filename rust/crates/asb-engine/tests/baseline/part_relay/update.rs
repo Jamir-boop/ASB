@@ -68,12 +68,8 @@ fn file(path: &str, bytes: impl AsRef<[u8]>) -> Value {
 }
 
 fn package_files(build: &str) -> Vec<Value> {
-    let start = [
-        file("package.json", "{}"),
-        file("src/build.txt", format!("{build} 2\n")),
-        file("scripts/asb-package.mjs", ""),
-        file("scripts/asb", "#!/bin/sh\n"),
-    ];
+    let start =
+        [file("package.json", "{}"), file("src/build.txt", format!("{build} 2\n")), file("scripts/asb", "#!/bin/sh\n")];
     start.into_iter().chain(programs("linux-x64", b"program").map(|(path, bytes)| file(&path, bytes))).collect()
 }
 
@@ -250,6 +246,10 @@ fn a_package_has_every_runtime_file_and_the_target_writes_the_same_bytes_with_th
         let sent = package["files"].as_array().unwrap().iter().map(|file| file["path"].as_str().unwrap());
         let wanted: Vec<&str> =
             RUNTIME_FILES.into_iter().chain(["programs/sha256.json", "programs/linux-x64.tar.gz"]).collect();
+        // `REQUIRED_FILES` of the builds e043179 and ecd0d23 of 2.0.0, which must take the package of this build.
+        for required in ["package.json", "src/build.txt", "scripts/asb-package.mjs"] {
+            assert!(wanted.contains(&required), "{required}");
+        }
         assert_eq!(sent.collect::<Vec<_>>(), wanted);
 
         // What was in the folder goes away.
@@ -392,7 +392,7 @@ fn the_same_build_starts_again_while_the_program_of_its_first_updater_still_runs
         let updater = Updater::user(own());
         let update = updater.update();
         let mut files = package_files(&build("b"));
-        files.truncate(4);
+        files.truncate(3);
         files.extend(programs("linux-x64", &fs::read("/bin/sh").unwrap()).map(|(path, bytes)| file(&path, bytes)));
         let package = package_of(json!({ "files": files }));
         update.start(fetched(package.clone())).await.unwrap();

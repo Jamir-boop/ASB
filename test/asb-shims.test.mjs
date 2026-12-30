@@ -1,5 +1,5 @@
-// The scripts that start the programs of ASB 2: asb.mjs, asb-package.mjs, asb-desktop.mjs, asb-update.mjs, scripts/asb, and the Bridge migration. The programs are
-// small shell scripts, each package is in a temp folder, and the release server is on 127.0.0.1.
+// The scripts that start the programs of ASB: asb.mjs and scripts/asb. The programs are small shell scripts, each package is in a temp folder, and the release
+// server is on 127.0.0.1.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -24,8 +24,8 @@ before(() => { home = mkdtempSync(path.join(os.tmpdir(), 'asb-shims-')); });
 after(() => rmSync(home, { recursive: true, force: true }));
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-// The usage text has the exit code 2. Each other call says its name, its arguments, and the ASB_NODE that it got.
-const program = (name, body = 'exit 0') => `#!/bin/sh\nif [ "$*" = --help ]; then exit 2; fi\necho "${name} [$*] $ASB_NODE"\n${body}\n`;
+// The usage text has the exit code 2. Each other call says its name and its arguments.
+const program = (name, body = 'exit 0') => `#!/bin/sh\nif [ "$*" = --help ]; then exit 2; fi\necho "${name} [$*]"\n${body}\n`;
 
 function archive(programs) {
   const folder = path.join(home, `programs-${++number}`);
@@ -35,12 +35,12 @@ function archive(programs) {
 }
 
 // A package with these archives by system, or with no hashes for `archives` null. `inModules` is an npm install.
-// `list` is another text of the list, and `info` one of `package.json`.
-function makePackage({ archives = { [system]: archive({ asb: program('asb') }) }, hashes = {}, saved = true, inModules = true, list: text, info } = {}) {
+// `list` is another text of the list.
+function makePackage({ archives = { [system]: archive({ asb: program('asb') }) }, hashes = {}, saved = true, inModules = true, list: text } = {}) {
   const root = path.join(home, `package ${++number}`, ...(inModules ? ['node_modules'] : []), 'agent-switch-board');
-  for (const file of ['scripts/asb', 'scripts/asb.mjs', 'scripts/asb-package.mjs', 'scripts/asb-desktop.mjs', 'scripts/asb-update.mjs']) cpSync(path.join(repository, file), path.join(root, file));
+  for (const file of ['scripts/asb', 'scripts/asb.mjs']) cpSync(path.join(repository, file), path.join(root, file));
   chmodSync(path.join(root, 'scripts/asb'), 0o755);
-  writeFileSync(path.join(root, 'package.json'), info ?? JSON.stringify({ name: 'agent-switch-board', version, type: 'module' }));
+  writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'agent-switch-board', version, type: 'module' }));
   mkdirSync(path.join(root, 'programs'));
   const list = Object.fromEntries(Object.entries(archives).map(([name, bytes]) => [name, sha256(bytes)]));
   writeFileSync(path.join(root, 'programs/sha256.json'), text ?? JSON.stringify({ ...list, ...hashes }));
@@ -49,7 +49,7 @@ function makePackage({ archives = { [system]: archive({ asb: program('asb') }) }
 }
 
 const environment = (env = {}) => {
-  const all = { ...process.env, ASB_NODE: '', npm_lifecycle_event: '', ...env };
+  const all = { ...process.env, npm_lifecycle_event: '', ...env };
   delete all.NODE_TEST_CONTEXT;
   return all;
 };
@@ -65,44 +65,19 @@ const isClean = (root) => assert.deepEqual(readdirSync(root).filter((name) => na
 test('the first start unpacks the programs of the package and runs asb with the same arguments, input, and end', () => {
   const root = makePackage({ archives: { [system]: archive({ asb: program('asb', 'cat; echo problem >&2; exit 7'), 'asb-board': program('board'), 'asb-tray': program('tray') }) } });
   const first = run(root, 'scripts/asb.mjs', ['engine', 'two words'], { input: 'text' });
-  assert.deepEqual(first, { status: 7, signal: null, stdout: `asb [engine two words] ${process.execPath}\ntext`, stderr: 'problem\n' });
+  assert.deepEqual(first, { status: 7, signal: null, stdout: `asb [engine two words]\ntext`, stderr: 'problem\n' });
   for (const file of ['bin/asb', 'bin/asb-board', 'bin/asb-tray', 'bridge/bin/asb']) assert.equal(statSync(path.join(root, file)).mode & 0o777, 0o755, file);
   isClean(root);
   // The archive stays for the other machines of a group, and the next start does not read it.
   writeFileSync(path.join(root, `programs/${system}.tar.gz`), 'other bytes');
-  assert.equal(run(root, 'scripts/asb.mjs').stdout, `asb [] ${process.execPath}\n`);
-});
-
-test('the program gets the ASB_NODE of the user, or this Node.js when that one is no program', () => {
-  const folder = path.join(home, `nodes-${++number}`);
-  const [own, data] = ['own/node', 'data/node'].map((name) => path.join(folder, name));
-  for (const [file, mode] of [[own, 0o755], [data, 0o644]]) {
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, '', { mode });
-  }
-  const plan = JSON.stringify({ directory: folder, build: 'b'.repeat(40) });
-  for (const [script, args] of [['asb-update.mjs', [plan]], ['asb.mjs', []], ['asb-package.mjs', []], ['asb-desktop.mjs', []]]) {
-    const root = makePackage();
-    for (const [node, wanted] of [[own, own], ['', process.execPath], [path.join(folder, 'gone/node'), process.execPath], [data, process.execPath], [folder, process.execPath]]) {
-      const { status, stdout } = run(root, `scripts/${script}`, args, { env: { ASB_NODE: node } });
-      assert.deepEqual([status, stdout.endsWith(`] ${wanted}\n`)], [0, true], `${script} ${node}: ${stdout}`);
-    }
-  }
+  assert.equal(run(root, 'scripts/asb.mjs').stdout, `asb []\n`);
 });
 
 test('npm starts the script through a link', () => {
   const root = makePackage();
   const link = path.join(root, 'asb-link');
   symlinkSync(path.join(root, 'scripts/asb.mjs'), link);
-  assert.equal(run(root, 'asb-link', ['open']).stdout, `asb [open] ${process.execPath}\n`);
-});
-
-test('each other script gives its own command to asb', () => {
-  const root = makePackage();
-  const said = (script, args) => run(root, script, args).stdout.replace(` ${process.execPath}\n`, '');
-  assert.equal(said('scripts/asb-package.mjs', ['build', 'my folder']), 'asb [asb-package build my folder]');
-  assert.equal(said('scripts/asb-desktop.mjs', ['other']), 'asb []');
-  assert.equal(said('scripts/asb-desktop.mjs', ['--follow', '1']), 'asb [--follow]');
+  assert.equal(run(root, 'asb-link', ['open']).stdout, `asb [open]\n`);
 });
 
 // The environment that changes functions of Node.js before a script loads.
@@ -122,18 +97,16 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 test('a signal directly after the start of the program goes to the program', async () => {
   // The spawn comes back only after the first output and the signal.
   const env = preload('const { spawn } = child; child.spawn = (...args) => { const program = spawn(...args); sleep(400); return program; };');
-  for (const script of ['asb.mjs', 'asb-package.mjs', 'asb-desktop.mjs']) {
-    for (const signal of ['SIGTERM', 'SIGINT', 'SIGQUIT']) {
-      const root = makePackage({ archives: { [system]: archive({ asb: program('asb', `trap 'exit 5' ${signal.slice(3)}; echo "pid $$"; while :; do sleep 0.05; done`) }) } });
-      const child = spawn(process.execPath, [path.join(root, 'scripts', script), 'run'], { stdio: ['ignore', 'pipe', 'ignore'], env: environment(env) });
-      let text = '';
-      child.stdout.on('data', (chunk) => { text += chunk; if (/pid \d+\n/.test(text)) child.kill(signal); });
-      await once(child, 'exit');
-      const pid = Number(/pid (\d+)/.exec(text)[1]);
-      const isLeft = alive(pid);
-      if (isLeft) process.kill(pid, 'SIGKILL');
-      assert.deepEqual([isLeft, child.exitCode, child.signalCode], [false, 5, null], `${script} ${signal}`);
-    }
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGQUIT']) {
+    const root = makePackage({ archives: { [system]: archive({ asb: program('asb', `trap 'exit 5' ${signal.slice(3)}; echo "pid $$"; while :; do sleep 0.05; done`) }) } });
+    const child = spawn(process.execPath, [path.join(root, 'scripts/asb.mjs'), 'run'], { stdio: ['ignore', 'pipe', 'ignore'], env: environment(env) });
+    let text = '';
+    child.stdout.on('data', (chunk) => { text += chunk; if (/pid \d+\n/.test(text)) child.kill(signal); });
+    await once(child, 'exit');
+    const pid = Number(/pid (\d+)/.exec(text)[1]);
+    const isLeft = alive(pid);
+    if (isLeft) process.kill(pid, 'SIGKILL');
+    assert.deepEqual([isLeft, child.exitCode, child.signalCode], [false, 5, null], signal);
   }
 });
 
@@ -165,26 +138,12 @@ test('a start removes the work folder of a start that was killed, and not the on
 test('a package that lost only bin/asb gets it back', () => {
   const root = makePackage({ archives: { [system]: archive({ asb: program('asb'), 'asb-board': program('board') }) } });
   for (const lost of ['bin/asb', 'bin/asb-board', 'bridge/bin/asb', 'bin/asb']) {
-    assert.equal(run(root, 'scripts/asb.mjs', ['list']).stdout, `asb [list] ${process.execPath}\n`);
+    assert.equal(run(root, 'scripts/asb.mjs', ['list']).stdout, `asb [list]\n`);
     rmSync(path.join(root, lost));
   }
-  assert.equal(run(root, 'scripts/asb.mjs', ['list']).stdout, `asb [list] ${process.execPath}\n`);
+  assert.equal(run(root, 'scripts/asb.mjs', ['list']).stdout, `asb [list]\n`);
   assert.ok(has(root, 'bin/asb') && has(root, 'bridge/bin/asb'));
   isClean(root);
-});
-
-test('a start through a link does nothing, as in 1.x', () => {
-  const root = makePackage();
-  const linked = path.join(home, `linked-${++number}`);
-  symlinkSync(root, linked);
-  const nothing = { status: 0, signal: null, stdout: '', stderr: '' };
-  for (const script of ['scripts/asb-package.mjs', 'scripts/asb-desktop.mjs']) {
-    symlinkSync(path.join(root, script), path.join(root, 'link.mjs'));
-    assert.deepEqual([run(linked, script, ['zz']), run(root, 'link.mjs', ['zz'])], [nothing, nothing], script);
-    rmSync(path.join(root, 'link.mjs'));
-  }
-  assert.ok(!has(root, 'bin'));
-  assert.equal(run(linked, 'scripts/asb.mjs').status, 0);
 });
 
 test('a signal goes to the program, and the script ends with the signal that ended the program', async () => {
@@ -266,9 +225,9 @@ print(text.decode().replace('\r', '').replace('^C', '').split('ready\n')[1], os.
 
 test('the static program runs when the other one does not start on this system', () => {
   const root = makePackage({ archives: { [system]: archive({ asb: '#!/no/loader\n', 'asb-musl': program('musl') }) } });
-  assert.equal(run(root, 'scripts/asb.mjs', ['list']).stdout, `musl [list] ${process.execPath}\n`);
+  assert.equal(run(root, 'scripts/asb.mjs', ['list']).stdout, `musl [list]\n`);
   const launched = spawnSync(path.join(root, 'scripts/asb'), ['list'], { encoding: 'utf8', env: environment() });
-  assert.equal(launched.stdout, 'musl [list] \n');
+  assert.equal(launched.stdout, 'musl [list]\n');
   const none = makePackage({ archives: { [system]: archive({ asb: '#!/no/loader\n', 'asb-musl': '#!/no/loader\n' }) } });
   assert.deepEqual(run(none, 'scripts/asb.mjs'), { status: 1, signal: null, stdout: '', stderr: 'The ASB program does not start on this system.\n' });
   assert.ok(!has(none, 'bin') && !has(none, 'bridge/bin'));
@@ -276,20 +235,20 @@ test('the static program runs when the other one does not start on this system',
 });
 
 test('scripts/asb asks asb.mjs for the programs, or says that they are missing', () => {
-  const root = makePackage();
-  const launch = (env) => spawnSync(path.join(root, 'scripts/asb'), ['one', 'two words'], { encoding: 'utf8', env: environment(env) });
-  // An old Node.js, and one that does not start: the next place counts, and the program gets this one.
+  // An old Node.js, and one that does not start: the next place counts.
   const places = path.join(home, `places-${++number}`);
   for (const [name, text] of [['old/node', `exec '${process.execPath}' --import 'data:text/javascript,Object.defineProperty(process,"versions",{value:{node:"12.22.0"}})' "$@"`],
     ['broken/node', 'echo SyntaxError >&2; exit 1'], ['home/.local/bin/node', `exec '${process.execPath}' "$@"`]]) {
     mkdirSync(path.dirname(path.join(places, name)), { recursive: true });
     writeFileSync(path.join(places, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
   }
-  const env = { ASB_NODE: path.join(places, 'broken/node'), PATH: `${places}/old:${process.env.PATH}`, HOME: path.join(places, 'home') };
-  const found = launch(env);
-  assert.deepEqual([found.status, found.stdout, found.stderr], [0, `asb [one two words] ${places}/home/.local/bin/node\n`, '']);
-  assert.ok(has(root, 'bin/asb'));
-  assert.equal(launch({ ASB_NODE: process.execPath }).stdout, `asb [one two words] ${process.execPath}\n`);
+  for (const folder of ['old', 'broken']) {
+    const root = makePackage();
+    const env = environment({ PATH: `${places}/${folder}:${process.env.PATH}`, HOME: path.join(places, 'home') });
+    const { status, stdout, stderr } = spawnSync(path.join(root, 'scripts/asb'), ['one', 'two words'], { encoding: 'utf8', env });
+    assert.deepEqual([status, stdout, stderr], [0, 'asb [one two words]\n', ''], folder);
+    assert.ok(has(root, 'bin/asb'));
+  }
 });
 
 test('a damaged archive or one with other names gives no program', () => {
@@ -300,13 +259,11 @@ test('a damaged archive or one with other names gives no program', () => {
     [{ list: 'null' }, `This file of the package is damaged: programs/${system}.tar.gz`],
     [{ archives: { [system]: archive({ other: program('other') }) } }, 'The package has no programs for this system.'],
   ]) {
-    for (const script of ['asb.mjs', 'asb-package.mjs', 'asb-desktop.mjs']) {
-      const root = makePackage(options);
-      const next = script !== 'asb-package.mjs' && error.includes('damaged') ? '. Install ASB again: npm install -g --install-links "github:Jamir-boop/ASB#semver:^2"' : '';
-      assert.deepEqual(run(root, `scripts/${script}`), { status: 1, signal: null, stdout: '', stderr: `${error}${next}\n` });
-      assert.ok(!has(root, 'bin'));
-      isClean(root);
-    }
+    const root = makePackage(options);
+    const next = error.includes('damaged') ? '. Install ASB again: npm install -g --install-links "github:Jamir-boop/ASB#semver:^2"' : '';
+    assert.deepEqual(run(root, 'scripts/asb.mjs'), { status: 1, signal: null, stdout: '', stderr: `${error}${next}\n` });
+    assert.ok(!has(root, 'bin'));
+    isClean(root);
   }
 });
 
@@ -318,7 +275,6 @@ test('a folder that is no release never downloads', () => {
     const reply = run(root, 'scripts/asb.mjs', ['engine', 'start']);
     assert.equal(reply.status, 1);
     assert.match(reply.stderr, refused);
-    assert.match(run(root, 'scripts/asb-package.mjs').stderr, new RegExp(`^This package has no programs for this system: ${system}\\.`));
   }
   const other = makePackage({ archives: { 'plan9-x64': archive({ asb: program('asb') }) } });
   assert.equal(run(other, 'scripts/asb.mjs').stderr, `ASB has no programs for this system: ${system}.\n`);
@@ -381,7 +337,7 @@ async function release(answer, use) {
   await once(server, 'listening');
   const address = `https://127.0.0.1:${server.address().port}`;
   // The scripts have no other address, so the test gives another `https.get`, also to the process for the archives of the other systems.
-  const start = (root, args, { script = 'scripts/asb.mjs', body = '', ...env } = {}) => spawn(process.execPath, [path.join(root, script), ...args], {
+  const start = (root, args, { body = '', ...env } = {}) => spawn(process.execPath, [path.join(root, 'scripts/asb.mjs'), ...args], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: environment({ NODE_EXTRA_CA_CERTS: cert, ...preload(`const { get } = https; https.get = (url, ...rest) => {
       if (url.startsWith('${RELEASE}/')) return get(url.replace('${RELEASE}', '${address}'), ...rest);
@@ -410,7 +366,7 @@ test('an npm install from GitHub gets the programs of all systems one time', asy
     const root = makePackage({ archives: { [system]: own, 'win32-x64': other }, saved: false });
     // Three starts at the same time download one time.
     const replies = await Promise.all([1, 2, 3].map((id) => get(root, [`start${id}`])));
-    replies.forEach((reply, index) => assert.deepEqual([reply.status, reply.stdout], [0, `asb [start${index + 1}] ${process.execPath}\n`], reply.stderr));
+    replies.forEach((reply, index) => assert.deepEqual([reply.status, reply.stdout], [0, `asb [start${index + 1}]\n`], reply.stderr));
     assert.deepEqual(replies.map((reply) => reply.stderr).filter(Boolean), [`ASB gets its programs one time from ${RELEASE}/\n`]);
     await until(() => has(root, 'programs/win32-x64.tar.gz'));
     assert.deepEqual([...asked].sort(), Object.keys(files).flatMap((name) => [name, `files/${name}`]).sort());
@@ -460,7 +416,7 @@ test('a start does not wait for the archives of the other systems, and they come
     for (const args of [['open'], ['asb-features']]) {
       const root = makePackage({ archives: { [system]: own, 'win32-x64': own }, saved: false });
       const reply = await get(root, args, { npm_lifecycle_event: args[0] === 'open' ? '' : 'postinstall' });
-      assert.deepEqual([reply.status, reply.stdout], [0, `asb [${args}] ${process.execPath}\n`]);
+      assert.deepEqual([reply.status, reply.stdout], [0, `asb [${args}]\n`]);
       assert.ok(!has(root, 'programs/win32-x64.tar.gz'));
       await until(() => waiting.length);
       waiting.pop().end(own);
@@ -516,7 +472,7 @@ test('a start that stood still during its download leaves the download of anothe
         assert.equal(child.exitCode, 0, stderr);
         assert.doesNotMatch(stderr, /cannot get/);
       }
-      assert.deepEqual([asked.length, first.stdout, second.stdout], [2, ...[1, 2].map(() => `asb [open] ${process.execPath}\n`)]);
+      assert.deepEqual([asked.length, first.stdout, second.stdout], [2, ...[1, 2].map(() => `asb [open]\n`)]);
       isClean(root);
     });
   }
@@ -547,7 +503,7 @@ test('of all starts that see the folder of a killed start, one downloads', async
         if (isFirst && String(file).endsWith('.download')) { isFirst = false; fs.writeFileSync('${seen}/' + process.pid, ''); for (let turn = 0; turn < 500 && fs.readdirSync('${seen}').length < 4; turn += 1) sleep(10); }
         return info; };`;
     const replies = await Promise.all([1, 2, 3, 4].map(() => get(root, ['open'], { body })));
-    assert.deepEqual(replies.map((reply) => [reply.status, reply.stdout]), replies.map(() => [0, `asb [open] ${process.execPath}\n`]), JSON.stringify(replies));
+    assert.deepEqual(replies.map((reply) => [reply.status, reply.stdout]), replies.map(() => [0, `asb [open]\n`]), JSON.stringify(replies));
     assert.equal(asked.length, 1);
     isClean(root);
   });
@@ -568,65 +524,4 @@ test('a signal during the download leaves nothing', async () => {
       isClean(root);
     }
   });
-});
-
-test('the desktop entry of an npm install of 1.x gets the programs', async () => {
-  const own = archive({ asb: program('asb') });
-  await release((name, response) => response.end(own), async ({ asked, get }) => {
-    const root = makePackage({ archives: { [system]: own }, saved: false });
-    const reply = await get(root, [], { script: 'scripts/asb-desktop.mjs' });
-    assert.deepEqual([reply.status, reply.stdout, asked], [0, `asb [] ${process.execPath}\n`, [`${system}.tar.gz`]]);
-  });
-});
-
-test('the update script starts the updater, or saves its error for the old engine', () => {
-  const build = 'b'.repeat(40);
-  const update = (options, folder = build) => {
-    const directory = path.join(home, `update ${++number}`);
-    const root = makePackage(options);
-    mkdirSync(path.join(directory, build), { recursive: true });
-    const plan = JSON.stringify({ kind: 'user', directory, build: folder, from: 'a'.repeat(40) });
-    return { directory, root, plan, reply: run(root, 'scripts/asb-update.mjs', [plan]) };
-  };
-  const good = update({});
-  assert.deepEqual([good.reply.status, good.reply.stdout], [0, `asb [asb-update ${good.plan}] ${process.execPath}\n`]);
-  // The program deletes its folder and writes the state.
-  assert.deepEqual(readdirSync(good.directory), [build]);
-  for (const [options, error] of [
-    [{ hashes: { [system]: sha256('other') } }, `This file of the package is damaged: programs/${system}.tar.gz`],
-    ...['', '{"linux-', 'null'].map((list) => [{ list }, `This file of the package is damaged: programs/${system}.tar.gz`]),
-    [{ archives: {} }, `ASB has no programs for this system: ${system}.`],
-    [{ archives: { [system]: archive({ asb: '#!/no/loader\n' }) } }, 'The ASB program does not start on this system.'],
-  ]) {
-    const { directory, reply } = update(options);
-    assert.equal(reply.status, 1);
-    assert.deepEqual(readdirSync(directory), ['state.json']);
-    const { startedAtMs, ...state } = JSON.parse(readFileSync(path.join(directory, 'state.json'), 'utf8'));
-    assert.deepEqual(state, { schema: 1, state: 'failed', build, from: 'a'.repeat(40), error });
-    assert.ok(Date.now() - startedAtMs < 60_000);
-  }
-  // Windows, where a virus scanner keeps a file of the package busy: the result of the updater stays.
-  const saved = '{"state":"done"}';
-  const directory = path.join(home, `update ${++number}`);
-  const windowsPackage = makePackage();
-  const updater = path.join(windowsPackage, 'bin/asb.exe');
-  mkdirSync(path.dirname(updater));
-  writeFileSync(updater, `#!/bin/sh\nprintf '%s' '${saved}' > '${directory}/state.json'\n`, { mode: 0o755 });
-  mkdirSync(path.join(directory, build), { recursive: true });
-  const env = preload(`Object.defineProperty(process, 'platform', { value: 'win32' });
-    const { rmSync } = fs; fs.rmSync = (file, options) => { if (String(file).endsWith('${build}')) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); rmSync(file, options); };`);
-  const busy = run(windowsPackage, 'scripts/asb-update.mjs', [JSON.stringify({ directory, build, from: 'a'.repeat(40) })], { env });
-  assert.match(busy.stderr, /EBUSY/);
-  assert.equal(readFileSync(path.join(directory, 'state.json'), 'utf8'), saved);
-  // As 1.x: the log has the error, and no program starts and no state is saved. So the old engine says that the update did not finish.
-  for (const [text, error] of [['{"version": }', 'SyntaxError: Unexpected token \'}\''], ['', 'SyntaxError: Unexpected end of JSON input'], ['null', 'TypeError: Cannot read properties of null']]) {
-    const damaged = update({ info: text });
-    assert.deepEqual([damaged.reply.status, damaged.reply.stdout], [1, '']);
-    assert.ok(damaged.reply.stderr.includes(error), damaged.reply.stderr);
-    assert.deepEqual(readdirSync(damaged.directory), [build]);
-    assert.ok(!has(damaged.root, 'bin'));
-  }
-  const outside = update({}, '../other');
-  assert.equal(outside.reply.status, 1);
-  assert.deepEqual(readdirSync(outside.directory), [build]);
 });

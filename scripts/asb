@@ -7,9 +7,8 @@ ASB_ROOT=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
 ASB_PROGRAM="$ASB_ROOT/bin/asb"
 if [ ! -x "$ASB_PROGRAM" ] && [ ! -x "$ASB_ROOT/bin/asb-musl" ]; then
   # npm can install ASB without its programs. asb.mjs gets them, or says what to do.
-  for ASB_CANDIDATE in "${ASB_NODE:-}" "$(command -v node || true)" "${HOME:-}/.local/bin/node" /home/linuxbrew/.linuxbrew/bin/node /usr/local/bin/node /usr/bin/node; do
+  for ASB_CANDIDATE in "$(command -v node || true)" "${HOME:-}/.local/bin/node" /home/linuxbrew/.linuxbrew/bin/node /usr/local/bin/node /usr/bin/node; do
     if [ -n "$ASB_CANDIDATE" ] && [ -x "$ASB_CANDIDATE" ] && "$ASB_CANDIDATE" -e 'process.exit(Number(process.versions.node.split(".")[0]) < 20 ? 1 : 0)' >/dev/null 2>&1; then
-      export ASB_NODE="$ASB_CANDIDATE"
       exec "$ASB_CANDIDATE" "$ASB_ROOT/scripts/asb.mjs" "$@"
     fi
   done

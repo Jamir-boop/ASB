@@ -186,7 +186,7 @@ fn alma_linux_without_openssl_prints_the_command_and_exits_with_1_and_the_json_h
     );
     assert_eq!(
         data["commands"],
-        json!({ "required": ["sudo", "dnf", "install", "openssl"], "optional": null, "node": null, "firewall": [] })
+        json!({ "required": ["sudo", "dnf", "install", "openssl"], "optional": null, "firewall": [] })
     );
     assert_eq!(
         data["checks"][0],
@@ -639,10 +639,7 @@ fn windows_with_the_board_ready_prints_the_windows_checks_and_no_commands() {
         json!({ "name": "Windows 11 Pro", "id": null, "versionId": "10.0.26200", "family": "windows", "mode": "normal" })
     );
     assert_eq!(data["board"], json!({ "ok": true, "reason": "" }));
-    assert_eq!(
-        data["commands"],
-        json!({ "required": null, "optional": null, "node": null, "firewall": [], "msys2": null })
-    );
+    assert_eq!(data["commands"], json!({ "required": null, "optional": null, "firewall": [], "msys2": null }));
     assert_eq!(fake.collect().advice, Vec::<String>::new());
     // Windows reads no os-release.
     assert_eq!(*fake.reads.borrow(), Vec::<String>::new());
@@ -707,13 +704,16 @@ fn windows_with_msys2_but_without_the_board_packages_prints_only_the_pacman_line
             assert_eq!(report.commands.msys2, None);
         }
     }
-    // Another folder than the one of MSYS2 has no pacman, and another file than python.exe does not name it.
-    let other_files = ["D:\\msys64\\ucrt64\\bin\\python3.exe", "D:\\msys64\\ucrt64\\bin/python.exe"];
-    for python in ["C:\\Python\\python.exe", "\\ucrt64\\bin\\python.exe"].into_iter().chain(other_files) {
+    // Another folder than the one of MSYS2 has no pacman, and each file of its folder names it.
+    for (python, root) in [
+        ("C:\\Python\\python.exe", MSYS2),
+        ("\\ucrt64\\bin\\python.exe", MSYS2),
+        ("D:\\msys64\\ucrt64\\bin/python3.exe", "D:\\msys64"),
+    ] {
         let mut fake = windows(MSYS2, &[]);
         set_board(&mut fake, None, None, None);
         fake.set_env("ASB_PYTHON", python);
-        assert_eq!(fake.lines().last().unwrap(), &pacman(MSYS2, "-S"));
+        assert_eq!(fake.lines().last().unwrap(), &pacman(root, "-S"));
     }
 }
 

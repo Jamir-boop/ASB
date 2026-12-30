@@ -1,6 +1,4 @@
-//! The tests of `runUpdate` in `test/machine-update.test.mjs`, each with the names of 1.26.0 and of 2.x. The calls have the names of 1.26.0 (`World::plain`).
-
-use std::sync::LazyLock;
+//! The steps of an update on a made-up machine.
 
 use asb::updater::{NOT_BACK, WENT_BACK};
 use asb_core::machine_group::AsbVersion;
@@ -11,11 +9,9 @@ use asb_engine::update::{MachineUpdate, UpdateOptions};
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
-use super::world::{Names, Played, World};
+use super::world::{Played, World};
 use super::*;
 
-static LINES: LazyLock<Value> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../fixtures/update-lines.json")).unwrap());
 const SHOW: &str = "systemctl --user show -p MainPID --value asb.service | 120000";
 const RESTART: &str = "systemctl --user restart asb.service | 120000";
 const STOP: &str = "<home>/bin/asb engine stop | 120000";
@@ -26,8 +22,7 @@ fn story(platform: &str, changes: Value) -> Value {
     let is_windows = platform == "win32";
     let mut story = json!({
         "platform": platform, "kind": if is_windows { "npm" } else { "user" }, "processes": [], "steps": {}, "launcher": !is_windows,
-        "noLauncherFile": false, "mainPid": "5000077\n", "npm": "next", "changes": ["build"], "packs": { "new": true, "old": true },
-        "starts": { "new": 0, "old": 0 }, "replyMs": 0, "spawnError": false,
+        "mainPid": "5000077\n", "npm": true, "programs": true, "starts": { "new": 0, "old": 0 },
     });
     for (name, value) in changes.as_object().unwrap() {
         story[name] = value.clone();
@@ -49,20 +44,18 @@ fn wait<T>(work: impl Future<Output = T>) -> T {
 }
 
 fn each(story: &Value, check: impl Fn(Played)) {
-    for names in [Names::Of1x, Names::Of2x] {
-        let world = World::new(story, &LINES, names);
-        let asb = AsbVersion { build: OLD.into(), ..AsbVersion::default() };
-        let options = UpdateOptions::new(asb, &world.root, &Env::new(), Platform::Linux, "/home");
-        let engine = MachineUpdate::new(UpdateOptions { directory: world.directory.clone(), ..options });
-        wait(async { engine.mark_tried(NEW).await }).unwrap();
-        let played = world.play();
-        // The old engine shows the failure, and its automatic update does not take this build again.
-        let (_, error, _) = state(&played);
-        let failed = UpdateStatus { state: UpdateState::Failed, error: (&*error).into() };
-        assert_eq!(wait(async { engine.state().await }), if played.is_done { UpdateStatus::default() } else { failed });
-        assert!(wait(async { engine.tried(NEW).await }));
-        check(played);
-    }
+    let world = World::new(story);
+    let asb = AsbVersion { build: OLD.into(), ..AsbVersion::default() };
+    let options = UpdateOptions::new(asb, &world.root, &Env::new(), Platform::Linux, "/home");
+    let engine = MachineUpdate::new(UpdateOptions { directory: world.directory.clone(), ..options });
+    wait(async { engine.mark_tried(NEW).await }).unwrap();
+    let played = world.play();
+    // The old engine shows the failure, and its automatic update does not take this build again.
+    let (_, error, _) = state(&played);
+    let failed = UpdateStatus { state: UpdateState::Failed, error: (&*error).into() };
+    assert_eq!(wait(async { engine.state().await }), if played.is_done { UpdateStatus::default() } else { failed });
+    assert!(wait(async { engine.tried(NEW).await }));
+    check(played);
 }
 
 /// The calls without the search of processes.
@@ -72,9 +65,7 @@ fn calls(played: &Played) -> Vec<String> {
 }
 
 fn install(folder: &str) -> String {
-    format!(
-        "/node/bin/node <update>/<build>/{folder}/scripts/asb-package.mjs install | XDG_DATA_HOME=<home>/share | 300000"
-    )
+    format!("<update>/<build>/{folder}/scripts/asb --package install | XDG_DATA_HOME=<home>/share | 300000")
 }
 
 /// What the updater says at its end, and the build that is installed then.
@@ -173,7 +164,7 @@ fn an_update_that_cannot_go_back_says_so() {
 const NPM: &str = "C:/node/node.exe C:/node/node_modules/npm/bin/npm-cli.js";
 
 fn windows_asb(word: &str) -> String {
-    format!("C:/node/node.exe <root>/scripts/asb.mjs engine {word} | 120000")
+    format!("<root>/bin/asb.exe engine {word} | 120000")
 }
 
 fn pack(from: &str, to: &str) -> String {
@@ -189,7 +180,7 @@ fn end(pid: i32, is_forced: bool) -> String {
     format!("taskkill {}/PID {pid} | 120000", if is_forced { "/F " } else { "" })
 }
 
-const OPEN: &str = "open -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"<root>/scripts/asb-tray.ps1\" \"C:/node/node.exe\" -Open";
+const OPEN: &str = "open <root>/bin/asb-tray.exe -Open";
 
 fn windows_engine(stop: &Value) -> [Value; 3] {
     [(5_000_011, "tray"), (5_000_012, "engine"), (5_000_013, "relay")]
@@ -200,11 +191,11 @@ fn windows_engine(stop: &Value) -> [Value; 3] {
 fn the_windows_updater_stops_the_engine_closes_the_board_before_the_install_and_opens_it_again() {
     let mut processes = windows_engine(&json!(900)).to_vec();
     processes.push(process(5_000_014, "opener", Value::Null, json!(0), Value::Null));
-    processes.push(process(5_000_015, "launcher", Value::Null, json!(0), Value::Null));
+    processes.push(process(5_000_015, "npmLauncher", Value::Null, json!(0), Value::Null));
     processes.push(process(5_000_021, "board", Value::Null, json!(0), Value::Null));
     each(&story("win32", json!({ "processes": processes })), |played| {
         let ends = [end(5_000_021, false), end(5_000_021, true), end(5_000_014, true), end(5_000_015, true)];
-        let start = [pack("package/", "new"), windows_asb("stop")];
+        let start = [pack("package", "new"), windows_asb("stop")];
         let wanted = [&start[..], &ends, &[npm_install("new"), windows_asb("install"), OPEN.into()]].concat();
         assert_eq!(calls(&played), wanted);
         assert_eq!(state(&played), done());
@@ -216,7 +207,7 @@ fn the_windows_updater_installs_the_old_asb_again_when_the_new_engine_does_not_s
     // The new engine hangs: its stop command ends nothing.
     let mut processes = windows_engine(&json!(0)).to_vec();
     processes.push(process(5_000_021, "board", json!(0), json!(0), Value::Null));
-    for (pid, name) in [(5_000_031, "tray"), (5_000_032, "engine"), (5_000_033, "relay")] {
+    for (pid, name) in [(5_000_031, "tray"), (5_000_032, "npmEngine"), (5_000_033, "relay")] {
         let mut new = process(pid, name, Value::Null, json!(0), json!(0));
         new["isOfNew"] = json!(true);
         processes.push(new);
@@ -224,7 +215,7 @@ fn the_windows_updater_installs_the_old_asb_again_when_the_new_engine_does_not_s
     let changes = json!({ "processes": processes, "starts": { "new": null, "old": 0 }, "steps": { "engine-install": failed("after") } });
     each(&story("win32", changes), |played| {
         let wanted = [
-            pack("package/", "new"),
+            pack("package", "new"),
             windows_asb("stop"),
             end(5_000_021, false),
             npm_install("new"),
@@ -270,8 +261,12 @@ fn a_windows_update_that_replaces_nothing_starts_the_old_engine_again_and_opens_
         assert_eq!(calls(&played)[1..], [windows_asb("stop"), windows_asb("start")]);
         assert_eq!(state(&played), failure("The old ASB engine did not stop."));
     });
-    each(&story("win32", json!({ "processes": stuck, "npm": "none" })), |played| {
+    each(&story("win32", json!({ "processes": stuck, "npm": false })), |played| {
         assert_eq!(calls(&played), [windows_asb("start")]);
         assert_eq!(state(&played), failure("ASB did not find npm."));
+    });
+    // npm installed it without its programs, and `asb.mjs` gets them.
+    each(&story("win32", json!({ "npm": false, "programs": false })), |played| {
+        assert_eq!(calls(&played), ["C:/node/node.exe <root>/scripts/asb.mjs engine start | 120000"]);
     });
 }

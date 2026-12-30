@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use asb_core::js;
 use asb_tray::windows_state::request::{post, post_with_limit, result_of};
-use asb_tray::windows_state::{Icon, Item, MENU, NO_WINDOW, Program, Start, System, TITLE, Tray};
+use asb_tray::windows_state::{Icon, Item, MENU, NO_WINDOW, Program, Start, System, Tray};
 use serde_json::{Value, json};
 
 const LEFT_UP: u32 = 0x202;
@@ -262,8 +262,6 @@ fn the_tray_starts_asb_with_the_environment_of_1_26_0() {
     }
 }
 
-/// `the tray script assigns no value to its switch parameter` and
-/// `the -Open branch waits 30 s for the launcher and shows the text of the tray balloon in a message box on exit code 3`
 #[test]
 fn the_switch_open_only_starts_the_launcher() {
     let start = |arguments: &[&str]| Start::of_arguments(arguments.iter().map(Into::into));
@@ -283,23 +281,6 @@ fn the_switch_open_only_starts_the_launcher() {
     tray.system.process_ends(0, 3);
     tray.ended(2);
     assert_eq!(*tray.system.log.borrow().last().unwrap(), format!("balloon 10000 ASB Warning {NO_WINDOW}"));
-    let text = |name: &str| std::fs::read_to_string(package_file(name)).unwrap().replace("\r\n", "\n");
-    let script = text("scripts/asb-tray.ps1");
-    assert!(script.contains("\nparam([string]$Node = '', [switch]$Open)\n"));
-    assert_eq!(script.matches("[switch]").count(), 1);
-    // PowerShell takes the names of its variables in any case.
-    for after in script.to_lowercase().split("$open").skip(1) {
-        assert!(!after.trim_start().starts_with('='), "{after}");
-    }
-    let last =
-        "\nif ($Open) { Start-Process -FilePath $tray -ArgumentList '-Open' } else { Start-Process -FilePath $tray }";
-    assert!(script.trim_end().ends_with(last) && !script.contains("exit"));
-    // Only Windows has the message box. `tests/windows/check-tray.ps1` looks at the real one.
-    let program = text("rust/crates/asb-tray/src/windows.rs");
-    let open = program.split_once("\nfn open() ").unwrap().1.split_once("\n}\n").unwrap().0;
-    let message_box = "MessageBoxW(null_mut(), wide(NO_WINDOW).as_ptr(), wide(TITLE).as_ptr(), MB_OK | MB_ICONWARNING)";
-    assert!(open.contains(message_box) && open.ends_with("\n    Ok(0)"), "{open}");
-    assert_eq!(TITLE, "ASB");
 }
 
 #[test]

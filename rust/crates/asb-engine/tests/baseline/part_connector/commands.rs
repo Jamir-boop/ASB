@@ -119,22 +119,17 @@ impl Running {
     }
 }
 
-/// Findings 1 to 3 and 12: `run` tells what it does, removes the old lists of Claude Duet, sees a changed file, keeps the last good one, and saves the
+/// Findings 1 to 3 and 12: `run` tells what it does, sees a changed file, keeps the last good one, and saves the
 /// counts at its end.
 #[test]
 fn run_serves_the_config_of_the_moment_and_saves_the_counts_at_its_end() {
     limited(async {
         let one = json!({ "default": entry("a", json!({})) });
-        let run = start_run(one, |home| {
-            std::fs::create_dir_all(at(home, "state/asb/duet")).unwrap();
-            std::fs::write(at(home, "state/asb/duet/default.json"), "{}").unwrap();
-        })
-        .await;
+        let run = start_run(one, |_| {}).await;
         let port = run.port;
         let listening =
             format!("ASB connector: listening on http://127.0.0.1:{port} for 1 label(s). Stop it with Ctrl+C.");
         assert_eq!((run.cli.out.all(), run.cli.err.all()), (vec![listening], Vec::new()));
-        assert!(!std::path::Path::new(&at(&run.cli.home, "state/asb/duet")).exists());
         assert_eq!((run.ping("a").await, run.ping("c").await), (200, 404));
         // A label that was paired later works at once.
         run.cli.write_config(&on_port(port, three_accounts()["connectors"].clone()));
@@ -391,79 +386,6 @@ fn sigterm_during_send_message_still_sends_the_post() {
         assert_eq!(sent.len(), 1, "expected POST to /phone/v1/threads/s1/message, got {sent:?}");
         assert_eq!(sent[0].0, "POST /phone/v1/threads/s1/message");
         assert!(sent[0].1.contains("Still sent"), "{}", sent[0].1);
-    });
-}
-
-/// R3: deleting `<state>/duet` tries `rmdir` first so a read-only parent keeps inner files and names `rmdir`,
-/// `read-only` child folders report `unlink`, shut folders report `scandir`, and symlinks are not followed.
-#[cfg(unix)]
-#[test]
-fn remove_old_duet_lists_matches_node_rm_order_and_errors() {
-    use std::os::unix::fs::PermissionsExt as _;
-    let chmod = |path: &str, mode: u32| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
-    limited(async {
-        // 1. Read-only parent keeps inner files and reports `rmdir '<duet>'`.
-        let folder = short_folder();
-        let cli = Cli::new(folder.path().to_str().unwrap());
-        let parent = at(&cli.home, "state/asb");
-        let duet = at(&cli.home, "state/asb/duet");
-        let inner = at(&cli.home, "state/asb/duet/a");
-        std::fs::create_dir_all(&duet).unwrap();
-        std::fs::write(&inner, "keep").unwrap();
-        chmod(&parent, 0o500);
-        let code = cli.run(&["unpair"]).await;
-        let err = cli.err.all().join("\n");
-        let still_there = std::path::Path::new(&inner).exists();
-        chmod(&parent, 0o700);
-        assert_eq!(code, 1);
-        assert_eq!(err, format!("asb connector: EACCES: permission denied, rmdir '{duet}'"));
-        assert!(still_there, "inner file must not be deleted when rmdir on read-only parent fails");
-
-        // 2. Read-only child folder reports `unlink '<duet>/a/b'`, still deletes sibling `c`, and keeps `a/b`.
-        let folder2 = short_folder();
-        let cli2 = Cli::new(folder2.path().to_str().unwrap());
-        let a_dir = at(&cli2.home, "state/asb/duet/a");
-        let a_file = at(&cli2.home, "state/asb/duet/a/b");
-        let c_dir = at(&cli2.home, "state/asb/duet/c");
-        std::fs::create_dir_all(&a_dir).unwrap();
-        std::fs::create_dir_all(&c_dir).unwrap();
-        std::fs::write(&a_file, "x").unwrap();
-        std::fs::write(at(&cli2.home, "state/asb/duet/c/d"), "x").unwrap();
-        chmod(&a_dir, 0o500);
-        let code2 = cli2.run(&["unpair"]).await;
-        let err2 = cli2.err.all().join("\n");
-        let c_gone = !std::path::Path::new(&c_dir).exists();
-        let ab_kept = std::path::Path::new(&a_file).exists();
-        chmod(&a_dir, 0o700);
-        assert_eq!(code2, 1);
-        assert_eq!(err2, format!("asb connector: EACCES: permission denied, unlink '{a_file}'"));
-        assert!(c_gone && ab_kept, "c_gone={c_gone} ab_kept={ab_kept}");
-
-        // 3. Shut folder reports `scandir '<duet>'`.
-        let folder3 = short_folder();
-        let cli3 = Cli::new(folder3.path().to_str().unwrap());
-        let duet3 = at(&cli3.home, "state/asb/duet");
-        std::fs::create_dir_all(&duet3).unwrap();
-        std::fs::write(at(&cli3.home, "state/asb/duet/a"), "x").unwrap();
-        chmod(&duet3, 0o000);
-        let code3 = cli3.run(&["unpair"]).await;
-        let err3 = cli3.err.all().join("\n");
-        chmod(&duet3, 0o700);
-        assert_eq!(code3, 1);
-        assert_eq!(err3, format!("asb connector: EACCES: permission denied, scandir '{duet3}'"));
-
-        // 4. Symlink to a directory is removed without touching its target.
-        let folder4 = short_folder();
-        let cli4 = Cli::new(folder4.path().to_str().unwrap());
-        let duet4 = at(&cli4.home, "state/asb/duet");
-        let keep = at(&cli4.home, "keep");
-        std::fs::create_dir_all(&duet4).unwrap();
-        std::fs::create_dir_all(&keep).unwrap();
-        std::fs::write(at(&cli4.home, "keep/x"), "safe").unwrap();
-        std::os::unix::fs::symlink(&keep, at(&cli4.home, "state/asb/duet/link")).unwrap();
-        assert_eq!(cli4.run(&["unpair"]).await, 0);
-        assert!(!std::path::Path::new(&duet4).exists());
-        assert_eq!(std::fs::read_to_string(at(&cli4.home, "keep/x")).unwrap(), "safe");
     });
 }
 
