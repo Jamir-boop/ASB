@@ -93,7 +93,7 @@ Limits:
 
 Use ASB Bridge `0.11.0` or later with OpenCode 2 on Linux or Windows. Under an OpenCode dev build (for example the server that OpenCode Rune starts, version `0.0.0-dev-<n>`) it needs `0.11.1`.
 
-1. Run `asb bridge install --opencode`. OpenCode loads the plugin by itself. In one observation (OpenCode 2.4.0) a session that ran took the new plugin with no restart. If a session shows no card, start OpenCode again.
+1. Run `asb bridge install --opencode`. Then restart OpenCode.
 2. In Preferences > Phone, turn on **Allow phone access**, **Send message text to phones**, **Answer questions from phones**, and **Approve requests from phones**. Pair a phone with this PC or another machine in its group.
 
 - A shell permission request can show `Command` and `Folder`. A `write` or `edit` permission request for one file can show `File` (the resolved path) and `Size` (the content length or the old and new text lengths). A subagent request shows `for a subagent` in the title on the root session's card.

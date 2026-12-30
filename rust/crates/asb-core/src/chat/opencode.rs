@@ -358,7 +358,7 @@ fn turn_of(row: &Row, parts: &Parts, phone_sessions: &mut HashSet<String>) -> Op
 }
 
 fn peer_turn(text: &str, at_ms: f64, phone_sessions: &mut HashSet<String>) -> Option<RawTurn> {
-    // The first line from `peerHeader` in bridge/src/delivery.ts, including the legacy format in older messages.
+    // The first line from `peer_header` in asb-bridge/src/delivery.rs, including the legacy format in older messages.
     static HEADER: LazyLock<Regex> =
         LazyLock::new(|| pattern(r"^Peer message(?: \S+)? from (?:([^,\[\]\r\n]+), )?sessionId (\S+)\r?\n"));
     static LEGACY_HEADER: LazyLock<Regex> = LazyLock::new(|| {

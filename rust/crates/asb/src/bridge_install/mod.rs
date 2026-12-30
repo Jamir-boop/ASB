@@ -1,6 +1,6 @@
 //! `asb bridge`: installs, removes, and checks ASB Bridge in the agent apps.
 //!
-//! The entries of the apps start `asb` itself: Codex starts the program inside its plugin folder, and agy, mcode, and Pi start the private copy of
+//! The entries of the apps start `asb` itself: Codex starts the program inside its plugin folder, and agy, mcode, Pi, and OpenCode start the private copy of
 //! `program_copy`. An entry of 1.x starts Bun: it is never current, so an install replaces it.
 
 use std::fs::{self, Metadata};

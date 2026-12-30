@@ -9,7 +9,7 @@ This file compares the bridge with Claude Code's cross-session messaging. Source
 
 A live check against a real Claude peer last ran on 2.1.285. The wire format is a Claude internal with no compatibility promise.
 
-In the tables, `yes` means implemented, `partial` means some of the behavior, `no` means missing, and `n/a` means outside a local bridge. The Test column names the test files (without `.rs`) in `rust/crates/asb-bridge/tests/` and its folder `baseline/` that cover the row; `opencode` is `test/opencode.test.ts`, and `native` is a check with a real Codex (see [Testing](#testing)). `none` means no test.
+In the tables, `yes` means implemented, `partial` means some of the behavior, `no` means missing, and `n/a` means outside a local bridge. The Test column names the test files (without `.rs`) in `rust/crates/asb-bridge/tests/` and its folder `baseline/` that cover the row; `opencode` is `bridge/test/opencode.test.ts`, and `native` is a check with a real Codex (see [Testing](#testing)). `none` means no test.
 
 ## Wire contract
 
@@ -131,12 +131,12 @@ Exact member sends (Linux or Windows at both ends, Codex senders, `codex` and `c
 
 | Case | State | Note | Test |
 | --- | --- | --- | --- |
-| Discovery | yes | The plugin registers a root session on its first turn, on a bridge tool call, or at plugin start (updated in the last 30 minutes, at most 8). A subagent never registers; its tool call sends as its root. At most 24 sessions per server process. At the limit, the oldest receiver with no running turn, no held message, and no waiting idle notice goes first; the unregister after 12 hours idle uses the same rule (`canClose`). The plugin reads a session from OpenCode only for the event types that it handles. | opencode |
-| Names | yes | `opencode-<title>-<suffix>` or `opencode-<folder>-<suffix>`. The bridge ID is UUID v5 of `opencode:<session id>`, stable across restarts. The suffix lengthens on a clash. | opencode |
-| Delivery | yes | `ctx.session.synthetic` with delivery `steer`. `started` when idle, `steered` when running. A sender with any mode is delivered at once: no hold and no permission prompt. The stored policy stays `default`. | opencode |
-| Receipts | yes | The same receipt values as Codex. An OpenCode sender gets them on its inbox socket. | opencode |
+| Discovery | yes | The plugin registers a root session on its first turn, on a bridge tool call, or at plugin start (updated in the last 24 hours, at most 64). A subagent never registers; its tool call sends as its root. Each registered session has one helper process, which holds its receiver. At most 128 sessions per server process. At the limit, the oldest receiver with no running turn, no held message, and no waiting idle notice goes first; the unregister after 12 hours idle uses the same rule (`canClose`). The plugin reads a session from OpenCode only for the event types that it handles. | opencode |
+| Names | yes | `opencode-<title>-<suffix>` or `opencode-<folder>-<suffix>`. The bridge ID is UUID v5 of `opencode:<session id>`, stable across restarts. The suffix lengthens on a clash. | opencode, opencode_host |
+| Delivery | yes | `ctx.session.synthetic` with delivery `steer`. `started` when idle, `steered` when running. A sender with any mode is delivered at once: no hold and no permission prompt. The stored policy stays `default`. | opencode, opencode_host, pi_proc |
+| Receipts | yes | The same receipt values as Codex. An OpenCode sender gets them on its inbox socket. | opencode_host |
 | Windows proof limit | partial | Same named pipes, key files, and `auth` line as Codex. No exact-send proof for an OpenCode target, and a lost exact receipt for an OpenCode sender. | none |
-| Machine group label | yes | The wire keeps `claude` or `codex` only. A remote OpenCode session lists as `claude`. A local row reports `agent: opencode`. | opencode, engine |
+| Machine group label | yes | The wire keeps `claude` or `codex` only. A remote OpenCode session lists as `claude`. A local row reports `agent: opencode`. | opencode_host, engine |
 | Tools | yes | `list_sessions`, `send_message`, `status`. No `inbox` tool. The agent rule mode fills only the outgoing `from-mode`. | opencode |
 
 ### Delivery

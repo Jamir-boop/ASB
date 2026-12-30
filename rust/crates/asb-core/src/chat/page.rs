@@ -269,7 +269,7 @@ pub(super) fn without_reminders(text: &str) -> String {
     result + rest
 }
 
-/// The name and the session ID of the first line from `peerHeader` in bridge/src/delivery.ts, including the legacy format in older logs.
+/// The name and the session ID of the first line from `peer_header` in asb-bridge/src/delivery.rs, including the legacy format in older logs.
 pub(super) fn peer_header(line: &str) -> Option<(Option<&str>, &str)> {
     static HEADER: LazyLock<Regex> =
         LazyLock::new(|| pattern(r"^Peer message(?: \S+)? from (?:([^,\[\]\r\n]+), )?sessionId (\S+)$"));

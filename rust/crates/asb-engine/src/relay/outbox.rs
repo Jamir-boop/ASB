@@ -1,4 +1,4 @@
-//! One request to the outbox socket of a bridge receiver (Linux), next to its inbox `<name>.sock` (`bridge/src/platform.ts`).
+//! One request to the outbox socket of a bridge receiver (Linux), next to its inbox `<name>.sock` (`outbox_path` in `asb-bridge/src/platform.rs`).
 
 use std::fmt;
 #[cfg(unix)]

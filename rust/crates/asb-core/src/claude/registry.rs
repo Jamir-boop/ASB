@@ -46,7 +46,7 @@ pub(super) fn is_bridge_session(text: &str) -> bool {
 }
 
 /// Claude's rule for a Windows messaging address, `^\\\\\.\\pipe\\(?:LOCAL\\)?cc-msg-[0-9a-f]{32}$` in any case (`PEER_PIPE` in
-/// `bridge/src/platform.ts`): the name of the pipe in lower case.
+/// `asb-bridge/src/platform.rs`): the name of the pipe in lower case.
 fn peer_pipe_name(address: &str) -> Option<String> {
     let address = address.to_ascii_lowercase();
     let name = address.strip_prefix(PIPE_FOLDER)?;

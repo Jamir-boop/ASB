@@ -51,10 +51,10 @@ OpenCode has no `SessionStart` hook. The plugin registers a session at these tim
 
 1. The session runs a turn (`execution.started` of a root session).
 2. The session calls a bridge tool (`list_sessions`, `send_message`, or `status`).
-3. Plugin start: root sessions that are not archived and were updated in the last 30 minutes, newest first, at most 8.
-4. A location loads lazily: when OpenCode loads a session that registered before, its receiver comes back from state.
+3. Plugin start: root sessions that are not archived and were updated in the last 24 hours, newest first, at most 64.
+4. The helper process of a registered session ended by itself: at once, and then at most once a minute.
 
-A subagent session never registers. Its tool call sends as its root. A `session.created` event alone registers nothing: an untouched chat stays invisible, as in Codex. A `renamed` event refreshes the title. `succeeded`, `failed`, and `interrupted` mark the receiver idle and send idle notices. `archived` unregisters. `deleted` unregisters and removes the state file. When an OpenCode instance stops, only the sessions of that location unregister. After 12 hours of no activity a session unregisters and registers again on its next turn.
+At most 128 sessions stay registered in one OpenCode server process. A subagent session never registers. Its tool call sends as its root. A `session.created` event alone registers nothing: an untouched chat stays invisible, as in Codex. A `renamed` event refreshes the title. `succeeded`, `failed`, and `interrupted` mark the receiver idle and send idle notices. `archived` unregisters. `deleted` unregisters and removes the state file. When an OpenCode instance stops, only the sessions of that location unregister. After 12 hours of no activity a session unregisters and registers again on its next turn.
 
 ## Sources
 

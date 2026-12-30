@@ -219,6 +219,8 @@ After a kill, the store keeps old locks, questions, and tasks. ASB counts them o
 
 Another app can claim the link type `opencode`, so ASB checks that it belongs to the OpenCode app.
 
+The OpenCode plugin starts one helper process for each registered session. The helper holds the ASB Bridge of the session and gets no model key. Only the plugin reads the password of the OpenCode server.
+
 ### Session messages
 
 For the light between two cards, the engine gives only the two rows and the time, for two minutes and at most 50 messages. ASB counts a message at its receiver, so it counts once.
@@ -767,7 +769,7 @@ These are the Linux folders. [PRIVACY.md](docs/PRIVACY.md) has each file and its
 | `~/.cache/asb/` | Reader positions, usage scan, prices | You can delete it. |
 | `$XDG_RUNTIME_DIR/asb/` | Address and token of the running engine | Without this variable: `~/.local/state/asb/run/`. |
 | `~/.local/share/asb/` | The installed ASB, and programs for other machines of the group | An uninstall keeps files that somebody changed. |
-| `~/.local/share/asb-bridge/` | A private copy of `asb` for agy, MiniMax Code, and Pi | These apps save its path, and an update removes the package folder. |
+| `~/.local/share/asb-bridge/` | A private copy of `asb` for agy, MiniMax Code, OpenCode, and Pi | These apps save its path, and an update removes the package folder. |
 | `~/.local/state/asb-bridge/` | Messages of ASB Bridge | Codex keeps them in its own home. |
 | Desktop folders | Launcher, icon, start at login, top-bar extension | `asb service uninstall` removes the start at login. |
 | Settings of other apps | Hooks, plugins, and extensions | Hook installs keep a copy with `.asb-backup`. |

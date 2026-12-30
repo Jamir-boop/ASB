@@ -84,8 +84,8 @@ On Windows, close Codex before `asb bridge install` or `asb bridge uninstall` be
 - Windows has no `SIGTERM`. When a task ends, the `SessionEnd` hook first sends the end notices (`expired` for held messages, `exited` for idle subscriptions), then stops the receiver and removes its row and key file.
 - Codex desktop tasks use the desktop IPC pipe `\\.\pipe\codex-ipc`. ASB does not connect to the Codex app-server daemon on Windows.
 - Any process can serve a free pipe name. So for a send by `reference`, the bridge proves the pipe server before the first byte: it must be the registry PID, with the recorded start time, of the same Windows user. Only the proved handle carries the bytes. A failed proof sends nothing (`target-changed`).
-- OpenCode on Windows uses the same named pipes, key files, and `auth` line. The placeholder process is `findstr.exe x`. The plugin starts it with no console: the background service of the OpenCode CLI has no console, so `findstr.exe` otherwise got a console window of its own, and closing that window ended the placeholder. The installer runs `opencode debug paths` for the config and state folders and falls back to `%XDG_CONFIG_HOME%\opencode` or `%USERPROFILE%\.config\opencode`.
-- Gaps on Windows for OpenCode: no exact-send proof for an OpenCode target, and a lost exact receipt for an OpenCode sender. On Windows, the real OpenCode check (`bridge/test/native-opencode.ts`, mock model only) passes with OpenCode 2.1.3: the config folder, `bun:ffi`, the `findstr.exe` placeholder, the key file, and the `cc-msg` pipe work.
+- OpenCode on Windows uses the same named pipes, key files, and `auth` line. The row has the PID of the `asb.exe` helper of the session. The plugin starts the helper with no console window. The installer runs `opencode debug paths` for the config and state folders and falls back to `%XDG_CONFIG_HOME%\opencode` or `%USERPROFILE%\.config\opencode`.
+- Gaps on Windows for OpenCode: no exact-send proof for an OpenCode target, and a lost exact receipt for an OpenCode sender. On Windows, the real OpenCode check (`bridge/test/native-opencode.ts`, mock model only) passed with OpenCode 2.1.3 before the plugin had a helper.
 - Not on Windows: `asb bridge link-claude` (it refuses with `Linking Claude session folders is not supported on Windows.`).
 
 ## Check that it works
@@ -145,7 +145,11 @@ A `sessionId` that only the ASB engine lists (a session on another machine of th
 
 ## OpenCode
 
-The OpenCode plugin lives in `<opencode-config>/plugins/asb-bridge/` and loads by itself. OpenCode needs no hook trust. A session shows to other agents after it runs a turn, or after it calls a bridge tool. At plugin start, the plugin also registers the root sessions that were updated in the last 24 hours, newest first, at most 64. A subagent session never registers; its tool call sends as its root session.
+The OpenCode plugin lives in `<opencode-config>/plugins/asb-bridge/`. After an install or an update, restart OpenCode: a plugin that is in memory stays until then. OpenCode needs no hook trust.
+
+The plugin starts one helper process for each registered session. The helper is a private copy of the `asb` program, and `program` in the `asb-bridge.json` of the plugin names it. It holds the receiver, the SQLite file, and the row of the session. It gets the folder and path variables of OpenCode, but no API key and not the password of the OpenCode server. If a helper ends by itself, the plugin starts it again at once, and then at most once a minute. When OpenCode ends, each helper removes its row and ends.
+
+A session shows to other agents after it runs a turn, or after it calls a bridge tool. At plugin start, the plugin also registers the root sessions that were updated in the last 24 hours, newest first, at most 64. A subagent session never registers; its tool call sends as its root session.
 
 An OpenCode row is named `opencode-<title>-<suffix>`, or `opencode-<folder>-<suffix>` before it has a title. The folder is the `location.directory` of the session, and each session uses the plugin instance of its own folder. The bridge ID is a stable UUID v5 of `opencode:<session id>`, so the name and ID survive a restart. At most 128 sessions stay registered in one OpenCode server process. The oldest idle session goes first when a new one arrives; a running or held session never goes. After 12 hours of no activity a session unregisters and registers again on its next turn.
 

@@ -115,7 +115,7 @@ impl Home {
         at(&self.folder, &format!("{source}/plugin-state/asb-bridge"))
     }
 
-    /// A Bridge database as `bridge/src/bridge.ts` makes it.
+    /// A Bridge database as `asb-bridge/src/bridge/db.rs` makes it.
     fn bridge(&self, source: &str, owner: &str, messages: impl IntoIterator<Item = Message>) {
         self.bridge_with(source, owner, messages, true);
     }

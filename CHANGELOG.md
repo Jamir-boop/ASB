@@ -34,6 +34,7 @@ ASB has its own release series.
 - Changed: an error of the system says what failed, the file, and the reason, for example `open /x/a.json: Permission denied (os error 13)`. Before, it had the codes and words of Node.js or Bun. The error codes in JSON output stay (`EACCES`, `ECONNREFUSED`), but a rare one is now `OS error <number>`, and a host name with no address is `no-address`.
 - Changed: an empty `HOME` counts as not set: ASB uses the home folder of the account.
 - Fixed: a terminal or an app that ASB opens gets none of the files that ASB has open from its own parent.
+- Changed: the OpenCode plugin starts one `asb` helper process for each registered session, as the Pi extension does. Before, it had its own Bridge. Run `asb bridge install --opencode` on each PC, and then restart OpenCode. Message history stays.
 
 **Android app:**
 
