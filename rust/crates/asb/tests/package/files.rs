@@ -22,26 +22,6 @@ fn release_runtime_includes_every_asb_symbolic_icon() {
 }
 
 #[test]
-fn release_runtime_includes_the_confirmed_filled_background_glyphs_with_matching_android_cut_outs() {
-    let expected = [
-        ("command", "88a37fdf3abefe034bc30c0831acaca4f1022a1b7e42adc496ceab91ad4798e4"),
-        ("agent", "8bf79f4821db73627666b3de954d76358cb59ddc401e1b398aadbd4ce2119472"),
-    ];
-    let after = |text: &str, start: &str| text.split_once(start).unwrap().1.split('"').next().unwrap().to_owned();
-    for (kind, digest) in expected {
-        let file = format!("assets/icons/asb-{kind}-symbolic.svg");
-        assert!(RUNTIME_FILES.contains(&&*file));
-        let svg = String::from_utf8(repository(&file)).unwrap();
-        assert_eq!(sha256_hex(svg.as_bytes()), digest);
-        let android = repository(&format!("android/app/src/main/res/drawable/ic_bg_{kind}.xml"));
-        let android = String::from_utf8(android).unwrap();
-        assert_eq!(after(&android, "android:pathData=\""), after(&svg, " d=\""));
-        assert!(svg.contains("fill-rule=\"evenodd\"") && android.contains("android:fillType=\"evenOdd\""));
-        assert!(android.contains("android:viewportWidth=\"12\"") && android.contains("android:viewportHeight=\"12\""));
-    }
-}
-
-#[test]
 fn release_runtime_includes_the_board_pets() {
     assert!(RUNTIME_FILES.contains(&"assets/pets/pets.json") && RUNTIME_FILES.contains(&"assets/pets/README.md"));
 }

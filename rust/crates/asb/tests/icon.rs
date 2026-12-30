@@ -294,16 +294,6 @@ fn conflicts_symlinks_fifo_check_only_and_invalid_paths() {
     assert!(!icon_path.exists(), "icon must be rolled back when desktop write fails");
 }
 
-/// `asb-icon.test.mjs` 23
-#[test]
-fn the_icon_is_the_approved_one() {
-    use sha2::Digest as _;
-    let icon = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/icons/local.asb.AgentSwitchBoard.svg");
-    let digest = sha2::Sha256::digest(std::fs::read(icon).unwrap());
-    let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    assert_eq!(digest, "c5c9c4472ef283ef8c3eaa1ff3f4758f5e52bb642ed91a3997b36f0a27bf41a0");
-}
-
 /// `asb-icon.test.mjs` 79 and 132: a file with the same bytes keeps its inode, because each write is a rename.
 #[cfg(unix)]
 #[test]

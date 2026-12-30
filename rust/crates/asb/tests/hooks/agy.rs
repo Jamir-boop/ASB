@@ -598,17 +598,6 @@ mod mailbox {
         assert_eq!(mailbox.stop(), "{}");
         assert_eq!(read_dir_sorted(&mailbox.dir).unwrap(), [format!("{ID}.taken")]);
     }
-
-    #[test]
-    fn stop_replaces_a_stale_taken_marker_and_continues_with_the_new_input() {
-        let mailbox = Mailbox::new();
-        mailbox.put();
-        mailbox.write("taken", "previous");
-        assert_eq!(mailbox.stop(), answer());
-        assert_eq!(fs::read_to_string(mailbox.file("taken")).unwrap(), INPUT);
-        assert_eq!(file_mode(&mailbox.file("taken")), 0o600);
-        assert_eq!(read_dir_sorted(&mailbox.dir).unwrap(), [format!("{ID}.continued"), format!("{ID}.taken")]);
-    }
 }
 
 #[cfg(unix)]

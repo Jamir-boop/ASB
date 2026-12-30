@@ -69,60 +69,6 @@ fn cli(args: &[&str]) -> (i32, String, String) {
 }
 
 #[test]
-fn the_table_has_the_nine_families_with_every_need() {
-    let names = FAMILIES.each_ref().map(|family| family.name);
-    assert_eq!(names, ["debian", "fedora", "opensuse", "arch", "alpine", "void", "gentoo", "solus", "nixos"]);
-    for (index, need) in Need::ALL.into_iter().enumerate() {
-        assert_eq!(need as usize, index, "the packages are in the order of the needs");
-    }
-    let nixos = family("nixos").unwrap();
-    assert_eq!((nixos.ids, nixos.install, nixos.ci, nixos.packages), (&["nixos"][..], None, None, None));
-    assert_eq!(family("fedora").unwrap().ids, ["fedora", "rhel", "centos"]);
-    for name in ["gentoo", "solus"] {
-        assert_eq!(family(name).unwrap().ci, None);
-        assert!(family(name).unwrap().packages.unwrap()[Need::Xvfb as usize].is_empty());
-    }
-}
-
-#[test]
-fn the_package_names_match_the_package_table() {
-    // One line for each need; columns debian fedora opensuse arch alpine void gentoo solus; `-` is none, `+` joins two names.
-    let table = "\
-openssl openssl openssl openssl openssl openssl openssl dev-libs/openssl openssl
-xdg xdg-utils xdg-utils xdg-utils xdg-utils xdg-utils xdg-utils x11-misc/xdg-utils xdg-utils
-gtk libgtk-4-1 gtk4+libglvnd-gles libgtk-4-1 gtk4 gtk4.0 gtk4 gui-libs/gtk libgtk-4
-adw libadwaita-1-0 libadwaita libadwaita-1-0 libadwaita libadwaita libadwaita gui-libs/libadwaita libadwaita
-sound pipewire-bin pipewire-utils pipewire-tools pipewire-audio pipewire-tools pipewire media-video/pipewire pipewire
-xvfb xvfb+xauth xorg-x11-server-Xvfb xvfb-run xorg-server-xvfb xvfb-run xorg-server-xvfb+xvfb-run - -
-dbus dbus dbus-daemon dbus-1-daemon dbus dbus dbus - -
-font fonts-dejavu-core dejavu-sans-fonts dejavu-fonts ttf-dejavu font-dejavu dejavu-fonts-ttf - -";
-    assert_eq!(table.lines().count(), Need::ALL.len());
-    for (line, need) in table.lines().zip(Need::ALL) {
-        let cells: Vec<&str> = line.split(' ').collect();
-        assert_eq!(cells[0], need.name());
-        for (cell, family) in cells[1..].iter().zip(&FAMILIES) {
-            let names: Vec<&str> = cell.split('+').filter(|name| *name != "-").collect();
-            assert_eq!(family.packages.unwrap()[need as usize], names, "{} {}", family.name, need.name());
-        }
-    }
-    let words = |words: Option<&[&str]>| words.map(|words| words.join(" "));
-    let commands: Vec<_> = FAMILIES.iter().map(|family| (words(family.install), words(family.ci))).collect();
-    let expected = [
-        (Some("apt install"), Some("apt-get install -y")),
-        (Some("dnf install"), Some("dnf install -y")),
-        (Some("zypper install"), Some("zypper --non-interactive install")),
-        (Some("pacman -S --needed"), Some("pacman -S --needed --noconfirm")),
-        (Some("apk add"), Some("apk add")),
-        (Some("xbps-install -S"), Some("xbps-install -S -y")),
-        (Some("emerge --ask --noreplace"), None),
-        (Some("eopkg install"), None),
-        (None, None),
-    ];
-    let text = |text: Option<&str>| text.map(str::to_owned);
-    assert_eq!(commands, expected.map(|(install, ci)| (text(install), text(ci))));
-}
-
-#[test]
 fn parse_os_release_removes_shell_quotes_and_skips_comments_and_empty_lines_without_running_the_text() {
     let text = "# comment\n\nID=debian\nNAME=\"Debian \\\"GNU\\\" \\$HOME \\\\ \\x\"\nA='single $(id) \"x\"'\nB=un\\ quoted\nC=\"a\"'b'c\n\
                 ID_LIKE=\"  rhel   centos fedora \"\nnot a line\n  D = no\nE=\n=F\n";

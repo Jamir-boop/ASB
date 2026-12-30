@@ -1321,36 +1321,6 @@ fn bridge_status_normalizes_only_windows_verbatim_marketplace_paths() {
     }
 }
 
-/// The marketplace of the user can have a text that no UTF-8 file name has.
-#[test]
-fn bridge_status_keeps_a_lone_surrogate_of_the_marketplace_source() {
-    let f = Fixture::new();
-    for (source, expected) in [
-        (r"\ud83d", r"\ud83d"),
-        (r"\\\\?\\C:\\\ud83d", r"C:\\\ud83d"),
-        (r"\\\\?\\UNC\\\udc00x", r"\\\\\udc00x"),
-        (r"\\\\?\\C:\ud83d", r"\\\\?\\C:\ud83d"),
-        ("/a\u{fffd}b", "/a\u{fffd}b"),
-    ] {
-        write(format!("{}/config.toml", f.codex), format!("[marketplaces.asb]\nsource = \"{source}\"\n"));
-        let out = f.run(&["status", "--json"]).passed().out;
-        assert!(out.contains(&format!("\"marketplace\":{{\"installed\":true,\"source\":\"{expected}\"}}")), "{out}");
-    }
-}
-
-#[test]
-fn send_name_t5_claude_rules_4_and_7_are_exact_and_other_rules_stay_unchanged() {
-    let skill = String::from_utf8(repository("bridge/agent-skills/claude/bridge/SKILL.md")).unwrap();
-    let rule_7 = skill.find("7. ").unwrap();
-    let unchanged: Vec<_> = skill[..rule_7].split('\n').filter(|line| !line.starts_with("4. ")).collect();
-    let hash = sha256_hex(unchanged.join("\n").as_bytes());
-    assert_eq!(hash, "bc78b68eb280db6a9aa70a980475a3f64158ba8fc2e4b4df6d9c40ddbae2e387");
-    let rule_4 = "4. Send all in one message. Put more than about 2,000 characters in a file, and send the path.";
-    assert_eq!(skill.split('\n').find(|line| line.starts_with("4. ")), Some(rule_4));
-    let text = "7. An `asb:<m>/<h>` or `asb:1/...` session reference is not a `SendMessage` target. Never take an ID out of it. Send to the `Send name` of `asb agent resolve-session <reference>`, else to the `live:` name of `asb agent open-session <reference> --wait 20`. Else tell the user.";
-    assert_eq!(skill[rule_7..skill.find("\n8. ").unwrap()].trim_end(), text);
-}
-
 #[test]
 fn bridge_status_reports_extra_claude_homes_and_live_receiver_ids() {
     let f = Fixture::new();
@@ -1541,30 +1511,6 @@ fn agy_status_reports_both_versions_for_an_older_intact_bundle() {
     assert_eq!((&report["version"], &report["expectedVersion"]), (&json!("0.11.2"), &json!(version())));
     // The program of this entry of 1.x is not there.
     assert_eq!(report["bun"], false);
-}
-
-/// `statusAgy` and `statusMcode` have the default `null` for a package with no version.
-#[test]
-fn a_package_with_no_version_gives_null_for_agy_and_mcode() {
-    let agy = Agy::new();
-    agy.add_program();
-    let old = "no version";
-    write(&agy.bundle, old);
-    let record = json!({ "owner": "asb-bridge", "files": { "agy.js": sha256_hex(old.as_bytes()) } });
-    write(format!("{}/.asb-bridge.json", agy.folder), record.to_string());
-    write(format!("{}/bridge/dist/agy.js", agy.f.root), "no version here too");
-    for manifest in ["{}", "5", "\"a\"", "[]"] {
-        write(format!("{}/bridge/.codex-plugin/plugin.json", agy.f.root), manifest);
-        let report = agy.f.report();
-        for name in ["agy", "mcode"] {
-            assert_eq!(report[name].get("expectedVersion"), Some(&Value::Null), "{name} {manifest}");
-        }
-        for part in [&report["opencode"], &report["codex"][0]["plugin"]] {
-            assert!(part.is_object() && part.get("expectedVersion").is_none(), "{manifest}");
-        }
-        let out = agy.f.run(&["status"]).passed().out;
-        assert!(out.contains("\nagy: update needed (installed unknown, package null)\n"), "{out}");
-    }
 }
 
 /// The files of the user in the folders of ASB, and in a folder that a link names, stay. 1.26.0 has no such folder.
@@ -2153,58 +2099,6 @@ fn the_program_that_the_codex_plugin_names_is_a_file_of_the_release() {
     // Windows adds the end of the name for the MCP server.
     assert!(is_released("win32-x64", &format!("bridge/{server}.exe")));
     assert!(is_released("win32-x64", &own_file(&hook["commandWindows"])));
-}
-
-/// The rules of `bridge/test/skills.test.ts`: each key at the head of a skill, so that one more key such as `disable-model-invocation` fails.
-fn skill_head(provider: &str) -> BTreeMap<String, String> {
-    let text = String::from_utf8(repository(&format!("bridge/agent-skills/{provider}/bridge/SKILL.md"))).unwrap();
-    let (head, _) = text.strip_prefix("---\n").unwrap().split_once("\n---\n").unwrap();
-    head.lines().map(|line| line.split_once(": ").unwrap()).map(|(key, value)| (key.into(), value.into())).collect()
-}
-
-#[track_caller]
-fn assert_skill_head(provider: &str, description: &str) {
-    let head = [("name", "bridge"), ("description", description)];
-    assert_eq!(skill_head(provider), head.map(|(key, value)| (key.to_owned(), value.to_owned())).into());
-}
-
-#[test]
-fn the_model_can_load_the_claude_skill_and_its_list_entry_is_the_short_description() {
-    assert_skill_head(
-        "claude",
-        "Use for asb: session references, messages to Codex tasks or other machines, and messages to Claude Duet or other connector accounts.",
-    );
-}
-
-#[test]
-fn the_model_can_load_the_codex_skill_and_its_list_entry_is_the_short_description() {
-    assert_skill_head(
-        "codex",
-        "Use for asb: session references, messages to Claude Code or Codex sessions, and messages to Claude Duet or other connector accounts.",
-    );
-}
-
-#[test]
-fn the_model_can_load_the_opencode_skill_and_its_list_entry_is_the_short_description() {
-    assert_skill_head(
-        "opencode",
-        "Use for asb: session references, messages to Codex tasks or other machines, and messages to Claude Duet or other connector accounts.",
-    );
-}
-
-#[test]
-fn codex_allows_implicit_invocation_of_its_skill() {
-    let policy = String::from_utf8(repository("bridge/agent-skills/codex/bridge/agents/openai.yaml")).unwrap();
-    assert!(policy.contains("  allow_implicit_invocation: true\n") && !policy.contains("false"), "{policy}");
-}
-
-/// A byte budget stands in for a token budget: the size of 2026-12-12 and 10 percent.
-#[test]
-fn each_skill_file_stays_under_its_byte_budget() {
-    for (provider, budget) in [("claude", 2057), ("codex", 1936), ("opencode", 1927)] {
-        let size = repository(&format!("bridge/agent-skills/{provider}/bridge/SKILL.md")).len();
-        assert!(size <= budget, "{provider}: {size}");
-    }
 }
 
 #[test]

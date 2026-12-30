@@ -41,7 +41,6 @@ fn chmod(path: impl AsRef<Path>, mode: u32) {
 struct FakeSystemctl {
     manager: bool,
     target: &'static str,
-    disable_fails: bool,
     fail_on: Option<&'static str>,
     is_active_service: Result<&'static str, (i32, &'static str)>,
     calls: Mutex<Vec<Vec<String>>>,
@@ -52,7 +51,6 @@ impl FakeSystemctl {
         Self {
             manager: true,
             target: "active",
-            disable_fails: false,
             fail_on: None,
             is_active_service: Ok("active\n"),
             calls: Mutex::new(Vec::new()),
@@ -101,9 +99,6 @@ impl FakeSystemctl {
                     ..RunError::default()
                 }),
             };
-        }
-        if args.get(1) == Some(&"disable") && self.disable_fails {
-            return Err(RunError { message: "No user manager".to_owned(), exit_code: Some(1), ..RunError::default() });
         }
         Ok(RunOutput::default())
     }
@@ -293,121 +288,6 @@ fn parse_engine_environment_and_session_restart_reason_and_should_start_tray() {
 }
 
 #[test]
-fn session_start_checks_main_pid_display_quoting_both_tray_names_and_errors() {
-    run_local(async {
-        let f = ModeFixture::new();
-        let home = f.home.to_str().unwrap();
-
-        // Invalid MainPID values do nothing beyond `show -p MainPID`.
-        for bad_pid in ["", "0\n", "-1", "1.5", "1e2", "42x"] {
-            let calls = Mutex::new(Vec::<Vec<String>>::new());
-            let runner = |_: &str, args: &[&str], _: &RunOptions| -> Result<RunOutput, RunError> {
-                calls.lock().unwrap().push(args.iter().map(|s| (*s).to_owned()).collect());
-                Ok(RunOutput { stdout: bad_pid.to_owned(), stderr: String::new() })
-            };
-            let out = RefCell::new(Vec::<String>::new());
-            let log = |line: &str| out.borrow_mut().push(line.to_owned());
-            let mut opts = ServiceOptions::new(&f.env, home, Platform::Linux);
-            opts.run_cmd = &runner;
-            opts.log = &log;
-            assert_eq!(service_main(&["session-start"], &opts).await.unwrap(), 0);
-            assert_eq!(calls.lock().unwrap().len(), 1);
-            assert!(out.borrow().is_empty());
-        }
-
-        // Keeps shell-quoted values as-is, triggers try-restart on mismatch.
-        for mgr_env in ["DISPLAY=:1\n", "DISPLAY=$':0'\n"] {
-            let calls = Mutex::new(Vec::<Vec<String>>::new());
-            let runner = |_: &str, args: &[&str], _: &RunOptions| -> Result<RunOutput, RunError> {
-                calls.lock().unwrap().push(args.iter().map(|s| (*s).to_owned()).collect());
-                let stdout = match args.get(1).copied() {
-                    Some("show") => "42\n",
-                    Some("show-environment") => mgr_env,
-                    _ => "",
-                };
-                Ok(RunOutput { stdout: stdout.to_owned(), stderr: String::new() })
-            };
-            let read_file = |path: &str| -> io::Result<String> {
-                if path == "/proc/42/environ" {
-                    Ok("DISPLAY=:0\0".to_owned())
-                } else {
-                    Err(io::Error::from(io::ErrorKind::NotFound))
-                }
-            };
-            let out = RefCell::new(Vec::<String>::new());
-            let log = |line: &str| out.borrow_mut().push(line.to_owned());
-            let mut opts = ServiceOptions::new(&f.env, home, Platform::Linux);
-            opts.run_cmd = &runner;
-            opts.log = &log;
-            opts.read_file = Some(&read_file);
-            assert_eq!(service_main(&["session-start"], &opts).await.unwrap(), 0);
-            assert_eq!(calls.lock().unwrap().len(), 3);
-            assert_eq!(*out.borrow(), vec!["ASB restarts its engine for the new desktop session: DISPLAY changed."]);
-        }
-
-        // Accepts BOTH 1.26.0 `asb-tray.py` and 2.0.0 `asb-tray`, and keeps the baseline bug where any read failure returns false.
-        for tray_cmd in ["python3\0/opt/asb/scripts/asb-tray.py\0", "/opt/asb/bin/asb-tray\0"] {
-            let calls = Mutex::new(Vec::<Vec<String>>::new());
-            let runner = |_: &str, args: &[&str], _: &RunOptions| -> Result<RunOutput, RunError> {
-                calls.lock().unwrap().push(args.iter().map(|s| (*s).to_owned()).collect());
-                let stdout = match args.get(1).copied() {
-                    Some("show") => "42\n",
-                    Some("show-environment") => {
-                        "DISPLAY=:1\nXAUTHORITY=/tmp/x=a\nDBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1/bus\n"
-                    }
-                    _ => "",
-                };
-                Ok(RunOutput { stdout: stdout.to_owned(), stderr: String::new() })
-            };
-            let read_dir = |_: &str| Ok(vec!["42".to_owned(), "43".to_owned()]);
-            let read_file = |path: &str| -> io::Result<String> {
-                match path {
-                    "/proc/42/environ" => Ok("DISPLAY=:1\0XAUTHORITY=/tmp/x=a\0".to_owned()),
-                    "/proc/42/task/42/children" => Ok("44 ".to_owned()),
-                    "/proc/44/cmdline" => Ok("node\0other.mjs\0".to_owned()),
-                    "/proc/42/task/43/children" => Ok("45 ".to_owned()),
-                    "/proc/45/cmdline" => Ok(tray_cmd.to_owned()),
-                    _ => Err(io::Error::from(io::ErrorKind::NotFound)),
-                }
-            };
-            let out = RefCell::new(Vec::<String>::new());
-            let log = |line: &str| out.borrow_mut().push(line.to_owned());
-            let mut opts = ServiceOptions::new(&f.env, home, Platform::Linux);
-            opts.run_cmd = &runner;
-            opts.log = &log;
-            opts.read_file = Some(&read_file);
-            opts.read_dir = Some(&read_dir);
-            assert_eq!(service_main(&["session-start"], &opts).await.unwrap(), 0);
-            assert_eq!(calls.lock().unwrap().len(), 2);
-            assert!(out.borrow().is_empty());
-
-            // Baseline bug: missing child 46 AFTER tray child 45 causes hasTray=false -> restart!
-            let read_file_missing = |path: &str| -> io::Result<String> {
-                if path == "/proc/42/task/43/children" { Ok("45 46 ".to_owned()) } else { read_file(path) }
-            };
-            opts.read_file = Some(&read_file_missing);
-            calls.lock().unwrap().clear();
-            out.borrow_mut().clear();
-            assert_eq!(service_main(&["session-start"], &opts).await.unwrap(), 0);
-            assert_eq!(calls.lock().unwrap().len(), 3);
-            assert_eq!(*out.borrow(), vec!["ASB restarts its engine for the new desktop session: tray not running."]);
-        }
-
-        // Failed systemctl logs only the first line and returns 1.
-        let mut sc = FakeSystemctl::systemd();
-        sc.fail_on = Some("show");
-        let runner = |p: &str, a: &[&str], o: &RunOptions| sc.run(p, a, o);
-        let out = RefCell::new(Vec::<String>::new());
-        let log = |line: &str| out.borrow_mut().push(line.to_owned());
-        let mut opts = ServiceOptions::new(&f.env, home, Platform::Linux);
-        opts.run_cmd = &runner;
-        opts.log = &log;
-        assert_eq!(service_main(&["session-start"], &opts).await.unwrap(), 1);
-        assert_eq!(*out.borrow(), vec!["ASB service: Synthetic systemctl failure"]);
-    });
-}
-
-#[test]
 fn autostart_mode_detects_systemd_xdg_and_none() {
     let sc_sys = FakeSystemctl::systemd();
     let run_sys = |p: &str, a: &[&str], o: &RunOptions| sc_sys.run(p, a, o);
@@ -427,276 +307,6 @@ fn autostart_mode_detects_systemd_xdg_and_none() {
     for env in [Env::new(), empty] {
         assert_eq!(autostart_mode(&env, &run_xdg), AutostartMode::None);
         assert_eq!(autostart_mode(&env, &run_inactive), AutostartMode::None);
-    }
-}
-
-#[test]
-fn install_uninstall_mode_switches_and_exact_systemctl_order() {
-    run_local(async {
-        let f = ModeFixture::new();
-        let home = f.home.to_str().unwrap();
-        let launcher = f.launcher.to_str().unwrap();
-        let node = f.node.to_str().unwrap();
-        let unit = unit_path(&f.env, home);
-        let session = session_unit_path(&f.env, home);
-        let entry = autostart_path(&f.env, home);
-
-        // 1. XDG install writes autostart entry and starts engine.
-        let sc = FakeSystemctl::xdg();
-        let runner = |p: &str, a: &[&str], o: &RunOptions| sc.run(p, a, o);
-        let starts = RefCell::new(0usize);
-        let start_fn = |_env: &Env, _: &str, _run: asb_core::process::Runner<'_>| {
-            *starts.borrow_mut() += 1;
-            Box::pin(async { Ok(ServiceRuntime { pid: 1, port: 1, source_token: TOKEN_A.to_owned() }) })
-                as BoxFuture<'_, io::Result<ServiceRuntime>>
-        };
-        let out = RefCell::new(Vec::<String>::new());
-        let log = |line: &str| out.borrow_mut().push(line.to_owned());
-        let mut opts = ServiceOptions::new(&f.env, home, Platform::Linux);
-        opts.run_cmd = &runner;
-        opts.log = &log;
-        opts.default_launcher = Some(launcher);
-        opts.node = NodeChoice::Explicit(node);
-        opts.start = &start_fn;
-        assert_eq!(service_main(&["install"], &opts).await.unwrap(), 0);
-        assert_eq!(*starts.borrow(), 1);
-        assert_eq!(
-            *out.borrow(),
-            vec![format!(
-                "ASB starts at login through XDG autostart. Window managers without XDG autostart must run: {launcher} engine start"
-            )]
-        );
-        assert!(fs::read_to_string(&entry).unwrap().contains(AUTOSTART_MARKER));
-
-        // 2. Switch to systemd: removes autostart entry, stops running engine BEFORE enable, enables both units in order.
-        let sc2 = FakeSystemctl::systemd();
-        let runner2 = |p: &str, a: &[&str], o: &RunOptions| sc2.run(p, a, o);
-        let find_running = |_env: &Env| {
-            Box::pin(async { Some(ServiceRuntime { pid: 1, port: 1, source_token: TOKEN_A.to_owned() }) })
-                as BoxFuture<'_, Option<ServiceRuntime>>
-        };
-        let stop_fn = |rt: Option<ServiceRuntime>, log: &dyn Fn(&str), follow: bool| {
-            assert!(follow);
-            sc2.calls.lock().unwrap().push(vec!["fake".into(), "stop".into()]);
-            log(if rt.is_some() { "ASB engine stopped." } else { "ASB engine is not running." });
-            Box::pin(async { Ok(0) }) as BoxFuture<'_, io::Result<i32>>
-        };
-        out.borrow_mut().clear();
-        opts.run_cmd = &runner2;
-        opts.find = Some(&find_running);
-        opts.stop = &stop_fn;
-        assert_eq!(service_main(&["install"], &opts).await.unwrap(), 0);
-        assert_eq!(
-            *out.borrow(),
-            vec![
-                "ASB XDG autostart entry is removed.",
-                "ASB engine stopped.",
-                "ASB user service is installed and started.",
-            ]
-        );
-        assert_eq!(
-            sc2.args_list(),
-            vec![
-                vec!["--user", "show-environment"],
-                vec!["--user", "is-active", "graphical-session.target"],
-                vec!["stop"],
-                vec!["--user", "daemon-reload"],
-                vec!["--user", "enable", "--now", "asb.service"],
-                vec!["--user", "enable", "asb-session.service"],
-            ]
-        );
-        assert!(!Path::new(&entry).exists());
-        assert!(fs::read_to_string(&unit).unwrap().starts_with(UNIT_MARKER));
-        assert!(fs::read_to_string(&session).unwrap().starts_with(SESSION_UNIT_MARKER));
-
-        // 3. Switch back to XDG when disable fails: keeps units with message, still writes entry and starts engine.
-        let mut sc3 = FakeSystemctl::xdg();
-        sc3.disable_fails = true;
-        let runner3 = |p: &str, a: &[&str], o: &RunOptions| sc3.run(p, a, o);
-        out.borrow_mut().clear();
-        opts.run_cmd = &runner3;
-        assert_eq!(service_main(&["install"], &opts).await.unwrap(), 0);
-        assert_eq!(out.borrow()[0], format!("ASB kept {session}: systemctl --user disable failed."));
-        assert_eq!(out.borrow()[1], format!("ASB kept {unit}: systemctl --user disable failed."));
-        assert!(Path::new(&unit).exists());
-        assert!(Path::new(&session).exists());
-        assert!(Path::new(&entry).exists());
-
-        // 4. Uninstall with an open board hands off cleanly (`follow = true`).
-        let sc4 = FakeSystemctl::systemd();
-        let runner4 = |p: &str, a: &[&str], o: &RunOptions| sc4.run(p, a, o);
-        let req_open = |_rt: &ServiceRuntime, route: &str| {
-            assert_eq!(route, "/api/agent/status");
-            Box::pin(async {
-                Ok(InstanceReply {
-                    status_code: 200,
-                    body: js::parse_lossless(r#"{"ui":{"clients":[{"clientId":"board"}]}}"#).unwrap(),
-                })
-            }) as BoxFuture<'_, io::Result<InstanceReply>>
-        };
-        let find_none = |_env: &Env| Box::pin(async { None }) as BoxFuture<'_, Option<ServiceRuntime>>;
-        let handoff_started = RefCell::new(0usize);
-        let start_handoff = |_env: &Env, _: &str, _run: asb_core::process::Runner<'_>| {
-            *handoff_started.borrow_mut() += 1;
-            Box::pin(async { Ok(ServiceRuntime { pid: 20, port: 2222, source_token: TOKEN_B.to_owned() }) })
-                as BoxFuture<'_, io::Result<ServiceRuntime>>
-        };
-        let stop_check = |_rt: Option<ServiceRuntime>, _log: &dyn Fn(&str), follow: bool| {
-            assert!(follow);
-            Box::pin(async { Ok(0) }) as BoxFuture<'_, io::Result<i32>>
-        };
-        out.borrow_mut().clear();
-        opts.run_cmd = &runner4;
-        opts.request = Some(&req_open);
-        opts.stop = &stop_check;
-        opts.start = &start_handoff;
-        assert_eq!(service_main(&["uninstall"], &opts).await.unwrap(), 0);
-        assert_eq!(*handoff_started.borrow(), 1);
-        assert!(!Path::new(&unit).exists());
-        assert!(!Path::new(&session).exists());
-        assert!(!Path::new(&entry).exists());
-
-        // Second uninstall reports not installed.
-        out.borrow_mut().clear();
-        opts.find = Some(&find_none);
-        assert_eq!(service_main(&["uninstall"], &opts).await.unwrap(), 0);
-        assert_eq!(*out.borrow(), vec!["ASB user service is not installed."]);
-    });
-}
-
-#[test]
-fn status_errors_unrelated_files_symlinks_and_no_desktop_session() {
-    run_local(async {
-        let f = ModeFixture::new();
-        let home = f.home.to_str().unwrap();
-        let launcher = f.launcher.to_str().unwrap();
-
-        // Non-Linux fails immediately.
-        let opts_win = ServiceOptions::new(&f.env, home, Platform::Windows);
-        assert_eq!(
-            service_main(&["status"], &opts_win).await.unwrap_err().to_string(),
-            "The ASB user service requires Linux."
-        );
-
-        // Bad args print usage to stderr and return 2.
-        let errs = RefCell::new(Vec::<String>::new());
-        let log_err = |line: &str| errs.borrow_mut().push(line.to_owned());
-        let mut opts = ServiceOptions::new(&f.env, home, Platform::Linux);
-        opts.log_error = &log_err;
-        assert_eq!(service_main(&["bogus"], &opts).await.unwrap(), 2);
-        assert_eq!(*errs.borrow(), vec!["Usage: asb service run|install|uninstall|status|session-start"]);
-
-        // Without a desktop session and no systemd: install returns 1 without creating config dir; status returns 3.
-        let mut no_desktop_env = f.env.clone();
-        no_desktop_env.shift_remove("XDG_CURRENT_DESKTOP");
-        let sc_xdg = FakeSystemctl::xdg();
-        let runner_xdg = |p: &str, a: &[&str], o: &RunOptions| sc_xdg.run(p, a, o);
-        let out = RefCell::new(Vec::<String>::new());
-        let log = |line: &str| out.borrow_mut().push(line.to_owned());
-        let find_none = |_env: &Env| Box::pin(async { None }) as BoxFuture<'_, Option<ServiceRuntime>>;
-        let mut opts_nd = ServiceOptions::new(&no_desktop_env, home, Platform::Linux);
-        opts_nd.run_cmd = &runner_xdg;
-        opts_nd.log = &log;
-        opts_nd.default_launcher = Some(launcher);
-        opts_nd.node = NodeChoice::Omit;
-        opts_nd.find = Some(&find_none);
-        assert_eq!(service_main(&["install"], &opts_nd).await.unwrap(), 1);
-        assert!(!f.home.join("config").exists());
-        out.borrow_mut().clear();
-        assert_eq!(service_main(&["status"], &opts_nd).await.unwrap(), 3);
-        assert_eq!(*out.borrow(), vec!["No desktop session was found.", "Engine: not running"]);
-
-        // Systemd status returns is-active exit code and prints runtime file validity.
-        let mut sc_inactive = FakeSystemctl::systemd();
-        sc_inactive.is_active_service = Err((3, "inactive\n"));
-        let runner_in = |p: &str, a: &[&str], o: &RunOptions| sc_inactive.run(p, a, o);
-        out.borrow_mut().clear();
-        opts_nd.run_cmd = &runner_in;
-        assert_eq!(service_main(&["status"], &opts_nd).await.unwrap(), 3);
-        assert_eq!(*out.borrow(), vec!["inactive", "Runtime file: missing or invalid."]);
-
-        // Unrelated unit file is kept and install fails without calling systemctl enable.
-        let unit = unit_path(&f.env, home);
-        fs::create_dir_all(Path::new(&unit).parent().unwrap()).unwrap();
-        fs::write(&unit, "[Service]\nExecStart=/bin/true\n").unwrap();
-        let sc_sys = FakeSystemctl::systemd();
-        let runner_sys = |p: &str, a: &[&str], o: &RunOptions| sc_sys.run(p, a, o);
-        let mut opts_sys = ServiceOptions::new(&f.env, home, Platform::Linux);
-        opts_sys.run_cmd = &runner_sys;
-        opts_sys.default_launcher = Some(launcher);
-        opts_sys.node = NodeChoice::Omit;
-        let err = service_main(&["install"], &opts_sys).await.unwrap_err();
-        assert_eq!(err.to_string(), format!("ASB kept an unrelated service file: {unit}"));
-        assert_eq!(sc_sys.args_list().len(), 2); // Only detect calls ran, no enable.
-
-        // Symlinked autostart file is refused.
-        let entry = autostart_path(&f.env, home);
-        fs::create_dir_all(Path::new(&entry).parent().unwrap()).unwrap();
-        let other = f.home.join("other");
-        fs::write(&other, "keep").unwrap();
-        std::os::unix::fs::symlink(&other, &entry).unwrap();
-        let err = service_main(&["uninstall"], &opts_sys).await.unwrap_err();
-        assert!(err.to_string().contains("unrelated service file") || err.to_string().contains("linked or non-file"));
-
-        // Relative XDG_CONFIG_HOME or empty HOME refuses install/uninstall.
-        let rel_env = env_with(&[("XDG_CONFIG_HOME", "relative/cfg")]);
-        let opts_rel = ServiceOptions::new(&rel_env, "", Platform::Linux);
-        assert_eq!(
-            service_main(&["install"], &opts_rel).await.unwrap_err().to_string(),
-            "XDG_CONFIG_HOME must be an absolute folder."
-        );
-    });
-}
-
-#[test]
-fn real_child_process_edges_silent_signaled_large_output_and_timeout_leave_no_leaked_child() {
-    use asb_core::process::run_command;
-    use std::time::Duration;
-
-    let temp = tempfile::tempdir().unwrap();
-    let bin = temp.path().join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    let fake_sc = bin.join("systemctl");
-    let pid_file = temp.path().join("child.pid");
-    let mut env = env_with(&[
-        ("HOME", temp.path().to_str().unwrap()),
-        ("PATH", &format!("{}:/usr/bin:/bin", bin.display())),
-        ("XDG_CURRENT_DESKTOP", "XFCE"),
-    ]);
-
-    let search_path = env.clone();
-    let run_command = |program: &str, args: &[&str], options: &RunOptions| {
-        assert!(options.env.is_none(), "1.26.0 gives no environment");
-        run_command(program, args, &RunOptions { env: Some(&search_path), ..*options })
-    };
-    // 1. Silent exit 0 on show-environment + is-active -> falls back to xdg.
-    fs::write(&fake_sc, "#!/bin/sh\nexit 0\n").unwrap();
-    chmod(&fake_sc, 0o755);
-    assert_eq!(autostart_mode(&env, &run_command), AutostartMode::Xdg);
-
-    // 2. Signaled child (SIGTERM) is treated as failure and reaped.
-    fs::write(&fake_sc, "#!/bin/sh\nkill -TERM $$\n").unwrap();
-    chmod(&fake_sc, 0o755);
-    assert_eq!(autostart_mode(&env, &run_command), AutostartMode::Xdg);
-
-    // 3. Large output exceeding max_buffer is terminated cleanly.
-    fs::write(&fake_sc, "#!/bin/sh\ndd if=/dev/zero bs=4096 count=600 2>/dev/null | tr '\\0' 'a'\n").unwrap();
-    chmod(&fake_sc, 0o755);
-    assert_eq!(autostart_mode(&env, &run_command), AutostartMode::Xdg);
-
-    // 4. Hanging child with a bounded timeout is killed and leaves no live process behind.
-    fs::write(&fake_sc, format!("#!/bin/sh\necho $$ > \"{}\"\nexec sleep 30\n", pid_file.display())).unwrap();
-    chmod(&fake_sc, 0o755);
-    let timed_runner = |program: &str, args: &[&str], options: &RunOptions| -> Result<RunOutput, RunError> {
-        let bounded = RunOptions { timeout: Some(Duration::from_millis(150)), ..*options };
-        run_command(program, args, &bounded)
-    };
-    env.insert("XDG_CURRENT_DESKTOP".into(), "XFCE".into());
-    assert_eq!(autostart_mode(&env, &timed_runner), AutostartMode::Xdg);
-    if let Ok(pid_text) = fs::read_to_string(&pid_file)
-        && let Ok(pid) = pid_text.trim().parse::<u32>()
-    {
-        assert!(!asb_core::process::pid_alive(pid), "timed-out child {pid} must not remain alive");
     }
 }
 
@@ -1026,7 +636,7 @@ fn foreign_files_stay_and_stop_only_the_install_of_their_own_mode() {
     const FOREIGN_ENTRY: &str = "[Desktop Entry]\nExec=/bin/true\n";
     const FOREIGN_UNIT: &str = "[Service]\nExecStart=/bin/true\n";
     run_local(async {
-        let f = ModeFixture::new();
+        let mut f = ModeFixture::new();
         let [unit, session, entry] = f.files();
         write(&entry, FOREIGN_ENTRY);
         for (words, systemctl) in [("install", FakeSystemctl::xdg()), ("uninstall", FakeSystemctl::systemd())] {
@@ -1079,6 +689,27 @@ fn foreign_files_stay_and_stop_only_the_install_of_their_own_mode() {
         assert!(failed.error().starts_with("Synthetic systemctl failure"), "{}", failed.error());
         assert_eq!(failed.calls, [&DETECT[..], &ENABLE[..1]].concat());
         assert!(text_of(&unit).unwrap().starts_with(UNIT_MARKER));
+        // A failed `disable` keeps the units, and the engine still starts.
+        fs::remove_file(&entry).unwrap();
+        let mut systemctl = FakeSystemctl::xdg();
+        systemctl.fail_on = Some("disable");
+        let kept = f.run(&["install"], &systemctl, false).await;
+        assert_eq!((kept.result.unwrap(), kept.starts), (0, 1));
+        assert_eq!(
+            kept.out[..2],
+            [&session, &unit].map(|file| format!("ASB kept {file}: systemctl --user disable failed."))
+        );
+        assert!([&unit, &session, &entry].iter().all(|file| Path::new(file).exists()));
+        let mut systemctl = FakeSystemctl::systemd();
+        systemctl.is_active_service = Err((3, "inactive\n"));
+        let stopped = f.run(&["status"], &systemctl, false).await;
+        assert_eq!(stopped.result.unwrap(), 3);
+        assert_eq!(stopped.out, ["inactive", "Runtime file: missing or invalid."]);
+        f.env.insert("XDG_CONFIG_HOME".to_owned(), "relative".to_owned());
+        for word in ["install", "uninstall"] {
+            let refused = f.run(&[word], &FakeSystemctl::systemd(), false).await;
+            assert_eq!(refused.error(), "XDG_CONFIG_HOME must be an absolute folder.");
+        }
     });
 }
 

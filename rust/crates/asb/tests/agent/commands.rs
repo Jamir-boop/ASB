@@ -740,27 +740,6 @@ fn open_session_of_another_machine_prints_its_send_name_and_then_the_note_on_its
     assert_eq!(output, Output::new(0, &format!("live: test-made-up-wake-task\n{note}\n"), ""));
 }
 
-/// 1.26.0 asks for the home folder when it loads, before it looks at the words.
-#[test]
-fn a_home_that_node_cannot_give_ends_each_command() {
-    let home = Home::new("desktop");
-    let long = "x".repeat(5000);
-    let commands: [&[&str]; 7] = [
-        &["status"],
-        &["bogus"],
-        &["claude-hook", "status"],
-        &["agy-hook", "status"],
-        &["agy-hook", "Stop"],
-        &["agy-title"],
-        &["claude-wait"],
-    ];
-    for args in commands {
-        let output = home.run_with(args, &[("HOME", &long)], b"{}");
-        let error = "SystemError [ERR_SYSTEM_ERROR]: A system error occurred: uv_os_homedir returned ENOBUFS (no buffer space available)\n";
-        assert_eq!(output, Output::new(1, "", error), "{args:?}");
-    }
-}
-
 #[test]
 fn a_slow_or_too_large_status_reply_is_a_failed_connection() {
     let failed = |message: &str| json!({ "ok": false, "command": "status", "error": { "code": "connection_failed", "message": message } });

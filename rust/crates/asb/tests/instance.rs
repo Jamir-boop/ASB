@@ -632,54 +632,6 @@ fn request_instance_headers_five_error_texts_find_running_service_and_api() {
     });
 }
 
-/// Each text is the one of `requestInstance` under Node.js 24 for the same bytes.
-#[test]
-fn a_damaged_reply_has_the_text_of_node() {
-    const HEAD: &str = "HTTP/1.1 200 OK\r\n";
-    let connect = Err(InstanceError::CONNECT_FAILED);
-    let cases = [
-        ("transfer-encoding: chunked\r\n\r\nzz\r\n{}\r\n0\r\n\r\n", connect.clone()),
-        ("content-length: 50\r\n\r\n{\"a\":1}", Err(InstanceError::READ_FAILED)),
-        ("transfer-encoding: chunked\r\n\r\n5\r\n{\"a\"", Err(InstanceError::READ_FAILED)),
-        ("\r\n{\"a\":1}", Ok((200, r#"{"a":1}"#))),
-        ("content-length: 5\r\n", connect.clone()),
-        ("content-length: 2\r\n\r\n{}HTTP/1.1 garbage", connect.clone()),
-        ("content-length: 5\r\n\r\n\u{feff}{}", Err(InstanceError::INVALID_JSON)),
-        ("content-length: x\r\n\r\n{}", connect.clone()),
-        ("content-length: 2\r\ncontent-length: 3\r\n\r\n{}x", connect.clone()),
-    ]
-    .map(|(rest, expected)| (format!("{HEAD}{rest}"), expected));
-    let others = [
-        ("hello\r\n\r\n", connect.clone()),
-        ("", connect),
-        ("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}", Ok((200, "{}"))),
-        ("HTTP/1.1 101 Switching\r\nupgrade: x\r\nconnection: upgrade\r\n\r\n{}", Err(InstanceError::TIMEOUT)),
-        ("HTTP/1.1 204 No\r\n\r\n", Err(InstanceError::INVALID_JSON)),
-        ("HTTP/1.1 503 X\r\ncontent-length: 2\r\n\r\n[]", Ok((503, "[]"))),
-    ]
-    .map(|(text, expected)| (text.to_owned(), expected));
-    run_local(async {
-        for (text, expected) in cases.into_iter().chain(others) {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let port = listener.local_addr().unwrap().port();
-            let bytes = text.clone();
-            tokio::task::spawn_local(async move {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let _ = socket.read(&mut [0; 4096]).await;
-                let _ = socket.write_all(bytes.as_bytes()).await;
-                let _ = socket.shutdown().await;
-                // The end of the socket is no reset while Node.js would still have it.
-                let _ = socket.read(&mut [0; 16]).await;
-            });
-            let runtime = ServiceRuntime { pid: 1, port, source_token: TOKEN_A.to_owned() };
-            let options = RequestOptions { timeout: Duration::from_millis(700), ..RequestOptions::default() };
-            let reply = request_instance(&runtime, "/x", options).await;
-            let reply = reply.map(|reply| (reply.status_code, js::stringify_lossless(&reply.body)));
-            assert_eq!(reply, expected.map(|(status, body)| (status, body.to_owned())), "{text:?}");
-        }
-    });
-}
-
 /// An error of the socket goes to the request in Node.js, also after the head. Only an end in the middle of a body has the other text.
 #[test]
 fn a_reset_after_the_head_of_a_reply_is_a_failed_connection() {

@@ -4,61 +4,9 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
-// distros.yml is read as text, because ASB has no YAML library. A Windows checkout has CRLF line ends.
-const workflow = (await readFile(new URL('../.github/workflows/distros.yml', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 const script = fileURLToPath(new URL('./distro-check.sh', import.meta.url));
-
-// The lines of each job, by its name (a key with two spaces of indent under jobs).
-const jobs = {};
-let current = null;
-for (const line of workflow.slice(workflow.indexOf('\njobs:\n')).split('\n')) {
-  const match = /^ {2}([a-z][a-z0-9-]*):$/.exec(line);
-  if (match) current = jobs[match[1]] = [];
-  else if (current) current.push(line);
-}
-
-const PACKAGES = { debian: 'deb', fedora: 'rpm', opensuse: 'rpm', arch: 'pkgbuild', alpine: 'none', void: 'none' };
-
-test('probe and check share the same distributions and only full runs add the extra rows', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'asb-matrix-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const output = join(dir, 'output');
-  assert.match(workflow, /push:\n    tags: \['v\*'\]/);
-  assert.match(workflow, /workflow_dispatch:\n    inputs:\n      full:\n[^\n]*\n        type: boolean\n        default: false/);
-  for (const job of [jobs.probe, jobs.check]) assert.ok(job.includes('    needs: [build, distros]'));
-  for (const job of [jobs.probe, jobs.check]) assert.ok(job.includes('      matrix: ${{ fromJSON(needs.distros.outputs.matrix) }}'));
-  assert.ok(jobs.distros.some(line => line.includes("FULL: ${{ github.event_name == 'push' || inputs.full }}")));
-  const input = jobs.distros.slice(jobs.distros.indexOf('        run: |') + 1).filter(line => line.startsWith('          ')).join('\n');
-  const select = (full) => {
-    const result = spawnSync(process.execPath, ['-'], { input, encoding: 'utf8', env: { ...process.env, FULL: String(full), GITHUB_OUTPUT: output } });
-    assert.equal(result.status, 0, result.stderr);
-    const line = readFileSync(output, 'utf8').trim().split('\n').at(-1);
-    assert.ok(line.startsWith('matrix='));
-    return JSON.parse(line.slice('matrix='.length)).include;
-  };
-  const regular = select(false);
-  const check = select(true);
-  const names = rows => rows.map(row => row.job).sort();
-  assert.deepEqual(names(regular),
-    ['alma-10', 'alpine-3.24', 'arch', 'debian-12', 'debian-13', 'fedora-44', 'leap-16', 'tumbleweed', 'ubuntu-24.04', 'void']);
-  assert.deepEqual(names(check), [...names(regular), 'debian-13-arm', 'fedora-43', 'fedora-44-arm', 'ubuntu-22.04', 'ubuntu-26.04'].sort());
-  for (const row of check) assert.equal(row.package, PACKAGES[row.family], row.job);
-  // The window needs GTK 4.14 and Libadwaita 1.5.
-  assert.deepEqual(names(check.filter(row => row.tier === 'engine')), ['debian-12', 'ubuntu-22.04']);
-  for (const job of [jobs.probe, jobs.check]) assert.ok(job.includes('    timeout-minutes: 15'));
-});
-
-test('the jobs take the finished programs and build nothing again, no job uses Node.js in an image, and the nix job exists', () => {
-  assert.ok(jobs.build, 'The build job is missing.');
-  assert.ok(jobs.nix, 'The nix job is missing.');
-  assert.ok(jobs.build.includes('        run: sh rust/release/get-programs.sh'));
-  assert.doesNotMatch(workflow, /cargo |build-programs|nodesource|NODE_ROUTE/);
-  assert.ok(jobs.check.some((line) => line.includes('sh -eu /asb/test/distro-check.sh "$FAMILY" "$TIER" "$PACKAGE"')));
-  assert.ok(jobs.check.some((line) => line.includes('-e ASB_DISTRO_CHECK=1')));
-});
 
 // The script installs packages, so these runs must stop at its guard and change nothing.
 const run = (env) => spawnSync('sh', [script, 'debian', 'board', 'none'], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });

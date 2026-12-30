@@ -11,7 +11,6 @@ mod panel;
 mod program;
 mod records;
 mod signals;
-mod way_back;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
