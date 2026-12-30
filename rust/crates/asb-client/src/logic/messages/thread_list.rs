@@ -6,7 +6,7 @@ use super::window::{MESSAGE_THREAD_MAX, Place};
 use super::{Message, MessagesReply, MessagesView, PairKey, Status, UNKNOWN_SEAT};
 use crate::logic::activity_text::{day_line, format_count};
 use crate::logic::py;
-use crate::logic::row::Row;
+use crate::logic::row::{Row, RowRead};
 use crate::logic::thread_blocks::{BuiltBlocks, fill_thread};
 
 /// All that a list shows. A reply with the same look changes no widget.
@@ -49,7 +49,7 @@ pub fn thread_look(thread: &Thread, reply: &Row, view: &MessagesView, now_ms: f6
         }
     });
     let blocks = blocks.collect();
-    let total = reply.get("total").and_then(py::float_of).unwrap_or_default() as i64;
+    let total = reply.millis("total").unwrap_or_default() as i64;
     (Look { total, blocks }, messages)
 }
 

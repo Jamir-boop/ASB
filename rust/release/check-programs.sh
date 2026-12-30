@@ -114,7 +114,7 @@ winmm.dll
 ws2_32.dll'
 
 # What a start prints when it found all its libraries. The board ends before it uses the address.
-usage='Usage: asb \[engine\|.*' probe='\{"gtk": .*, "glib": \[2, .*'
+usage='Usage: asb \[engine\|.*' probe='\{"gtk":.*,"glib":\[2,.*'
 address=http://127.0.0.1:9 no_display="RuntimeError: Gtk couldn't be initialized\\..*"
 build=$(printf 'b%.0s' $(seq 40))
 

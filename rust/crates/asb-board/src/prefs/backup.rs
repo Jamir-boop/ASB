@@ -16,7 +16,6 @@ use crate::logic::backup::{
 };
 use crate::logic::cards::times::now_ms;
 use crate::logic::phone_text::home_folder;
-use crate::logic::row::Row;
 use crate::logic::tooltip::short_home_path;
 use crate::net::request::{Body, Method, Reply, Request};
 use crate::ui::callback::{Source, guard, in_thread};
@@ -63,30 +62,19 @@ impl BackupRequest {
 /// Runs `export_usage_file` or `import_usage_file` in a background thread.
 pub fn run_file_job_in_thread(is_export: bool, base: String, path: PathBuf, done: Done<Result<String, String>>) {
     let work = move || {
-        let to_value = |reply: Result<Reply, crate::net::request::RequestError>| match reply {
-            Ok(Reply::Data(row)) => Ok(Value::Object(row)),
-            Ok(Reply::NotModified) => Ok(Value::Object(Row::new())),
-            Err(error) => Err(error.text),
-        };
         if is_export {
-            export_usage_file(
-                |route| to_value(Request { is_lossless: true, ..Request::new(&base, route, Method::GET) }.send(None)),
-                &path,
-            )
+            let export = |route: &str| Request::new(&base, route, Method::GET).send_bytes();
+            export_usage_file(|route| export(route).map_err(|error| error.text), &path)
         } else {
-            import_usage_file(
-                |route, body| {
-                    to_value(
-                        Request {
-                            body: Body::Bytes(&body),
-                            is_lossless: true,
-                            ..Request::new(&base, route, Method::POST)
-                        }
-                        .send(None),
-                    )
-                },
-                &path,
-            )
+            let import = |route: &str, body: Vec<u8>| {
+                let request = Request { body: Body::Bytes(&body), ..Request::new(&base, route, Method::POST) };
+                match request.send(None) {
+                    Ok(Reply::Data(row)) => Ok(Value::Object(row)),
+                    Ok(Reply::NotModified) => Ok(Value::Null),
+                    Err(error) => Err(error.text),
+                }
+            };
+            import_usage_file(import, &path)
         }
     };
     in_thread(glib::Priority::DEFAULT_IDLE, work, done);

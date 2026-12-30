@@ -8,7 +8,7 @@ use crate::net::request::{Body, Method, Reply, Request, RequestError};
 
 /// Sends a request in its own thread. `done` gets the reply and its tag in the GTK thread.
 ///
-/// A request with headers, a ready body, or lossless JSON uses `callback::in_thread` with a `Request`.
+/// A request with headers or a ready body uses `callback::in_thread` with a `Request`.
 pub fn request_async(
     base: String,
     route: String,

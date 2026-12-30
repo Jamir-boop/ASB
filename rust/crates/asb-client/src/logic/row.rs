@@ -25,6 +25,6 @@ impl RowRead for Row {
     }
 
     fn millis(&self, key: &str) -> Option<f64> {
-        self.get(key).and_then(py::float_of)
+        self.get(key).and_then(Value::as_f64)
     }
 }

@@ -209,7 +209,7 @@ impl Buckets {
         let starts = buckets.get("startsMs").and_then(Value::as_array);
         Self {
             unit: buckets.text("unit").into(),
-            starts_ms: starts.into_iter().flatten().filter_map(py::float_of).collect(),
+            starts_ms: starts.into_iter().flatten().filter_map(Value::as_f64).collect(),
             first_ms: buckets.millis("firstMs"),
             now_ms: buckets.millis("nowMs"),
         }

@@ -403,7 +403,7 @@ pub fn a_drag_of_a_divider_changes_and_saves_the_width() {
     pointer.act(strip, [divider + 30.0, 10.0], &["mouseup", "1"]);
     assert_eq!(window.pages().width_control.value_as_int(), 270);
     let saved = std::fs::read_to_string(board.folder.path().join("layout.json")).unwrap();
-    assert!(saved.contains("\"columnWidth\": 270"), "{saved}");
+    assert!(saved.contains("\"columnWidth\":270"), "{saved}");
     // A drag that starts on a card changes nothing.
     pointer.act(strip, [divider - 60.0, 10.0], &["mousedown", "1"]);
     pointer.act(strip, [divider, 10.0], &["mouseup", "1"]);

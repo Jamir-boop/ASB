@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use asb_core::js::LocalFields;
+use asb_core::js::{self, LocalFields};
 use asb_core::process::random_hex;
 use asb_core::safe_file::TemporaryFile;
 use serde::Deserialize;
@@ -177,10 +177,11 @@ fn system_text(error: &io::Error) -> String {
     }
 }
 
-/// Saves the usage export of the engine to the path. An error is the text for the user. `request` sends the route and gives the reply in the form
-/// of [`py::json_loads_lossless`]: the file has each number and text of the engine. It runs in a background thread.
-pub fn export_usage_file(request: impl FnOnce(&str) -> Result<Value, String>, path: &Path) -> Result<String, String> {
-    let document = request("/api/usage/export")?;
+/// Saves the usage export of the engine to the path. An error is the text for the user. `request` sends the route and gives the bytes of the reply,
+/// and the file gets the same bytes. It runs in a background thread.
+pub fn export_usage_file(request: impl FnOnce(&str) -> Result<Vec<u8>, String>, path: &Path) -> Result<String, String> {
+    let data = request("/api/usage/export")?;
+    let document = py::json_of_bytes(&data).unwrap_or_default();
     let records = |machine: &Value| machine.as_object()?.get("records")?.as_array().map(Vec::len);
     let machines = document.get("machines").and_then(Value::as_array);
     let hours: Option<Vec<usize>> = machines.and_then(|machines| machines.iter().map(records).collect());
@@ -191,14 +192,14 @@ pub fn export_usage_file(request: impl FnOnce(&str) -> Result<Value, String>, pa
     let name = file_name(path);
     let mut temporary = OsString::from(path);
     temporary.push(format!(".{}.tmp", random_hex(6)));
-    write_export(path, temporary.into(), &py::json_dumps_compact_lossless(&document))
+    write_export(path, temporary.into(), &data)
         .map_err(|error| format!("Cannot save {name}: {}.", system_text(&error)))?;
     Ok(backup_made_text(hours.len() as u64, hours.iter().sum::<usize>() as u64, &name))
 }
 
 /// The folder is one of the user, so ASB deletes a temporary file only when it made it. `safe_file::write_atomic` always deletes that name.
-fn write_export(path: &Path, temporary: PathBuf, document: &str) -> io::Result<()> {
-    TemporaryFile::create(temporary, 0o600, |file| file.write_all(document.as_bytes()))?.rename_to(path)
+fn write_export(path: &Path, temporary: PathBuf, data: &[u8]) -> io::Result<()> {
+    TemporaryFile::create(temporary, 0o600, |file| file.write_all(data))?.rename_to(path)
 }
 
 /// Sends the usage export at the path to the engine. An error is the text for the user. `request` posts the body to the route and gives the reply.
@@ -217,11 +218,16 @@ pub fn import_usage_file(
     if data.len() as u64 > USAGE_IMPORT_LIMIT {
         return Err(TOO_LARGE.into());
     }
-    // A number that `serde_json` cannot hold is an object too.
-    let is_object = |document: &Value| document.is_object() && py::float_of(document).is_none();
-    let document = py::json_loads_bytes_lossless(&data).ok().filter(is_object).ok_or(NOT_AN_EXPORT)?;
-    drop(data);
-    let result = request("/api/usage/import", py::json_dumps_lossless(&document).into_bytes())?;
+    // The engine gets the bytes of the file, without a byte order mark.
+    if data.starts_with(b"\xef\xbb\xbf") {
+        data.drain(..3);
+    }
+    let document = std::str::from_utf8(&data).ok().and_then(|text| js::parse(text).ok());
+    // A number that `serde_json` cannot hold (1e400) is an object of `js::parse` too.
+    if !document.is_some_and(|document| document.is_object() && js::is_object(&document)) {
+        return Err(NOT_AN_EXPORT.into());
+    }
+    let result = request("/api/usage/import", data)?;
     let reply = serde_json::from_value::<ImportReply>(result);
     reply.map(|reply| usage_import_text(&reply.machines)).map_err(|_| "The usage import response is not valid.".into())
 }
@@ -237,12 +243,12 @@ mod tests {
         let path = folder.path().join("collision.json");
         let temporary = folder.path().join("collision.json.abcdef123456.tmp");
         fs::write(&temporary, "keep this file").unwrap();
-        let error = write_export(&path, temporary.clone(), "{}").unwrap_err();
+        let error = write_export(&path, temporary.clone(), b"{}").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(&temporary).unwrap(), "keep this file");
         assert!(!path.exists());
         fs::remove_file(&temporary).unwrap();
-        write_export(&path, temporary.clone(), "{}").unwrap();
+        write_export(&path, temporary.clone(), b"{}").unwrap();
         assert!(!temporary.exists() && fs::read_to_string(&path).unwrap() == "{}");
     }
 }

@@ -4,10 +4,10 @@
 
 use std::time::Duration;
 
+use asb_core::js;
 use asb_core::process::{Input, RunError, RunOptions, run_command};
 use serde_json::Value;
 
-use super::request::object_of;
 use crate::logic::cards::address::local_base_url;
 use crate::logic::py;
 use crate::logic::row::{Row, RowRead};
@@ -60,9 +60,9 @@ pub struct EngineAddress {
     pub program: Option<String>,
 }
 
-/// The address in a JSON line of the launcher. A person can also pipe the line in UTF-16 or with a byte order mark (Windows PowerShell).
+/// The address in a JSON line of the launcher. A person can also pipe the line with a byte order mark (Windows PowerShell).
 pub fn launcher_address(line: &[u8]) -> Result<EngineAddress, String> {
-    let value = py::json_loads_bytes(line).unwrap_or_default();
+    let value = py::json_of_bytes(line).unwrap_or_default();
     let text = |key: &str| value.get(key).and_then(Value::as_str);
     let (Some(url), Some(token)) = (text("url"), text("token")) else {
         return Err("ASB did not get the engine address from its launcher.".into());
@@ -91,7 +91,7 @@ pub enum FollowReply {
 
 /// The state in the output of [`follow_engine`].
 pub fn follow_reply(output: &str) -> Result<FollowReply, String> {
-    let value = py::json_loads(output).unwrap_or_default();
+    let value = js::parse(output).unwrap_or_default();
     let text = |key: &str| value.get(key).and_then(Value::as_str);
     match (text("state"), text("url"), text("token"), process_id(&value)) {
         (Some("alive"), ..) => Ok(FollowReply::Alive),
@@ -123,7 +123,10 @@ pub fn cli_json_command(
     json_on_error: bool,
 ) -> Result<Row, String> {
     let arguments: Vec<&str> = [area].iter().chain(arguments).chain(&["--json"]).copied().collect();
-    let object = |output: &str| py::json_loads(output).ok().and_then(object_of);
+    let object = |output: &str| match js::parse(output) {
+        Ok(Value::Object(row)) => Some(row),
+        _ => None,
+    };
     match run(program, &arguments, Input::Empty, timeout, noun) {
         Ok(output) => object(&output).ok_or_else(|| format!("The {noun} response is not valid.")),
         Err((text, output)) => object(&output).filter(|_| json_on_error).ok_or(text),

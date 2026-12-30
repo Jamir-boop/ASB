@@ -3,7 +3,6 @@
 
 use std::ffi::{CStr, c_uint, c_void};
 
-use asb_client::logic::py;
 use gio::prelude::*;
 use serde_json::{Value, json};
 
@@ -21,12 +20,13 @@ unsafe extern "C" {
 pub fn probe() -> String {
     let gtk = [c"gtk_get_major_version", c"gtk_get_minor_version", c"gtk_get_micro_version"];
     let adw = [c"adw_get_major_version", c"adw_get_minor_version", c"adw_get_micro_version"];
-    py::json_dumps(&json!({
+    json!({
         "gtk": library_version(c"libgtk-4.so.1", gtk),
         "adw": library_version(c"libadwaita-1.so.0", adw),
         "glib": [glib_major_version, glib_minor_version, glib_micro_version],
         "trayHost": has_tray_host(),
-    }))
+    })
+    .to_string()
 }
 
 /// The library starts nothing by itself, and needs no display for these calls.

@@ -51,7 +51,7 @@ pub fn bridge_state(name: &str) -> &'static BridgeState {
 
 /// ` · 2 live`, or nothing for a value that is not an integer above 0.
 fn live_text(row: &Row) -> String {
-    let live = row.get("live").filter(|live| py::is_int(live) && py::float_of(live) > Some(0.0));
+    let live = row.get("live").filter(|live| py::is_int(live) && live.as_f64() > Some(0.0));
     live.map_or_else(String::new, |live| format!(" · {} live", py::str_of(live)))
 }
 

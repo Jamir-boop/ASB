@@ -2,7 +2,6 @@ mod activity;
 mod cards;
 mod message_strip;
 mod preferences;
-mod py;
 mod row;
 mod text;
 mod ui;

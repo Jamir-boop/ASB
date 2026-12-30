@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use super::curve::Point;
-use super::py;
 
 pub const MESSAGE_MAX_AGE_MS: f64 = 30_000.0;
 pub const MESSAGE_FLIGHT_LIMIT: usize = 6;
@@ -31,7 +30,7 @@ impl MessageKey {
     fn of(message: &Value) -> Option<Self> {
         let message = message.as_object()?;
         let text = |key: &str| message.get(key)?.as_str();
-        Some(Self::new(text("from")?, text("to")?, message.get("atMs").and_then(py::float_of)?))
+        Some(Self::new(text("from")?, text("to")?, message.get("atMs").and_then(Value::as_f64)?))
     }
 }
 

@@ -88,7 +88,7 @@ fn activate_and_open_show_the_open_board_and_start_a_launcher_only_without_one()
         for (i, step) in results[1..6].iter().enumerate() {
             let messages = action == click(4);
             let kind = if messages { "messages" } else { "board" };
-            assert_eq!(step["requests"][0][2], format!(r#"{{"window": "{kind}"}}"#));
+            assert_eq!(step["requests"][0][2], format!(r#"{{"window":"{kind}"}}"#));
             if i == 0 {
                 assert!(step.get("launches").is_none());
             } else {

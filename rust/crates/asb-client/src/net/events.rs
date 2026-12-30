@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use asb_core::js;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, StatusCode, header};
 use serde_json::Value;
@@ -261,7 +262,7 @@ impl<F: Fn(BoardEvent) + Send + 'static> Reader<F> {
     }
 
     fn take_event(&self, event: &Event) -> Option<()> {
-        let data = py::json_loads(&event.data.join("\n"));
+        let data = js::parse(&event.data.join("\n"));
         if event.name == "connected" {
             self.take_connected(data.unwrap_or_default().as_object());
             return Some(());
@@ -272,8 +273,7 @@ impl<F: Fn(BoardEvent) + Send + 'static> Reader<F> {
         match event.name.as_str() {
             "dashboard" => {
                 let data = data.ok()?;
-                // A number that `serde_json` cannot hold is an object too.
-                match data.as_object().filter(|_| py::float_of(&data).is_none()).map(|data| data.text("reason")) {
+                match data.as_object().map(|data| data.text("reason")) {
                     Some("connector-inbox") => self.emit(BoardEvent::Inbox),
                     None | Some("connected") => {}
                     Some(_) => self.emit(BoardEvent::Dashboard),

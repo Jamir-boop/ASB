@@ -247,7 +247,6 @@ fn a_dashboard_event_reads_the_list_for_each_reason_but_two() {
         // The first event does nothing: only the one after it counts.
         ("{\"reason\":\"connected\"}\n\nevent:dashboard\ndata:{\"reason\":\"connector-inbox\"}", BoardEvent::Inbox),
         ("[]\n\nevent:dashboard\ndata:{\"reason\":\"connector-inbox\"}", BoardEvent::Inbox),
-        ("NaN\n\nevent:dashboard\ndata:{\"reason\":\"connector-inbox\"}", BoardEvent::Inbox),
         ("123456789012345678901234\n\nevent:dashboard\ndata:{\"reason\":\"connector-inbox\"}", BoardEvent::Inbox),
     ] {
         let engine = Engine::sending(format!("{HEAD}event:dashboard\ndata:{data}\n\n"));

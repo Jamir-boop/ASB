@@ -29,8 +29,7 @@ pub const WINDOW_SIZES_FILE: &str = "activity-windows.json";
 /// The error of a file of the board, with the text that Python has for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LayoutError {
-    /// The content is not valid, or the values of a save are not (`ValueError`). This is also JSON that is nested too deep: the baseline
-    /// does not catch its `RecursionError`.
+    /// The content is not valid, or the values of a save are not (`ValueError`).
     Invalid(String),
     /// The system cannot read or write the file (`OSError`).
     System(String),
@@ -118,12 +117,8 @@ pub(super) fn read_file(path: &Path) -> Result<Vec<u8>, LayoutError> {
     }
 }
 
-/// `json.loads(Path(path).read_text())`, in the form of `py::json_loads_lossless`. That one refuses a value with 1,000 levels, which has the
-/// form of `py::json_loads` here.
 fn read_json(path: &Path) -> Result<Value, LayoutError> {
-    let value = py::read_text(&read_file(path)?)
-        .and_then(|text| py::json_loads_lossless(&text).or_else(|_| py::json_loads(&text)));
-    value.map_err(LayoutError::Invalid)
+    serde_json::from_slice(&read_file(path)?).map_err(|error| LayoutError::Invalid(error.to_string()))
 }
 
 /// `Path(path).exists()`; an empty path is no file.
@@ -145,7 +140,7 @@ fn exists(path: &Path) -> Result<bool, LayoutError> {
 
 /// The number of an `int`, a `float`, or a `bool`: `true` counts as 1.
 pub(super) fn number(value: &Value) -> Option<f64> {
-    value.as_bool().map(f64::from).or_else(|| py::float_of(value))
+    value.as_bool().map(f64::from).or_else(|| value.as_f64())
 }
 
 /// `value == wanted`: `1.0` and `true` are equal to 1.
@@ -277,7 +272,7 @@ fn absolute_folder(folder: &Path) -> io::Result<PathBuf> {
     Ok(with_two_slashes_of(&folder, result))
 }
 
-/// Saves the value (in the form of `py::json_loads_lossless`) in one step, or deletes the file when there is no value. An empty path does
+/// Saves the value in one step, or deletes the file when there is no value. An empty path does
 /// nothing.
 pub fn write_config(path: &Path, value: Option<&Value>) -> Result<(), LayoutError> {
     if path.as_os_str().is_empty() {
@@ -297,7 +292,7 @@ pub fn write_config(path: &Path, value: Option<&Value>) -> Result<(), LayoutErro
     let mut is_open = false;
     let temporary = TemporaryFile::create(&name, 0o600, |file| {
         is_open = true;
-        file.write_all(py::json_dumps_lossless(value).as_bytes())
+        file.write_all(value.to_string().as_bytes())
     });
     let temporary = temporary.map_err(|error| {
         // An error of the write has no path in Python.
@@ -341,7 +336,7 @@ pub fn write_theme(path: &Path, colors: Option<&ThemeColors>) -> Result<(), Layo
 }
 
 pub fn validate_column_width(value: &Value) -> Result<i32, String> {
-    let width = py::float_of(value).filter(|width| py::is_int(value) && (160.0..=600.0).contains(width));
+    let width = value.as_f64().filter(|width| py::is_int(value) && (160.0..=600.0).contains(width));
     width.map(|width| width as i32).ok_or_else(|| "Column width must be a whole number from 160 to 600 pixels.".into())
 }
 
@@ -378,8 +373,7 @@ fn valid_folded_machines<'a>(machines: impl ExactSizeIterator<Item = Option<&'a 
     if machines.len() > 64 {
         return None;
     }
-    let machine =
-        |machine: Option<&str>| machine.filter(|machine| py::code_points(machine).len() <= 64).map(str::to_owned);
+    let machine = |machine: Option<&str>| machine.filter(|machine| py::char_len(machine) <= 64).map(str::to_owned);
     machines.map(machine).collect()
 }
 
@@ -401,7 +395,6 @@ pub struct BoardLayout {
     pub zoom: i32,
     pub background_counts: bool,
     pub sounds: bool,
-    /// In the form of `py::json_loads_lossless`, because ASB writes them again.
     pub folded_machines: Vec<String>,
 }
 
@@ -512,7 +505,7 @@ fn layout_value(layout: &BoardLayout) -> Result<Value, String> {
     let mute_for = validate_mute_for(&layout.mute_for.into())?;
     let zoom = validate_zoom(&layout.zoom.into())?;
     let mut folded: Vec<&str> = layout.folded_machines.iter().map(String::as_str).collect();
-    folded.sort_by_cached_key(|machine| py::code_points(machine));
+    folded.sort_unstable();
     folded.dedup();
     let folded = valid_folded_machines(folded.into_iter().map(Some)).ok_or("Cannot save the folded machines.")?;
     let mut value = Map::new();
@@ -555,7 +548,7 @@ impl WindowSize {
         let size = |key: &str| {
             let value = entry.get(key).filter(|value| py::is_int(value))?;
             // A larger number is not valid either.
-            py::float_of(value).map(|size| size as i32)
+            value.as_f64().map(|size| size as i32)
         };
         let size =
             Self { width: size("width")?, height: size("height")?, is_maximized: entry.get("maximized")?.as_bool()? };

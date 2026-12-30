@@ -99,7 +99,7 @@ pub fn add_sent(outbox: &Outbox, item: Rc<SentItem>) {
 }
 
 fn turn_time(turn: &Value) -> f64 {
-    turn.get("atMs").and_then(py::float_of).unwrap_or(0.0)
+    turn.get("atMs").and_then(Value::as_f64).unwrap_or(0.0)
 }
 
 /// Takes away each sent message that the transcript has. `true` when one goes.

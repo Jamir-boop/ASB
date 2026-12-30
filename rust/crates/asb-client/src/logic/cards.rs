@@ -77,8 +77,7 @@ pub fn provider_icon(provider: &str) -> &'static str {
 
 /// The color of the profile dot, or `None` when the card has no dot.
 pub fn source_marker_color(row: &Row) -> Option<String> {
-    let has_more_sources =
-        row.get("sourceCount").is_some_and(|count| py::is_int(count) && py::float_of(count) > Some(1.0));
+    let has_more_sources = row.get("sourceCount").is_some_and(|count| py::is_int(count) && count.as_f64() > Some(1.0));
     let is_shown = row.get("sourceShowMarker").is_none_or(|shown| *shown == Value::Bool(true));
     if has_more_sources && is_shown { validate_source_color(row.get("sourceColor")?).ok() } else { None }
 }

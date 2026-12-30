@@ -39,7 +39,7 @@ pub(super) fn objects(value: Option<&Value>) -> impl Iterator<Item = &Row> {
 
 /// The numbers of a list, for example the starts of the buckets.
 pub(super) fn numbers(value: Option<&Value>) -> Vec<f64> {
-    value.and_then(Value::as_array).into_iter().flatten().filter_map(py::float_of).collect()
+    value.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_f64).collect()
 }
 
 /// The group of a message in the reply. The number of a variant is its index in the lists of the states.

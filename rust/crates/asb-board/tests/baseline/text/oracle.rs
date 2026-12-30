@@ -19,7 +19,7 @@ fn list(value: &Value) -> &[Value] {
 }
 
 fn float(value: &Value) -> f64 {
-    py::float_of(value).unwrap()
+    value.as_f64().unwrap()
 }
 
 fn size(value: &Value) -> usize {
@@ -127,7 +127,7 @@ fn buckets(value: &Value) -> Buckets {
 fn activity_result(name: &str, args: &[Value]) -> Option<Value> {
     Some(match name {
         "format_count" => activity::format_count(args[0].clone()).into(),
-        "format_cost" => activity::format_cost(py::float_of(&args[0])).into(),
+        "format_cost" => activity::format_cost(args[0].as_f64()).into(),
         "format_tokens" => activity::format_tokens(float(&args[0])).into(),
         "format_share" => activity::format_share(float(&args[0])).into(),
         "machine_state_text" => activity::machine_state_text(args[0]["state"].as_str().unwrap_or("")).into(),
@@ -138,7 +138,7 @@ fn activity_result(name: &str, args: &[Value]) -> Option<Value> {
         "message_time" => activity::message_time(float(&args[0]), float(&args[1]), text(&args[2])).into(),
         "usage_partial_first" => activity::usage_partial_first(&buckets(&args[0])).into(),
         "usage_first_label" => activity::usage_first_label(&buckets(&args[0])).into(),
-        "usage_bucket_progress" => activity::usage_bucket_progress(&buckets(&args[0]), py::float_of(&args[1])).into(),
+        "usage_bucket_progress" => activity::usage_bucket_progress(&buckets(&args[0]), args[1].as_f64()).into(),
         "usage_axis_labels" => {
             let centers: Vec<f64> = list(&args[1]).iter().map(float).collect();
             let layout = AxisLayout {

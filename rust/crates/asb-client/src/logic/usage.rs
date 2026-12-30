@@ -167,7 +167,7 @@ impl UsageReply {
         let sessions = reply.get("sessions").and_then(Value::as_object).unwrap_or(&empty);
         let has_tokens = |none: &Value| {
             let tokens = none.get("tokens").and_then(Value::as_object);
-            tokens.is_some_and(|tokens| tokens.values().filter_map(py::float_of).sum::<f64>() > 0.0)
+            tokens.is_some_and(|tokens| tokens.values().filter_map(Value::as_f64).sum::<f64>() > 0.0)
         };
         let untied = object(sessions, "none").into_iter().filter(|(_, none)| has_tokens(none));
         let counts = object(sessions, "counts").into_iter();
@@ -177,7 +177,7 @@ impl UsageReply {
             unit: buckets.text("unit").into(),
             starts: numbers(buckets.get("startsMs")),
             sessions: objects(sessions.get("rows")).filter_map(Session::read).collect(),
-            session_counts: counts.filter_map(|(machine, count)| Some((machine, py::float_of(&count)?))).collect(),
+            session_counts: counts.filter_map(|(machine, count)| Some((machine, count.as_f64()?))).collect(),
             untied: untied.map(|(machine, _)| machine).collect(),
         }
     }

@@ -95,7 +95,7 @@ pub fn mute_step(choices: &[TimeChoice], name: &str, step: isize) -> &'static st
 
 /// The number of a key that must be an integer above 0.
 fn positive_integer(row: &Row, key: &str) -> Option<f64> {
-    row.get(key).filter(|value| py::is_int(value)).and_then(py::float_of).filter(|value| *value > 0.0)
+    row.get(key).filter(|value| py::is_int(value)).and_then(Value::as_f64).filter(|value| *value > 0.0)
 }
 
 /// The end of the mute, or `None` for a mute with no end.

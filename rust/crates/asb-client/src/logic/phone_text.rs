@@ -114,7 +114,7 @@ pub fn phone_files_size(num_bytes: f64) -> String {
 
 /// The count and size of the phone files. Empty for a reply without them: then the engine does not support phone files.
 pub fn phone_files_text(summary: &Value) -> String {
-    let number = |key| summary.get(key).filter(|value| py::is_int(value)).and_then(py::float_of);
+    let number = |key| summary.get(key).filter(|value| py::is_int(value)).and_then(Value::as_f64);
     match (number("count"), number("bytes")) {
         (Some(count), Some(size)) if count >= 0.0 && size >= 0.0 => {
             if count == 0.0 {

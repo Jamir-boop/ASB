@@ -11,7 +11,6 @@ use serde_json::json;
 
 pub use super::cli::{EngineAddress, FollowReply};
 use super::cli::{follow_reply, launcher_address};
-use crate::logic::py;
 
 /// The start asks for the engine's saved list too: a restarted engine answers at once, and an older engine ignores the query.
 pub const FIRST_DASHBOARD: &str = "/api/dashboard?stale=1";
@@ -232,7 +231,7 @@ impl<D: Send + 'static> Shared<D> {
     /// Starts one helper run.
     fn start_follow(self: &Arc<Self>, state: &mut State<D>, is_recheck: bool) {
         let (Some(Followed { pid, token }), Some(program)) = (&state.engine, &state.program) else { return };
-        let request = py::json_dumps(&json!({ "pid": pid, "token": token }));
+        let request = json!({ "pid": pid, "token": token }).to_string();
         let (program, shared) = (program.clone(), self.clone());
         state.is_following = true;
         state.connected_during_follow = false;

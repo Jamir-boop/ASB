@@ -25,6 +25,7 @@ use asb_board::logic::py;
 use asb_board::logic::row::{Row, RowRead};
 use asb_board::logic::tooltip::*;
 use asb_board::logic::zoom::*;
+use asb_core::js;
 use asb_core::linux_system::with_library_folder;
 use asb_core::platform::Platform;
 use serde_json::{Value, json};
@@ -202,9 +203,9 @@ fn new_messages_first_seen_age_visibility_pairs_and_cap() {
 fn broken_pets_files_are_refused() {
     let data = std::fs::read_to_string(Path::new(PACKAGE).join(PET_FILE)).unwrap();
     let variant = |change: fn(&mut Value)| {
-        let mut value = py::json_loads(&data).unwrap();
+        let mut value = js::parse(&data).unwrap();
         change(&mut value);
-        py::json_dumps(&value)
+        value.to_string()
     };
     fn grid(value: &mut Value) -> &mut Value {
         &mut value["pets"]["pigeon"]["frames"]["walk1"]["grid"]
@@ -370,8 +371,7 @@ fn working_duration_uses_known_current_start_only() {
         let row = with(&row, row! { "workingSinceMs": MS - seconds * 1000 });
         assert_eq!(working_duration(&row, NOW), text);
     }
-    let nan = py::json_loads("NaN").unwrap();
-    for start in [json!(null), json!(0), json!(-1), json!(true), json!("unknown"), json!(MS + 1), nan] {
+    for start in [json!(null), json!(0), json!(-1), json!(true), json!("unknown"), json!(MS + 1)] {
         assert_eq!(working_duration(&with(&row, row! { "workingSinceMs": start }), NOW), "", "{start}");
     }
     for state in ["waiting", "idle", "unknown"] {
@@ -717,7 +717,7 @@ impl LayoutFile {
     /// Writes a file with version 1, the default width, and these keys.
     fn put(&self, options: Row) {
         let layout = with(&row! { "version": 1, "columnWidth": 240 }, options);
-        std::fs::write(&self.path, py::json_dumps(&layout.into())).unwrap();
+        std::fs::write(&self.path, Value::from(layout).to_string()).unwrap();
     }
 
     /// Changes options as the board does: the others keep the saved value. No width is the default width.
@@ -746,7 +746,7 @@ impl LayoutFile {
     }
 
     fn content(&self) -> Value {
-        py::json_loads(&std::fs::read_to_string(&self.path).unwrap()).unwrap()
+        js::parse(&std::fs::read_to_string(&self.path).unwrap()).unwrap()
     }
 
     fn exists(&self) -> bool {
@@ -1926,7 +1926,7 @@ fn absolute_reference_fallback_and_reasons() {
     let old = "The ASB engine is older. Quit ASB and start it again.";
     assert_eq!(absolute_reference(&row! {}), Err(old.into()));
     let long = "a".repeat(385);
-    let lone = py::json_loads("\"\\ud800\"").unwrap();
+    let lone = js::parse("\"\\ud800\"").unwrap();
     for bad in [
         json!("asb:0123/a b"),
         json!("asb:0123/a\nb"),
@@ -2024,7 +2024,7 @@ fn window_sizes_read_and_write_next_to_the_layout() {
     let read = || read_window_sizes(&path);
     assert_eq!(read(), []);
     write_window_size(&path, "messages", size(1000, 700, false)).unwrap();
-    let text = r#"{"version": 1, "messages": {"width": 1000, "height": 700, "maximized": false}}"#;
+    let text = r#"{"version":1,"messages":{"width":1000,"height":700,"maximized":false}}"#;
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     write_window_size(&path, "usage", size(360, 16384, true)).unwrap();
     let both = [("messages", size(1000, 700, false)), ("usage", size(360, 16384, true))];
@@ -2072,12 +2072,10 @@ fn a_read_that_fails_after_the_open_has_an_error_without_the_path() {
 fn files_that_are_nested_too_deep_are_not_valid() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("file.json");
-    for (start, end, name) in [("[", "]", "array"), ("{\"a\":", "}", "object")] {
-        let write = || std::fs::write(&path, format!("{}1{}", start.repeat(9999), end.repeat(9999))).unwrap();
-        write();
-        let text = format!("maximum recursion depth exceeded while decoding a JSON {name} from a unicode string");
-        assert_eq!(read_theme(&path), Err(LayoutError::Invalid(text.clone())));
-        assert_eq!(read_layout(&path), Err(LayoutError::Invalid(text.clone())));
+    for (start, end) in [("[", "]"), ("{\"a\":", "}")] {
+        std::fs::write(&path, format!("{}1{}", start.repeat(9999), end.repeat(9999))).unwrap();
+        assert!(matches!(read_theme(&path), Err(LayoutError::Invalid(_))));
+        assert!(matches!(read_layout(&path), Err(LayoutError::Invalid(_))));
         assert!(matches!(load_pets(&path), Err(LayoutError::Invalid(_))));
         assert_eq!(read_window_sizes(&path), []);
         let size = WindowSize { width: 1000, height: 700, is_maximized: false };

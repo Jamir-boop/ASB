@@ -89,8 +89,6 @@ pub struct Request<'a> {
     pub body: Body<'a>,
     /// More headers, for example `If-Match`.
     pub headers: &'a [(&'a str, &'a str)],
-    /// The body and the reply are values of `py::json_loads_lossless`: for data that goes to a file or comes from one.
-    pub is_lossless: bool,
 }
 
 /// Sends a request and waits for the reply. `etag` holds the tag of the data that the caller has, and gets the tag of the reply.
@@ -106,11 +104,19 @@ pub fn request_json(
 
 impl<'a> Request<'a> {
     pub fn new(base: &'a str, route: &'a str, method: Method) -> Self {
-        Self { base, route, method, body: Body::Json(None), headers: &[], is_lossless: false }
+        Self { base, route, method, body: Body::Json(None), headers: &[] }
     }
 
     pub fn send(&self, etag: Option<&mut Option<String>>) -> Result<Reply, RequestError> {
         self.send_with_token(&source_token(), etag)
+    }
+
+    /// The body of a good reply as it is, for data that goes to a file.
+    pub fn send_bytes(&self) -> Result<Vec<u8>, RequestError> {
+        let target = Target::new(self.route, &self.method);
+        let headers = self.header_map(&target, &source_token(), None);
+        let reply = headers.and_then(|headers| self.exchange(&target, headers));
+        reply.map(|(data, _)| data).map_err(|failure| RequestError { text: target.failure_text(&failure) })
     }
 
     /// [`Request::send`] with another token than the one of this process.
@@ -119,7 +125,10 @@ impl<'a> Request<'a> {
         let known_tag = etag.as_ref().and_then(|etag| etag.as_deref());
         let headers = self.header_map(&target, token, known_tag);
         let is_conditional = headers.as_ref().is_ok_and(|headers| headers.contains_key(header::IF_NONE_MATCH));
-        let reply = headers.and_then(|headers| self.exchange(&target, headers));
+        let reply = headers.and_then(|headers| self.exchange(&target, headers)).and_then(|(data, tag)| {
+            let row = object_of(&data).filter(|row| target.success_key().is_none_or(|key| row.truthy(key)));
+            Ok((row.ok_or(Failure::Other)?, tag))
+        });
         let failure = match reply {
             Ok((reply, tag)) => {
                 if let Some(etag) = etag {
@@ -128,7 +137,6 @@ impl<'a> Request<'a> {
                 return Ok(Reply::Data(reply));
             }
             Err(Failure::Status(304, _)) if is_conditional => return Ok(Reply::NotModified),
-            Err(Failure::TooDeep(text)) => return Err(RequestError { text }),
             Err(failure) => failure,
         };
         Err(RequestError { text: target.failure_text(&failure) })
@@ -171,14 +179,13 @@ impl<'a> Request<'a> {
             Body::Bytes(bytes) => bytes.into(),
             Body::Json(value) => match value.filter(|value| py::truthy(value)) {
                 None => b"{}".into(),
-                Some(value) if self.is_lossless => py::json_dumps_lossless(value).into(),
-                Some(value) => py::json_dumps(value).into(),
+                Some(value) => value.to_string().into(),
             },
         }
     }
 
-    /// The object of a good reply, and its tag.
-    fn exchange(&self, target: &Target, headers: HeaderMap) -> Result<(Row, Option<String>), Failure> {
+    /// The body of a good reply, and its tag.
+    fn exchange(&self, target: &Target, headers: HeaderMap) -> Result<(Vec<u8>, Option<String>), Failure> {
         let body = target.is_post.then(|| Bytes::from(self.body()));
         let url = format!("{}{}", self.base, self.route);
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(Failure::of_io)?;
@@ -194,16 +201,7 @@ impl<'a> Request<'a> {
         // The engine compresses the session list for a client that asks.
         let is_gzip = headers.get(header::CONTENT_ENCODING).is_some_and(|encoding| encoding == "gzip");
         let data = if is_gzip { gunzip(&data)? } else { data };
-        let result = if self.is_lossless { py::json_loads_bytes_lossless(&data) } else { py::json_loads_bytes(&data) };
-        let result = result.map_err(|text| {
-            // The baseline does not map this error of Python to the text of the route.
-            if text.starts_with("maximum recursion depth exceeded") { Failure::TooDeep(text) } else { Failure::Other }
-        })?;
-        let result = object_of(result).ok_or(Failure::Other)?;
-        if target.success_key().is_some_and(|key| !result.truthy(key)) {
-            return Err(Failure::Other);
-        }
-        Ok((result, headers.get(header::ETAG).map(latin1_text)))
+        Ok((data, headers.get(header::ETAG).map(latin1_text)))
     }
 }
 
@@ -224,14 +222,13 @@ pub fn open_json(
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
     let runtime = runtime.map_err(|error| Fault::of_connection(&error).text)?;
     let reply = runtime.block_on(fetch(url, method, map, body.map(Bytes::from), limit, false));
-    py::json_loads_bytes(&reply.map_err(|fault| fault.text)?.1)
+    let data = reply.map_err(|fault| fault.text)?.1;
+    py::json_of_bytes(&data).ok_or_else(|| "The reply is not valid.".into())
 }
 
-/// The object of a value of `py::json_loads`, which also has an object for a number like `NaN`.
-pub(super) fn object_of(value: Value) -> Option<Row> {
-    match value {
-        value if py::float_of(&value).is_some() => None,
-        Value::Object(row) => Some(row),
+fn object_of(data: &[u8]) -> Option<Row> {
+    match py::json_of_bytes(data) {
+        Some(Value::Object(row)) => Some(row),
         _ => None,
     }
 }
@@ -243,8 +240,6 @@ pub enum Failure {
     Status(u16, Option<Row>),
     /// No complete reply because of the system, an `OSError` in Python, with its reason.
     System(String),
-    /// JSON that is nested too deep, with the text of Python.
-    TooDeep(String),
     /// The reply, or a value of the request, is not valid.
     Other,
 }
@@ -782,7 +777,7 @@ impl Connection {
             }
         }
         data.truncate(ERROR_BODY_LIMIT);
-        py::json_loads_bytes(&data).ok().and_then(object_of)
+        object_of(&data)
     }
 }
 

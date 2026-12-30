@@ -243,6 +243,17 @@ fn requests_ask_for_gzip_and_read_a_gzip_reply() {
     assert!(engine.received().iter().all(|request| request.headers["accept-encoding"] == "gzip"));
 }
 
+/// The engine can send half an emoji, and a reader that refuses it loses the complete list.
+#[test]
+fn a_list_with_half_an_emoji_in_a_title_gives_its_rows() {
+    let body = r#"{"threads":[{"id":"one","title":"a\ud83d"},{"id":"two","title":"b"}]}"#;
+    let (result, _) = exchange("/api/dashboard", Method::GET, 200, body);
+    assert_eq!(
+        result,
+        Ok(json!({ "threads": [{ "id": "one", "title": "a\u{fffd}" }, { "id": "two", "title": "b" }] }))
+    );
+}
+
 #[test]
 fn answer_route_gives_the_code_and_engine_text() {
     let route = "/api/threads/m%3Ax/answer";
@@ -263,7 +274,7 @@ fn answer_route_gives_the_code_and_engine_text() {
     ];
     assert_eq!(results, wanted);
     for request in engine.received() {
-        assert_eq!(py::json_loads_bytes(&request.body), Ok(body.clone()));
+        assert_eq!(py::json_of_bytes(&request.body), Some(body.clone()));
     }
     assert_eq!(answer_outcome(Some("0:"), false), AnswerOutcome::Error(ANSWER_NOT_TAKEN.into()));
     assert_eq!(
@@ -507,14 +518,6 @@ fn activity_routes_name_the_system_reason_and_an_old_engine() {
     });
     let old = "This ASB engine has no activity data. Update ASB, then try again.";
     assert_eq!(error_of(route, Method::GET, 404, "{}"), old);
-}
-
-/// Python gives this error to the caller too, but not as the text of a route.
-#[test]
-fn a_reply_that_is_nested_too_deep_is_an_error() {
-    let body = format!(r#"{{"threads":{}{}}}"#, "[".repeat(20_000), "]".repeat(20_000));
-    let text = error_of("/api/dashboard", Method::GET, 200, &body);
-    assert!(text.starts_with("maximum recursion depth exceeded"), "{text}");
 }
 
 /// Python reads the reply after it has sent the complete request.

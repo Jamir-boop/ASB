@@ -5,7 +5,6 @@ use asb_board::logic::backup::{
     BackupStatus, backup_error_text, backup_made_text, backup_next_text, backup_refresh_delay, backup_settings_body,
     backup_size, backup_when, count_text, export_usage_file, import_usage_file, usage_export_name,
 };
-use asb_board::logic::py;
 use asb_core::js;
 use serde_json::{Value, json};
 
@@ -96,9 +95,9 @@ fn backup_texts_sizes_counts_and_bodies() {
     assert_eq!(backup_made_text(3, 3071, "asb-usage-2026-10-27.json"), made);
     assert_eq!(backup_made_text(1, 1, "a.json"), "Saved the usage of 1 machine (1 hour) to a.json.");
     let body = backup_settings_body(true, 4, 30, 3, "");
-    assert_eq!(py::json_dumps(&body), r#"{"enabled": true, "time": "04:30", "keep": 3, "folder": ""}"#);
+    assert_eq!(body, json!({ "enabled": true, "time": "04:30", "keep": 3, "folder": "" }));
     let body = backup_settings_body(false, 0, 5, 30, "/x");
-    assert_eq!(py::json_dumps(&body), r#"{"enabled": false, "time": "00:05", "keep": 30, "folder": "/x"}"#);
+    assert_eq!(body, json!({ "enabled": false, "time": "00:05", "keep": 30, "folder": "/x" }));
     assert_eq!(usage_export_name(local_ms(27, 0, 30)), "asb-usage-2026-10-27.json");
 }
 
@@ -109,19 +108,18 @@ fn names(folder: &tempfile::TempDir) -> Vec<String> {
 #[test]
 fn export_usage_file_writes_through_a_private_temporary_file() {
     let source = r#"{"format":"asb-usage-export","version":1,"exportedAtMs":1.0,"machines":[{"machineId":"a","name":"caf\u00e9 \ud83d","records":[[1],[2],[3]]},{"machineId":"b","name":"homeLP","records":[[4]]}]}"#;
-    let document = py::json_loads_lossless(source).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let target = folder.path().join("asb-usage-2026-10-27.json");
     let route = RefCell::new(String::new());
     let request = |path: &str| {
         path.clone_into(&mut route.borrow_mut());
-        Ok(document.clone())
+        Ok(source.into())
     };
     fs::write(&target, "old").unwrap();
     let text = "Saved the usage of 2 machines (4 hours) to asb-usage-2026-10-27.json.";
     assert_eq!(export_usage_file(request, &target).unwrap(), text);
     assert_eq!(*route.borrow(), "/api/usage/export");
-    assert_eq!(fs::read_to_string(&target).unwrap(), source);
+    assert_eq!(fs::read(&target).unwrap(), source.as_bytes());
     #[cfg(unix)]
     assert_eq!(asb_core::safe_file::mode(&fs::metadata(&target).unwrap()) & 0o777, 0o600);
     assert_eq!(names(&folder), ["asb-usage-2026-10-27.json"]);
@@ -141,19 +139,17 @@ fn export_usage_file_writes_through_a_private_temporary_file() {
     // An error that the system does not name
     let bad_name = folder.path().join("x\0.json");
     assert_eq!(export_usage_file(request, &bad_name).unwrap_err(), "Cannot save x\0.json: an error.");
-    let mut other_format = document.clone();
-    other_format["format"] = json!("other");
     for value in [
-        other_format,
-        json!({ "format": "asb-usage-export", "machines": {} }),
-        json!({ "format": "asb-usage-export", "machines": [{ "records": {} }] }),
-        json!({ "format": "asb-usage-export", "machines": [5] }),
-        json!({ "machines": [] }),
-        json!(null),
-        json!([]),
-        json!("not an object"),
+        &source.replace("asb-usage-export", "other"),
+        r#"{"format":"asb-usage-export","machines":{}}"#,
+        r#"{"format":"asb-usage-export","machines":[{"records":{}}]}"#,
+        r#"{"format":"asb-usage-export","machines":[5]}"#,
+        r#"{"machines":[]}"#,
+        "null",
+        "[]",
+        "not JSON",
     ] {
-        let error = export_usage_file(|_| Ok(value.clone()), &folder.path().join("y.json")).unwrap_err();
+        let error = export_usage_file(|_| Ok(value.into()), &folder.path().join("y.json")).unwrap_err();
         assert_eq!(error, "This ASB engine gave an invalid usage export.", "{value}");
     }
     let error = "This ASB engine has no usage backups.";
@@ -170,8 +166,7 @@ fn import_usage_file_checks_the_file_and_posts_the_document() {
         { "machineId": "a", "name": "homeLP", "hours": 1497 },
         { "machineId": "b", "name": "workLP", "hours": 62 }
     ] });
-    let utf16: Vec<u8> = document.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    for bytes in [document.as_bytes().to_vec(), [b"\xef\xbb\xbf", document.as_bytes()].concat(), utf16] {
+    for bytes in [document.as_bytes().to_vec(), [b"\xef\xbb\xbf", document.as_bytes()].concat()] {
         fs::write(&path, bytes).unwrap();
         let request = |route: &str, body: Vec<u8>| {
             assert_eq!((route, String::from_utf8(body).unwrap().as_str()), ("/api/usage/import", document));
@@ -200,10 +195,8 @@ fn import_usage_file_checks_the_file_and_posts_the_document() {
     assert_eq!(import_usage_file(|_, _| Err(NOT_AN_EXPORT.into()), &path).unwrap_err(), NOT_AN_EXPORT);
     fs::File::create(folder.path().join("large.json")).unwrap().set_len(64 * 1024 * 1024 + 1).unwrap();
     fs::create_dir(folder.path().join("sub")).unwrap();
-    // JSON numbers that `serde_json` cannot hold
-    for number in
-        ["NaN", "Infinity", "-Infinity", "1e400", "123456789012345678901234567890", "-99999999999999999999", " 1e400\n"]
-    {
+    // Numbers that `serde_json` cannot hold
+    for number in ["NaN", "1e400"] {
         fs::write(folder.path().join("number.json"), number).unwrap();
         let request = |_: &str, _| panic!("{number}: no request goes out.");
         assert_eq!(

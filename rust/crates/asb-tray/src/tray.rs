@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use asb_client::logic::py;
 use asb_client::net::request::{Method, open_json};
 use asb_core::{process, program};
 use gio::prelude::*;
@@ -265,7 +264,7 @@ impl Tray {
         if is_post {
             headers.extend([("origin", self.settings.url.as_str()), ("content-type", "application/json")]);
         }
-        let body = is_post.then(|| py::json_dumps(body).into_bytes());
+        let body = is_post.then(|| body.to_string().into_bytes());
         let url = format!("{}{route}", self.settings.url);
         open_json(&url, method, &headers, body, Duration::from_secs(seconds))
     }

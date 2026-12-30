@@ -56,7 +56,7 @@ pub fn draw_qr(context: &cairo::Context, matrix: Option<&[Vec<bool>]>, width: i3
 /// The link and the end time of a pairing reply. `None` for a bad one, also when it has ended already.
 fn pairing_of(reply: &Row, now_ms: f64) -> Option<(&str, f64)> {
     let uri = reply.get("uri")?.as_str().filter(|uri| uri.starts_with("asb://pair?"))?;
-    let expires_at = reply.get("expiresAtMs").filter(|time| py::is_int(time)).and_then(py::float_of)?;
+    let expires_at = reply.get("expiresAtMs").filter(|time| py::is_int(time)).and_then(Value::as_f64)?;
     (expires_at > now_ms).then_some((uri, expires_at))
 }
 
@@ -435,7 +435,7 @@ impl PhoneEditor {
     fn render_files(&self, summary: &Value) {
         let text = phone_files_text(summary);
         self.has_files.set(!text.is_empty());
-        let count = summary.get("count").and_then(py::float_of).filter(|_| !text.is_empty());
+        let count = summary.get("count").and_then(Value::as_f64).filter(|_| !text.is_empty());
         self.files_count.set(count.unwrap_or_default());
         self.files_summary.set_label(&text);
         self.update_controls();
@@ -768,7 +768,7 @@ impl PhoneEditor {
             let newest = new.reduce(|newest, device| if created(device) > created(newest) { device } else { newest });
             (newest, devices.len() > pairing.device_ids.len(), pairing.expires_at)
         };
-        let code = status.get("pairing").and_then(|pairing| pairing.get("expiresAtMs")).and_then(py::float_of);
+        let code = status.get("pairing").and_then(|pairing| pairing.get("expiresAtMs")).and_then(Value::as_f64);
         if let Some(newest) = newest.filter(|_| is_more) {
             self.stop_pairing();
             self.message.set_label(c_text(&format!("Paired: {}", newest.text("name"))));

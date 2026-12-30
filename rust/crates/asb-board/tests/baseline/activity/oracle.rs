@@ -55,7 +55,7 @@ fn cases(test: &str, names: &[&str], run: impl Fn(&str, &Value)) {
 }
 
 fn number(value: &Value) -> f64 {
-    py::float_of(value).unwrap()
+    value.as_f64().unwrap()
 }
 
 fn numbers(value: &Value) -> Vec<f64> {
