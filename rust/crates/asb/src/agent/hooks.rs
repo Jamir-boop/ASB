@@ -1,5 +1,5 @@
 //! `asb agent claude-hook|codex-hook|agy-hook|mcode-hook install|remove|status`: the output of the installers in `asb_core::hook_install`.
-//! `asb features` calls them too. An error is one that no code of 1.26.0 catches, for example a process folder that is gone.
+//! `asb features` calls them too. An error is a fault outside the hook files, for example a process folder that is gone.
 
 use std::io;
 use std::path::Path;
@@ -282,7 +282,7 @@ pub fn mcode_hook_setup(args: &[String], setup: &HookSetup) -> io::Result<HookRe
     let action = action_of(words.next());
     let (mut file, mut data_dir) = (None, None);
     while let Some(flag) = words.next() {
-        // As in 1.26.0, an option with no value counts as absent.
+        // An option with no value counts as absent.
         match flag {
             "--file" => file = words.next(),
             "--data-dir" => data_dir = words.next(),

@@ -1,4 +1,4 @@
-//! `asb engine`: the run, the start, and the stop of the ASB engine (port of `scripts/asb-engine.mjs`; `engine_windows` has its Windows parts).
+//! `asb engine`: the run, the start, and the stop of the ASB engine (`engine_windows` has its Windows parts).
 
 use std::cell::{Cell, RefCell};
 use std::fs::{self, File, OpenOptions};
@@ -283,7 +283,7 @@ impl Running {
         let mut child = match started {
             Ok(child) => child,
             Err(error) => {
-                // An event in Node.js: this line comes after the one of the service.
+                // This line comes after the one of the service.
                 spawn_local(async move {
                     program::log_error(&format!("ASB cannot start its tray icon: {}", spawn_message(&error, &tray)));
                 });

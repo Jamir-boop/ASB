@@ -1,4 +1,4 @@
-//! `test/mcode-hook.test.mjs`, and the hook tests of `test/mcode-windows.test.mjs`.
+//! The hook of MiniMax Code.
 
 use asb_core::requests::MAX_DISPLAY_TEXT;
 use std::cell::RefCell;

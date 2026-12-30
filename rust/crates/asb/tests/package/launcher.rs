@@ -1,4 +1,4 @@
-//! The launcher `~/.local/bin/asb` and the lock (`test/asb-package-launcher.test.mjs`).
+//! The launcher `~/.local/bin/asb` and the lock.
 
 use super::*;
 

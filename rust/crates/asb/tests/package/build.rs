@@ -1,4 +1,4 @@
-//! The release packages: the build of "release payloads are reproducible and ..." and `test/asb-package-formats.test.mjs`.
+//! The build of the release packages.
 
 use std::os::unix::fs::MetadataExt;
 

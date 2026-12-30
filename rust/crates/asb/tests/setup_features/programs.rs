@@ -53,7 +53,6 @@ pub fn run(package: &Package, args: &[&str], env: &Env) -> (i32, String, String)
     (output.status.code().unwrap(), text(output.stdout), text(output.stderr))
 }
 
-/// `asb-package.test.mjs:344`
 #[test]
 fn npm_postinstall_applies_defaults_only_to_a_global_install_with_its_own_launcher() {
     let folder = tempfile::tempdir().unwrap();

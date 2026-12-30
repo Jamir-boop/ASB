@@ -1,5 +1,5 @@
-//! `asb agent agy-hook <event>` and `asb agent agy-title`: the hook client and the window title of the Antigravity CLI (agy)
-//! (`scripts/asb-agy-hook.mjs`). The hook keeps one record per conversation with session metadata and state, never prompt, answer, tool input, or
+//! `asb agent agy-hook <event>` and `asb agent agy-title`: the hook client and the window title of the Antigravity CLI (agy).
+//! The hook keeps one record per conversation with session metadata and state, never prompt, answer, tool input, or
 //! error text. Stop can read its local mailbox. Only `PreToolUse` of `ask_question`, `run_command`, `edit_file`, or `write_file` contacts the local
 //! engine, so that a paired phone can answer or approve.
 

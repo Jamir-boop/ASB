@@ -1,5 +1,4 @@
-//! The command lines, the output, and the exit codes of `test/claude-hook.test.mjs`, `test/codex-hook.test.mjs`, `test/agy-hook.test.mjs`, and
-//! `test/windows-phone-hooks.test.mjs`. The tests of `asb_core::hook_install` have the files.
+//! The command lines, the output, and the exit codes of the hook installers. The tests of `asb_core::hook_install` have the files.
 
 use asb_core::hook_install::{MAX_SETTINGS_BYTES, codex};
 use std::cell::RefCell;
@@ -133,7 +132,6 @@ fn requests(entry: &Value) -> Value {
     json!({ "hooks": { "PermissionRequest": [entry] } })
 }
 
-/// `test/claude-hook.test.mjs` 176, 189
 #[test]
 fn claude_invalid_settings_are_refused_and_no_content_reaches_the_output() {
     let home = Folder::new();
@@ -164,7 +162,6 @@ fn claude_invalid_settings_are_refused_and_no_content_reaches_the_output() {
     }
 }
 
-/// `test/claude-hook.test.mjs` 262
 #[test]
 fn claude_status_reports_each_state_and_json_gives_one_object() {
     let home = Folder::new();
@@ -195,7 +192,6 @@ fn claude_status_reports_each_state_and_json_gives_one_object() {
     assert!(!Path::new(&absent).exists());
 }
 
-/// `test/claude-hook.test.mjs` 136
 #[test]
 fn install_replaces_the_questions_only_entry_in_place_once_and_status_and_remove_know_both_forms() {
     let home = Folder::new();
@@ -232,7 +228,6 @@ fn install_replaces_the_questions_only_entry_in_place_once_and_status_and_remove
     assert_eq!(home.value("both-install/settings.json"), list(&[&ours, &theirs]));
 }
 
-/// `test/claude-hook.test.mjs` 281, 293; `test/codex-hook.test.mjs` 146
 #[test]
 fn a_bad_command_line_and_a_missing_launcher_change_nothing() {
     let home = Folder::new();
@@ -268,7 +263,6 @@ fn a_bad_command_line_and_a_missing_launcher_change_nothing() {
     assert_eq!(home.tree(), before);
 }
 
-/// `test/claude-hook.test.mjs` 306
 #[test]
 fn the_claude_targets_are_the_enabled_profiles_of_the_asb_sources() {
     let home = Folder::new();
@@ -302,7 +296,6 @@ fn the_claude_targets_are_the_enabled_profiles_of_the_asb_sources() {
     }
 }
 
-/// `test/claude-hook.test.mjs` 417
 #[test]
 fn a_write_between_the_read_and_the_rename_asks_for_a_new_run() {
     let home = Folder::new();
@@ -320,7 +313,7 @@ fn a_write_between_the_read_and_the_rename_asks_for_a_new_run() {
     }
 }
 
-/// `test/claude-hook.test.mjs` 431, with the real program as the installed launcher
+/// With the real program as the installed launcher
 #[test]
 fn the_written_claude_command_runs_the_installed_launcher() {
     let home = Folder::new();
@@ -333,7 +326,6 @@ fn the_written_claude_command_runs_the_installed_launcher() {
     assert_eq!(output, Output::new(0, "", ""));
 }
 
-/// `test/codex-hook.test.mjs` 43, 100, 128
 #[test]
 fn codex_status_install_and_remove_on_an_explicit_home() {
     let home = Folder::new();
@@ -404,7 +396,7 @@ fn mcode_status_install_and_remove_of_a_given_file_and_bad_command_lines_change_
     assert_eq!(run("status"), json!({ "file": file, "state": "not installed" }));
 }
 
-/// `test/asb-phone-api.test.mjs` 92: the command. `part_wiring/engine.rs` has the engine with the same sources.
+/// The command. `part_wiring/engine.rs` has the engine with the same sources.
 #[test]
 fn the_codex_targets_are_the_enabled_homes_of_the_asb_sources() {
     let home = Folder::new();
@@ -432,7 +424,6 @@ fn both(hook: &str, title: &str) -> String {
     format!("{HOOK_LINE}: {hook}\n{TITLE_LINE}: {title}\n")
 }
 
-/// `test/agy-hook.test.mjs` 158, 168
 #[test]
 fn agy_install_needs_its_folder_and_reports_each_step() {
     let home = Folder::new();
@@ -473,7 +464,6 @@ fn agy_install_makes_no_folder_when_the_one_of_agy_goes_away_after_the_check() {
     assert!(read_dir_sorted(home.path("moved")).unwrap().is_empty());
 }
 
-/// `test/agy-hook.test.mjs` 185
 #[test]
 fn agy_install_and_remove_of_a_given_file_keep_the_other_keys_and_the_first_backup() {
     let home = Folder::new();
@@ -501,7 +491,6 @@ fn agy_install_and_remove_of_a_given_file_keep_the_other_keys_and_the_first_back
     assert_eq!(read_dir_sorted(home.path("ws/.agents")).unwrap(), ["hooks.json", "hooks.json.asb-backup"]);
 }
 
-/// `test/agy-hook.test.mjs` 208
 #[test]
 fn agy_status_reports_each_state_of_a_given_file() {
     let home = Folder::new();
@@ -527,7 +516,6 @@ fn agy_status_reports_each_state_of_a_given_file() {
     assert_eq!(agy(&home, &["status", "--file", &file]), Output::new(0, &shown, ""));
 }
 
-/// `test/agy-hook.test.mjs` 229, 242, 254
 #[test]
 fn agy_refuses_unsafe_launchers_invalid_files_and_bad_command_lines() {
     let home = Folder::new();
@@ -591,7 +579,6 @@ fn agy_refuses_unsafe_launchers_invalid_files_and_bad_command_lines() {
     assert_eq!(run(&home.path("link-asb"), "status"), Output::new(0, &both("installed", "not installed"), ""));
 }
 
-/// `test/agy-hook.test.mjs` 302
 #[test]
 fn agy_reports_both_targets_in_text_and_json_and_ends_with_1_on_a_refused_title_write() {
     let home = Folder::new();
@@ -615,7 +602,6 @@ fn windows(install: Installer, env: &Env, args: &[&str]) -> Output {
     call(install, env, Platform::Windows, &[args, &["--json"]].concat(), &|_| Ok(()))
 }
 
-/// `test/agy-hook.test.mjs` 366
 #[test]
 fn windows_agy_install_status_and_remove_use_the_cmd_entries_under_userprofile() {
     let home = Folder::new();
@@ -660,7 +646,6 @@ fn windows_agy_install_status_and_remove_use_the_cmd_entries_under_userprofile()
     }
 }
 
-/// `test/windows-phone-hooks.test.mjs` 36, 72
 #[test]
 fn windows_hook_installs_find_the_npm_launcher_and_refuse_unsafe_or_missing_ones() {
     let home = Folder::new();

@@ -1,4 +1,4 @@
-//! `asb agent mcode-hook <event>`: the hook client of MiniMax Code (mcode) (`scripts/asb-mcode-hook.mjs`). It keeps one record per session, sends a
+//! `asb agent mcode-hook <event>`: the hook client of MiniMax Code (mcode). It keeps one record per session, sends a
 //! question or an approval to the local engine for a paired phone, and lets a Stop take a message from the mailbox of its session.
 
 use std::io;
@@ -186,7 +186,7 @@ pub fn mcode_approval_body(hook: &Lossless) -> Option<Lossless> {
     request_body(hook, "approval", approval.to_json())
 }
 
-/// The output of the hook; `None` for no output at all, as in 1.26.0 for an input that is too large or does not fit the event. `write` and `post` are
+/// The output of the hook; `None` for no output at all, for an input that is too large or does not fit the event. `write` and `post` are
 /// for tests.
 pub fn mcode_hook(
     event: Option<&str>,

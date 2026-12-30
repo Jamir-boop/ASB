@@ -1,4 +1,4 @@
-//! `asb features` and `asb setup`: the tests of the baseline. No program starts and no file outside a
+//! `asb features` and `asb setup`. No program starts and no file outside a
 //! temporary folder changes, except in `programs.rs`, which starts `asb` itself with a made-up home.
 #![cfg(target_os = "linux")]
 

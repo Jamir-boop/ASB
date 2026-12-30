@@ -1,4 +1,4 @@
-//! `asb doctor`, `asb group`, `asb network`, `asb phone`, and the Linux families: the tests of the baseline.
+//! `asb doctor`, `asb group`, `asb network`, `asb phone`, and the Linux families.
 #![cfg(unix)]
 
 mod distros;

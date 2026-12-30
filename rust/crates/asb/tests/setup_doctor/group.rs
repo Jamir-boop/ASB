@@ -1,4 +1,4 @@
-//! The tests of `test/asb-group.test.mjs` for `scripts/asb-group.mjs`. The ones of `asb features` and `asb setup` come with those commands.
+//! `asb group`, `asb network`, and `asb phone`.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;

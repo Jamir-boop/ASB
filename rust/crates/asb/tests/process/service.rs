@@ -1,4 +1,4 @@
-//! `asb service` as a program in a login with a user manager (`asb-service.test.mjs`). `systemctl` is made up, and the engine is real.
+//! `asb service` as a program in a login with a user manager. `systemctl` is made up, and the engine is real.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;

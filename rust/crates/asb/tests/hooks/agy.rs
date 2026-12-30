@@ -1,5 +1,3 @@
-//! `test/asb-agy-hook.test.mjs`
-
 use asb_core::requests::MAX_DISPLAY_TEXT;
 use std::cell::RefCell;
 use std::fs;

@@ -1,10 +1,9 @@
-//! `test/asb-bridge.test.mjs`, `agy-bridge-install.test.mjs`, the installer tests of `bridge-windows.test.mjs`, `mcode-windows.test.mjs`, and
-//! `pi-extension.test.mjs`, and the plugin files of `bridge/test/manifest.test.ts`.
+//! The installers of ASB Bridge, and the plugin files.
 //!
 //! In other places: the tests of a fault while Claude registries are linked, and of a foreign owner (unit tests of `bridge_install/registry.rs`, which
 //! let each file call fail), and the search on the Windows PATH (`asb-core`). The import of the built Pi extension stays a JavaScript test.
 //!
-//! Decided differences: agy, mcode, and Pi start a private copy of `asb`, and an entry that starts Bun, as those of 1.x do, is never current.
+//! agy, mcode, and Pi start a private copy of `asb`, and an entry that starts Bun, as those of 1.x do, is never current.
 #![cfg(unix)]
 
 use std::cell::RefCell;
@@ -1104,7 +1103,6 @@ fn claude_registry_cli_requires_exactly_two_explicit_absolute_homes_and_never_in
     }
 }
 
-/// `bridge-windows.test.mjs` 57
 #[test]
 fn the_link_claude_command_is_refused_on_windows() {
     let mut f = Fixture::new();
@@ -1513,7 +1511,7 @@ fn agy_status_reports_both_versions_for_an_older_intact_bundle() {
     assert_eq!(report["bun"], false);
 }
 
-/// The files of the user in the folders of ASB, and in a folder that a link names, stay. 1.26.0 has no such folder.
+/// The files of the user in the folders of ASB, and in a folder that a link names, stay.
 #[test]
 fn uninstall_pi_deletes_no_file_of_the_user_next_to_the_private_copies() {
     let f = Fixture::new();
@@ -1557,7 +1555,7 @@ fn started(mcp_file: &str) -> String {
     read_json(mcp_file)["mcpServers"]["asb-bridge"]["command"].as_str().unwrap().to_owned()
 }
 
-/// Another version of agy can keep its MCP config in another file, and the known file can still have an old entry. 1.26.0 gave agy the path of Bun, which stays.
+/// Another version of agy can keep its MCP config in another file, and the known file can still have an old entry. The path of Bun in it stays.
 #[test]
 fn the_program_of_an_agy_that_writes_another_file_stays_until_the_uninstall_of_agy() {
     for has_old_entry in [false, true] {
@@ -1952,7 +1950,7 @@ cat parts/* > config.toml
     }
 }
 
-/// D-105 (c): `bridge/bin/asb` is new in each build of ASB, and Codex takes away the trust of the hooks for each new file of its cache.
+/// `bridge/bin/asb` is new in each build of ASB, and Codex takes away the trust of the hooks for each new file of its cache.
 #[test]
 fn an_install_after_an_asb_update_with_the_same_bridge_keeps_the_trust_of_the_codex_hooks() {
     let mut codex = Codex::new();
@@ -2049,7 +2047,6 @@ fn a_codex_install_with_force_or_with_any_difference_makes_all_calls() {
     }
 }
 
-/// The other test of `manifest.test.ts`, for the versions, is in `asb-bridge`.
 #[test]
 fn the_plugin_manifest_and_the_marketplace_agree_on_the_name() {
     let manifest = repository_json("bridge/.codex-plugin/plugin.json");
@@ -2080,7 +2077,7 @@ fn the_codex_plugin_starts_the_program_in_its_own_folder() {
     assert_eq!(hooks["hooks"]["SessionEnd"], end);
 }
 
-/// `manifest.test.ts` 20: a checkout has no program of the plugin, so the list of an installed ASB says that it is there.
+/// A checkout has no program of the plugin, so the list of an installed ASB says that it is there.
 #[test]
 fn the_program_that_the_codex_plugin_names_is_a_file_of_the_release() {
     let mcp = repository_json("bridge/.mcp.json");

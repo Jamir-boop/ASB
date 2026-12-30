@@ -1,4 +1,4 @@
-//! Desktop icon and `.desktop` entry registration on Linux (port of `scripts/asb-icon.mjs`).
+//! Desktop icon and `.desktop` entry registration on Linux.
 
 use std::fs;
 use std::io;

@@ -1,4 +1,4 @@
-//! `asb features` (port of `scripts/asb-features.mjs`): the state of each optional feature, its changes, and the features that setup and each update add.
+//! `asb features`: the state of each optional feature, its changes, and the features that setup and each update add.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -41,7 +41,7 @@ use bridge::{AsbBridge, Bridge, BridgeState, setup_bridge};
 use phone::{PhoneSetup, enable_phone, is_ipv4};
 
 const USAGE: &str = "Usage: asb features [list] [--json] | add <id>... [--json] | remove <id>... [--json]";
-/// The word before the arguments of the shim `scripts/asb-features.mjs`, which npm runs after an install.
+/// npm runs `asb asb-features` after an install.
 pub const SHIM_COMMAND: &str = "asb-features";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,7 +270,7 @@ impl FeatureContext<'_> {
         let env = if has_launcher || matches!(hook, Hook::Claude | Hook::Codex) {
             Cow::Borrowed(self.env)
         } else {
-            // npm links the program directly, without the per-user install wrapper. 1.26.0 also has this launcher, for the way back.
+            // npm links the program directly, without the per-user install wrapper.
             let launcher = path::join(&[self.root, "scripts", "asb"]);
             let mut env = self.env.clone();
             env.insert("ASB_INSTALLED_LAUNCHER".into(), launcher);
@@ -930,7 +930,7 @@ fn result_json((feature, change): &(&Feature, Change)) -> Lossless {
     object(fields.into_iter().chain(folder))
 }
 
-/// `main(args, options)` of `scripts/asb-features.mjs`: the exit code. It needs a `LocalSet`.
+/// The exit code. It needs a `LocalSet`.
 pub async fn main(args: &[&str], context: &FeatureContext<'_>) -> i32 {
     let (is_json, words) = match args {
         [words @ .., "--json"] => (true, words),

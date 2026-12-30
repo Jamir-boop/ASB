@@ -1,4 +1,4 @@
-//! `asb usage export|import|backup` CLI (port of `scripts/asb-usage.mjs`).
+//! `asb usage export|import|backup` CLI.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -88,7 +88,7 @@ pub fn format_stamp(ms: f64) -> String {
     format!("{}-{:02}-{:02} {:02}:{:02}", fields.year, fields.month + 1, fields.day, fields.hours, fields.minutes)
 }
 
-/// Formats a byte count matching `scripts/asb-usage.mjs:49` (keeping the 1024 KB boundary fault and JS `toFixed(1)` half-up).
+/// A byte count as `bytes`, `KB`, or `MB`. Just below 1 MB it is `1024 KB`.
 pub fn format_size(bytes: f64) -> String {
     if bytes < 1024.0 {
         return plural(bytes, "byte");
@@ -115,7 +115,7 @@ async fn request_json(options: &UsageOptions<'_>, route: &str, request: RequestO
 
 // shortcut: export and import hold the document as values, about 1.4 GB for 60 MB (900,000 hours); read it as a stream when a ledger comes near that.
 async fn export_usage(file: &str, options: &UsageOptions<'_>) -> Result<(), String> {
-    // Baseline bug (`scripts/asb-usage.mjs:27`): any stat error other than ENOENT prints `<file> exists. Choose a new file name.`.
+    // Each error other than ENOENT also gives `<file> exists. Choose a new file name.`.
     let exists_or_other_error = match uninterrupted(|| fs::metadata(file)) {
         Ok(_) => true,
         Err(error) => error_code(&error) != "ENOENT",
@@ -347,7 +347,6 @@ async fn backup_command(
     Ok(())
 }
 
-/// `main(args, options)` of `scripts/asb-usage.mjs`.
 pub async fn main(args: &[&str], options: &UsageOptions<'_>) -> i32 {
     let command = args.first().copied();
     let result = if command == Some("backup") {

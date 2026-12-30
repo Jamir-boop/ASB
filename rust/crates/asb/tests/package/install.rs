@@ -101,7 +101,7 @@ fn a_release_has_the_programs_of_its_system_with_their_modes_and_hashes() {
     }
 }
 
-/// C-05 point 5: a package of the machine group has only the programs of one system.
+/// A package of the machine group has only the programs of one system.
 #[test]
 fn a_package_needs_the_right_programs_of_its_own_system() {
     let home = Home::new();
@@ -136,7 +136,7 @@ fn a_package_needs_the_right_programs_of_its_own_system() {
     assert!(!is_there(home.launcher()) && !is_there(home.data("asb/.install-lock")));
 }
 
-/// C-07 point 5 and C-11 point 4: only the archive of the own system decides. The others come later from another machine of the group.
+/// Only the archive of the own system decides. The others come later from another machine of the group.
 #[test]
 fn a_wrong_archive_of_another_system_is_no_error_and_stays_out_of_the_install() {
     let home = Home::new();
@@ -216,7 +216,6 @@ fn package_commands_reject_extra_arguments_before_checks_or_writes_and_install_s
     assert_eq!((code, lines), (0, vec![serde_json::to_string_pretty(&result).unwrap()]));
 }
 
-/// The install half of "package install and updates add the agy hook and Bridge, honor off and warn on failure": the features are of part 3C2.
 #[test]
 fn a_failure_of_the_default_features_is_a_warning() {
     let home = Home::with_board();
@@ -340,7 +339,7 @@ fn install_paths_must_be_absolute_and_have_no_control_characters() {
     assert_eq!(home.install().directory, home.path("home/.local/share/asb/releases/2.0.0"));
 }
 
-/// C-11 point 15 of the allowed differences: the programs for the other machines of the group.
+/// The programs for the other machines of the group.
 #[test]
 fn uninstall_deletes_the_programs_for_other_machines_and_no_other_file_there() {
     let build = "0123456789abcdef0123456789abcdef01234567";
@@ -482,7 +481,7 @@ fn an_install_of_an_older_2_0_is_replaced_with_all_its_files() {
     assert_eq!(home.uninstall().kept, <[String; 0]>::default());
 }
 
-/// `test/machine-update.test.mjs:468`. The copy is the one of the updater, and `program.rs` starts the installer of such a copy.
+/// The copy is the one of the updater, and `program.rs` starts the installer of such a copy.
 #[test]
 fn the_real_installer_installs_the_old_copy_over_the_same_version_and_over_a_higher_version() {
     const ICON: &str = "assets/icons/local.asb.AgentSwitchBoard.svg";

@@ -447,7 +447,7 @@ fn show_uninstall(result: &Uninstalled, options: &BridgeOptions) -> io::Result<i
 }
 
 /// Runs a Bridge process when these are the arguments of one, and then never returns. Codex starts its server and its hook with a word, and the engine
-/// starts the message relay with two. agy, mcode, and Pi start the private copy with the path of their bundle, as they started Bun:
+/// starts the message relay with two. agy, mcode, and Pi start the private copy with the path of their bundle:
 /// `asb <folder>/agy.js`.
 pub fn run_bridge_process(args: &[String]) {
     let Some((first, rest)) = args.split_first() else { return };
@@ -476,6 +476,6 @@ pub fn run_bridge_process(args: &[String]) {
             _ => asb_bridge::codex_hook::run_codex_hook_cli(rest).await,
         }
     });
-    // As `process.exit` of the baseline: it waits for no reader, and the runtime is not dropped first, because that waits for a read of stdin.
+    // It waits for no reader, and the runtime is not dropped first, because that waits for a read of stdin.
     program::exit(code)
 }

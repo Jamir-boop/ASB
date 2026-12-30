@@ -1,4 +1,4 @@
-//! Ported baseline tests (`test/asb-icon.test.mjs`) and edge-case tests for `asb::icon`.
+//! The desktop icon and the desktop entry (`asb::icon`).
 
 #[cfg(unix)]
 use std::fs;
@@ -281,7 +281,7 @@ fn conflicts_symlinks_fifo_check_only_and_invalid_paths() {
     assert!(!icon_path.exists(), "icon must be rolled back when desktop write fails");
 }
 
-/// `asb-icon.test.mjs` 79 and 132: a file with the same bytes keeps its inode, because each write is a rename.
+/// A file with the same bytes keeps its inode, because each write is a rename.
 #[cfg(unix)]
 #[test]
 fn only_a_file_with_other_bytes_is_written_again() {
@@ -302,7 +302,7 @@ fn only_a_file_with_other_bytes_is_written_again() {
     assert_eq!(inode(&first.icon_path), icon);
 }
 
-/// `asb-icon.test.mjs` 235, and the first folder that the system refuses in the text of the error
+/// The error names the first folder that the system refuses.
 #[cfg(unix)]
 #[test]
 fn a_refused_registration_makes_no_folder() {

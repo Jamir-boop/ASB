@@ -1,5 +1,4 @@
-//! `test/asb-features.test.mjs`, and the feature tests of `asb-group.test.mjs`, `asb-package.test.mjs`, `platform-paths.test.mjs`, and
-//! `windows-phone-hooks.test.mjs`.
+//! `asb features`.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -249,7 +248,6 @@ fn phone_removal_keeps_paired_devices_and_uses_network_disable() {
     assert_eq!((&last[0], &last[2]["enabled"]), (&json!("POST /api/phone/settings"), &json!(false)));
 }
 
-/// `asb-group.test.mjs:266`
 #[test]
 fn features_add_phone_keeps_saved_listed_addresses_and_remove_uses_the_network_disable_request() {
     let engine = Engine::new(replies());
@@ -302,12 +300,11 @@ fn a_phone_json_with_an_entry_that_has_no_text_stops_each_change_before_the_firs
         assert!(error.starts_with("asb setup: Some features are not set up: phone."), "{error}");
     }
     assert!(engine.take_records().iter().all(|record| record[0] == "GET /api/service"));
-    // 1.26.0 stops at the first entry that is no address.
+    // The search stops at the first entry that is no address.
     save(&fixture, json!(["x", { "toString": 1 }]));
     assert_eq!(fixture.rows()[1]["state"], "off");
 }
 
-/// The value that `gsettings` gets is a test of the panel functions (3E1).
 #[test]
 fn panel_preserves_a_user_folder_and_other_enabled_extensions() {
     let fixture = Fixture::new();
@@ -572,7 +569,7 @@ fn setup_and_updates_install_an_asb_mcode_hook_again_when_it_is_not_current_and_
     assert_eq!(fs::read_to_string(&file).unwrap(), bytes);
 }
 
-/// `windows-phone-hooks.test.mjs:125`, with the real agy hook command.
+/// With the real agy hook command.
 #[test]
 fn windows_agy_sessions_default_state_and_removal_use_only_the_hook() {
     let mut fixture = Fixture::new();
@@ -601,7 +598,6 @@ fn windows_agy_sessions_default_state_and_removal_use_only_the_hook() {
     assert!(fixture.fake.bridge.calls.take().is_empty());
 }
 
-/// `platform-paths.test.mjs:231`; the port has no Node.js check.
 #[test]
 fn setup_prints_a_firewall_rule_with_all_selected_addresses_in_one_value() {
     let addresses = ["192.168.1.24", "10.147.20.1"].map(str::to_owned);

@@ -1,4 +1,4 @@
-//! Ported baseline tests (`test/asb-usage.test.mjs`) and edge-case tests for `asb::usage`.
+//! `asb usage` with a made-up engine.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -138,7 +138,7 @@ fn formatting_helpers_preserve_en_us_commas_1024_kb_bug_and_js_half_up_mb() {
     assert_eq!(format_size(1.0), "1 byte");
     assert_eq!(format_size(1023.0), "1,023 bytes");
     assert_eq!(format_size(1024.0), "1 KB");
-    // Baseline bug (`scripts/asb-usage.mjs:49`): 1048064..=1048575 prints `1024 KB`, not `1.0 MB`.
+    // 1048064..=1048575 prints `1024 KB`, not `1.0 MB`.
     assert_eq!(format_size(1_048_064.0), "1024 KB");
     assert_eq!(format_size(1_048_575.0), "1024 KB");
     assert_eq!(format_size(1_048_576.0), "1.0 MB");
@@ -178,7 +178,7 @@ fn export_and_import_cover_commas_surrogates_modes_a_large_file_a_pipe_and_basel
         assert_eq!(code, 1);
         assert_eq!(err, vec![format!("asb usage: {out_str} exists. Choose a new file name.")]);
 
-        // Baseline bug #1 (`scripts/asb-usage.mjs:27`): non-ENOENT stat error (ENOTDIR) prints `<file> exists...`.
+        // Another error than ENOENT (ENOTDIR) gives `<file> exists...`.
         // Windows gives ENOENT there.
         #[cfg(unix)]
         {
@@ -353,7 +353,7 @@ fn backup_commands_status_formatting_options_errors_and_null_made_bug() {
 
 const USAGE: &str = "Usage: asb usage export <file> | import <file> | backup [now | on | off] [--time HH:MM] [--keep N] [--folder <path>|default]";
 
-/// `asb-usage.test.mjs` 51 and 181: a wrong word or value asks the engine nothing.
+/// A wrong word or value asks the engine nothing.
 #[test]
 fn each_wrong_argument_gives_the_usage_or_the_rule_of_its_value() {
     run_local(async {
@@ -390,7 +390,6 @@ fn each_wrong_argument_gives_the_usage_or_the_rule_of_its_value() {
     });
 }
 
-/// `asb-usage.test.mjs` 61, 81, 93, 115, 153, and 181
 #[test]
 fn an_error_of_the_engine_is_the_only_line_and_an_export_leaves_no_file() {
     run_local(async {
@@ -428,7 +427,6 @@ fn an_error_of_the_engine_is_the_only_line_and_an_export_leaves_no_file() {
     });
 }
 
-/// `asb-usage.test.mjs` 132 and 153
 #[test]
 fn the_backup_lines_have_their_stamps_and_a_setting_that_nobody_names_stays() {
     run_local(async {

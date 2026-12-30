@@ -1,4 +1,4 @@
-//! `test/asb-docs.test.mjs`: the documents against the package table. What doctor prints for a bare system is in `doctor.rs`.
+//! The documents against the package table. What doctor prints for a bare system is in `doctor.rs`.
 
 use asb::distros::{FAMILIES, Mode, Need, install_command};
 use regex::Regex;

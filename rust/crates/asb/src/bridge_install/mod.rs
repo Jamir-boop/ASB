@@ -1,4 +1,4 @@
-//! `asb bridge` (`scripts/asb-bridge.mjs`): installs, removes, and checks ASB Bridge in the agent apps.
+//! `asb bridge`: installs, removes, and checks ASB Bridge in the agent apps.
 //!
 //! The entries of the apps start `asb` itself: Codex starts the program inside its plugin folder, and agy, mcode, and Pi start the private copy of
 //! `program_copy`. An entry of 1.x starts Bun: it is never current, so an install replaces it.
@@ -47,7 +47,7 @@ const PLUGIN_MANIFEST: &str = "bridge/.codex-plugin/plugin.json";
 const CLAUDE_SKILL: &str = "bridge/agent-skills/claude/bridge";
 const CODEX_SKILL: &str = "bridge/agent-skills/codex/bridge";
 const OPENCODE_SKILL: &str = "bridge/agent-skills/opencode/bridge";
-/// The program of the Codex plugin. 1.26.0 looked for `bridge/dist/server.js` here.
+/// The program of the Codex plugin.
 const PLUGIN_PROGRAM: &str = if cfg!(windows) { "bridge/bin/asb.exe" } else { "bridge/bin/asb" };
 
 /// What the command line selects, and the parts of the system that a test replaces.
@@ -186,7 +186,7 @@ fn is_real_folder(file: &str) -> io::Result<bool> {
     Ok(info(file)?.is_some_and(|info| info.is_dir()))
 }
 
-/// The version of the package, as its manifest has it. `None` is the `undefined` of the baseline.
+/// The version of the package, as its manifest has it. `None` when it has none.
 fn package_version(root: &str) -> io::Result<Option<Lossless>> {
     let bytes = contents(&path::join(&[root, PLUGIN_MANIFEST]))?;
     let text = bytes.map_or("null".into(), |bytes| String::from_utf8_lossy(&bytes).into_owned());
@@ -300,7 +300,7 @@ fn run_program(
     Ok(run(&line.command, &args, &options))
 }
 
-/// An object of the JSON output. A field with `None` is `undefined` in the baseline, and is not there.
+/// An object of the JSON output. A field with `None` is not there.
 fn object<const COUNT: usize>(fields: [(&str, Option<Lossless>); COUNT]) -> Lossless {
     let fields = fields.into_iter().filter_map(|(name, value)| Some((name.into(), value?)));
     Lossless::Object(fields.collect())

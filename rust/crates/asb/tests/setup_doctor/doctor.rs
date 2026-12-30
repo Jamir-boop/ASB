@@ -1,7 +1,4 @@
-//! `test/asb-doctor.test.mjs`, and the part of `test/asb-docs.test.mjs` about the commands of each family.
-//!
-//! The rows for Node.js, sqlite3, Python, and PyGObject are gone (decision R-10). So these tests have no port: `Node.js 18 prints only the route`, the
-//! Node.js part of `AlmaLinux 9 without Node.js`, and `Windows needs built-in SQLite for the engine`.
+//! `asb doctor`, and the commands of each Linux family.
 
 use asb_core::hook_install::codex;
 use std::fs;
@@ -518,7 +515,7 @@ fn doctor_prints_no_firewall_lines_when_the_engine_is_off_access_is_off_or_the_r
     assert_eq!(fake.phone_requests.get(), 0);
 }
 
-/// The request of `asb doctor` itself (`scripts/asb-doctor.mjs`): the engine of the runtime record, `/api/phone`, and at most 2 s.
+/// The request of `asb doctor` itself: the engine of the runtime record, `/api/phone`, and at most 2 s.
 #[test]
 fn doctor_asks_the_running_engine_itself_and_takes_only_a_good_reply_in_2_s() {
     let service = json!({ "service": true, "pid": std::process::id() });

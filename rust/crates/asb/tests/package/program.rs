@@ -1,4 +1,4 @@
-//! The commands in the real program `<package>/bin/asb`, which part 3E2 and `asb --package` start.
+//! `asb --package` in the real program.
 
 use std::os::unix::fs::symlink;
 use std::process::Output;
@@ -105,7 +105,6 @@ fn install_check_stage_and_uninstall_work_in_the_program_with_each_umask() {
     }
 }
 
-/// `asb-package.test.mjs:309`
 #[test]
 fn package_install_and_updates_add_the_agy_hook_and_bridge_honor_off_and_warn_on_failure() {
     let package = Package::new();
@@ -147,7 +146,6 @@ fn package_install_and_updates_add_the_agy_hook_and_bridge_honor_off_and_warn_on
     assert!(lines.last().is_some_and(|line| line.starts_with(failed)), "{lines:?}");
 }
 
-/// `asb-package.test.mjs:357`, with the reason of the real check.
 #[test]
 fn an_install_with_old_libraries_warns_and_goes_on_without_the_window() {
     let package = Package::new();
@@ -193,7 +191,7 @@ fn the_copy_of_a_release_installs_itself_again() {
     }
 }
 
-/// Linux writes to no program that runs. 1.26.0 is a script, so it can write its own folder again.
+/// Linux writes to no program that runs.
 #[test]
 fn stage_writes_the_folder_of_its_own_program_again() {
     let package = Package::new();
@@ -316,7 +314,7 @@ fn only_an_install_keeps_the_signals() {
     assert_eq!(package.command(&["--package", "stage", "staged"], "022").status.signal(), Some(15));
 }
 
-/// `tar` has the stderr of the build. The error text of Node.js has the same text, and the command prints it one more time.
+/// `tar` has the stderr of the build. The error has the same text, and the command prints it one more time.
 #[test]
 fn a_failed_program_of_the_build_shows_its_errors() {
     let package = Package::new();

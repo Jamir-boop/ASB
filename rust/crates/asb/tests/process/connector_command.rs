@@ -1,4 +1,4 @@
-//! `asb connector` with a stdout that takes no text, and `asb connector send -` with each kind of stdin (`scripts/asb-connector.mjs:1261` and `:1302`).
+//! `asb connector` with a stdout that takes no text, and `asb connector send -` with each kind of stdin.
 
 use std::fs;
 use std::io::{self, Write as _};

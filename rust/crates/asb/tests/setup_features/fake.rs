@@ -34,7 +34,7 @@ pub const ROOT: &str = "/opt/asb-test";
 /// The program in the firewall rule of Windows.
 pub const PROGRAM: &str = r"C:\Program Files\ASB\bin\asb.exe";
 
-/// ASB Bridge as the baseline shows it. Its `results` has the text of each error, by the target.
+/// A made-up ASB Bridge. Its `results` has the text of each error, by the target.
 #[derive(Default)]
 pub struct FakeBridge {
     /// Not an object: the status has this error.

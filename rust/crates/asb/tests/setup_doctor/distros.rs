@@ -1,5 +1,4 @@
-//! `test/linux-distros.test.mjs`. Its two other parts have no test here: `nodeRoute` is gone with Node.js (decision R-10), the symlink test is about the
-//! start of a Node.js script, and the tests of `distro-probe.sh` belong to CI.
+//! The Linux families. The tests of `distro-probe.sh` belong to CI.
 
 use std::cell::RefCell;
 

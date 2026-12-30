@@ -1,4 +1,4 @@
-//! `asb agent`: the commands for the agents on this PC (`scripts/asb-agent.mjs`). `status`, `peers`, `sources`, `resolve-session`, and `open-session`
+//! `asb agent`: the commands for the agents on this PC. `status`, `peers`, `sources`, `resolve-session`, and `open-session`
 //! ask the running engine. `hooks` has the installers of the hook entries, and `hook_wait`, `hook_agy`, and `hook_mcode` are the hook programs.
 
 mod engine;
@@ -234,7 +234,6 @@ async fn open_session(engine: &Engine<'_>, body: &Lossless, wait_seconds: u64) -
 
 /// `asb agent`. `args` are the words after it. It gives the exit code.
 pub fn main(args: &[String]) -> i32 {
-    // 1.26.0 asks for it before each command, when `src/codex-data.mjs` loads.
     let home = home_dir().unwrap_or_else(|error| uncaught("SystemError [ERR_SYSTEM_ERROR]", &error.to_string()));
     let words: Vec<_> = args.iter().map(String::as_str).collect();
     let setup: fn(&[String], &HookSetup) -> io::Result<HookReply> = match words[..] {

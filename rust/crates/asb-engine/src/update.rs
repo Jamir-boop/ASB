@@ -1,5 +1,5 @@
 //! Updates this ASB from another machine of the group: the package that goes between members, the saved update state, the start of the detached updater,
-//! and the programs for the other machines (`src/machine-update.mjs`; C-11 of the allowed differences). `group::version` has the compare rule.
+//! and the programs for the other machines. `group::version` has the compare rule.
 
 use std::cell::Cell;
 use std::fs::File;
@@ -133,7 +133,7 @@ fn failed(error: &io::Error) -> GroupError {
 
 /// The files of a package, by their relative paths, and the `asb` program for this system.
 struct Package {
-    /// In the order of the package, as 1.26.0 writes them: the error of a bad package names the first bad file.
+    /// In the order of the package: the error of a bad package names the first bad file.
     files: IndexMap<String, Vec<u8>>,
     program: Vec<u8>,
 }
@@ -200,7 +200,7 @@ pub fn start_updater(updater: &UpdaterCommand) -> io::Result<LocalFuture<Option<
     let output = uninterrupted(|| options.open(&updater.output)).with_path("open", &updater.output)?;
     let mut command = Command::new(&updater.program);
     command.args(&updater.args).env_clear().envs(&updater.env);
-    // Node.js takes an empty `HOME` as "no folder", so the updater starts in the folder of the engine.
+    // Without a home folder, the updater starts in the folder of the engine.
     if !updater.folder.is_empty() {
         command.current_dir(&updater.folder);
     }
@@ -699,7 +699,7 @@ impl GroupUpdater for MachineUpdate {
     }
 
     /// The automatic update tries each build one time, also after a restart. It is the only caller, so a damaged history gives its log line here, and
-    /// `true`: no update, as after the error of 1.26.0.
+    /// `true`: no update.
     fn tried(&self, build: &str) -> LocalFuture<bool> {
         let (update, build) = (self.clone(), build.to_owned());
         Box::pin(async move {

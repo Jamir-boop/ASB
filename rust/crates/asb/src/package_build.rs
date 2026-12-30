@@ -1,4 +1,4 @@
-//! `asb --package build`: the release packages (port of the build in `scripts/asb-package.mjs`). Two runs with the same files give the same bytes.
+//! `asb --package build`: the release packages. Two runs with the same files give the same bytes.
 //! It builds no program: `rust/release/build-programs.sh` and `hash-programs.sh` wrote the folder `programs` before.
 
 use std::fs;
@@ -225,7 +225,7 @@ impl Build<'_> {
         (self.options.run)(program, args, &options)
     }
 
-    /// Packs these names of a folder, with fixed times and owners. The errors of `tar` also go to stderr at once, as in 1.26.0.
+    /// Packs these names of a folder, with fixed times and owners. The errors of `tar` also go to stderr at once.
     fn tar(&self, options: &[&str], archive: &str, folder: &str, names: &[&str]) -> io::Result<()> {
         let time = format!("--mtime=@{}", number_text(self.epoch));
         let fixed = ["--sort=name", &time, "--owner=0", "--group=0", "--numeric-owner"];
@@ -376,7 +376,7 @@ pub fn build(options: &BuildOptions) -> io::Result<Vec<String>> {
         return Err(io::Error::other("SOURCE_DATE_EPOCH must be a non-negative integer."));
     }
     let temporary = make_temporary_folder(&join(&[temporary_dir(options.env), "asb-build-"]))?;
-    // A fault of 1.26.0 that stays: when this folder cannot be made, the temporary one is not deleted.
+    // shortcut: when this folder cannot be made, the temporary one is not deleted.
     create_dir(options.output_dir, 0o777)?;
     let mut env = options.env.clone();
     env.insert("SOURCE_DATE_EPOCH".into(), number_text(epoch));

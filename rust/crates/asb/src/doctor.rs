@@ -1,6 +1,4 @@
-//! `asb doctor` (port of `scripts/asb-doctor.mjs`): it checks the system and prints the install commands. It never runs them.
-//!
-//! The rows for Node.js, sqlite3, Python, PyGObject, and the Python QR module are gone, because 2.0.0 does not need them (decision R-10).
+//! `asb doctor`: it checks the system and prints the install commands. It never runs them.
 
 use std::io;
 use std::net::Ipv4Addr;
@@ -690,7 +688,6 @@ fn json(report: &Report) -> Lossless {
     ])
 }
 
-/// `main(argv, options)` of `scripts/asb-doctor.mjs`
 pub fn main_with(
     args: &[&str],
     options: &DoctorOptions<'_>,

@@ -1,4 +1,4 @@
-//! The `asb setup` tests of `test/asb-group.test.mjs`.
+//! `asb setup`.
 
 use std::io::{self, Read};
 

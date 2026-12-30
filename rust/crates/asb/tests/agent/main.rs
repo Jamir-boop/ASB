@@ -1,4 +1,4 @@
-//! `asb agent` as a real program with a made-up home and a made-up engine: the ported tests of its engine commands and of its hook installers.
+//! `asb agent` as a real program with a made-up home and a made-up engine: its engine commands and its hook installers.
 #![cfg(target_os = "linux")]
 
 mod commands;

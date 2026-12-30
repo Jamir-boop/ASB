@@ -1,5 +1,4 @@
-//! The tests of `asb-service.test.mjs`, `asb-package-launcher.test.mjs`, `asb-windows.test.mjs` (the dispatcher and the log), and
-//! `linux-system.test.mjs:238` that need the real command.
+//! The tests of the engine, the dispatcher, and the log that need the real command.
 
 use std::fs;
 use std::io::Write as _;
@@ -266,7 +265,7 @@ fn the_engine_gives_memory_back_after_its_first_scan_and_the_timer_never_keeps_t
     good(engine.end());
 }
 
-/// `asb-service.test.mjs` 1316: a library holds the rename of the marker at a pipe until this test closes it.
+/// A library holds the rename of the marker at a pipe until this test closes it.
 #[cfg(target_env = "gnu")]
 #[test]
 fn the_stop_begins_only_after_the_quit_marker_has_its_name_and_a_second_request_does_nothing_meanwhile() {
@@ -305,7 +304,7 @@ fn the_stop_begins_only_after_the_quit_marker_has_its_name_and_a_second_request_
     assert!(marker.exists() && world.record().is_none());
 }
 
-/// `asb-service.test.mjs` 1349: the machine group starts before the usage. A damaged file of each writes a line, and all lines go to one pipe, as in the
+/// The machine group starts before the usage. A damaged file of each writes a line, and all lines go to one pipe, as in the
 /// log of a detached engine.
 #[test]
 fn the_lines_of_a_start_with_damaged_settings_come_in_the_order_of_its_steps() {
@@ -326,7 +325,6 @@ fn the_lines_of_a_start_with_damaged_settings_come_in_the_order_of_its_steps() {
     assert_eq!(lines, ["ASB cannot read its usage backup settings. It uses the defaults.", &address]);
 }
 
-/// `asb-service.test.mjs` 706: its last part.
 #[test]
 fn engine_start_finds_the_running_engine_with_no_absolute_runtime_folder() {
     for folder in [None, Some(""), Some("relative")] {
@@ -718,7 +716,6 @@ fn the_launcher_starts_only_the_engine_commands_with_the_glibc_settings() {
     });
 }
 
-/// No baseline test: the baseline searches Node.js here.
 #[test]
 fn the_launcher_takes_the_static_program_only_when_the_other_one_does_not_start() {
     each_launcher(|launcher| {

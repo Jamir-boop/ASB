@@ -1,4 +1,4 @@
-//! The hook programs of the agents (`asb agent …`): the tests of 1.26.0.
+//! The hook programs of the agents (`asb agent …`).
 
 mod agy;
 mod approval;

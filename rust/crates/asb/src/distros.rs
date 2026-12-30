@@ -1,6 +1,4 @@
-//! The Linux families and their packages (port of `src/linux-distros.mjs`): one source for `asb doctor`, the README, and CI.
-//!
-//! 2.0.0 needs no Node.js, sqlite3, or Python, so their packages and the ways to a newer Node.js are gone (decision R-10).
+//! The Linux families and their packages: one source for `asb doctor`, the README, and CI.
 
 use std::io;
 
@@ -54,8 +52,7 @@ pub struct Family {
     pub packages: Option<[Words; 8]>,
 }
 
-// The names of the GTK and Libadwaita libraries are not proved yet for 2.0.0: CI proves them (C-10 point 5). `libgtk-4-1` and `libadwaita-1-0` (Debian and
-// openSUSE) are new; the others are the names of 1.26.0.
+// CI proves the names of the GTK and Libadwaita libraries.
 pub static FAMILIES: [Family; 9] = [
     Family {
         name: "debian",

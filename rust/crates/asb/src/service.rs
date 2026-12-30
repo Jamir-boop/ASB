@@ -1,4 +1,4 @@
-//! Linux user service (`systemd --user`) and XDG autostart management (port of `scripts/asb-service.mjs`).
+//! Linux user service (`systemd --user`) and XDG autostart management.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -113,7 +113,6 @@ pub fn autostart_path(env: &Env, home: &str) -> String {
     posix::join(&[&config_home(env, home), "autostart", "asb-engine.desktop"])
 }
 
-/// `shouldStartTray(env, platform)` (`scripts/asb-engine.mjs`).
 pub fn should_start_tray(env: &Env, platform: Platform) -> bool {
     platform == Platform::Linux
         && !env_text(env, "DBUS_SESSION_BUS_ADDRESS").is_empty()
@@ -303,7 +302,7 @@ pub fn session_restart_reason(
 fn has_tray(proc_dir: &str, read_file: ReadTextFn<'_>, read_dir: ReadDirFn<'_>) -> bool {
     let Ok(tids) = read_dir(&format!("{proc_dir}/task")) else { return false };
     let mut running = false;
-    // Keep the baseline rule (`scripts/asb-service.mjs:111-121`): any read failure returns false even if a tray was found first.
+    // Any read failure gives false, also after a tray was found.
     for tid in tids {
         let Ok(children) = read_file(&format!("{proc_dir}/task/{tid}/children")) else { return false };
         for pid in js::trim(&children).split(js::is_white_space).filter(|part| !part.is_empty()) {
@@ -433,7 +432,6 @@ async fn request_status(options: &ServiceOptions<'_>, runtime: &ServiceRuntime) 
     }
 }
 
-/// `main(args, options)` of `scripts/asb-service.mjs`.
 pub async fn main<'a>(args: &[&str], options: &ServiceOptions<'a>) -> io::Result<i32> {
     if options.platform != Platform::Linux {
         return Err(io::Error::other("The ASB user service requires Linux."));

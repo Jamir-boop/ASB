@@ -1,4 +1,4 @@
-//! `asb` with no command: opens the board (port of `scripts/asb-desktop.mjs`; `follow` has its follow mode).
+//! `asb` with no command: opens the board (`follow` has its follow mode).
 
 use std::cell::{Cell, RefCell};
 use std::future::{Future, pending, poll_fn};
@@ -407,7 +407,7 @@ mod tests {
 
     use super::*;
 
-    /// `asb-desktop.test.mjs` 525. The options of Windows run here too: a detached program has a session of its own.
+    /// The options of Windows run here too: a detached program has a session of its own.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn the_windows_board_starts_detached_with_no_output_and_the_linux_board_shares_the_launcher_output() {

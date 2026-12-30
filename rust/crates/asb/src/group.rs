@@ -1,4 +1,4 @@
-//! `asb group`, `asb network`, and `asb phone` (port of `scripts/asb-group.mjs`): they call the group and phone routes of the running engine.
+//! `asb group`, `asb network`, and `asb phone`: they call the group and phone routes of the running engine.
 
 use std::fmt;
 use std::io::{self, Read};
@@ -308,7 +308,7 @@ fn phone_text(value: &Lossless, times: &LocaleTimes) -> String {
     [&[network_text(value), head.to_owned()][..], &phones].concat().join("\n")
 }
 
-/// The longest text of Node.js, in UTF-16 units.
+/// The longest line of an input, in UTF-16 units.
 pub const LONGEST_TEXT: usize = 0x1fff_ffe8;
 /// `crlfDelay` of `node:readline`
 const SPLIT_LINE_END_MS: u128 = 100;
@@ -643,7 +643,7 @@ async fn join(
     Ok(())
 }
 
-/// `main(args, options)` of `scripts/asb-group.mjs`; the first argument is `group`, `network`, or `phone`. It needs a `LocalSet`.
+/// The exit code. The first argument is `group`, `network`, or `phone`. It needs a `LocalSet`.
 pub async fn main_with(args: &[&str], options: &GroupOptions<'_>, input: &mut dyn Read) -> i32 {
     let Some((area, command)) = parse_args(args) else {
         (options.print_error)(USAGE);

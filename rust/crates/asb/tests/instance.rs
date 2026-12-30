@@ -1,4 +1,4 @@
-//! Ported baseline tests and edge-case tests for `asb::instance` (`scripts/asb-instance.mjs`).
+//! The runtime record and the requests to the engine (`asb::instance`).
 
 use std::cell::RefCell;
 use std::fs;
@@ -31,7 +31,6 @@ fn run_local<F: std::future::Future>(future: F) -> F::Output {
     local.block_on(&runtime, future)
 }
 
-/// `windows-phone-hooks.test.mjs` 87
 #[test]
 fn the_windows_wait_clients_and_engine_use_the_local_appdata_runtime_path() {
     let env = env_with(&[("LOCALAPPDATA", "D:\\App Data\\Local"), ("XDG_RUNTIME_DIR", "/other")]);
@@ -656,7 +655,7 @@ fn a_reset_after_the_head_of_a_reply_is_a_failed_connection() {
     });
 }
 
-/// `asb-win32-files.test.mjs` 22, 38, and 56, with the rules of this system: only Windows asks the engine of a process that lives, and each system asks
+/// Only Windows asks the engine of a process that lives, and each system asks
 /// when the signal is denied.
 #[test]
 fn a_saved_process_counts_by_the_answer_of_its_engine_where_its_number_can_belong_to_another_program() {
@@ -714,7 +713,7 @@ fn a_saved_process_counts_by_the_answer_of_its_engine_where_its_number_can_belon
     });
 }
 
-/// `asb-service.test.mjs` 404 and 434: the private folders and the private record
+/// The private folders and the private record
 #[cfg(unix)]
 #[test]
 fn with_no_absolute_runtime_folder_the_record_goes_into_private_folders_of_the_state() {
@@ -750,7 +749,6 @@ fn with_no_absolute_runtime_folder_the_record_goes_into_private_folders_of_the_s
     });
 }
 
-/// `asb-service.test.mjs` 510
 #[test]
 fn only_the_own_answer_of_a_service_engine_finds_it() {
     run_local(async {

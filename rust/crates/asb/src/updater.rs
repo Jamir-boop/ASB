@@ -480,7 +480,7 @@ impl Updater<'_> {
         Ok(())
     }
 
-    /// Deletes the package and the copy. A busy file gets five more tries, as in Node.js.
+    /// Deletes the package and the copy. A busy file gets five more tries.
     fn clean_up(&self) -> io::Result<()> {
         if self.is_windows() {
             // Windows deletes no program that runs, and this one runs in the folder. So its rest goes at the end of the next update.

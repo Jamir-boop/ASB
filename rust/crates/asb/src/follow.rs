@@ -1,4 +1,4 @@
-//! The follow mode of the board (`followEngine` and `follow` of `scripts/asb-desktop.mjs`).
+//! The follow mode of the board.
 
 use std::io::{self, Read};
 use std::time::Duration;

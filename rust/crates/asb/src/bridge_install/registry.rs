@@ -201,7 +201,7 @@ mod unix {
             }
             let mut handle = files.open(&file)?;
             let result = read_registry_file(files, &mut handle, &file, &name, is_key, directory);
-            // The `finally` of the baseline: an error of the close takes the place of the first one.
+            // An error of the close takes the place of the first one.
             close_file(handle)?;
             registry.insert(name, result?);
         }
@@ -389,7 +389,7 @@ mod unix {
                     Err(_) => retained.push(format!("Original registry backup kept at {}.", done.backup)),
                 }
             }
-            // The baseline does not catch an error of this look at the target, and gives it in place of the first one.
+            // An error of this look at the target takes the place of the first one.
             if !done.is_moved && is_same_file(Some(*target_directory), files.entry(target)?) {
                 for (name, entry) in &done.copied {
                     let file = path::join(&[target, name]);

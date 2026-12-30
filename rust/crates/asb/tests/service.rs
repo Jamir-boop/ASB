@@ -1,4 +1,4 @@
-//! Ported baseline tests (`test/asb-service.test.mjs` rows that need no engine process) and edge-case tests for `asb::service`.
+//! The user service and the start at login (`asb::service`), with no engine process.
 // The service and the start entry are files of a Linux desktop.
 #![cfg(unix)]
 
@@ -371,7 +371,6 @@ fn starts_at_login(launcher: &str) -> String {
     )
 }
 
-/// `asb-service.test.mjs` 206
 #[test]
 fn an_install_writes_both_units_over_an_old_one_and_an_uninstall_disables_and_deletes_them() {
     run_local(async {
@@ -398,7 +397,6 @@ fn an_install_writes_both_units_over_an_old_one_and_an_uninstall_disables_and_de
     });
 }
 
-/// `asb-service.test.mjs` 1039 and 1104
 #[test]
 fn each_change_of_the_mode_removes_the_files_of_the_other_mode() {
     run_local(async {
@@ -431,7 +429,6 @@ fn each_change_of_the_mode_removes_the_files_of_the_other_mode() {
     });
 }
 
-/// `asb-service.test.mjs` 188 and 1089
 #[test]
 fn the_installed_launcher_goes_into_the_units_the_entry_and_the_last_line() {
     run_local(async {
@@ -449,7 +446,7 @@ fn the_installed_launcher_goes_into_the_units_the_entry_and_the_last_line() {
     });
 }
 
-/// `asb-service.test.mjs` 1122: the order of the board status, the `disable`, the stop, and the start, and the engine that runs at each of them. The part
+/// The order of the board status, the `disable`, the stop, and the start, and the engine that runs at each of them. The part
 /// of the board (`followEngine`) has its tests in the board.
 #[test]
 fn a_change_of_the_mode_hands_an_open_board_to_the_next_engine() {
@@ -540,7 +537,6 @@ fn a_change_of_the_mode_hands_an_open_board_to_the_next_engine() {
     }
 }
 
-/// `asb-service.test.mjs` 366 and 1184
 #[test]
 fn foreign_files_stay_and_stop_only_the_install_of_their_own_mode() {
     const FOREIGN_ENTRY: &str = "[Desktop Entry]\nExec=/bin/true\n";
@@ -623,7 +619,6 @@ fn foreign_files_stay_and_stop_only_the_install_of_their_own_mode() {
     });
 }
 
-/// `asb-service.test.mjs` 389 and 1224
 #[test]
 fn wrong_words_and_no_desktop_session_change_nothing() {
     run_local(async {
@@ -658,7 +653,7 @@ fn wrong_words_and_no_desktop_session_change_nothing() {
     });
 }
 
-/// `asb-service.test.mjs` 311, 317, 324, and 339: the calls, the files of `/proc` that it reads, and their order
+/// The calls, the files of `/proc` that it reads, and their order
 #[test]
 fn session_start_reads_only_the_files_that_it_needs() {
     const SHOW: &str = "--user show -p MainPID --value asb.service";

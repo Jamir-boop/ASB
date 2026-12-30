@@ -1,6 +1,6 @@
-//! The files of an installed ASB (`scripts/asb-package.mjs`).
+//! The files of an installed ASB.
 
-/// Every file of a package but its programs, in the order of JavaScript `sort()`. Keep this list explicit: a source checkout can contain private local
+/// Every file of a package but its programs, sorted. Keep this list explicit: a source checkout can contain private local
 /// files. It has the Windows files too, because a machine of a group sends these files to a member with the other system.
 ///
 /// The programs are not in this list, because a package can lack the archives of the other systems: `machine_update::PROGRAM_HASHES` and

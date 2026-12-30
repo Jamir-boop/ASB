@@ -255,7 +255,7 @@ pub fn detect_targets(options: &BridgeOptions) -> io::Result<Targets> {
     })
 }
 
-/// `os.tmpdir()` of Node.js
+/// The folder for temporary files.
 fn temporary_root(options: &BridgeOptions) -> String {
     let first = |names: &[&str]| names.iter().map(|name| env_text(options.env, name)).find(|folder| !folder.is_empty());
     if cfg!(windows) {

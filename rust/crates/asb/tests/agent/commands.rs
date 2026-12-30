@@ -1,4 +1,4 @@
-//! `test/asb-agent.test.mjs` and the command line test of `test/agent-open-session.test.mjs`.
+//! `asb agent status`, `peers`, `sources`, `resolve-session`, and `open-session`.
 
 use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 use std::os::unix::fs::symlink;
@@ -212,7 +212,7 @@ fn an_input_that_is_no_file_is_refused_at_once() {
     assert!(start.elapsed() < Duration::from_secs(5));
 }
 
-/// Node.js gives an empty input for a folder, and an error for a stdin that is open only for writing.
+/// An empty input for a folder, and an error for a stdin that is open only for writing.
 #[test]
 fn a_folder_as_stdin_is_empty_and_a_stdin_only_for_writing_cannot_be_read() {
     let home = Home::new("desktop");
@@ -250,8 +250,7 @@ fn terminal() -> (fs::File, OwnedFd) {
     }
 }
 
-/// A read that waits gets EIO when the other side closes; Node.js takes this as the end. The controlling side of a terminal keeps the error, also in
-/// Node.js.
+/// A read that waits gets EIO when the other side closes: this is the end. The controlling side of a terminal keeps the error.
 #[test]
 fn a_terminal_whose_other_side_closes_is_the_end_of_the_input() {
     let home = Home::new("desktop");
@@ -679,7 +678,6 @@ fn send_name_t4_the_command_sends_the_canonical_caller_config_and_validates_engi
     assert!(home.run(&["resolve-session", reference]).stdout.contains(none));
 }
 
-/// `test/agent-open-session.test.mjs` 139
 #[test]
 fn open_session_has_its_last_lines_exit_codes_wait_validation_and_the_first_send_name() {
     let (reply, polls) = (Arc::new(Mutex::new(json!({}))), Arc::new(AtomicU32::new(0)));
@@ -723,7 +721,7 @@ fn open_session_has_its_last_lines_exit_codes_wait_validation_and_the_first_send
     assert!(bodies(&home).iter().all(|body| *body == sent));
 }
 
-/// `test/desktop-wake.test.mjs` 869: the printed lines of the command
+/// The printed lines of the command
 #[test]
 fn open_session_of_another_machine_prints_its_send_name_and_then_the_note_on_its_own_line() {
     let note =

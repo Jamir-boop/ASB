@@ -1,4 +1,4 @@
-//! An AI account from end to end (`asb-connector.test.mjs`): the real programs `asb connector pair`, `run`, and `unpair`, and the phone gateway of a whole
+//! An AI account from end to end: the real programs `asb connector pair`, `run`, and `unpair`, and the phone gateway of a whole
 //! engine. Only the message relay is made up. No assertion shows the output of `pair`, a path, or the config: they have the URL secret and the token.
 
 use std::cell::Cell;
@@ -255,7 +255,6 @@ impl Pc {
     }
 }
 
-/// 122, 198, and 550 of the baseline
 #[test]
 fn a_paired_ai_account_reads_the_board_and_sends_messages_through_the_real_gateway_and_never_answers() {
     let pc = Pc::new();
@@ -319,7 +318,7 @@ fn a_paired_ai_account_reads_the_board_and_sends_messages_through_the_real_gatew
     assert_eq!(pc.delivered().len(), 2);
 }
 
-/// 1372 of the baseline, without its made-up clock: `tools.rs` of the engine has the 10 s of a good check.
+/// `tools.rs` of the engine has the 10 s of a good check.
 #[test]
 fn an_ai_account_stops_when_the_owner_revokes_its_device_or_when_asb_does_not_run() {
     let mut pc = Pc::new();

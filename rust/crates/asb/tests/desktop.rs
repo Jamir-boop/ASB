@@ -1,6 +1,4 @@
-//! `test/asb-desktop.test.mjs`: the launcher with fakes, and the follow mode of the board. `process/` has the tests with real programs.
-//! "a failed asb-engine.mjs import ends the launcher ..." has no port: there is no module to load. "launcher exit ... stops its synthetic native
-//! process" is a signal here, because the launcher has no other end while its board runs.
+//! The launcher with fakes, and the follow mode of the board. `process/` has the tests with real programs.
 
 use std::cell::{Cell, RefCell};
 use std::future::{Future, pending, ready};
@@ -441,7 +439,6 @@ fn a_stop_during_the_board_check_cannot_launch_a_window_later() {
     });
 }
 
-/// No baseline test: `scripts/asb-desktop.mjs:71`.
 #[test]
 fn a_stop_during_the_icon_step_cannot_launch_a_window_later() {
     run_paused(async {
@@ -467,7 +464,6 @@ fn a_stop_during_the_icon_step_cannot_launch_a_window_later() {
     });
 }
 
-/// No baseline test: 1.26.0 waits for the engine only after it started the window.
 #[test]
 fn the_engine_start_goes_on_during_the_icon_step_and_its_failure_ends_the_window_that_then_opens() {
     run_paused(async {
@@ -493,7 +489,6 @@ fn the_engine_start_goes_on_during_the_icon_step_and_its_failure_ends_the_window
     });
 }
 
-/// No baseline test: 1.26.0 looks at the stop only after the answer of a running engine.
 #[test]
 fn a_stop_while_the_launcher_asks_a_running_engine_ends_it_and_without_one_the_engine_still_starts() {
     run_paused(async {

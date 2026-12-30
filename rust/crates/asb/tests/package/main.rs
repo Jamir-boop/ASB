@@ -1,4 +1,4 @@
-//! `asb --package`: the tests of 1.26.0 for the per-user install, the release packages, and the top-bar extension.
+//! `asb --package`: the per-user install, the release packages, and the top-bar extension.
 
 #![cfg(target_os = "linux")]
 

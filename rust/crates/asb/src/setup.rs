@@ -1,4 +1,4 @@
-//! `asb setup` (port of `scripts/asb-setup.mjs`): checks the system, starts the engine at each login, and adds the features that the user picks.
+//! `asb setup`: checks the system, starts the engine at each login, and adds the features that the user picks.
 
 use std::cell::RefCell;
 use std::io::{self, Read};
@@ -193,7 +193,7 @@ fn ask_features(context: &FeatureContext, ask: &dyn Fn(&str) -> String) -> io::R
     if answer.is_empty() { Ok(Vec::new()) } else { picked(&answer) }
 }
 
-/// `main(args, options)` of `scripts/asb-setup.mjs`: the exit code. It needs a `LocalSet`.
+/// The exit code. It needs a `LocalSet`.
 pub async fn main(args: &[&str], options: &SetupOptions<'_, '_>, input: &mut dyn Read) -> i32 {
     let print_error = options.features.print_error;
     let Some(parsed) = parse_args(args) else {

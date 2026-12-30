@@ -23,7 +23,7 @@ pub(crate) fn read_input(max: usize) -> io::Result<Option<String>> {
     Ok(read_all_input(max)?.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
 }
 
-/// All bytes of stdin, as Node.js reads them; `None` when there are more than `max`.
+/// All bytes of stdin; `None` when there are more than `max`.
 pub fn read_all_input(max: usize) -> io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
     let mut chunk = vec![0; 64 * 1024];
@@ -41,10 +41,10 @@ pub fn read_all_input(max: usize) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-/// Node.js gives an empty input for a folder, and an error for a stdin that is open only for writing. `std::io::Stdin` hides that error.
+/// An empty input for a folder, and an error for a stdin that is open only for writing. `std::io::Stdin` hides that error.
 ///
-/// While the other side of a terminal closes, a read gives EIO, and directly after it the end of the input. Node.js sees only the end. Where EIO
-/// stays, it is an error there too.
+/// While the other side of a terminal closes, a read gives EIO, and directly after it the end of the input. Only the end counts. Where EIO
+/// stays, it is an error.
 #[cfg(unix)]
 fn read_stdin(chunk: &mut [u8]) -> io::Result<usize> {
     use rustix::io::Errno;

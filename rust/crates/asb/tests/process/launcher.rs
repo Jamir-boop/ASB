@@ -1,4 +1,4 @@
-//! `asb` with no command and `asb --follow` as real programs (`asb-desktop.test.mjs`).
+//! `asb` with no command and `asb --follow` as real programs.
 
 use std::fs;
 use std::os::unix::fs::OpenOptionsExt as _;
@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use crate::engine::{Engine, token};
 use crate::support::{End, World, signal, wait_for};
 
-/// `asb-desktop.test.mjs` 86
 #[test]
 fn the_launcher_asks_a_running_engine_for_the_window_and_only_a_window_that_shows_ends_it() {
     for (kind, shown) in [("messages", true), ("messages", false), ("search", true)] {
@@ -35,7 +34,7 @@ fn the_launcher_asks_a_running_engine_for_the_window_and_only_a_window_that_show
     }
 }
 
-/// `scripts/asb-desktop.mjs:71`. The icon of the package is a pipe, so its read waits, as on a slow disk.
+/// The icon of the package is a pipe, so its read waits, as on a slow disk.
 #[test]
 fn a_signal_during_the_icon_step_opens_no_window() {
     for (kind, bit) in [(Signal::TERM, 14), (Signal::INT, 1)] {
@@ -64,7 +63,6 @@ fn a_signal_during_the_icon_step_opens_no_window() {
     }
 }
 
-/// `asb-desktop.test.mjs` 740
 #[test]
 fn the_follow_command_ends_with_one_message_and_code_2_for_each_bad_line() {
     let world = World::new();
@@ -90,7 +88,7 @@ fn the_follow_command_ends_with_one_message_and_code_2_for_each_bad_line() {
     }
 }
 
-/// `asb-group.test.mjs` 219: the launcher gives each word to the program, and the program asks the running engine.
+/// The launcher gives each word to the program, and the program asks the running engine.
 #[test]
 fn the_launcher_runs_the_group_and_network_commands() {
     let group = json!({ "inGroup": false, "members": [] });

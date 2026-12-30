@@ -1,5 +1,4 @@
-//! The parts of `test/asb-service.test.mjs`, `test/asb-windows.test.mjs`, and `test/platform-paths.test.mjs` about `asb engine` that need no
-//! engine process. `process/` has the tests with a real one.
+//! The parts of `asb engine` that need no engine process. `process/` has the tests with a real one.
 
 use std::cell::RefCell;
 use std::future::Future;
@@ -63,7 +62,6 @@ fn only_a_whole_port_number_starts_an_engine() {
     }
 }
 
-/// `readAsbBuild` (`test/asb-service.test.mjs:1406`)
 #[test]
 fn the_build_file_gives_the_commit_and_its_time_and_any_other_text_gives_no_build() {
     let folder = tempfile::tempdir().unwrap();
@@ -217,7 +215,7 @@ mod user_service {
         assert_eq!((running.result, running.calls.len()), (Ok(runtime()), 0));
     }
 
-    /// No baseline test: 200 ms between two searches, and 10 s in all.
+    /// 200 ms between two searches, and 10 s in all.
     #[test]
     fn the_start_searches_every_200_ms_for_10_s() {
         let home = tempfile::tempdir().unwrap();

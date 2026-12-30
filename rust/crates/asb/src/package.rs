@@ -983,7 +983,7 @@ fn is_archive_of_engine(name: &str) -> bool {
     })
 }
 
-/// Deletes the programs for the other machines of the group (C-11 point 15 of the allowed differences): only files with the names that the engine writes.
+/// Deletes the programs for the other machines of the group: only files with the names that the engine writes.
 /// `removed` gets the folder, or the deleted files when the folder has other files and stays.
 fn remove_systems(systems: String, removed: &mut Vec<String>, kept: &mut Vec<String>) {
     if safe_parents(&join(&[&systems, "build"])).is_err() {
@@ -1064,7 +1064,7 @@ pub fn main(args: &[&str], options: &PackageOptions) -> i32 {
     let inner = error.get_ref();
     let mut signal = inner.and_then(|error| error.downcast_ref::<Cancelled>()).map(|cancelled| cancelled.signal);
     if let Some(error) = inner.and_then(|error| error.downcast_ref::<RunError>()) {
-        // A program that did not start has no output. Node.js already has the output of the others in its message (a fault of 1.26.0 that stays).
+        // A program that did not start has no output. The message of the others already has it, so it shows two times.
         if error.exit_code.is_some() || error.signal.is_some() {
             (options.warn)(js::trim(&error.stderr));
         }

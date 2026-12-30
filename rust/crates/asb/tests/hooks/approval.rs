@@ -1,4 +1,4 @@
-//! The approval that the phone shows for a Claude Code request (`test/phone-approvals.test.mjs`).
+//! The approval that the phone shows for a Claude Code request.
 
 use asb::hook_wait::claude_approval;
 use asb_core::requests::MAX_DISPLAY_TEXT;

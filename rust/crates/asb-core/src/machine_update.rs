@@ -1,5 +1,4 @@
-//! The files of an update that the engine and the updater share: the saved state (`src/machine-update.mjs`), and the packed programs of each system
-//! (C-11 of the allowed differences).
+//! The files of an update that the engine and the updater share: the saved state, and the packed programs of each system.
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write as _};

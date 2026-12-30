@@ -1,4 +1,4 @@
-//! The one `asb` command (port of `scripts/asb.mjs`).
+//! The one `asb` command.
 
 use std::io;
 use std::process::ExitCode;
@@ -45,7 +45,6 @@ fn main() -> ExitCode {
     ExitCode::from(code as u8)
 }
 
-/// Each command keeps the error text of its own script file of 1.26.0.
 fn dispatch(args: &[String], words: &[&str], platform: Platform) -> i32 {
     let env = current_env();
     let (command, rest) = words.split_first().map_or(("", words), |(command, rest)| (*command, rest));
@@ -53,7 +52,6 @@ fn dispatch(args: &[String], words: &[&str], platform: Platform) -> i32 {
         "engine" => caught("ASB engine: ", || run_engine_command(rest, &env, platform)),
         "agent" => agent::main(&args[1..]),
         "bridge" => caught("ASB Bridge failed: ", || {
-            // 1.26.0 asks for it before each command, when `src/codex-data.mjs` loads.
             home_dir()?;
             bridge_install::main(&args[1..], &BridgeOptions::new(&env))
         }),
@@ -273,7 +271,7 @@ mod tests {
         program::exit(code);
     }
 
-    /// `asb-windows.test.mjs:272`, `asb-desktop.test.mjs:184` and `:229`: Windows starts the engine through its tray, also for the board. The
+    /// Windows starts the engine through its tray, also for the board. The
     /// tray of this package is not there, so nothing starts.
     #[cfg(unix)]
     #[test]
@@ -295,7 +293,6 @@ mod tests {
         assert_eq!(end("", None), (Some(1), none.to_owned()));
     }
 
-    /// The rest of `asb-windows.test.mjs:272`, `:363`, and `asb-desktop.test.mjs:229` is above and in `tests/process`.
     #[test]
     fn windows_has_no_service_and_no_package_command_and_another_system_has_no_board() {
         let run = |words: &[&str], platform| {

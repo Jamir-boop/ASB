@@ -1,4 +1,4 @@
-//! The top-bar extension in the settings of GNOME Shell (the panel functions of `scripts/asb-package.mjs`).
+//! The top-bar extension in the settings of GNOME Shell.
 
 use std::time::Duration;
 
