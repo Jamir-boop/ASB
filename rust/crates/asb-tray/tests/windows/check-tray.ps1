@@ -179,7 +179,8 @@ try {
   Check 'LOOK 3: the balloon "ASB cannot make a pairing link." (warning), and the clipboard stays' ((Get-Text) -ceq 'before')
   Set-Check 'reply' '200 x'
   Select-Item 5
-  Check 'a reply with no link clears the clipboard' (Wait-For { (Get-Text) -ceq '' })
+  Start-Sleep 1
+  Check 'LOOK 3: the same balloon for a reply with no link, and the clipboard stays' ((Get-Text) -ceq 'before')
   Set-Check 'reply' '409 {"error":"A made-up refusal."}'
   Select-Item 5
   Start-Sleep 1
