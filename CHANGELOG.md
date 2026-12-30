@@ -33,7 +33,9 @@ ASB has its own release series.
 - Changed: the board shows shorter texts for errors of the system, and its search compares lower case letters: `ß` no longer finds `ss`.
 - Changed: an error of the system says what failed, the file, and the reason, for example `open /x/a.json: Permission denied (os error 13)`. Before, it had the codes and words of Node.js or Bun. The error codes in JSON output stay (`EACCES`, `ECONNREFUSED`), but a rare one is now `OS error <number>`, and a host name with no address is `no-address`.
 - Changed: an empty `HOME` counts as not set: ASB uses the home folder of the account.
+- Changed: half an emoji in a text that another app cut shows as `�`. A settings file of another app that has one stays unchanged, so ASB adds no hook to it.
 - Fixed: a terminal or an app that ASB opens gets none of the files that ASB has open from its own parent.
+- Fixed: ASB watches the files of an app profile at once, also when you save the profile while the engine starts.
 - Changed: the OpenCode plugin starts one `asb` helper process for each registered session, as the Pi extension does. Before, it had its own Bridge. Run `asb bridge install --opencode` on each PC, and then restart OpenCode. Message history stays.
 
 **Android app:**
