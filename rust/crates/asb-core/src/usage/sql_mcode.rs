@@ -34,6 +34,3 @@ pub fn read_mcode_usage(data_dir: &str, since_ms: f64) -> Vec<UsageRecord> {
         .filter_map(|row| usage_record("mcode", &row, since_ms))
         .collect()
 }
-
-#[cfg(test)]
-mod tests {}

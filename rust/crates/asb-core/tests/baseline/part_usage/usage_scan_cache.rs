@@ -184,9 +184,9 @@ fn the_disk_cache_is_private_keyed_by_hashes_and_has_no_path_title_or_text() {
     assert_eq!(asb_core::folder::read_dir_sorted(folder).unwrap().len(), 1, "no temporary file is left");
 }
 
-/// The form of ASB 2.0.0 and before.
+/// The form of ASB 2.0.0 and before, and then the present form with another version.
 #[test]
-fn a_cache_of_an_older_form_is_empty() {
+fn a_cache_of_an_older_form_or_version_is_empty() {
     let dir = tempfile::tempdir().unwrap();
     let file = at(&dir, "usage/usage-cache.json.gz");
     let old = r#"{"version":3,"t":0,"fv":{"codex":1,"claude":1,"grok":1,"pi":2},"models":["claude-test-5"],"files":{"KEY":{"s":10,"m":1.5,"o":10,"gl":1,"gh":"HASH","a":"claude","tl":10,"th":"HASH","cs":null,"r":[[1991666,0,10,1000,50,7,"key"]]}}}"#;
@@ -195,6 +195,12 @@ fn a_cache_of_an_older_form_is_empty() {
     let cache = small_cache(&dir);
     save(&file, &cache);
     assert_eq!(load(&file), cache);
+    // The same form with another version: the rules of a reader changed.
+    let saved = gunzip(&fs::read(&file).unwrap());
+    let other = saved.replacen("\"version\":4", "\"version\":3", 1);
+    assert_ne!(other, saved);
+    write_private(&file, &gzip(&other));
+    assert!(load(&file).is_empty());
 }
 
 /// The next test has the file of another user.

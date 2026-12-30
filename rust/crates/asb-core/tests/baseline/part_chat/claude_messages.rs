@@ -386,11 +386,10 @@ fn saved_scans_reread_a_rewritten_shrunk_or_replaced_file_and_ignore_broken_or_o
         start();
         let state = match change {
             "broken" => "broken".into(),
-            // The form of ASB 2.0.0 and before.
             "version" => {
-                let entry = json!({ "size": 1, "offset": 1, "guardLength": 1, "ino": 1, "dev": 1, "mtimeMs": 1, "ctimeMs": 1,
-                    "first": "a".repeat(16), "rows": [["claude:a", "out", 1, "accepted", "", "a".repeat(16), 0, 1]], "failed": [] });
-                json!({ "version": 1, "files": { "a".repeat(64): entry } }).to_string()
+                let mut document = js::parse(&fs::read_to_string(&fixture.state_file).unwrap()).unwrap();
+                document["version"] = 1.into();
+                document.to_string()
             }
             _ => {
                 let mut document = js::parse(&fs::read_to_string(&fixture.state_file).unwrap()).unwrap();

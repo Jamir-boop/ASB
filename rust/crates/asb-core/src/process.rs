@@ -511,19 +511,6 @@ fn prepare_process(runtime: Runtime, bun_mask: Option<libc::sigset_t>) {
     }
 }
 
-/// The program gets no file above stderr: the rule of Bun, and of `subprocess.Popen` in the Python board.
-#[cfg(unix)]
-#[allow(unsafe_code)]
-pub fn give_no_files(command: &mut Command) {
-    // `close_each_file_at_exec` is async-signal-safe.
-    unsafe {
-        std::os::unix::process::CommandExt::pre_exec(command, || {
-            close_each_file_at_exec();
-            Ok(())
-        });
-    }
-}
-
 /// Runs between `fork` and `exec`, as `prepare_process`.
 #[cfg(unix)]
 #[allow(unsafe_code)]
