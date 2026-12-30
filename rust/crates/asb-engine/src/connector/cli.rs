@@ -16,6 +16,7 @@ use asb_core::connector_accounts::{
     CONNECTOR_APPS, ConnectorAccount, account_of, check_connector_title, valid_connector_app,
 };
 use asb_core::js::{self, Lossless, Units};
+use asb_core::machine_group::{object, text, text_of};
 use asb_core::platform::{Env, Platform};
 use asb_core::process::{self, RunOptions, run_command};
 use asb_core::resume::detach;
@@ -31,7 +32,7 @@ use super::gateway_client::{Gateway, GatewayCall, gateway_request};
 use super::mcp::{ConnectorOptions, CurrentFn, Timers, UsageOptions, serve};
 use super::tools::label_from_title;
 use super::tunnel::{self, DEFAULT_PORT, ExecError, ExecOutput, TunnelIo};
-use super::{connectors_of, secret_text};
+use super::{connectors_of, label_ok, secret_text, set, text_or_null};
 use crate::instance::{self, ServiceRuntime};
 
 const USAGE: &str = "Usage: asb connector pair [--name <label>] [--app <app>] [--title <title>] [--port <port>] | rename [--name <label>] [--app <app>] [--title <title>] | run | list | url [--name <label>] | rotate --name <label> | check [--name <label>] | public-url [<https-origin> | --clear] | send [--name <label>] [--from <name>] <text|-> | unpair [--name <label> | --all] | tunnel status|plan|setup|stop [--json]. Add --json to list, pair, url, rotate, rename, unpair, check, and public-url.";
@@ -162,7 +163,7 @@ fn port_of(config: &Lossless) -> u16 {
 }
 
 fn account(label: &str, entry: &Lossless) -> ConnectorAccount {
-    account_of(label, optional_text(entry, "app").as_deref(), optional_text(entry, "title").as_deref())
+    account_of(label, text_of(entry.get("app")).as_deref(), text_of(entry.get("title")).as_deref())
 }
 
 /// `accountOf`
@@ -190,7 +191,7 @@ fn tunnel_command(parsed: &Parsed, io: &mut MainIo<'_>, exec: tunnel::Exec<'_>) 
 
 /// `publicAddress`: the address and `saved` or `detected`.
 fn public_address(config: &Lossless, exec: tunnel::Exec<'_>) -> (Option<String>, Option<&'static str>) {
-    tunnel::public_address(optional_text(config, "publicUrl").as_deref(), port_of(config), exec)
+    tunnel::public_address(text_of(config.get("publicUrl")).as_deref(), port_of(config), exec)
 }
 
 /// Labels, the message right, and device IDs. Never a secret or a token. With `--json` also the public address and the usage.
@@ -221,7 +222,7 @@ async fn list(parsed: &Parsed, io: &mut MainIo<'_>, exec: tunnel::Exec<'_>) -> R
     let port = port_of(&config);
     let (public_url, source) = public_address(&config, exec);
     let running = probe(&Target::loopback(port), "/".into(), None, 1_000).await.is_ok();
-    (io.print)(js::stringify_lossless(&object(&[
+    (io.print)(js::stringify_lossless(&object([
         ("publicUrl", text_or_null(public_url.as_deref())),
         ("publicUrlSource", text_or_null(source)),
         ("port", Lossless::Number(f64::from(port))),
@@ -265,7 +266,7 @@ impl SeenAccount {
             ("lastClient", self.last_client.clone().map_or(Lossless::Null, Lossless::String)),
             ("clientMismatch", Lossless::Bool(is_mismatch)),
         ]);
-        object(&fields)
+        object(fields)
     }
 }
 
@@ -313,7 +314,7 @@ async fn check(parsed: &Parsed, io: &mut MainIo<'_>, exec: tunnel::Exec<'_>) -> 
         }
     };
     if labels.is_empty() {
-        let none = js::stringify_lossless(&object(&[("accounts", Lossless::Array(Vec::new()))]));
+        let none = js::stringify_lossless(&object([("accounts", Lossless::Array(Vec::new()))]));
         (io.print)(if parsed.json { none } else { "The connector is not paired.".into() });
         return Ok(());
     }
@@ -373,13 +374,13 @@ async fn check(parsed: &Parsed, io: &mut MainIo<'_>, exec: tunnel::Exec<'_>) -> 
     let results = results.await.into_iter().collect::<Result<Vec<_>, Failure>>()?;
     if parsed.json {
         let accounts = labels.iter().zip(&results).map(|(label, steps)| {
-            object(&[
+            object([
                 ("label", text(label)),
                 ("ok", Lossless::Bool(steps.iter().all(|step| step.ok))),
                 ("steps", Lossless::Array(steps.iter().map(Step::value).collect())),
             ])
         });
-        (io.print)(js::stringify_lossless(&object(&[("accounts", Lossless::Array(accounts.collect()))])));
+        (io.print)(js::stringify_lossless(&object([("accounts", Lossless::Array(accounts.collect()))])));
         return Ok(());
     }
     for (label, steps) in labels.iter().zip(&results) {
@@ -402,7 +403,7 @@ impl Step {
     }
 
     fn value(&self) -> Lossless {
-        object(&[("step", text(self.step)), ("ok", Lossless::Bool(self.ok)), ("detail", text(&self.detail))])
+        object([("step", text(self.step)), ("ok", Lossless::Bool(self.ok)), ("detail", text(&self.detail))])
     }
 }
 
@@ -491,7 +492,7 @@ impl ConnectorUrl {
     }
 
     fn json(&self) -> String {
-        js::stringify_lossless(&object(&[
+        js::stringify_lossless(&object([
             ("label", text(&self.label)),
             ("url", text_or_null(self.url.as_deref())),
             ("path", text(&self.path)),
@@ -545,8 +546,9 @@ async fn pair(parsed: &Parsed, io: &mut MainIo<'_>, exec: tunnel::Exec<'_>) -> R
     let name = &if label == "default" { "Claude connector".to_owned() } else { format!("Claude connector ({label})") };
     let runtime = &engine(io.env, io.platform, io.home)?;
     // The same one-time link that a phone scans: the addresses, the port, the certificate fingerprint, and the code.
-    let pairing = api(runtime, "/api/phone/pairing", Some(object(&[]))).await?;
-    let link = PairingLink::read(&text_of(&pairing, "uri")).ok_or_else(|| fail("ASB sent an invalid pairing link."))?;
+    let pairing = api(runtime, "/api/phone/pairing", Some(object([]))).await?;
+    let link = PairingLink::read(&text_of(pairing.get("uri")).unwrap_or_default())
+        .ok_or_else(|| fail("ASB sent an invalid pairing link."))?;
     let before = device_ids(runtime, name).await?;
     let written = match pair_device(parsed, io, runtime, &link, label, name, port).await {
         Ok(written) => written,
@@ -555,7 +557,7 @@ async fn pair(parsed: &Parsed, io: &mut MainIo<'_>, exec: tunnel::Exec<'_>) -> R
             // phone, so remove each device of this name that was not there before.
             for id in device_ids(runtime, name).await.unwrap_or_default() {
                 if !before.contains(&id) {
-                    let _ = api(runtime, &format!("/api/phone/devices/{id}/revoke"), Some(object(&[]))).await;
+                    let _ = api(runtime, &format!("/api/phone/devices/{id}/revoke"), Some(object([]))).await;
                 }
             }
             return Err(error);
@@ -591,7 +593,7 @@ async fn pair_device(
     let unreachable = |error: String| fail(format!("Cannot reach the ASB phone gateway: {error}"));
     let call = GatewayCall {
         method: "POST",
-        body: Some(object(&[("code", text(&link.code)), ("deviceName", text(name))])),
+        body: Some(object([("code", text(&link.code)), ("deviceName", text(name))])),
         ..GatewayCall::default()
     };
     let gateway = Gateway {
@@ -603,12 +605,12 @@ async fn pair_device(
     let reply = gateway_request(&gateway, "/phone/v1/pair", &call).await.map_err(|error| unreachable(error.message))?;
     let body = reply.body.unwrap_or(Lossless::Null);
     if reply.status != 200 {
-        let error = optional_text(&body, "error").filter(|error| !error.is_empty());
+        let error = text_of(body.get("error")).filter(|error| !error.is_empty());
         return Err(fail(error.unwrap_or_else(|| format!("ASB returned HTTP {}.", reply.status))));
     }
     let account = account_of(label, parsed.app.as_deref(), parsed.title.as_deref());
     let given = |name: &str| body.get(name).cloned().unwrap_or(Lossless::Null);
-    let entry = object(&[
+    let entry = object([
         ("app", text(account.app)),
         ("title", text(&account.title)),
         ("deviceId", given("deviceId")),
@@ -623,7 +625,7 @@ async fn pair_device(
         return Err(fail("ASB sent an invalid pairing reply."));
     }
     // A new device may answer, approve, and message. The connector never answers or approves; it always may send messages.
-    let rights = object(&[
+    let rights = object([
         ("answer", Lossless::Bool(false)),
         ("approve", Lossless::Bool(false)),
         ("message", Lossless::Bool(true)),
@@ -656,8 +658,8 @@ async fn device_ids(runtime: &ServiceRuntime, name: &str) -> Result<Vec<String>,
         Some(Lossless::Array(items)) => items.as_slice(),
         _ => &[],
     };
-    let named = devices.iter().filter(|device| optional_text(device, "name").as_deref() == Some(name));
-    Ok(named.map(|device| text_of(device, "id")).collect())
+    let named = devices.iter().filter(|device| text_of(device.get("name")).as_deref() == Some(name));
+    Ok(named.map(|device| text_of(device.get("id")).unwrap_or_default()).collect())
 }
 
 async fn unpair(parsed: &Parsed, io: &mut MainIo<'_>) -> Result<(), Failure> {
@@ -665,7 +667,7 @@ async fn unpair(parsed: &Parsed, io: &mut MainIo<'_>) -> Result<(), Failure> {
     let config = config_of(io)?.unwrap_or_else(empty_config);
     let mut labels = labels_of(&config);
     if labels.is_empty() {
-        let none = js::stringify_lossless(&object(&[("removed", names(&[]))]));
+        let none = js::stringify_lossless(&object([("removed", names(&[]))]));
         (io.print)(if parsed.json { none } else { "The connector is not paired.".into() });
         return Ok(());
     }
@@ -689,7 +691,7 @@ async fn unpair(parsed: &Parsed, io: &mut MainIo<'_>) -> Result<(), Failure> {
         let id = entry_of(&config, label).and_then(|entry| entry.get("deviceId"));
         if paired.iter().any(|device| device.get("id") == id) {
             let route = format!("/api/phone/devices/{}/revoke", tested_text(id).unwrap_or_default());
-            if let Err(error) = api(&runtime, &route, Some(object(&[]))).await {
+            if let Err(error) = api(&runtime, &route, Some(object([]))).await {
                 failed.get_or_insert(error);
                 continue;
             }
@@ -716,7 +718,7 @@ async fn unpair(parsed: &Parsed, io: &mut MainIo<'_>) -> Result<(), Failure> {
             (io.print)(format!("Removed the connector \"{label}\". Its URL no longer works."));
         }
     } else if failed.is_none() {
-        (io.print)(js::stringify_lossless(&object(&[("removed", names(&labels))])));
+        (io.print)(js::stringify_lossless(&object([("removed", names(&labels))])));
     }
     failed.map_or(Ok(()), Err)
 }
@@ -771,7 +773,7 @@ fn rename(parsed: &Parsed, io: &mut MainIo<'_>) -> Result<(), Failure> {
     write(io, &config)?;
     let account = account(label, entry_of(&config, label).unwrap_or(&Lossless::Null));
     (io.print)(if parsed.json {
-        js::stringify_lossless(&object(&account_fields(&account)))
+        js::stringify_lossless(&object(account_fields(&account)))
     } else {
         format!("Renamed \"{label}\": {} · {}.", account.app_name, account.title)
     });
@@ -793,10 +795,7 @@ fn public_url(parsed: &Parsed, io: &mut MainIo<'_>, exec: tunnel::Exec<'_>) -> R
     }
     let (url, source) = public_address(&config, exec);
     (io.print)(if parsed.json {
-        js::stringify_lossless(&object(&[
-            ("publicUrl", text_or_null(url.as_deref())),
-            ("source", text_or_null(source)),
-        ]))
+        js::stringify_lossless(&object([("publicUrl", text_or_null(url.as_deref())), ("source", text_or_null(source))]))
     } else if let Some(url) = url {
         let source = if source == Some("saved") { "saved" } else { "detected from Tailscale Funnel, not saved" };
         format!("{url} ({source})")
@@ -921,7 +920,7 @@ async fn with_live_gateway(mut config: Lossless, env: &Env, platform: Platform, 
     let Ok(runtime) = engine(env, platform, home) else { return config };
     let Ok(phone) = api(&runtime, "/api/phone", None).await else { return config };
     let fingerprint = phone.get("fingerprint").filter(|value| {
-        optional_text(&phone, "fingerprint").is_some()
+        text_of(phone.get("fingerprint")).is_some()
             && tested_text(Some(value)).is_ok_and(|text| {
                 text.len() == 64 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
             })
@@ -1242,11 +1241,6 @@ fn port_text(text: &str) -> bool {
         && text.parse::<u16>().is_ok_and(|port| (1024..=65535).contains(&port))
 }
 
-fn label_ok(label: &str) -> bool {
-    (1..=32).contains(&label.len())
-        && label.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-}
-
 /// The labels in the order of the file.
 fn labels_of(config: &Lossless) -> Vec<String> {
     match connectors_of(Some(config)) {
@@ -1261,10 +1255,10 @@ fn sorted(mut labels: Vec<String>) -> Vec<String> {
 }
 
 fn empty_config() -> Lossless {
-    object(&[
+    object([
         ("schema", Lossless::Number(2.0)),
         ("port", Lossless::Number(f64::from(DEFAULT_PORT))),
-        ("connectors", object(&[])),
+        ("connectors", object([])),
     ])
 }
 
@@ -1277,35 +1271,6 @@ fn random_secret() -> Result<String, Failure> {
 
 fn unknown_label(label: &str) -> Failure {
     fail(format!("No connector has the label \"{label}\". See: asb connector list"))
-}
-
-fn text(value: &str) -> Lossless {
-    Lossless::String(Units::from(value))
-}
-
-fn text_or_null(value: Option<&str>) -> Lossless {
-    value.map_or(Lossless::Null, text)
-}
-
-fn text_of(value: &Lossless, key: &str) -> String {
-    optional_text(value, key).unwrap_or_default()
-}
-
-fn optional_text(value: &Lossless, key: &str) -> Option<String> {
-    match value.get(key) {
-        Some(Lossless::String(units)) => Some(units.to_string_lossy()),
-        _ => None,
-    }
-}
-
-fn object(entries: &[(&str, Lossless)]) -> Lossless {
-    Lossless::Object(entries.iter().map(|(key, value)| (Units::from(*key), value.clone())).collect())
-}
-
-fn set(value: &mut Lossless, key: &str, next: Lossless) {
-    if let Lossless::Object(fields) = value {
-        fields.insert(Units::from(key), next);
-    }
 }
 
 fn set_entry_field(config: &mut Lossless, label: &str, key: &str, value: Lossless) {

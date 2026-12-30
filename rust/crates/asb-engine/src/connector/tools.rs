@@ -8,13 +8,15 @@ use std::sync::LazyLock;
 
 use asb_core::connector::{self, Field, INBOX_PAGE_SIZE, InboxError, InboxMessage, LockWait, MAX_INBOX_TEXT};
 use asb_core::connector_accounts::{ConnectorAccount, account_of};
-use asb_core::js::{self, Lossless, NoPrimitive, Units};
+use asb_core::js::{self, Lossless, Units};
+use asb_core::machine_group::{object, text};
 use asb_core::process::random_hex;
+use asb_core::uri::encode_component;
 
-use super::connectors_of;
 use super::events::Events;
 use super::gateway_client::{Device, DeviceCheck, Gateway, GatewayCall, GatewayError, GatewayReply};
 use super::mcp::CurrentFn;
+use super::{connectors_of, label_ok, number_of, text_or_null};
 use crate::server::message::{DEVICE_LIMIT, MAX_POINTS, MAX_TYPED_POINTS};
 
 fn units(text: &str) -> Units {
@@ -157,10 +159,6 @@ pub fn label_from_title(title: &str, taken: &[String]) -> String {
     unreachable!("a free label exists before the suffix passes 32 characters")
 }
 
-fn rec(entries: Vec<(&str, Lossless)>) -> Lossless {
-    Lossless::Object(entries.into_iter().map(|(key, value)| (Units::from(key), value)).collect())
-}
-
 fn text_units(value: Option<&Lossless>) -> Option<Units> {
     value.and_then(as_text)
 }
@@ -176,41 +174,9 @@ fn flag(value: Option<&Lossless>) -> bool {
     matches!(value, Some(Lossless::Bool(true)))
 }
 
-fn finite(value: Option<&Lossless>) -> Option<f64> {
-    match value {
-        Some(Lossless::Number(number)) if number.is_finite() => Some(*number),
-        _ => None,
-    }
-}
-
-/// `String(value)`, with its lone surrogates.
-pub(super) fn js_string(value: Option<&Lossless>) -> Result<Units, NoPrimitive> {
-    Ok(match value {
-        None => units("undefined"),
-        Some(Lossless::String(units)) => units.clone(),
-        Some(Lossless::Array(items)) => {
-            let mut joined = Vec::new();
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    push_str(&mut joined, ",");
-                }
-                if !matches!(item, Lossless::Null) {
-                    joined.extend_from_slice(js_string(Some(item))?.as_slice());
-                }
-            }
-            Units::from(joined)
-        }
-        Some(value) => units(&js::try_string_of(&value.to_value())?),
-    })
-}
-
-fn get<'a>(value: &'a Lossless, key: &str) -> Option<&'a Lossless> {
-    value.get(key)
-}
-
-/// The rows the `board` tool shows. An `updatedAtMs` past the date range is `Invalid time value`, and the whole call fails.
-pub fn board_summary(dashboard: &Lossless, limit: usize) -> Result<Lossless, String> {
-    let rows = match get(dashboard, "threads") {
+/// The rows the `board` tool shows.
+pub fn board_summary(dashboard: &Lossless, limit: usize) -> Lossless {
+    let rows = match dashboard.get("threads") {
         Some(Lossless::Array(items)) => items.as_slice(),
         _ => &[],
     };
@@ -219,43 +185,38 @@ pub fn board_summary(dashboard: &Lossless, limit: usize) -> Result<Lossless, Str
         if !matches!(row, Lossless::Object(_)) {
             continue;
         }
-        let id = js_string(get(row, "id")).map_err(|error| error.to_string())?;
-        let title = text_units(get(row, "title"))
-            .or_else(|| text_units(get(row, "projectName")))
+        let id = id_of(row);
+        let title = text_units(row.get("title"))
+            .or_else(|| text_units(row.get("projectName")))
             .unwrap_or_else(|| Units::from("Untitled session"));
         let mut fields = vec![("id", Lossless::String(id.clone())), ("title", Lossless::String(title))];
-        if let Some(project) = text_units(get(row, "projectName")) {
+        if let Some(project) = text_units(row.get("projectName")) {
             fields.push(("project", Lossless::String(project)));
         }
         fields.push(("app", Lossless::String(app_of(row))));
-        if text_units(get(row, "compactReference")).is_some() || text_units(get(row, "reference")).is_some() {
+        if text_units(row.get("compactReference")).is_some() || text_units(row.get("reference")).is_some() {
             let reference =
-                text_units(get(row, "compactReference")).or_else(|| text_units(get(row, "reference"))).unwrap();
+                text_units(row.get("compactReference")).or_else(|| text_units(row.get("reference"))).unwrap();
             fields.push(("reference", Lossless::String(reference)));
         }
-        if let Some(machine) = text_units(get(row, "machineName")) {
+        if let Some(machine) = text_units(row.get("machineName")) {
             fields.push(("machine", Lossless::String(machine)));
         }
-        let state = text_units(get(row, "state")).unwrap_or_else(|| Units::from("unknown"));
+        let state = text_units(row.get("state")).unwrap_or_else(|| Units::from("unknown"));
         let needs = need_of(row);
         fields.push(("state", Lossless::String(state.clone())));
         fields.push(("needs", needs.clone().map(Lossless::String).unwrap_or(Lossless::Null)));
-        if let Some(question) = text_units(get(row, "questionText")) {
+        if let Some(question) = text_units(row.get("questionText")) {
             fields.push(("question", Lossless::String(question)));
         }
-        let updated = match finite(get(row, "updatedAtMs")) {
-            Some(ms) if ms > 0.0 => Some(js::to_iso_string(ms).ok_or("Invalid time value")?),
-            _ => None,
-        };
-        fields
-            .push(("updated_at", updated.clone().map(|text| Lossless::String(units(&text))).unwrap_or(Lossless::Null)));
-        let remote = flag(get(row, "remote")) || id.to_string_lossy().starts_with("m:");
-        fields.push(("can_message", Lossless::Bool(flag(get(row, "canMessage")))));
-        fields.push(("can_open", Lossless::Bool(flag(get(row, "canOpen")) && !remote)));
-        fields.push(("can_resume", Lossless::Bool(flag(get(row, "canResume")) && !remote)));
-        if let Some(Lossless::String(reason)) = get(row, "messageReason") {
-            let reason = if desktop_app(row) && !flag(get(row, "canMessage")) && reason.to_string_lossy() == "not-live"
-            {
+        let updated = number_of(row.get("updatedAtMs")).filter(|ms| *ms > 0.0).and_then(js::to_iso_string);
+        fields.push(("updated_at", text_or_null(updated.as_deref())));
+        let remote = remote_row(row);
+        fields.push(("can_message", Lossless::Bool(flag(row.get("canMessage")))));
+        fields.push(("can_open", Lossless::Bool(flag(row.get("canOpen")) && !remote)));
+        fields.push(("can_resume", Lossless::Bool(flag(row.get("canResume")) && !remote)));
+        if let Some(Lossless::String(reason)) = row.get("messageReason") {
+            let reason = if desktop_app(row) && !flag(row.get("canMessage")) && reason.to_string_lossy() == "not-live" {
                 Units::from("app-not-started")
             } else {
                 reason.clone()
@@ -275,7 +236,7 @@ pub fn board_summary(dashboard: &Lossless, limit: usize) -> Result<Lossless, Str
             is_working,
             time,
             id,
-            value: rec(fields),
+            value: object(fields),
         });
     }
     let needs = sessions.iter().filter(|session| session.rank == 0).count();
@@ -289,13 +250,13 @@ pub fn board_summary(dashboard: &Lossless, limit: usize) -> Result<Lossless, Str
     });
     let shown = sessions.len().min(limit);
     let list = sessions.into_iter().take(limit).map(|session| session.value).collect();
-    Ok(rec(vec![
+    object([
         ("needs", Lossless::Number(needs as f64)),
         ("working", Lossless::Number(working as f64)),
         ("total", Lossless::Number(total as f64)),
         ("shown", Lossless::Number(shown as f64)),
         ("sessions", Lossless::Array(list)),
-    ]))
+    ])
 }
 
 struct Session {
@@ -307,49 +268,47 @@ struct Session {
 }
 
 fn app_of(row: &Lossless) -> Units {
-    let provider = text_units(get(row, "providerLabel"));
-    let source = text_units(get(row, "sourceLabel"));
+    let provider = text_units(row.get("providerLabel"));
+    let source = text_units(row.get("sourceLabel"));
     if let (Some(provider), Some(source)) = (&provider, &source)
         && provider != source
     {
         return Units::from([provider.as_slice(), units(" · ").as_slice(), source.as_slice()].concat());
     }
-    source.or(provider).or_else(|| text_units(get(row, "provider"))).unwrap_or_else(|| Units::from(""))
+    source.or(provider).or_else(|| text_units(row.get("provider"))).unwrap_or_else(|| Units::from(""))
 }
 
 fn need_of(row: &Lossless) -> Option<Units> {
-    if !flag(get(row, "pending")) {
+    if !flag(row.get("pending")) {
         return None;
     }
-    let source = get(row, "pendingSource").and_then(|value| match value {
+    let source = row.get("pendingSource").and_then(|value| match value {
         Lossless::String(units) => Some(units.to_string_lossy()),
         _ => None,
     });
     Some(Units::from(match source.as_deref() {
         Some("user-action") => "approval",
         Some("user-question") => "question",
-        _ if flag(get(row, "alert")) => "failed",
+        _ if flag(row.get("alert")) => "failed",
         _ => "done",
     }))
 }
 
 fn desktop_app(row: &Lossless) -> bool {
-    get(row, "provider").and_then(as_text).is_some_and(|units| units.to_string_lossy() == "claude-desktop-code")
-        && get(row, "surface").and_then(as_text).is_some_and(|units| units.to_string_lossy() == "app")
+    row.get("provider").and_then(as_text).is_some_and(|units| units.to_string_lossy() == "claude-desktop-code")
+        && row.get("surface").and_then(as_text).is_some_and(|units| units.to_string_lossy() == "app")
 }
 
-fn remote_row(row: &Lossless) -> Result<bool, NoPrimitive> {
-    Ok(flag(get(row, "remote")) || js_string(get(row, "id"))?.to_string_lossy().starts_with("m:"))
+fn id_of(row: &Lossless) -> Units {
+    text_units(row.get("id")).unwrap_or_else(|| units(""))
 }
 
-/// What the baseline throws inside the `try` of a tool, before a request went out.
-fn thrown(error: impl ToString) -> GatewayError {
-    GatewayError { message: error.to_string(), code: String::new(), sent: false }
+fn remote_row(row: &Lossless) -> bool {
+    flag(row.get("remote")) || id_of(row).to_string_lossy().starts_with("m:")
 }
 
-/// `encodeURIComponent(text)`
-fn encoded(text: &Units) -> Result<String, GatewayError> {
-    text.encode_uri_component().map_err(|_| thrown("URI malformed"))
+fn encoded(text: &Units) -> String {
+    encode_component(&text.to_string_lossy())
 }
 
 /// What one call of a tool works with.
@@ -404,14 +363,11 @@ pub async fn call_tool(name: &str, input: &Lossless, context: &ToolEnv) -> Lossl
     })
 }
 
-fn result_text(text: &Units, is_error: bool) -> Lossless {
-    rec(vec![
+fn result_text(content: &Units, is_error: bool) -> Lossless {
+    object([
         (
             "content",
-            Lossless::Array(vec![rec(vec![
-                ("type", Lossless::String(Units::from("text"))),
-                ("text", Lossless::String(text.clone())),
-            ])]),
+            Lossless::Array(vec![object([("type", text("text")), ("text", Lossless::String(content.clone()))])]),
         ),
         ("isError", Lossless::Bool(is_error)),
     ])
@@ -425,8 +381,8 @@ async fn message_account(input: &Lossless, context: &ToolEnv) -> Lossless {
     if let Some(closed) = context.device_error().await {
         return closed;
     }
-    let account = get(input, "account").and_then(as_text);
-    let text = get(input, "text").and_then(as_text);
+    let account = input.get("account").and_then(as_text);
+    let text = input.get("text").and_then(as_text);
     let Some(account) = account.filter(|label| label_ok(&label.to_string_lossy())) else {
         return result_of(BAD_ACCOUNT, true);
     };
@@ -514,12 +470,6 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work).await.unwrap_or_else(|error| Err(failed(error)))
 }
 
-fn label_ok(label: &str) -> bool {
-    !label.is_empty()
-        && label.len() <= 32
-        && label.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-}
-
 fn entry_app_title(entry: &Lossless) -> (Option<String>, Option<String>) {
     let text = |key: &str| entry.get(key).and_then(as_text).map(|units| units.to_string_lossy());
     (text("app"), text("title"))
@@ -530,7 +480,7 @@ async fn inbox_tool(name: &str, input: &Lossless, context: &ToolEnv) -> Lossless
         return closed;
     }
     let outcome = if name == "ack_inbox" {
-        let through = match get(input, "through") {
+        let through = match input.get("through") {
             Some(Lossless::Number(value)) => *value,
             _ => f64::NAN,
         };
@@ -602,7 +552,7 @@ async fn board(context: &ToolEnv) -> Result<Lossless, GatewayError> {
     if reply.status != 200 {
         return Ok(result_text(&refused(&reply, &context.label), true));
     }
-    let mut summary = board_summary(&reply.body.unwrap_or(Lossless::Null), 200).map_err(thrown)?;
+    let mut summary = board_summary(&reply.body.unwrap_or(Lossless::Null), 200);
     let accounts = other_accounts(&connectors_of((context.current)().await.as_ref()), &context.label);
     if let Lossless::Object(fields) = &mut summary {
         fields.insert(units("accounts"), accounts);
@@ -631,19 +581,15 @@ fn other_accounts(connectors: &Lossless, label: &str) -> Lossless {
         .map(|(other, entry)| {
             let (app, title) = entry_app_title(&entry);
             let identity = account_of(&other, app.as_deref(), title.as_deref());
-            rec(vec![
-                ("label", Lossless::String(units(&other))),
-                ("title", Lossless::String(units(&identity.title))),
-                ("app", Lossless::String(units(identity.app_name))),
-            ])
+            object([("label", text(&other)), ("title", text(&identity.title)), ("app", text(identity.app_name))])
         })
         .collect();
     Lossless::Array(accounts)
 }
 
 async fn open_session(input: &Lossless, context: &ToolEnv) -> Result<Lossless, GatewayError> {
-    let session = text_units(get(input, "session_id"));
-    let size = session.as_ref().map(encoded).transpose()?.map(|id| id.len());
+    let session = text_units(input.get("session_id"));
+    let size = session.as_ref().map(|id| encoded(id).len());
     let Some(session) = session.filter(|_| size.is_some_and(|size| size <= 512)) else {
         return Ok(result_of("Give session_id (a board row id or an asb: reference).", true));
     };
@@ -651,9 +597,9 @@ async fn open_session(input: &Lossless, context: &ToolEnv) -> Result<Lossless, G
         Ok(row) => row,
         Err(message) => return Ok(result_text(&message, true)),
     };
-    let resume = !flag(get(&row, "canOpen")) && flag(get(&row, "canResume"));
-    let is_remote = remote_row(&row).map_err(thrown)?;
-    if is_remote || !(flag(get(&row, "canOpen")) || resume) {
+    let resume = !flag(row.get("canOpen")) && flag(row.get("canResume"));
+    let is_remote = remote_row(&row);
+    if is_remote || !(flag(row.get("canOpen")) || resume) {
         let why = if is_remote {
             "It is on another machine; open it there."
         } else {
@@ -674,12 +620,12 @@ async fn open_session(input: &Lossless, context: &ToolEnv) -> Result<Lossless, G
         ));
     }
     // Before the slot is taken: a refused ID must not use one.
-    let id = encoded(&js_string(get(&row, "id")).map_err(thrown)?)?;
+    let id = encoded(&id_of(&row));
     if resume {
         resumes.push(start);
         context.resume_times.borrow_mut().insert(context.label.clone(), resumes);
     }
-    let body = if resume { rec(vec![("via", Lossless::String(Units::from("resume")))]) } else { rec(vec![]) };
+    let body = if resume { object([("via", text("resume"))]) } else { object([]) };
     let call = GatewayCall { method: "POST", body: Some(body), ..GatewayCall::default() };
     let reply = context.ask(format!("/phone/v1/threads/{id}/open"), call).await;
     let opened = reply
@@ -700,7 +646,7 @@ async fn open_session(input: &Lossless, context: &ToolEnv) -> Result<Lossless, G
             return Ok(result_of(RESUME_STARTED, false));
         }
         if desktop_app(&row) {
-            if flag(get(&row, "canMessage")) {
+            if flag(row.get("canMessage")) {
                 return Ok(result_of("Opened on the PC. send_message can reach this session.", false));
             }
             return Ok(result_of(
@@ -718,9 +664,9 @@ async fn open_session(input: &Lossless, context: &ToolEnv) -> Result<Lossless, G
 }
 
 async fn send_message(input: &Lossless, context: &ToolEnv) -> Result<Lossless, GatewayError> {
-    let session = text_units(get(input, "session_id"));
-    let mut id = session.as_ref().map(encoded).transpose()?.unwrap_or_default();
-    let text = text_units(get(input, "text")).filter(|text| !text.trim().is_empty());
+    let session = text_units(input.get("session_id"));
+    let mut id = session.as_ref().map(encoded).unwrap_or_default();
+    let text = text_units(input.get("text")).filter(|text| !text.trim().is_empty());
     let (Some(session), Some(text), 1..=512) = (session, text, id.len()) else {
         return Ok(result_of("Give session_id (a board row id) and text.", true));
     };
@@ -729,7 +675,7 @@ async fn send_message(input: &Lossless, context: &ToolEnv) -> Result<Lossless, G
     if session.to_string_lossy().starts_with("asb:") {
         match find_row(&session, "can_message true", context).await? {
             Ok(found) => {
-                id = encoded(&js_string(get(&found, "id")).map_err(thrown)?)?;
+                id = encoded(&id_of(&found));
                 row = Some(found);
             }
             Err(message) => return Ok(result_text(&message, true)),
@@ -740,7 +686,7 @@ async fn send_message(input: &Lossless, context: &ToolEnv) -> Result<Lossless, G
         "[Sent from the connector account {} ({}) through ASB. It is an AI account, not the owner.]\n",
         context.account.title, context.account.app_name
     );
-    let body = rec(vec![
+    let body = object([
         ("messageId", Lossless::String(units(&random_hex(16)))),
         ("text", Lossless::String(text.between(&line, ""))),
     ]);
@@ -802,14 +748,14 @@ async fn find_row(session: &Units, hint: &str, context: &ToolEnv) -> Result<Resu
     let mut threads = threads.iter().filter(|item| matches!(item, Lossless::Object(_)));
     if !session.to_string_lossy().starts_with("asb:") {
         for item in threads {
-            if js_string(get(item, "id")).map_err(thrown)? == *session {
+            if id_of(item) == *session {
                 return Ok(Ok(item.clone()));
             }
         }
         return Ok(Err(session.between("No session on the board has the id ", ". Call board.")));
     }
     let is_named = |item: &&Lossless| {
-        ["reference", "compactReference"].iter().any(|name| text_units(get(item, name)).as_ref() == Some(session))
+        ["reference", "compactReference"].iter().any(|name| text_units(item.get(name)).as_ref() == Some(session))
     };
     Ok(match (threads.find(is_named), threads.find(is_named)) {
         (Some(row), None) => Ok(row.clone()),

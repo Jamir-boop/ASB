@@ -18,27 +18,44 @@ pub use tools::{INSTRUCTIONS, board_summary, label_from_title};
 pub use tunnel::{ExecError, ExecOutput, funnel_command};
 
 use asb_core::js::Lossless;
+use asb_core::machine_group::{text, text_of};
+use base64::Engine as _;
+use base64::alphabet::STANDARD;
+use base64::engine::DecodePaddingMode;
+use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 
-/// `Buffer.from(text, 'base64')`: the first `=` ends the text, both alphabets count, and each other character is left out.
-fn node_base64(text: &str) -> Vec<u8> {
-    use base64::Engine as _;
-    use base64::alphabet::STANDARD;
-    use base64::engine::general_purpose::{GeneralPurpose, NO_PAD};
-    let mut letters: String = text
-        .chars()
-        .take_while(|letter| *letter != '=')
-        .map(|letter| match letter {
-            '-' => '+',
-            '_' => '/',
-            letter => letter,
-        })
-        .filter(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '+' | '/'))
-        .collect();
-    if letters.len() % 4 == 1 {
-        letters.pop();
+/// Standard base64, with or without its padding; empty for a text that is not.
+fn decode_base64(text: &str) -> Vec<u8> {
+    const LOOSE: GeneralPurposeConfig = GeneralPurposeConfig::new()
+        .with_decode_padding_mode(DecodePaddingMode::Indifferent)
+        .with_decode_allow_trailing_bits(true);
+    GeneralPurpose::new(&STANDARD, LOOSE).decode(text).unwrap_or_default()
+}
+
+fn text_or_null(value: Option<&str>) -> Lossless {
+    value.map_or(Lossless::Null, text)
+}
+
+fn number_of(value: Option<&Lossless>) -> Option<f64> {
+    match value {
+        Some(Lossless::Number(value)) => Some(*value),
+        _ => None,
     }
-    let engine = GeneralPurpose::new(&STANDARD, NO_PAD.with_decode_allow_trailing_bits(true));
-    engine.decode(letters).unwrap_or_default()
+}
+
+fn set(value: &mut Lossless, key: &str, next: Lossless) {
+    if let Lossless::Object(fields) = value {
+        fields.insert(key.into(), next);
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn label_ok(label: &str) -> bool {
+    (1..=32).contains(&label.len())
+        && label.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 /// The device token or the URL secret of a valid entry, as the baseline puts it into a header or a path: also from a list with one text.
@@ -56,20 +73,12 @@ fn connectors_of(config: Option<&Lossless>) -> Lossless {
 
 /// The gateway of a valid entry.
 fn gateway_of(entry: &Lossless) -> Gateway {
-    let text = |value: &Lossless| match value {
-        Lossless::String(units) => Some(units.to_string_lossy()),
-        _ => None,
-    };
     let addresses = match entry.get("addresses") {
-        Some(Lossless::Array(items)) => items.iter().filter_map(text).collect(),
+        Some(Lossless::Array(items)) => items.iter().filter_map(|item| text_of(Some(item))).collect(),
         _ => Vec::new(),
     };
-    let port = match entry.get("gatewayPort") {
-        Some(Lossless::Number(port)) => *port as u32,
-        _ => 0,
-    };
-    // The baseline compares the fingerprint with `!==`, so a list never matches.
-    let fingerprint = entry.get("fingerprint").and_then(text).unwrap_or_default();
+    let port = number_of(entry.get("gatewayPort")).unwrap_or_default() as u32;
+    let fingerprint = text_of(entry.get("fingerprint")).unwrap_or_default();
     Gateway { addresses, port, fingerprint, token: secret_text(entry, "token") }
 }
 

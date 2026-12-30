@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 
 use asb_core::connector::{self, write_exclusive};
 use asb_core::js::{self, Lossless, Units};
+use asb_core::machine_group::{object, text, text_of};
 use asb_core::path::{posix, win32};
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::state_dir;
@@ -22,7 +23,7 @@ use sha2::{Digest, Sha256};
 
 use super::gateway_client::{Device, DeviceCheck};
 use super::mcp::{CurrentFn, Timers};
-use super::{connectors_of, gateway_of, node_base64};
+use super::{connectors_of, decode_base64, gateway_of, hex, label_ok, number_of};
 
 pub const INBOX_EVENT_NAME: &str = "inbox.message";
 pub const DEFAULT_HOSTS: &[&str] = &["connectors.api.openai.com"];
@@ -205,12 +206,12 @@ pub fn valid_webhook_secret(value: &str) -> bool {
         LazyLock::new(|| Regex::new(r"^whsec_[A-Za-z0-9+/]+={0,2}$").expect("a constant pattern"));
     PATTERN.is_match(value)
         && value[6..].trim_end_matches('=').len() % 4 != 1
-        && (24..=64).contains(&node_base64(&value[6..]).len())
+        && (24..=64).contains(&decode_base64(&value[6..]).len())
 }
 
 /// `v1,` and the base64 HMAC-SHA256 of `<id>.<timestamp>.<body>`, with the decoded key after `whsec_`.
 pub fn sign_webhook(secret: &str, webhook_id: &str, timestamp: &str, body: &str) -> String {
-    let key = node_base64(secret.get(6..).unwrap_or_default());
+    let key = decode_base64(secret.get(6..).unwrap_or_default());
     let mut mac = Hmac::<Sha256>::new_from_slice(&key).expect("hmac accepts any key");
     mac.update(format!("{webhook_id}.{timestamp}.{body}").as_bytes());
     format!("v1,{}", BASE64_STANDARD.encode(mac.finalize().into_bytes()))
@@ -297,14 +298,6 @@ fn random_bytes<const SIZE: usize>() -> Result<[u8; SIZE], EventsError> {
     Ok(bytes)
 }
 
-fn units(text: &str) -> Lossless {
-    Lossless::String(Units::from(text))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 /// The hash of the URL secret of an entry. A secret in a list is a valid entry, but the hash of the baseline refuses it.
 fn owner_of(entry: &Lossless) -> Result<String, EventsError> {
     let secret = text_of(entry.get("secret")).ok_or_else(|| EventsError::Fault("ERR_INVALID_ARG_TYPE".into()))?;
@@ -313,7 +306,7 @@ fn owner_of(entry: &Lossless) -> Result<String, EventsError> {
 
 /// The arguments are always empty (the event takes none), so their canonical JSON is `{}`.
 fn subscription_id(label: &str, url: &Units, name: &str) -> String {
-    let parts = vec![units(label), Lossless::String(url.clone()), units(name), object(&[])];
+    let parts = vec![text(label), Lossless::String(url.clone()), text(name), object([])];
     let canonical = js::stringify_lossless(&Lossless::Array(parts));
     format!("sub_{}", &hex(&Sha256::digest(canonical.as_bytes()))[..32])
 }
@@ -428,7 +421,7 @@ impl Inner {
         }
         if let Some(reason) = self.verify(&url.to_string_lossy(), &secret, &id).await? {
             self.log(format!("events {label} subscribe failed {reason}"));
-            let data = Some(object(&[("reason", units(reason))]));
+            let data = Some(object([("reason", text(reason))]));
             return Err(EventsError::Rpc { code: -32015, message: "CallbackEndpointError", data });
         }
         let now_ms = self.now();
@@ -446,12 +439,12 @@ impl Inner {
             if too_many(store, now_ms) {
                 return Err(refuse("too_many", TOO_MANY));
             }
-            let subscription = object(&[
-                ("label", units(label)),
-                ("owner", units(&owner)),
-                ("name", units(INBOX_EVENT_NAME)),
+            let subscription = object([
+                ("label", text(label)),
+                ("owner", text(&owner)),
+                ("name", text(INBOX_EVENT_NAME)),
                 ("url", Lossless::String(url.clone())),
-                ("secret", units(&secret)),
+                ("secret", text(&secret)),
                 ("refreshBeforeMs", Lossless::Number(refresh)),
             ]);
             insert_child(store, "subscriptions", &id, subscription);
@@ -461,9 +454,9 @@ impl Inner {
             Ok(())
         })?;
         self.log(format!("events {label} subscribe ok {id}"));
-        Ok(object(&[
-            ("id", units(&id)),
-            ("refreshBefore", units(&js::to_iso_string(refresh).unwrap_or_default())),
+        Ok(object([
+            ("id", text(&id)),
+            ("refreshBefore", text(&js::to_iso_string(refresh).unwrap_or_default())),
             ("cursor", Lossless::Null),
             ("truncated", Lossless::Bool(false)),
         ]))
@@ -502,7 +495,7 @@ impl Inner {
                 self.log(format!("events {label} unsubscribe {id}"));
             }
         }
-        Ok(object(&[]))
+        Ok(object([]))
     }
 
     /// At most one delivery round for each label in 60 s; a message inside that time goes in the next round.
@@ -583,7 +576,7 @@ impl Inner {
             }
         }
         self.last_round.borrow_mut().insert(label.to_owned(), now_ms);
-        let data = object(&[("from", Lossless::String(newest.from)), ("waiting", Lossless::Number(waiting as f64))]);
+        let data = object([("from", Lossless::String(newest.from)), ("waiting", Lossless::Number(waiting as f64))]);
         let mut deliveries = tokio::task::JoinSet::new();
         for id in live {
             let (inner, label, data) = (self.clone(), label.to_owned(), data.clone());
@@ -617,10 +610,10 @@ impl Inner {
         open: &mut Option<OpenWork>,
     ) -> Result<(), EventsError> {
         let event_id = format!("evt_{}", hex(&random_bytes::<16>()?));
-        let body = js::stringify_lossless(&object(&[
-            ("eventId", units(&event_id)),
-            ("name", units(INBOX_EVENT_NAME)),
-            ("timestamp", units(&js::to_iso_string(self.now()).unwrap_or_default())),
+        let body = js::stringify_lossless(&object([
+            ("eventId", text(&event_id)),
+            ("name", text(INBOX_EVENT_NAME)),
+            ("timestamp", text(&js::to_iso_string(self.now()).unwrap_or_default())),
             ("data", data),
             ("cursor", Lossless::Null),
         ]));
@@ -684,7 +677,7 @@ impl Inner {
 }
 
 fn empty_store() -> Lossless {
-    object(&[
+    object([
         ("schema", Lossless::Number(1.0)),
         ("subscriptions", Lossless::Object(Default::default())),
         ("notified", Lossless::Object(Default::default())),
@@ -707,29 +700,11 @@ fn clean_store(value: &Lossless) -> Lossless {
     notified.retain(|label, id| {
         label_ok(&label.to_string_lossy()) && number_of(Some(id)).is_some_and(|id| is_safe(id) && id >= 0.0)
     });
-    object(&[
+    object([
         ("schema", Lossless::Number(1.0)),
         ("subscriptions", Lossless::Object(subscriptions)),
         ("notified", Lossless::Object(notified)),
     ])
-}
-
-fn object(entries: &[(&str, Lossless)]) -> Lossless {
-    Lossless::Object(entries.iter().map(|(key, value)| (Units::from(*key), value.clone())).collect())
-}
-
-fn text_of(value: Option<&Lossless>) -> Option<String> {
-    match value {
-        Some(Lossless::String(units)) => Some(units.to_string_lossy()),
-        _ => None,
-    }
-}
-
-fn number_of(value: Option<&Lossless>) -> Option<f64> {
-    match value {
-        Some(Lossless::Number(value)) => Some(*value),
-        _ => None,
-    }
 }
 
 fn empty_arguments(value: Option<&Lossless>) -> bool {
@@ -738,12 +713,6 @@ fn empty_arguments(value: Option<&Lossless>) -> bool {
         Some(Lossless::Object(map)) => map.is_empty(),
         _ => false,
     }
-}
-
-fn label_ok(label: &str) -> bool {
-    !label.is_empty()
-        && label.len() <= 32
-        && label.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 fn id_ok(id: &str) -> bool {

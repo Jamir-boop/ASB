@@ -3,9 +3,12 @@
 use std::sync::LazyLock;
 
 use asb_core::js::{self, Lossless, Units};
+use asb_core::machine_group::{object, text, text_of};
 use asb_core::platform::Platform;
 use asb_core::runtime_text;
 use regex::Regex;
+
+use super::{number_of, set, text_or_null};
 
 const HTTPS_PORTS: [u16; 3] = [443, 8443, 10000];
 pub const DEFAULT_PORT: u16 = 4631;
@@ -55,9 +58,9 @@ pub fn tunnel(action: &str, io: &TunnelIo<'_>, print: &mut dyn FnMut(String)) ->
         };
     }
     let status = tunnel_status(io.platform, io.exec, port)?;
-    let next = text_of(&status, "next");
-    let public_url = optional_text(&status, "publicUrl");
-    let https_port = number_of(&status, "httpsPort");
+    let next = text_of(status.get("next")).unwrap_or_default();
+    let public_url = text_of(status.get("publicUrl"));
+    let https_port = number_of(status.get("httpsPort"));
     if action == "status" {
         let text = format!("Public address: {}. Next: {next}.", public_url.as_deref().unwrap_or("off"));
         return report(text, status);
@@ -66,7 +69,7 @@ pub fn tunnel(action: &str, io: &TunnelIo<'_>, print: &mut dyn FnMut(String)) ->
         let Some(https_port) = https_port else {
             return report(
                 "No public address to stop.".into(),
-                object(&[("stopped", Lossless::Bool(false)), ("httpsPort", Lossless::Null)]),
+                object([("stopped", Lossless::Bool(false)), ("httpsPort", Lossless::Null)]),
             );
         };
         if taken(&status).contains(&https_port) {
@@ -77,7 +80,7 @@ pub fn tunnel(action: &str, io: &TunnelIo<'_>, print: &mut dyn FnMut(String)) ->
         }
         return report(
             format!("Stopped the public address on port {https_port}."),
-            object(&[("stopped", Lossless::Bool(true)), ("httpsPort", Lossless::Number(https_port))]),
+            object([("stopped", Lossless::Bool(true)), ("httpsPort", Lossless::Number(https_port))]),
         );
     }
     let plan = tunnel_plan(&status, port, io.exec, &release, &user)?;
@@ -101,9 +104,9 @@ pub fn tunnel(action: &str, io: &TunnelIo<'_>, print: &mut dyn FnMut(String)) ->
         Ok(())
     };
     let done = |after: &str, url: Option<&str>, public_url: Option<&str>| {
-        object(&[
+        object([
             ("done", Lossless::String(Units::from(next.as_str()))),
-            ("next", Lossless::String(Units::from(after))),
+            ("next", text(after)),
             ("url", text_or_null(url)),
             ("publicUrl", text_or_null(public_url)),
         ])
@@ -130,14 +133,10 @@ pub fn tunnel(action: &str, io: &TunnelIo<'_>, print: &mut dyn FnMut(String)) ->
         }
     }
     let after = if plan.commands.is_empty() { status } else { tunnel_status(io.platform, io.exec, port)? };
-    let after_next = text_of(&after, "next");
-    let after_url = optional_text(&after, "publicUrl");
+    let after_next = text_of(after.get("next")).unwrap_or_default();
+    let after_url = text_of(after.get("publicUrl"));
     let value = done(&after_next, None, after_url.as_deref());
     report(after_url.unwrap_or_else(|| format!("Next: {after_next}. Run asb connector tunnel setup again.")), value)
-}
-
-fn text_or_null(text: Option<&str>) -> Lossless {
-    text.map_or(Lossless::Null, |text| Lossless::String(Units::from(text)))
 }
 
 /// `userInfo().username`
@@ -159,7 +158,7 @@ pub fn public_address(public_url: Option<&str>, port: u16, exec: Exec<'_>) -> (O
     }
     if check_tunnel_port(port, port).is_ok()
         && let Ok(mapping) = funnel_mappings(exec, port)
-        && let Some(url) = optional_text(&mapping, "publicUrl")
+        && let Some(url) = text_of(mapping.get("publicUrl"))
     {
         return (Some(url), Some("detected"));
     }
@@ -226,27 +225,27 @@ fn release_name_ok(value: &str) -> bool {
 }
 
 fn tunnel_status(platform: Platform, exec: Exec<'_>, port: u16) -> Result<Lossless, String> {
-    let mut status = object(&[
-        ("platform", Lossless::String(Units::from("unsupported"))),
+    let mut status = object([
+        ("platform", text("unsupported")),
         ("installed", Lossless::Bool(false)),
         ("version", Lossless::Null),
         ("running", Lossless::Bool(false)),
         ("signedIn", Lossless::Bool(false)),
         ("operator", Lossless::Bool(false)),
-        ("funnel", Lossless::String(Units::from("off"))),
+        ("funnel", text("off")),
         ("httpsPort", Lossless::Null),
         ("publicUrl", Lossless::Null),
         ("taken", Lossless::Array(Vec::new())),
-        ("next", Lossless::String(Units::from("unsupported"))),
+        ("next", text("unsupported")),
     ]);
     if platform != Platform::Linux {
         return Ok(status);
     }
-    set(&mut status, "platform", Lossless::String(Units::from("linux")));
+    set(&mut status, "platform", text("linux"));
     let version = match exec("tailscale", &["version"], 3_000) {
         Ok(output) => output.stdout,
         Err(error) if error.code.as_deref() == Some("ENOENT") => {
-            set(&mut status, "next", Lossless::String(Units::from("install")));
+            set(&mut status, "next", text("install"));
             return Ok(status);
         }
         Err(_) => return Err("Cannot read the Tailscale version.".into()),
@@ -258,17 +257,17 @@ fn tunnel_status(platform: Platform, exec: Exec<'_>, port: u16) -> Result<Lossle
     let reply = match exec("tailscale", &["status", "--json"], 3_000) {
         Ok(output) => output.stdout,
         Err(error) if error.stdout.is_empty() => {
-            set(&mut status, "next", Lossless::String(Units::from("start")));
+            set(&mut status, "next", text("start"));
             return Ok(status);
         }
         Err(error) => error.stdout,
     };
     let state = js::parse_lossless(&reply).ok().and_then(|value| value.get("BackendState").cloned());
     let Some(state) = state.filter(truthy) else { return Err("Cannot read the Tailscale state.".into()) };
-    let state = text_of_value(&state);
+    let state = text_of(Some(&state)).unwrap_or_default();
     set(&mut status, "running", Lossless::Bool(true));
     if state == "NeedsLogin" {
-        set(&mut status, "next", Lossless::String(Units::from("sign-in")));
+        set(&mut status, "next", text("sign-in"));
         return Ok(status);
     }
     if state != "Running" {
@@ -284,14 +283,14 @@ fn tunnel_status(platform: Platform, exec: Exec<'_>, port: u16) -> Result<Lossle
             }
         }
         Err(error) if permission_denied(&error) => {
-            set(&mut status, "next", Lossless::String(Units::from("operator")));
+            set(&mut status, "next", text("operator"));
             return Ok(status);
         }
         Err(_) => return Err("Cannot read the Funnel settings.".into()),
     }
-    let next = if optional_text(&status, "publicUrl").is_some() { "done" } else { "funnel" };
+    let next = if text_of(status.get("publicUrl")).is_some() { "done" } else { "funnel" };
     set(&mut status, "operator", Lossless::Bool(true));
-    set(&mut status, "next", Lossless::String(Units::from(next)));
+    set(&mut status, "next", text(next));
     Ok(status)
 }
 
@@ -358,7 +357,7 @@ fn funnel_mappings(exec: Exec<'_>, port: u16) -> Result<Lossless, String> {
         }
     }
     let (https_port, public_url) = found.unzip();
-    Ok(object(&[
+    Ok(object([
         ("funnel", Lossless::String(Units::from(if https_port.is_some() { "on" } else { "off" }))),
         ("httpsPort", https_port.map_or(Lossless::Null, |port| Lossless::Number(f64::from(port)))),
         ("publicUrl", text_or_null(public_url.as_deref())),
@@ -391,10 +390,10 @@ impl Plan {
     }
 
     fn value(&self, next: &str) -> Lossless {
-        object(&[
-            ("next", Lossless::String(Units::from(next))),
+        object([
+            ("next", text(next)),
             ("commands", Lossless::Array(self.commands.iter().map(|command| string_array(command)).collect())),
-            ("text", Lossless::String(Units::from(self.text.as_str()))),
+            ("text", text(&self.text)),
         ])
     }
 }
@@ -414,7 +413,7 @@ pub fn funnel_command(connector_port: u16, target_port: u16, https_port: Option<
 
 fn tunnel_plan(status: &Lossless, port: u16, exec: Exec<'_>, release: &Release, user: &str) -> Result<Plan, String> {
     let operator = format!("--operator={user}");
-    Ok(match text_of(status, "next").as_str() {
+    Ok(match text_of(status.get("next")).unwrap_or_default().as_str() {
         "install" => install_plan(exec, release),
         "start" => Plan::new(
             vec![words(&["pkexec", "systemctl", "enable", "--now", "tailscaled"])],
@@ -493,7 +492,7 @@ fn login_url(text: &str) -> Option<&str> {
 }
 
 fn string_array(items: &[String]) -> Lossless {
-    Lossless::Array(items.iter().map(|item| Lossless::String(Units::from(item.as_str()))).collect())
+    Lossless::Array(items.iter().map(|item| text(item)).collect())
 }
 
 fn taken(status: &Lossless) -> Vec<f64> {
@@ -506,40 +505,5 @@ fn taken(status: &Lossless) -> Vec<f64> {
             })
             .collect(),
         _ => Vec::new(),
-    }
-}
-
-fn text_of(value: &Lossless, key: &str) -> String {
-    text_of_value(value.get(key).unwrap_or(&Lossless::Null))
-}
-
-fn optional_text(value: &Lossless, key: &str) -> Option<String> {
-    match value.get(key) {
-        Some(Lossless::String(units)) if !units.is_empty() => Some(units.to_string_lossy()),
-        _ => None,
-    }
-}
-
-fn text_of_value(value: &Lossless) -> String {
-    match value {
-        Lossless::String(units) => units.to_string_lossy(),
-        _ => String::new(),
-    }
-}
-
-fn number_of(value: &Lossless, key: &str) -> Option<f64> {
-    match value.get(key) {
-        Some(Lossless::Number(number)) => Some(*number),
-        _ => None,
-    }
-}
-
-fn object(entries: &[(&str, Lossless)]) -> Lossless {
-    Lossless::Object(entries.iter().map(|(key, value)| (Units::from(*key), value.clone())).collect())
-}
-
-fn set(value: &mut Lossless, key: &str, next: Lossless) {
-    if let Lossless::Object(map) = value {
-        map.insert(Units::from(key), next);
     }
 }

@@ -18,7 +18,7 @@ fn summary(threads: Value) -> Value {
 }
 
 fn summary_of(dashboard: Value, limit: usize) -> Value {
-    js::parse(&js::stringify_lossless(&board_summary(&lossless(&dashboard), limit).unwrap())).unwrap()
+    js::parse(&js::stringify_lossless(&board_summary(&lossless(&dashboard), limit))).unwrap()
 }
 
 /// One field of each row.

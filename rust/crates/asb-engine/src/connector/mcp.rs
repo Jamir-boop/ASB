@@ -11,6 +11,7 @@ use std::rc::Rc;
 use asb_core::connector::{UsageUpdate, client_name, record_use};
 use asb_core::connector_accounts::{ConnectorAccount, account_of};
 use asb_core::js::{self, Lossless, Units};
+use asb_core::machine_group::{object, text, text_of};
 use sha2::{Digest, Sha256};
 
 use crate::http::{Reply, Request, RequestUrl, Response, Server, ServerSettings};
@@ -18,7 +19,7 @@ use crate::http::{Reply, Request, RequestUrl, Response, Server, ServerSettings};
 use super::events::{Events, EventsError, EventsOptions, Work};
 use super::gateway_client::{DeviceCheck, GatewayFn};
 use super::tools::{self, ToolEnv};
-use super::{connectors_of, constant_time, gateway_of, node_base64, secret_text};
+use super::{connectors_of, constant_time, decode_base64, gateway_of, hex, secret_text};
 
 const LEGACY: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
 const MODERN: &[&str] = &["2026-07-28"];
@@ -205,7 +206,7 @@ async fn handle(state: Rc<State>, request: Request, response: Response) -> Resul
         send_error(response, 400, Lossless::Null, -32700, "Parse error", None);
         return Ok(());
     };
-    let method = text_field(&message, "method").filter(|_| text_field(&message, "jsonrpc").as_deref() == Some("2.0"));
+    let method = text_of(message.get("method")).filter(|_| text_of(message.get("jsonrpc")).as_deref() == Some("2.0"));
     let Some(method) = method else {
         send_error(response, 400, Lossless::Null, -32600, "Send one JSON-RPC request per POST.", None);
         return Ok(());
@@ -217,9 +218,9 @@ async fn handle(state: Rc<State>, request: Request, response: Response) -> Resul
     };
     let params = match message.get("params") {
         Some(value @ (Lossless::Object(_) | Lossless::Array(_))) => value.clone(),
-        _ => object(&[]),
+        _ => object([]),
     };
-    let requested = params.get("_meta").and_then(|meta| text_field(meta, META));
+    let requested = params.get("_meta").and_then(|meta| text_of(meta.get(META)));
     let modern = requested.is_some() || protocol.as_deref().is_some_and(|version| MODERN.contains(&version));
     let mismatch = |response, what: &str| {
         send_error(response, 400, id.clone(), -32020, format!("Header mismatch: {what}.").as_str(), None);
@@ -232,7 +233,7 @@ async fn handle(state: Rc<State>, request: Request, response: Response) -> Resul
         };
         if !MODERN.contains(&requested.as_str()) {
             let supported: Vec<&str> = MODERN.iter().chain(LEGACY).copied().collect();
-            let data = object(&[("supported", string_list(&supported)), ("requested", text(&requested))]);
+            let data = object([("supported", string_list(&supported)), ("requested", text(&requested))]);
             send_error(response, 400, id, -32022, "Unsupported protocol version", Some(data));
             return Ok(());
         }
@@ -243,7 +244,7 @@ async fn handle(state: Rc<State>, request: Request, response: Response) -> Resul
             return mismatch(response, "Mcp-Name does not match the tool name");
         }
     }
-    let account = account_of(&label, text_field(&entry, "app").as_deref(), text_field(&entry, "title").as_deref());
+    let account = account_of(&label, text_of(entry.get("app")).as_deref(), text_of(entry.get("title")).as_deref());
     if method == "initialize"
         && !modern
         && let Some(usage) = usage
@@ -292,8 +293,8 @@ async fn call_method(state: &State, method: &str, call: &MethodCall) -> Result<L
         account.title,
         account.app_name
     ));
-    let capabilities = object(&[("tools", object(&[])), ("events", object(&[]))]);
-    let server_info = object(&[
+    let capabilities = object([("tools", object([])), ("events", object([]))]);
+    let server_info = object([
         ("name", text("asb-connector")),
         ("title", text("Agent Switch Board")),
         ("version", text(&state.version)),
@@ -302,8 +303,8 @@ async fn call_method(state: &State, method: &str, call: &MethodCall) -> Result<L
     let cache = if *modern { &cached[..] } else { &[] };
     Ok(match method {
         "initialize" if !modern => {
-            let version = text_field(params, "protocolVersion").filter(|version| LEGACY.contains(&version.as_str()));
-            object(&[
+            let version = text_of(params.get("protocolVersion")).filter(|version| LEGACY.contains(&version.as_str()));
+            object([
                 ("protocolVersion", text(version.as_deref().unwrap_or(LEGACY[0]))),
                 ("capabilities", capabilities),
                 ("serverInfo", server_info),
@@ -315,12 +316,12 @@ async fn call_method(state: &State, method: &str, call: &MethodCall) -> Result<L
                 ("supportedVersions", string_list(MODERN)),
                 ("capabilities", capabilities),
                 ("instructions", instructions),
-                ("_meta", object(&[("io.modelcontextprotocol/serverInfo", server_info)])),
+                ("_meta", object([("io.modelcontextprotocol/serverInfo", server_info)])),
             ];
-            object(&[&own, cache].concat())
+            object([&own, cache].concat())
         }
-        "ping" => object(&[]),
-        "events/list" => object(&[&[("events", Lossless::Array(vec![tools::inbox_event()]))], cache].concat()),
+        "ping" => object([]),
+        "events/list" => object([&[("events", Lossless::Array(vec![tools::inbox_event()]))], cache].concat()),
         "events/subscribe" | "events/unsubscribe" => {
             let Some(events) = &state.events else {
                 return Err(refusal(500, -32603, "This connector does not deliver events."));
@@ -337,12 +338,9 @@ async fn call_method(state: &State, method: &str, call: &MethodCall) -> Result<L
                 EventsError::Fault(_) => Refusal::Fault,
             })?
         }
-        "tools/list" => object(&[&[("tools", tools::tools().clone())], cache].concat()),
+        "tools/list" => object([&[("tools", tools::tools().clone())], cache].concat()),
         "tools/call" => {
-            let name = params.get("name").and_then(|name| match name {
-                Lossless::String(name) => Some(name.to_string_lossy()),
-                _ => None,
-            });
+            let name = text_of(params.get("name"));
             let is_tool = |name: &str| {
                 matches!(name, "board" | "send_message" | "open_session" | "message_account" | "inbox" | "ack_inbox")
             };
@@ -352,14 +350,13 @@ async fn call_method(state: &State, method: &str, call: &MethodCall) -> Result<L
                 Some(name) if is_tool(name) => {
                     let input = match params.get("arguments") {
                         Some(value @ (Lossless::Object(_) | Lossless::Array(_))) => value.clone(),
-                        _ => object(&[]),
+                        _ => object([]),
                     };
                     tools::call_tool(name, &input, &tool_env(state, call)).await
                 }
                 _ => {
-                    let name = tools::js_string(params.get("name")).map_err(|_| Refusal::Fault)?;
-                    let message = name.between("Unknown tool: ", "");
-                    return Err(Refusal::Rpc { status: 400, code: -32602, message, data: None });
+                    let message = format!("Unknown tool: {}", name.unwrap_or_default());
+                    return Err(refusal(400, -32602, &message));
                 }
             }
         }
@@ -388,12 +385,11 @@ fn send_json(response: Response, reply: Reply, value: &Lossless) {
 }
 
 fn send_result(response: Response, id: &Lossless, modern: bool, value: Lossless) {
-    let kind = [("resultType", text("complete"))];
-    let mut result = object(if modern { &kind } else { &[] });
+    let mut result = if modern { object([("resultType", text("complete"))]) } else { object([]) };
     if let (Lossless::Object(result), Lossless::Object(fields)) = (&mut result, value) {
         result.extend(fields);
     }
-    send_json(response, Reply::new(200), &object(&[("jsonrpc", text("2.0")), ("id", id.clone()), ("result", result)]));
+    send_json(response, Reply::new(200), &object([("jsonrpc", text("2.0")), ("id", id.clone()), ("result", result)]));
 }
 
 fn send_error(
@@ -408,26 +404,11 @@ fn send_error(
     error.extend(data.map(|data| ("data", data)));
     let reply = Reply::new(status);
     let reply = if status == 413 { reply.header("connection", "close") } else { reply };
-    send_json(response, reply, &object(&[("jsonrpc", text("2.0")), ("id", id), ("error", object(&error))]));
-}
-
-fn text(value: &str) -> Lossless {
-    Lossless::String(Units::from(value))
-}
-
-fn object(entries: &[(&str, Lossless)]) -> Lossless {
-    Lossless::Object(entries.iter().map(|(key, value)| (Units::from(*key), value.clone())).collect())
+    send_json(response, reply, &object([("jsonrpc", text("2.0")), ("id", id), ("error", object(error))]));
 }
 
 fn string_list(items: &[&str]) -> Lossless {
     Lossless::Array(items.iter().copied().map(text).collect())
-}
-
-fn text_field(value: &Lossless, key: &str) -> Option<String> {
-    match value.get(key) {
-        Some(Lossless::String(units)) => Some(units.to_string_lossy()),
-        _ => None,
-    }
 }
 
 /// The pairing whose path is this path, by a timing-safe compare with every secret.
@@ -482,11 +463,7 @@ fn caller_of(request: &Request) -> Option<String> {
 
 fn decode_name(value: &str) -> String {
     let encoded = value.strip_prefix("=?base64?").and_then(|rest| rest.strip_suffix("?="));
-    encoded.map_or_else(|| value.to_owned(), |text| String::from_utf8_lossy(&node_base64(text)).into_owned())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    encoded.map_or_else(|| value.to_owned(), |text| String::from_utf8_lossy(&decode_base64(text)).into_owned())
 }
 
 /// Counts the requests of each label and saves them at most once in 5 s, and at once after a hello. A save adds the counts to what the file
