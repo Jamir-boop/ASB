@@ -163,7 +163,7 @@ fn answer(connection: TcpStream, port: u16, state: &Mutex<State>) -> Option<()> 
     let request = format!("{method} {path} [{}] {}", shown.join(" "), String::from_utf8_lossy(&body));
     let route = path.split('?').next()?;
     let mut connection = connection;
-    let mut known = {
+    let known = {
         let mut state = state.lock().unwrap();
         // The board asks again when it got no headers for 30 seconds: that is only the time of a slow run.
         let is_late_stream = route == "/api/events" && state.stream.is_none() && !state.streams.is_empty();
@@ -182,19 +182,15 @@ fn answer(connection: TcpStream, port: u16, state: &Mutex<State>) -> Option<()> 
     };
     let action = route.rsplit('/').next()?;
     *state.lock().unwrap().waiting.entry(action.into()).or_default() += 1;
-    let known = loop {
+    loop {
         let mut state = state.lock().unwrap();
         if !state.is_held && !state.held_actions.contains(action) {
             *state.waiting.get_mut(action)? -= 1;
-            break known;
-        }
-        // The reply of a held action can change while it waits.
-        if state.held_actions.contains(action) {
-            known = state.answer(route, path);
+            break;
         }
         drop(state);
         std::thread::sleep(std::time::Duration::from_millis(5));
-    };
+    }
     let empty = Arc::new(Answer { status: 200, body: b"{}".into(), tag: None });
     let Answer { status, body, tag } = &*known.unwrap_or(empty);
     let is_known = tag.is_some() && header("if-none-match").as_deref() == *tag;

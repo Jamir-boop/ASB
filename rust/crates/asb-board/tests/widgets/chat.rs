@@ -787,11 +787,11 @@ pub fn remote_chat() {
     board.engine.hold_action("chat", true);
     chat.fetch(None);
     wait_until(|| board.engine.waiting("chat") == 1);
+    say(&board, "b", "chat", 404, &json!({ "error": "x" }));
     window.open_row(&window.card_for("b").unwrap(), None);
     let other = self::chat(window);
     assert!(!is_shown(&other.parts.composer) && !other.parts.entry.get_sensitive());
     assert_eq!(other.parts.footer_note.text(), "This session cannot get messages.");
-    say(&board, "b", "chat", 404, &json!({ "error": "x" }));
     board.engine.hold_action("chat", false);
     wait(&board, &other);
     assert!(chat.is_loading.get());
