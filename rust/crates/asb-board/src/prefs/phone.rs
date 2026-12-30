@@ -10,7 +10,6 @@ use gtk::{cairo, glib, pango};
 use serde_json::{Value, json};
 
 use super::{Editor, EditorOwner, EditorRequest, Preferences, boxed_list, call, clear_list, set_row_label};
-use crate::logic::cards::QR_HELP;
 use crate::logic::cards::times::{age_text, now_ms};
 use crate::logic::phone_text::{
     PHONE_FILES_SUBTITLE, PhoneForm, claude_hook_text, codex_hook_text, group_fingerprint, home_folder, paired_phones,
@@ -165,7 +164,6 @@ pub struct PhoneEditor {
     pub qr: gtk::DrawingArea,
     pub link: gtk::Label,
     pub copy: gtk::Button,
-    pub qr_help: gtk::Label,
     pub devices: gtk::ListBox,
     pub empty: gtk::Label,
 }
@@ -275,9 +273,6 @@ impl PhoneEditor {
         pairing.append(&link);
         let copy = gtk::Button::builder().label("Copy link").halign(gtk::Align::Start).build();
         pairing.append(&copy);
-        let qr_help = label(QR_HELP, Some("caption"));
-        qr_help.set_wrap(true);
-        pairing.append(&qr_help);
         root.append(&pairing);
         root.append(&label("Paired phones", Some("heading")));
         let devices = boxed_list();
@@ -333,7 +328,6 @@ impl PhoneEditor {
             qr,
             link,
             copy,
-            qr_help,
             devices,
             empty,
         });
@@ -839,7 +833,6 @@ impl PhoneEditor {
         self.qr.set_visible(has_code);
         self.qr.queue_draw();
         self.link.set_visible(!has_code);
-        self.qr_help.set_visible(!has_code);
         self.copy.set_visible(true);
         self.pairing.set_visible(true);
         let editor = self.this.clone();

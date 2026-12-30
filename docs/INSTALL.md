@@ -276,7 +276,7 @@ C:\msys64\usr\bin\pacman.exe -S --needed mingw-w64-ucrt-x86_64-gtk4 mingw-w64-uc
 
 If MSYS2 is in another folder, set `ASB_PYTHON` to the full path of a file in its `ucrt64\bin` folder (for example `D:\msys64\ucrt64\bin\python.exe`); ASB uses only the folder of this path, and starts no Python.
 
-Then run `asb`, select **Open ASB** in the tray icon, or select ASB in the Start menu (`asb setup` adds it). The window needs a signed-in desktop session. On Windows, Preferences shows the pairing link and no QR code. The window uses the Cairo renderer, unless you set `GSK_RENDERER` or put `dcomp` in `GDK_DEBUG`. ASB Bridge and messages between machines also work on Windows. See [Windows](../ASB.md#windows).
+Then run `asb`, select **Open ASB** in the tray icon, or select ASB in the Start menu (`asb setup` adds it). The window needs a signed-in desktop session. The window uses the Cairo renderer, unless you set `GSK_RENDERER` or put `dcomp` in `GDK_DEBUG`. ASB Bridge and messages between machines also work on Windows. See [Windows](../ASB.md#windows).
 
 ### Windows Firewall
 

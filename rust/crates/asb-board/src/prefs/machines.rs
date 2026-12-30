@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 
 use super::phone::draw_qr;
 use super::{Editor, EditorOwner, EditorRequest, Preferences, boxed_list, call, clear_list};
-use crate::logic::cards::QR_HELP;
 use crate::logic::cards::bridge::{bridge_valid, machine_bridge_line};
 use crate::logic::cards::times::now_ms;
 use crate::logic::machine_text::{
@@ -140,7 +139,6 @@ pub struct MachinesEditor {
     pub qr: gtk::DrawingArea,
     pub link: gtk::Label,
     pub copy_button: gtk::Button,
-    pub qr_help: gtk::Label,
     pub own_fingerprint: gtk::Label,
     pub spinner: gtk::Spinner,
     pub invite_cancel: gtk::Button,
@@ -237,8 +235,6 @@ impl MachinesEditor {
         side.append(&link);
         let copy_button = action_button("Copy link", None);
         side.append(&copy_button);
-        let qr_help = text_label(QR_HELP, Some("caption"), 64, false);
-        side.append(&qr_help);
         share.append(&side);
         invite_box.append(&share);
         invite_box.append(&label("Fingerprint of this machine", Some("heading")));
@@ -351,7 +347,6 @@ impl MachinesEditor {
             qr,
             link,
             copy_button,
-            qr_help,
             own_fingerprint,
             spinner,
             invite_cancel,
@@ -854,7 +849,6 @@ impl MachinesEditor {
             let has_qr = matrix.is_some();
             editor.invite_state.replace(InviteState { link: link.clone(), expires_at_ms, member_ids, matrix });
             editor.qr.set_visible(has_qr);
-            editor.qr_help.set_visible(!has_qr);
             editor.qr.queue_draw();
             editor.link.set_label(c_text(&link));
             editor.invite_help.set_label(c_text(&machine_invite_text(expires_at_ms)));

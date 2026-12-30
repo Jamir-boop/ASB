@@ -27,7 +27,7 @@
 #   7  In the board process, PATH does not start with the MSYS2 folder, and the SVG icons of the cards show (Process Explorer shows the environment).
 #   8  Send the event "sound" with opencode_staplebops_01.wav to the newest board. Expected: one sound, no wait of the board. With a renamed file:
 #      no beep, and one line "ASB cannot play a sound: Failed to play sound" on stderr for the process.
-#   9  Preferences, Phone: "Windows shows no QR code. Use Copy link."
+#   9  Preferences, Phone, Pair a phone: the QR code shows.
 param([string]$Baseline = '', [switch]$RestartExplorer)
 
 $ErrorActionPreference = 'Stop'

@@ -548,7 +548,6 @@ fn ended_timed_mute_restores_mute_and_discard_actions() {
     }
 }
 
-/// The locale without AM and PM is in the oracle test.
 #[cfg(unix)]
 #[test]
 fn usage_limit_days_away_show_days_hours_and_the_weekday() {

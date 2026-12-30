@@ -564,7 +564,7 @@ The machine group prints the command to join a group. On Windows, run `asb group
 
 On Linux, `asb setup` prints the checks of [`asb doctor`](#system-check) in step 1 and stops when the engine cannot run. In step 2 it runs `asb service install` (the `asb.service` unit or the XDG autostart entry). Phone access prints the firewall rule when firewalld or ufw is active.
 
-`asb doctor` also runs on Windows. It checks the window (GTK and Libadwaita of MSYS2) and the options (the QR code and autostart). When a window check fails, it prints the commands that install MSYS2 and the board packages: `winget install --id MSYS2.MSYS2 -e` (only when `C:\msys64\usr\bin\pacman.exe` does not exist), then `C:\msys64\usr\bin\pacman.exe -S --needed mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita`. When GTK or Libadwaita is too old, the `pacman` command uses `-Syu --needed`. ASB never runs these commands. The QR code check shows `info`, because Preferences shows no QR code on Windows. It shows the pairing link with **Copy link**; the tray menu **Copy phone pairing link** gives the same link.
+`asb doctor` also runs on Windows. It checks the window (GTK and Libadwaita of MSYS2) and autostart. When a window check fails, it prints the commands that install MSYS2 and the board packages: `winget install --id MSYS2.MSYS2 -e` (only when `C:\msys64\usr\bin\pacman.exe` does not exist), then `C:\msys64\usr\bin\pacman.exe -S --needed mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita`. When GTK or Libadwaita is too old, the `pacman` command uses `-Syu --needed`. ASB never runs these commands.
 
 | Command | Effect |
 | --- | --- |

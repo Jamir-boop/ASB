@@ -2552,7 +2552,7 @@ pub fn machines_flows_dialogs_timer_and_invite_join() {
     assert_eq!(name_of(&machines.own_fingerprint), "Certificate fingerprint");
     assert_eq!(name_of(&machines.qr), "Machine join QR code");
     assert_eq!(machines.invite_help.label(), machine_invite_text(expires as f64));
-    assert!(machines.qr.get_visible() && !machines.qr_help.get_visible());
+    assert!(machines.qr.get_visible());
     machines.poll();
     let one_member = grouped_machines(json!({ "members": [grouped_machines(json!({}))["members"][0].clone()] }));
     machines.reply_group(one_member);

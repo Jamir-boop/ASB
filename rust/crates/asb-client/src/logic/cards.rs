@@ -89,10 +89,6 @@ pub fn refresh_interval(dashboard: &Row) -> u32 {
     if is_fast { 2000 } else { 5000 }
 }
 
-/// The help in the place of a QR code. The board draws the code itself, so only Windows can show this.
-// The Linux text of 1.26.0 named the Python packages that made the code.
-pub const QR_HELP: &str = "Windows shows no QR code. Use Copy link.";
-
 /// `row.get(key) is True`
 pub(super) fn is_true(row: &Row, key: &str) -> bool {
     row.get(key) == Some(&Value::Bool(true))
