@@ -163,14 +163,13 @@ data class Composer(
     private fun edited(): Composer = copy(status = ComposerStatus.Ready, serverText = "", attachNote = "",
         messageId = if (status == ComposerStatus.Ready) messageId else newMessageId(), unconfirmed = false, retryCanRepeat = false)
 
-    /** Adds valid picked files up to [MAX_ATTACHMENT_COUNT]; invalid type, empty, >10 MiB, or overflow shows a note and skips. */
+    /** Adds picked files up to [MAX_ATTACHMENT_COUNT]; an empty file, one over 10 MiB, or one too many shows a note and is not added. */
     fun addAttachments(items: List<PickedAttachment>): Composer {
         if (locked || items.isEmpty()) return this
         val next = attachments.toMutableList()
         var note = ""
         for (item in items) {
             when {
-                !isAllowedAttachment(item.name) -> note = ATTACH_BAD_TYPE_LINE
                 item.size == 0L -> note = ATTACH_EMPTY_LINE
                 item.size > MAX_ATTACHMENT_BYTES -> note = ATTACH_TOO_LARGE_LINE
                 next.size >= MAX_ATTACHMENT_COUNT -> note = ATTACH_LIMIT_LINE

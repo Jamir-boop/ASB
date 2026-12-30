@@ -1,5 +1,12 @@
 package local.asb.companion
 
+import android.app.Application
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.database.MatrixCursor
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import java.io.ByteArrayInputStream
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
@@ -12,9 +19,7 @@ import local.asb.companion.net.AsbError
 import local.asb.companion.net.MessageReply
 import local.asb.companion.net.UploadReply
 import local.asb.companion.net.encodeFileNameHeader
-import local.asb.companion.ui.ALLOWED_ATTACHMENT_EXTENSIONS
 import local.asb.companion.ui.ATTACHMENT_TTL_MS
-import local.asb.companion.ui.ATTACH_BAD_TYPE_LINE
 import local.asb.companion.ui.ATTACH_EMPTY_LINE
 import local.asb.companion.ui.ATTACH_LIMIT_LINE
 import local.asb.companion.ui.ATTACH_MISSING_ERROR
@@ -24,8 +29,8 @@ import local.asb.companion.ui.Composer
 import local.asb.companion.ui.ComposerStatus
 import local.asb.companion.ui.MAX_ATTACHMENT_BYTES
 import local.asb.companion.ui.PickedAttachment
-import local.asb.companion.ui.isAllowedAttachment
 import local.asb.companion.ui.readLimitedBytes
+import local.asb.companion.ui.resolvePickedUri
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -37,8 +42,14 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
 
-// Contract F (Android): attachment validation, composer draft/upload state, 10-minute upload reuse, and upload/send HTTP routes.
+// Contract F (Android): attachment limits, composer draft/upload state, 10-minute upload reuse, and upload/send HTTP routes.
 class AttachmentsTest {
     private lateinit var tls: TlsTestServer
     private val server: MockWebServer get() = tls.server
@@ -69,16 +80,11 @@ class AttachmentsTest {
         assertFalse(try { api().hello("").files } catch (_: AsbError) { false })
     }
 
-    @Test fun validationEnforcesAllowedExtensions10MiBCapAndFourFileLimit() {
-        for (ext in ALLOWED_ATTACHMENT_EXTENSIONS) {
-            assertTrue(ext, isAllowedAttachment("sample.${ext.uppercase()}"))
-        }
-        for (bad in listOf("script.sh", "app.exe", "plain", ".png", "bad.", "photo.bmp")) {
-            assertFalse(bad, isAllowedAttachment(bad))
-        }
-        val badType = Composer().addAttachments(listOf(item("1", "run.sh", 10)))
-        assertTrue(badType.attachments.isEmpty())
-        assertEquals(ATTACH_BAD_TYPE_LINE, badType.attachNote)
+    @Test fun anyFileTypeAttachesAndTheSizeAndCountLimitsStay() {
+        val names = listOf("plan.docx", "tool.py", "Makefile")
+        val any = Composer().addAttachments(names.map { item(it, it) })
+        assertEquals(names, any.attachments.map { it.name })
+        assertEquals("", any.attachNote)
 
         val empty = Composer().addAttachments(listOf(item("2", "empty.txt", 0)))
         assertTrue(empty.attachments.isEmpty())
@@ -190,5 +196,26 @@ class AttachmentsTest {
         assertEquals(MessageReply.Sent, api().sendMessage("cl/1", msgId, "Plain", ""))
         val plain = AsbJson.parseToJsonElement(server.takeRequest().body.readUtf8()) as JsonObject
         assertFalse("files" in plain)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = Application::class)
+class PickedFileNameTest {
+    @Test fun aNameWithNoExtensionGetsTheOneOfItsTypeOrStaysAsItIs() {
+        shadowOf(MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("pdf", "application/pdf")
+        val types = mapOf("Report" to "application/pdf", "Makefile" to "application/x-made-up", "tool.py" to "application/pdf")
+        ShadowContentResolver.registerProviderInternal("picked", object : ContentProvider() {
+            override fun onCreate() = true
+            override fun getType(uri: Uri) = types[uri.lastPathSegment]
+            override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?) =
+                MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply { addRow(arrayOf<Any?>(uri.lastPathSegment, 5)) }
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
+        })
+        val context = RuntimeEnvironment.getApplication()
+        assertEquals(listOf("Report.pdf", "Makefile", "tool.py"),
+            types.keys.map { resolvePickedUri(context, Uri.parse("content://picked/$it")).name })
     }
 }

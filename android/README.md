@@ -374,7 +374,8 @@ If the row starts to take files while the chat is open and `files` was not set, 
 `hello` once more. After a failed read it tries again when the chat reads start again.
 A picked file uploads at once, one file at a time, and its chip shows the progress.
 `Send` waits only for the files that are not complete. Remove a chip to stop its
-upload. The PC keeps an unsent file for 10 minutes. After that, `Send` uploads it again.
+upload. `Send` uploads a file again when its upload is more than 10 minutes old. The PC takes
+files of any type. A picked file whose name has no extension gets the one of its type, if the phone knows it.
 
 The field no longer shows a mention hint. Type `@` to open a list above the field
 with a `Tap a session to insert · N matches` header and a

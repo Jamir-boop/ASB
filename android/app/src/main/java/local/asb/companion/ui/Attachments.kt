@@ -3,9 +3,9 @@ package local.asb.companion.ui
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -17,32 +17,9 @@ const val ATTACHMENT_TTL_MS = 10 * 60_000L
 
 const val ATTACH_LIMIT_LINE = "You can attach up to 4 files."
 const val ATTACH_TOO_LARGE_LINE = "Files must be 10 MiB or smaller."
-const val ATTACH_BAD_TYPE_LINE = "Only images, PDF, text, Markdown, JSON, CSV, log, and ZIP files can be attached."
 const val ATTACH_EMPTY_LINE = "Empty files cannot be attached."
 const val ATTACH_UPLOAD_FAILED = "Could not upload the file. Try again."
 const val ATTACH_MISSING_ERROR = "A file is missing. Attach it again."
-
-val ALLOWED_ATTACHMENT_EXTENSIONS = setOf(
-    "png", "jpg", "jpeg", "webp", "gif", "heic", "pdf", "txt", "md", "json", "csv", "log", "zip",
-)
-
-private val MIME_EXTENSIONS = mapOf(
-    "image/png" to "png",
-    "image/jpeg" to "jpg",
-    "image/webp" to "webp",
-    "image/gif" to "gif",
-    "image/heic" to "heic",
-    "image/heif" to "heic",
-    "application/pdf" to "pdf",
-    "text/plain" to "txt",
-    "text/markdown" to "md",
-    "text/x-markdown" to "md",
-    "application/json" to "json",
-    "text/csv" to "csv",
-    "text/comma-separated-values" to "csv",
-    "application/zip" to "zip",
-    "application/x-zip-compressed" to "zip",
-)
 
 enum class AttachmentKind { Photo, File }
 
@@ -64,16 +41,6 @@ data class PickedAttachment(
     fun hasFreshUpload(nowMs: Long, engine: String = ""): Boolean =
         uploadedId != null && uploadedEngine == engine && nowMs >= uploadedAtMs && nowMs - uploadedAtMs < ATTACHMENT_TTL_MS
 }
-
-/** Lowercase extension of [name] (without leading dot), or empty when none. */
-fun attachmentExtension(name: String): String {
-    val base = name.substringAfterLast('/').substringAfterLast('\\').trim().trimEnd('.', ' ')
-    val dot = base.lastIndexOf('.')
-    if (dot <= 0 || dot == base.lastIndex) return ""
-    return base.substring(dot + 1).lowercase(Locale.US)
-}
-
-fun isAllowedAttachment(name: String): Boolean = attachmentExtension(name) in ALLOWED_ATTACHMENT_EXTENSIONS
 
 /** Reads up to [maxBytes] from [input]; returns null when empty or when the stream exceeds [maxBytes]. */
 internal fun readLimitedBytes(input: InputStream, maxBytes: Long = MAX_ATTACHMENT_BYTES): ByteArray? {
@@ -121,14 +88,14 @@ internal fun resolvePickedUri(context: Context, uri: Uri): PickedAttachment {
         }
     }
     if (displayName.isBlank()) displayName = uri.lastPathSegment?.substringAfterLast('/').orEmpty()
-    if (attachmentExtension(displayName).isEmpty()) {
-        val ext = resolver.getType(uri)?.lowercase(Locale.US)?.let(MIME_EXTENSIONS::get)
-        if (ext != null) displayName = "${displayName.ifBlank { "file" }}.$ext"
+    displayName = displayName.ifBlank { "file" }
+    if (displayName.substringAfterLast('.', "").isBlank()) {
+        MimeTypeMap.getSingleton().getExtensionFromMimeType(resolver.getType(uri))?.let { displayName = "${displayName.trimEnd('.', ' ')}.$it" }
     }
     val key = "${uri}#${attachmentSeq.incrementAndGet()}"
     return PickedAttachment(
         key = key,
-        name = displayName.ifBlank { "file" },
+        name = displayName,
         size = size,
         readBytes = {
             withContext(Dispatchers.IO) {
