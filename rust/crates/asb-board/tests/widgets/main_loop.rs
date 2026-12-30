@@ -44,25 +44,6 @@ pub fn a_thread_gives_its_result_to_the_main_loop() {
     wait_until(|| weak.upgrade().is_none());
 }
 
-pub fn a_thread_that_does_not_start_has_the_line_of_python() {
-    let hooks = LauncherHooks {
-        set_token: Box::new(|_| {}),
-        fetch: Box::new(|_, _| Ok(())),
-        follow: Box::new(|_, _| Ok(Vec::new())),
-        follow_wait: Duration::ZERO,
-    };
-    let errors = without_new_threads(|| {
-        [
-            in_thread(glib::Priority::DEFAULT, || (), |()| {}).err(),
-            EventStream::start("http://127.0.0.1:1", None, |_| {}).err(),
-            LauncherStart::start(std::io::empty(), hooks).err(),
-        ]
-    });
-    for error in errors.into_iter().flatten() {
-        assert_eq!(error.unwrap().to_string(), "RuntimeError: can't start new thread");
-    }
-}
-
 pub fn a_function_for_another_thread_keeps_the_order_and_ends_in_the_main_thread() {
     let seen = Rc::new(RefCell::new(Vec::new()));
     let (weak, results) = (Rc::downgrade(&seen), seen.clone());

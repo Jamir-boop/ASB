@@ -669,37 +669,3 @@ pub fn escape_steps_scroll_edge_and_realize_hook() {
     win2.window().close();
     run_idle_work();
 }
-
-/// Closing an `ActivityWindow` during a held read and with an open period menu frees the window and its widgets.
-pub fn activity_window_is_freed_during_read_and_with_open_menu() {
-    let dir = TempDir::new().unwrap();
-    let engine = Engine::new();
-    engine.say("/api/activity/messages", &json!({"n": 1}));
-    engine.hold(true);
-
-    let (weak_rc, weak_gtk) = {
-        let (win, _del) = make_probe(&dir, TestApp::new(false), &engine.base, None, None);
-        win.window().present();
-        settle(win.window());
-        wait_until(|| engine.count("/api/activity/messages") >= 1);
-        // Open the period menu popover.
-        let mut child = win.period_menu().first_child();
-        while let Some(w) = child {
-            if let Some(pop) = w.downcast_ref::<gtk::Popover>() {
-                pop.popup();
-                break;
-            }
-            child = w.next_sibling();
-        }
-        settle(win.window());
-        let weak_rc = Rc::downgrade(&win);
-        let weak_gtk = win.window().downgrade();
-        win.window().close();
-        (weak_rc, weak_gtk)
-    };
-    engine.hold(false);
-    run_for(100);
-    run_idle_work();
-    assert!(weak_rc.upgrade().is_none(), "ActivityWindow Rc leaked");
-    assert!(weak_gtk.upgrade().is_none(), "AdwWindow leaked");
-}

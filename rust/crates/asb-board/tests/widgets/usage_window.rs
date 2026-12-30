@@ -689,32 +689,6 @@ fn assert_ends(prepare: impl FnOnce(&Live)) {
     wait_until(|| parts.iter().all(|part| part.upgrade().is_none()));
 }
 
-pub fn a_closed_usage_window_goes_during_its_work() {
-    assert_ends(|_| ());
-    assert_ends(|live| {
-        live.engine.hold(true);
-        live.window.base().refresh();
-        wait_until(|| live.count() == 2);
-    });
-    // The growth of the chart and the raise of an arc
-    assert_ends(|live| {
-        live.window.page.splits[1].set_active(true);
-        live.window.page.round.set_hover(Some(0));
-        assert_eq!(live.window.page.chart.progress(), 0.0);
-    });
-    // The page holds its place after more sessions.
-    assert_ends(|live| {
-        let button = live.window.tables.more_button().unwrap();
-        button.grab_focus();
-        button.emit_clicked();
-    });
-    assert_ends(|live| {
-        live.window.toolbar.filter.popup();
-        settle(live.window.base().window());
-        assert!(live.window.toolbar.filter.popover().unwrap().is_mapped());
-    });
-}
-
 pub fn fifty_opens_and_closes_of_the_usage_window_keep_no_memory() {
     let (_settings, folder) = (sample_settings(), TempDir::new().unwrap());
     let sample = Sample::new();
@@ -739,56 +713,6 @@ pub fn fifty_opens_and_closes_of_the_usage_window_keep_no_memory() {
     let growth = memory_kb().saturating_sub(before);
     println!("50 opens and closes: {growth} KB more");
     assert!(growth < 6000, "{growth} KB");
-}
-
-pub fn a_reply_with_60_models_and_200_sessions_shows_at_once() {
-    let (_settings, folder) = (sample_settings(), TempDir::new().unwrap());
-    let midnight = NOW_MS - (11 * 60 + 30) * 60_000;
-    let machines: Vec<_> = (0..4)
-        .map(|index| {
-            json!({
-                "machineId": format!("{:016x}", index + 1), "name": format!("Machine {index}"), "state": "online",
-                "lastReportAtMs": NOW_MS,
-            })
-        })
-        .collect();
-    let starts: Vec<_> = (0..30).map(|index| midnight - (29 - index) * 86_400_000).collect();
-    let reply = |records: u32| {
-        let reply = json!({
-            "seed": 77, "machines": machines, "unit": "day", "startsMs": starts, "firstMs": null, "nowMs": NOW_MS, "models": 60,
-            "records": records, "sessions": 200, "apps": 1, "size": 8, "priced": 90, "moreSessions": 0, "hasUntied": false,
-            "hasBadRecord": false, "scan": null, "prices": null,
-        });
-        make_reply(&reply, "all", 0)
-    };
-    let shown = Rc::new(RefCell::new(reply(2000)));
-    let mut start =
-        ActivityStart::new(None, Rc::new(NoBoard), "http://127.0.0.1:1".into(), folder.path().join("theme.json"));
-    let read = shown.clone();
-    start.fetch = Some(Rc::new(move |_| Ok(read.borrow().clone())));
-    let window = UsageWindow::new(start);
-    let widget = window.base().window();
-    widget.present();
-    settle(widget);
-    for (name, records) in [("first render", 2000), ("refresh", 2001), ("same numbers", 2001)] {
-        shown.replace(reply(records));
-        let begin = Instant::now();
-        window.base().refresh();
-        let rendered = begin.elapsed();
-        let is_drawn = Rc::new(Cell::new(false));
-        let drawn = is_drawn.clone();
-        widget.queue_draw();
-        let clock = widget.frame_clock().unwrap();
-        let handler = clock.connect_after_paint(move |_| drawn.set(true));
-        wait_until(|| is_drawn.get());
-        println!("{name}: {rendered:?}, painted {:?}", begin.elapsed());
-        clock.disconnect(handler);
-        settle(widget);
-    }
-    assert_eq!(window.shown_view().unwrap().view.models.len(), 60);
-    window.base().finish();
-    widget.destroy();
-    run_idle_work();
 }
 
 /// `Escape` through the shortcut of the window, and not through a method

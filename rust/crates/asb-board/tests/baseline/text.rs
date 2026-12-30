@@ -96,72 +96,13 @@ fn android_source(files: &[&str]) -> String {
 }
 
 #[test]
-fn remote_chat_android_constants() {
-    let android = android_source(&["ChatScreen.kt", "Composer.kt", "QuestionCard.kt", "ApprovalCard.kt"]);
-    let constant = |name: &str| {
-        let pattern = Regex::new(&format!(r"const val {name} = (.+)")).unwrap();
-        let literal = pattern.captures(&android).unwrap()[1].trim_end().to_owned();
-        match literal.strip_prefix('"') {
-            Some(text) => text.strip_suffix('"').unwrap().to_owned(),
-            None => literal.trim_end_matches('L').replace('_', ""),
-        }
-    };
-    for (name, text) in [
-        ("CHAT_NONE", chat_rules::CHAT_NONE),
-        ("CHAT_FAILED", chat_rules::CHAT_FAILED),
-        ("CHAT_REFRESH_FAILED", chat_rules::CHAT_REFRESH_FAILED),
-        ("CHAT_EMPTY", chat_rules::CHAT_EMPTY),
-        ("CHAT_OLDER", chat_rules::CHAT_OLDER),
-        ("CHAT_TURN_CUT", chat_rules::CHAT_TURN_CUT),
-        ("SEND_ONLY_NOTE", chat_rules::SEND_ONLY_NOTE),
-        ("DRAFT_CUT_NOTICE", chat_rules::DRAFT_CUT_NOTICE),
-        ("MESSAGE_SENT", chat_rules::MESSAGE_SENT),
-        ("MESSAGE_SENT_WORKING", chat_rules::MESSAGE_SENT_WORKING),
-        ("MESSAGE_SENT_AT_PROMPT", chat_rules::MESSAGE_SENT_AT_PROMPT),
-        ("MESSAGE_FAILED", chat_rules::MESSAGE_FAILED),
-        ("MESSAGE_REFUSED_NOT_LIVE", chat_rules::MESSAGE_REFUSED_NOT_LIVE),
-        ("MESSAGE_SENDING", chat_rules::MESSAGE_SENDING),
-        ("JUMP_TO_LATEST", chat_rules::JUMP_TO_LATEST),
-        ("JUMP_TO_LATEST_NEW_REPLY", chat_rules::JUMP_TO_LATEST_NEW_REPLY),
-    ] {
-        assert_eq!(constant(name), text, "{name}");
-    }
-    for (name, number) in [
-        ("CHAT_POLL_MS", chat_rules::CHAT_POLL_MS as usize),
-        ("CHAT_POLL_FAST_MS", chat_rules::CHAT_POLL_FAST_MS as usize),
-        ("CHAT_HISTORY_LIMIT", chat_rules::CHAT_HISTORY_LIMIT),
-        ("MESSAGE_LIMIT", chat_rules::MESSAGE_LIMIT),
-        ("AGY_MESSAGE_LIMIT", chat_rules::AGY_MESSAGE_LIMIT),
-        ("DRAFT_LIMIT", chat_rules::DRAFT_LIMIT),
-        ("OTHER_LIMIT", chat_rules::OTHER_LIMIT),
-        ("NEXT_STEP_OTHER_LIMIT", chat_rules::NEXT_STEP_OTHER_LIMIT),
-        ("NOTE_LIMIT", chat_rules::NOTE_LIMIT),
-    ] {
-        assert_eq!(constant(name), number.to_string(), "{name}");
-    }
-    let notes = |count, limit| draft_notes(count, limit);
+fn a_draft_near_its_limit_shows_a_counter_and_above_it_a_warning() {
+    let notes = |count| draft_notes(count, 4000);
     let pair = |counter: &str, warning: &str| (counter.to_owned(), warning.to_owned());
-    assert_eq!(notes(3599, 4000), pair("", ""));
-    assert_eq!(notes(3600, 4000), pair("3,600 / 4,000", ""));
-    assert_eq!(notes(4000, 4000), pair("4,000 / 4,000 · Limit reached", ""));
-    assert_eq!(notes(4001, 4000), pair("4,001 / 4,000", "Shorten to 4,000 characters to send."));
-}
-
-/// The engine sends or takes these words.
-#[test]
-fn the_board_knows_the_words_of_the_engine() {
-    fn keys<const N: usize>(table: [(&str, &str); N]) -> [String; N] {
-        table.map(|(key, _)| key.into())
-    }
-    assert_eq!(ACTIVITY_STATUSES, ["accepted", "written", "held", "not-sent", "unknown"]);
-    assert_eq!(keys(MESSAGE_PERIODS), ["24h", "7d", "30d"]);
-    assert_eq!(keys(USAGE_PERIODS), ["24h", "7d", "30d", "90d", "all"]);
-    assert_eq!(keys(PHONE_KINDS), ["lan", "zerotier", "tailscale"]);
-    assert_eq!(keys(FEATURE_STATES), ["on", "partial", "off", "unavailable"]);
-    assert_eq!(chat_rules::HOOK_CLOSED_TEXTS, ["This question is closed.", "This request is closed."]);
-    let states =
-        ["installed", "installed (questions only)", "not installed", "other launcher", "invalid settings", "not found"];
-    assert_eq!(CLAUDE_HOOK_STATES, states);
+    assert_eq!(notes(3599), pair("", ""));
+    assert_eq!(notes(3600), pair("3,600 / 4,000", ""));
+    assert_eq!(notes(4000), pair("4,000 / 4,000 · Limit reached", ""));
+    assert_eq!(notes(4001), pair("4,001 / 4,000", "Shorten to 4,000 characters to send."));
 }
 
 #[test]

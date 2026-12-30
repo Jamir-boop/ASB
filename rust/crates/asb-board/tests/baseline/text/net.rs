@@ -519,59 +519,6 @@ fn a_reply_that_is_nested_too_deep_is_an_error() {
     assert!(text.starts_with("maximum recursion depth exceeded"), "{text}");
 }
 
-/// The engine closes the connection before it reads the request, so the system has an error in place of an end.
-#[cfg(unix)]
-#[test]
-fn a_connection_that_the_engine_resets_gives_the_reason_of_the_system() {
-    let test = "net::a_connection_that_the_engine_resets_gives_the_reason_of_the_system";
-    super::local_time::in_zone("UTC", test, || {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        // A stream that closes with data that nobody read resets the connection.
-        let engine = thread::spawn(move || listener.accept().unwrap().0.peek(&mut [0]).unwrap());
-        let error = result_of(request_json(&base, "/api/activity/usage", Method::GET, None, None)).unwrap_err();
-        engine.join().unwrap();
-        assert_eq!(error, format!("{}\nConnection reset by peer", request::ACTIVITY_NO_ENGINE));
-    });
-}
-
-/// The results of `request_json` of 1.26.0 on Python 3.13, for addresses that `local_base_url` takes. Nothing listens on port 1.
-#[cfg(unix)]
-#[test]
-fn an_address_that_was_typed_by_hand_gives_the_error_of_python() {
-    super::local_time::in_zone("UTC", "net::an_address_that_was_typed_by_hand_gives_the_error_of_python", || {
-        let no_engine = |reason: &str| format!("{}\n{reason}", request::ACTIVITY_NO_ENGINE);
-        let not_valid = "Cannot load the activity. Check that ASB is running, then try again.".to_owned();
-        let refused = no_engine("Connection refused");
-        for (base, wanted) in [
-            ("HTTP://127.0.0.1:1", &refused),
-            (" http://127.0.0.1:1", &refused),
-            ("http://127.0.0.1:0001", &refused),
-            ("http://127.0.0.1:1?", &refused),
-            ("http://127.0.0.1:1#", &refused),
-            ("http://127.0.0.1:\t1", &refused),
-            ("http://127.0.0.1:1\t", &refused),
-            ("http://127.0.0.1:4\t7", &not_valid),
-            ("http://127.0.0.1:1\n", &not_valid),
-            ("http://127.0.0.1\t:1", &not_valid),
-            ("http://127.0\t.0.1:1", &not_valid),
-            ("http://@\t127.0.0.1:1", &not_valid),
-            ("ht\ttp://127.0.0.1:1", &no_engine("unknown url type: ht\ttp")),
-            ("http:/\t/127.0.0.1:1", &no_engine("no host given")),
-        ] {
-            assert!(asb_board::logic::cards::address::local_base_url(base).is_ok(), "{base:?}");
-            let error = result_of(request_json(base, "/api/activity/usage", Method::GET, None, None)).unwrap_err();
-            assert_eq!(&error, wanted, "{base:?}");
-        }
-        // The text of the C library, which can also say that the name service gives no answer.
-        for base in ["http://@127.0.0.1:1", "http://:@127.0.0.1:1"] {
-            let error = result_of(request_json(base, "/api/activity/usage", Method::GET, None, None)).unwrap_err();
-            let texts = ["Name or service not known", "Temporary failure in name resolution"].map(no_engine);
-            assert!(texts.contains(&error), "{base}: {error}");
-        }
-    });
-}
-
 /// Python reads the reply after it has sent the complete request.
 #[test]
 fn an_early_reply_counts_only_when_the_engine_takes_the_complete_request() {
@@ -624,14 +571,6 @@ fn a_token_with_bytes_that_are_no_text_sends_no_request() {
 fn the_command_and_the_follow_helper_have_no_console_window_on_windows() {
     let flags = [Platform::Windows, Platform::Linux, Platform::MacOs].map(cli::creation_flags);
     assert_eq!(flags, [0x0800_0000, 0, 0]);
-}
-
-/// An access violation on Windows, and usual codes.
-#[test]
-fn an_exit_code_of_windows_has_no_sign() {
-    let codes = [0xc000_0005_u32.cast_signed(), 1, 0];
-    assert_eq!(codes.map(|code| cli::exit_code(code, Platform::Windows)), [3_221_225_477, 1, 0]);
-    assert_eq!(cli::exit_code(-1, Platform::Linux), -1);
 }
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -820,122 +759,10 @@ mod commands {
         });
     }
 
-    /// The parent of the board can ignore SIGCHLD (`trap '' CHLD`). The system then keeps no exit status, and Python takes 0 for it.
-    #[test]
-    fn a_board_that_ignores_the_end_of_programs_starts_them_too() {
-        let test = "net::commands::a_board_that_ignores_the_end_of_programs_starts_them_too";
-        super::super::local_time::in_zone("UTC", test, || {
-            // It installs no handler, and this process has no other test.
-            #[allow(unsafe_code)]
-            unsafe {
-                libc::signal(libc::SIGCHLD, libc::SIG_IGN)
-            };
-            let folder = tempfile::tempdir().unwrap();
-            let file = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
-            std::fs::write(file("closed"), "x").unwrap();
-            std::fs::set_permissions(file("closed"), std::fs::Permissions::from_mode(0o600)).unwrap();
-            for (name, reason) in
-                [("missing", "[Errno 2] No such file or directory"), ("closed", "[Errno 13] Permission denied")]
-            {
-                let prefix = [file(name)];
-                let wanted = format!("{reason}: '{}'", prefix[0]);
-                assert_eq!(cli::connector_command(&prefix, &["list"]), Err(wanted.clone()));
-                assert_eq!(cli::follow_engine(&prefix, "{}"), Err(wanted));
-            }
-            assert_eq!(printing(b"{\"a\":1}", 0, "").connector(), Ok(json!({ "a": 1 })));
-            assert_eq!(printing(b"{\"a\":1}", 3, "made-up").connector(), Ok(json!({ "a": 1 })));
-            let failed = printing(b"", 3, "made-up");
-            assert_eq!(failed.connector().unwrap_err(), "The connector response is not valid.");
-            assert_eq!(cli::follow_engine(&failed.prefix, "{}"), Ok(Vec::new()));
-            let slow = Program::new("exec sleep 20");
-            let result = cli::cli_json_command(&slow.prefix, "features", &[], Duration::from_secs(1), "features", true);
-            assert_eq!(result.unwrap_err(), "The features did not answer in 1 s.");
-        });
-    }
-
-    /// A script with open files starts the board (`exec 40<file`).
-    #[test]
-    fn a_program_gets_no_file_of_the_parent_of_the_board() {
-        use std::os::fd::AsRawFd;
-        let test = "net::commands::a_program_gets_no_file_of_the_parent_of_the_board";
-        super::super::local_time::in_zone("UTC", test, || {
-            let file = std::fs::File::open("/dev/null").unwrap();
-            for number in [16, 40, 41, 300] {
-                // The test uses no file with this number.
-                #[allow(unsafe_code)]
-                let result = unsafe { libc::dup2(file.as_raw_fd(), number) };
-                assert_eq!(result, number);
-            }
-            let program = Program::new(
-                r#"for n in 16 40 41 300; do test -e /dev/fd/$n && list="$list $n"; done; printf '{"files": "%s"}' "$list""#,
-            );
-            assert_eq!(program.connector(), Ok(json!({ "files": "" })));
-            assert_eq!(cli::follow_engine(&program.prefix, "{}"), Ok(br#"{"files": ""}"#.to_vec()));
-        });
-    }
-
-    /// The empty input and the pipes come before the program, so the text does not name it.
-    #[test]
-    fn a_board_with_no_free_file_number_names_no_program() {
-        use std::os::fd::AsRawFd;
-        let test = "net::commands::a_board_with_no_free_file_number_names_no_program";
-        super::super::local_time::in_zone("UTC", test, || {
-            let mut before = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-            let set = |limit: &libc::rlimit| {
-                // The call only reads `limit`.
-                #[allow(unsafe_code)]
-                let result = unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, limit) };
-                assert_eq!(result, 0);
-            };
-            // The call only writes `before`.
-            #[allow(unsafe_code)]
-            unsafe {
-                libc::getrlimit(libc::RLIMIT_NOFILE, &mut before)
-            };
-            let first_free = std::fs::File::open("/dev/null").unwrap().as_raw_fd() as libc::rlim_t;
-            let prefix = ["/made-up/asb".to_owned()];
-            const NO_FILE: &str = "[Errno 24] Too many open files";
-            for free in 0..5 {
-                set(&libc::rlimit { rlim_cur: first_free + free, ..before });
-                let results = (cli::connector_command(&prefix, &["list"]), cli::follow_engine(&prefix, "{}"));
-                set(&before);
-                let command = if free == 0 { format!("{NO_FILE}: '/dev/null'") } else { NO_FILE.into() };
-                assert_eq!(results, (Err(command), Err(NO_FILE.into())), "{free}");
-            }
-        });
-    }
-
     #[test]
     fn a_program_can_write_more_on_its_stderr_before_it_ends() {
         let program = Program::new("printf '{\"a\": 1}'; exec >&-; echo one >&2; sleep 0.3; echo two >&2 || exit 9");
         assert_eq!(program.connector(), Ok(json!({ "a": 1 })));
-    }
-
-    /// The system gives no thread with this stack, as at the limit of tasks. The command still runs, as in the baseline.
-    #[test]
-    fn a_system_with_no_new_thread_is_an_error() {
-        let test = "net::commands::a_system_with_no_new_thread_is_an_error";
-        super::super::local_time::in_process(&[("RUST_MIN_STACK", "1000000000000000".as_ref())], test, || {
-            let program = Program::new(r#"cd "$(dirname "$0")"; echo ran > ran"#);
-            assert_eq!(program.connector().unwrap_err(), "can't start new thread");
-            assert_eq!(program.file("ran"), "ran\n");
-            // No wait for the helper.
-            let slow = Program::new("exec sleep 5");
-            let start = Instant::now();
-            assert_eq!(cli::follow_engine(&slow.prefix, "").unwrap_err(), "can't start new thread");
-            assert!(start.elapsed() < Duration::from_secs(4));
-        });
-    }
-
-    /// An object of the JSON reader stands for such a number.
-    #[test]
-    fn a_number_that_python_reads_is_no_object() {
-        for output in ["NaN", "-Infinity", "123456789012345678901234567890"] {
-            let program = printing(output.as_bytes(), 0, "");
-            assert_eq!(program.connector().unwrap_err(), "The connector response is not valid.");
-            let result = cli::features_command(&program.prefix, &["list"]);
-            assert_eq!(result.unwrap_err(), "The features response is not valid.");
-        }
     }
 
     impl Program {

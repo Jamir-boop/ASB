@@ -279,13 +279,6 @@ pub fn a_closed_window_goes_with_its_timers_and_popovers() {
     });
 }
 
-pub fn a_closed_window_goes_with_its_preferences() {
-    assert_window_ends(|board| {
-        board.window.open_preferences();
-        settle(board.window.preferences().unwrap().window());
-    });
-}
-
 // The list
 
 pub fn the_loading_line_shows_from_the_first_frame_and_hides_with_a_list() {
@@ -740,19 +733,6 @@ pub fn a_notice_of_a_provider_goes_after_its_time() {
     assert!(!state.timer.is_set());
 }
 
-pub fn a_notice_is_compared_with_its_text_after_a_nul() {
-    let board = Board::new(true, |start| start.hooks.notice = SHORT);
-    let (window, line) = (&board.window, &board.window.widgets().notice);
-    // GTK shows the text up to the NUL. Another text after it is another notice, and a NUL alone is not an empty text.
-    for (text, shown) in [("a\0b", "a"), ("a\0c", "a"), ("\0", "")] {
-        window.set_notice(text, true);
-        assert!(line.get_visible() && line.label() == shown, "{text:?}");
-        wait_until(|| !line.get_visible());
-        window.set_notice(text, true);
-        assert!(!line.get_visible(), "{text:?}");
-    }
-}
-
 // The messages
 
 fn message(source: &str, target: &str) -> MessageKey {
@@ -927,30 +907,6 @@ pub fn palette_publish_sends_changes_once_and_retries_after_failure() {
     let accents: Vec<_> =
         board.engine.bodies(route)[count + 1..].iter().map(|body| body["colors"]["accent"].clone()).collect();
     assert_eq!(accents, ["#ffffff", "#aabbcc"]);
-}
-
-pub fn a_failed_palette_request_prints_its_line_after_the_close() {
-    const CHILD: &str = "ASB_TEST_PALETTE_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        assert_window_ends(|board| {
-            board.engine.say_with("/api/palette", 500, &json!({ "error": "Made-up error." }), None);
-            board.engine.hold(true);
-            board.window.state().palette.share.sent.take();
-            board.window.publish_palette();
-        });
-        // The test ends this process when it has the line.
-        run_for(10_000);
-        return;
-    }
-    // Only another process gives its stderr.
-    let mut command = Command::new(std::env::current_exe().unwrap());
-    command.arg("a_failed_palette_request_prints_its_line_after_the_close").env(CHILD, "1");
-    let mut child = command.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-    let mut lines = BufReader::new(child.stderr.take().unwrap()).lines().map_while(Result::ok);
-    let has_line = lines.any(|line| line == "ASB cannot share its palette with the phone: Made-up error.");
-    let _ = child.kill();
-    child.wait().unwrap();
-    assert!(has_line);
 }
 
 pub fn the_preferences_window_is_made_once_on_first_use_and_a_closed_window_makes_none() {

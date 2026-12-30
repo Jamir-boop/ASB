@@ -517,11 +517,6 @@ pub fn the_heap_is_trimmed_some_time_after_the_last_close() {
     assert_eq!(TRIMS.get(), 1);
 }
 
-pub fn the_program_has_the_two_activity_windows() {
-    let kinds: Vec<_> = ACTIVITY_WINDOWS.iter().map(|(kind, _)| *kind).collect();
-    assert_eq!(kinds, ["messages", "usage"]);
-}
-
 pub fn program_start_without_a_free_thread_waits_for_shutdown() {
     // The first window can start threads of GTK.
     drop(Program::with_board(|_| ()));

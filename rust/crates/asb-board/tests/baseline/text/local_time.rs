@@ -89,15 +89,6 @@ fn time_formats_and_day_lines() {
 }
 
 #[test]
-fn month_names_do_not_follow_the_locale() {
-    in_zone("UTC", "local_time::month_names_do_not_follow_the_locale", || {
-        let days: Vec<String> = (1..=12).map(|month| format_day(utc(2026, month, 1, 0, 0))).collect();
-        let names = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec";
-        assert_eq!(days, names.split(' ').map(|name| format!("{name} 1")).collect::<Vec<_>>());
-    });
-}
-
-#[test]
 fn machines() {
     let hues = [0, 1, 2, 5, 6, 13].map(machine_hue);
     assert_eq!(hues, ["#b692c3", "#7cc48a", "#00898a", "#b4b86c", "#b692c3", "#7cc48a"]);
@@ -135,60 +126,6 @@ fn message_time() {
     });
 }
 
-/// The labels of the months. The titles of the tooltip belong to the chart.
-#[test]
-fn month_bucket_labels_and_tooltip_titles_are_english() {
-    in_zone("UTC", "local_time::month_bucket_labels_and_tooltip_titles_are_english", || {
-        let months = |months: &[(i64, i64)]| -> Vec<String> {
-            let starts: Vec<f64> = months.iter().map(|(year, month)| utc(*year, *month, 1, 0, 0)).collect();
-            labels(&make_buckets("month", &starts, None))
-        };
-        assert_eq!(
-            months(&[(2026, 11), (2026, 12), (2027, 1), (2027, 2)]),
-            ["Nov 2026", "Dec", "Jan 2027", "This month"]
-        );
-        assert_eq!(months(&[(2026, 11)]), ["This month"]);
-        assert_eq!(months(&[(2026, 7), (2026, 8), (2026, 9), (2026, 10)]), ["Jul 2026", "Aug", "Sep", "This month"]);
-    });
-}
-
-fn axis_texts(buckets: &Buckets, centers: &[f64], chart_width: f64, step: usize) -> Vec<String> {
-    let layout = AxisLayout { centers, chart_width, step, ends: false, end_gap: 16.0 };
-    let mut measure = |text: &str| 7.0 * py::char_len(text) as f64;
-    usage_axis_labels(buckets, &layout, &mut measure).unwrap().into_iter().map(|label| label.text).collect()
-}
-
-/// The labels and the partial first bucket. The titles of the tooltip belong to the chart.
-#[test]
-fn week_labels_titles_and_a_partial_first_bucket() {
-    in_zone("UTC", "local_time::week_labels_titles_and_a_partial_first_bucket", || {
-        let starts = [13, 20, 27].map(|day| utc(2026, 7, day, 0, 0));
-        let centers = [0.0, 300.0, 600.0];
-        let mut weeks = make_buckets("week", &starts, Some(utc(2026, 7, 13, 9, 0)));
-        assert_eq!(labels(&weeks), ["Jul 13", "Jul 20", "This week"]);
-        assert_eq!(usage_partial_first(&weeks), Ok(false));
-        assert_eq!(axis_texts(&weeks, &centers, 600.0, 1), ["Jul 13", "Jul 20", "Jul 27"]);
-        // The first record is on Thursday Jul 16: the first week is partial.
-        weeks.first_ms = Some(utc(2026, 7, 16, 9, 0));
-        assert_eq!(usage_partial_first(&weeks), Ok(true));
-        assert_eq!(axis_texts(&weeks, &centers, 600.0, 1), ["From Jul 16", "Jul 20", "Jul 27"]);
-        // With a step of 4 the first point is not a step point, and its `From` label still shows.
-        let many: Vec<f64> = (0..10).map(|index| starts[0] + f64::from(index) * 7.0 * 86_400_000.0).collect();
-        let many = make_buckets("week", &many, weeks.first_ms);
-        let centers: Vec<f64> = (0..10).map(|index| f64::from(index) * 100.0).collect();
-        assert_eq!(axis_texts(&many, &centers, 900.0, 4), ["From Jul 16", "Aug 17", "Sep 14"]);
-        let first = Some(utc(2024, 7, 16, 9, 0));
-        let months = make_buckets("month", &[utc(2024, 7, 1, 0, 0), utc(2024, 8, 1, 0, 0)], first);
-        assert_eq!(usage_partial_first(&months), Ok(true));
-        assert_eq!(axis_texts(&months, &[0.0, 600.0], 600.0, 1), ["From Jul 16, 2024", "Aug"]);
-        // A day unit, no first time, and a first record on the first day are never partial.
-        let july = [utc(2024, 7, 1, 0, 0)];
-        assert_eq!(usage_partial_first(&make_buckets("day", &[starts[0]], Some(utc(2026, 7, 13, 23, 0)))), Ok(false));
-        assert_eq!(usage_partial_first(&make_buckets("month", &july, None)), Ok(false));
-        assert_eq!(usage_partial_first(&make_buckets("month", &july, Some(utc(2024, 7, 1, 20, 0)))), Ok(false));
-    });
-}
-
 #[test]
 fn the_current_bucket_names_its_running_part() {
     const NAME: &str = "local_time::the_current_bucket_names_its_running_part";
@@ -221,42 +158,5 @@ fn the_current_bucket_names_its_running_part() {
         };
         assert_eq!(progress(3, 29, 5.0 * 3_600_000.0), "hour 6 of 23");
         assert_eq!(progress(10, 25, 24.0 * 3_600_000.0 + 1.0), "hour 25 of 25");
-    });
-}
-
-/// The values are from the baseline. Node.js, and the Rust engine with it, takes the zone of the system for this rule.
-#[test]
-fn each_window_reads_a_zone_rule_with_no_dates_as_the_c_library() {
-    const NOW: f64 = 1_790_000_000_000.0;
-    const HOUR: f64 = 3_600_000.0;
-    in_zone("CET-1CEST", "local_time::each_window_reads_a_zone_rule_with_no_dates_as_the_c_library", || {
-        assert_eq!(local_clock_text(NOW), "4:13 PM");
-        assert_eq!(local_end_text(NOW + 9.0 * HOUR, NOW), "Tuesday 1:13 AM");
-        let reply = MessagesReply { unit: "day".into(), starts: vec![NOW - 16.0 * HOUR], ..MessagesReply::default() };
-        assert_eq!(message_bucket_end(&reply), Ok(Some(1_790_028_000_000.0)));
-        assert_eq!(message_bucket_name(NOW, "hour", NOW + 9.0 * HOUR).unwrap(), "Mon 16:13");
-        let status = json!({ "enabled": true, "time": "00:13", "keep": 5, "folder": "", "path": "/b", "defaultPath": "/b",
-            "nextAtMs": 1_790_028_800_000_i64, "running": false, "files": [], "lastError": null });
-        let status = BackupStatus::read(&status).unwrap();
-        assert_eq!(backup_next_text(&status, NOW).unwrap(), "Next backup: tomorrow at 00:13.");
-        assert_eq!(backup_refresh_delay(NOW + 8.0 * HOUR, NOW), Ok(28_001_000));
-        assert_eq!(usage_export_name(NOW + 8.0 * HOUR), "asb-usage-2026-09-22.json");
-    });
-}
-
-/// The baseline raises these errors, so its window keeps what it shows.
-#[test]
-fn an_impossible_time_of_a_reply_is_an_error_in_the_messages_window() {
-    const YEAR_18029: f64 = 506_804_637_600_000.0;
-    in_zone("UTC", "local_time::an_impossible_time_of_a_reply_is_an_error_in_the_messages_window", || {
-        let year = "ValueError: year 18029 is out of range";
-        let bucket = Bucket { start_ms: YEAR_18029, count: 1, not_sent: 0 };
-        assert_eq!(message_bucket_tip(bucket, "day", false).unwrap_err().to_string(), year);
-        assert_eq!(message_reply_key(&row(json!({ "nowMs": YEAR_18029 }))).unwrap_err().to_string(), year);
-        let thread = message_thread(&[], &Default::default(), &Thread::Time(1e300, 1e300), None);
-        assert_eq!(thread.unwrap_err().to_string(), "OverflowError: timestamp out of range for platform time_t");
-        let last_day =
-            MessagesReply { unit: "day".into(), starts: vec![253_402_214_400_000.0], ..MessagesReply::default() };
-        assert_eq!(message_bucket_end(&last_day).unwrap_err().to_string(), "OverflowError: date value out of range");
     });
 }

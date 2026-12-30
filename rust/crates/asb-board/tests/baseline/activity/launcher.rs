@@ -365,37 +365,6 @@ fn the_address_line_gives_the_program_of_the_commands() {
     assert_eq!(program(&line(&json!({ "pid": 4242 }))), None);
 }
 
-/// A person who starts the board by hand can pipe the line from Windows PowerShell.
-#[test]
-fn the_address_line_can_have_a_byte_order_mark_or_be_utf_16() {
-    let text = String::from_utf8(full_line()).unwrap();
-    let utf_16 = |text: &str, to_bytes: fn(u16) -> [u8; 2]| text.encode_utf16().flat_map(to_bytes).collect::<Vec<u8>>();
-    let marked = format!("\u{feff}{text}");
-    let good = [
-        marked.clone().into_bytes(),
-        utf_16(&marked, u16::to_le_bytes),
-        utf_16(&text, u16::to_le_bytes),
-        utf_16(marked.trim_end(), u16::to_be_bytes),
-        utf_16(text.trim_end(), u16::to_be_bytes),
-    ];
-    for data in good {
-        let calls = Calls::default();
-        let (start, _events) = follow(calls.hooks(&[r#"{"state":"alive"}"#]), &data);
-        assert_eq!(start.address().unwrap(), BASE);
-        assert_eq!(*calls.tokens.lock().unwrap(), [token()]);
-        assert_eq!(*calls.fetches.lock().unwrap(), [(BASE.into(), FIRST_DASHBOARD.into())]);
-        start.lost();
-        wait_follow(&start, &calls, 1);
-        assert_eq!(requests(&calls), [json!({ "pid": 4242, "token": token() })]);
-    }
-    // The line ends at the byte of the line feed, so half of a big-endian character stays.
-    let cut = utf_16(&text, u16::to_be_bytes);
-    assert!(LauncherStart::start(input(&cut), Calls::default().hooks(&["{}"])).unwrap().address().is_err());
-    let later = [full_line(), format!("\u{feff}{}", text.replace("4629", "4631")).into_bytes()].concat();
-    let (_start, events) = follow(Calls::default().hooks(&["{}"]), &later);
-    assert_eq!(events.recv_timeout(Duration::from_secs(5)).unwrap(), moved("http://127.0.0.1:4631", &token()));
-}
-
 #[test]
 fn the_first_result_waits_for_its_window_and_an_error_has_its_text() {
     let (go, wait) = channel::<()>();

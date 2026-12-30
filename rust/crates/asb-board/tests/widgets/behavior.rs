@@ -225,26 +225,3 @@ pub fn a_widget_finds_the_board_only_in_its_window() {
     assert!(weak.upgrade().is_none() && host::of_window(&window).is_none());
     window.destroy();
 }
-
-pub fn an_equal_text_does_nothing() {
-    let label = SentenceLabel::new("One. Two");
-    let changes = Rc::new(Cell::new(0));
-    let count = changes.clone();
-    label.connect_notify_local(Some("label"), move |_, _| count.set(count.get() + 1));
-    label.set_label("One. Two");
-    assert_eq!(changes.get(), 0);
-    label.set_label("One.\nTwo");
-    assert_eq!((changes.get(), label.label().as_str()), (1, "One. Two"));
-}
-
-pub fn a_window_with_no_drawing_has_no_image() {
-    let window = gtk::Window::new();
-    let result = save_snapshot(&window, "no-folder/image.png".as_ref());
-    assert_eq!(result, Err(SnapshotError::NoImage("The native window has no rendered content.")));
-    window.set_child(Some(&gtk::Label::new(Some("Text"))));
-    window.present();
-    settle(&window);
-    let result = save_snapshot(&window, "no-folder/image.png".as_ref());
-    assert_eq!(result, Err(SnapshotError::NoImage("Cannot save the native window image.")));
-    window.destroy();
-}

@@ -58,17 +58,6 @@ fn in_own_process(test: &str, variables: &[(&str, &str)]) -> Option<()> {
     None
 }
 
-/// Only for a test in its own process. `false` is a locale that the system does not have.
-#[cfg(unix)]
-fn set_locale(name: &str) -> bool {
-    let name = std::ffi::CString::new(name).unwrap();
-    // The name ends with a NUL, and this process has no other test.
-    #[allow(unsafe_code)]
-    unsafe {
-        !libc::setlocale(libc::LC_ALL, name.as_ptr()).is_null()
-    }
-}
-
 macro_rules! row {
     ($($json:tt)*) => {
         match json!({ $($json)* }) {

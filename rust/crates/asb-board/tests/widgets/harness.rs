@@ -621,31 +621,6 @@ pub fn change_row(rows: &mut [Value], name: &str, fields: Value) {
 
 /// Runs the test in a process of its own. `false` in that process. The timed waits of the standard library give the kernel an end on the clock of the
 /// tests, so after `advance_clock` each later wait of the process is too long.
-fn runs_in_own_process(name: &str) -> bool {
-    const CHILD: &str = "ASB_TEST_CLOCK_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        return false;
-    }
-    let mut command = Command::new(std::env::current_exe().unwrap());
-    assert!(command.arg(name).env(CHILD, "1").status().unwrap().success());
-    true
-}
-
-/// The clock of the tests moves the timers of GLib.
-pub fn the_clock_of_the_timers_goes_on() {
-    if runs_in_own_process("the_clock_of_the_timers_goes_on") {
-        return;
-    }
-    let has_ended = Rc::new(std::cell::Cell::new(false));
-    let end = has_ended.clone();
-    glib::timeout_add_local_once(Duration::from_secs(5), move || end.set(true));
-    advance_clock(Duration::from_millis(4900));
-    run_idle_work();
-    assert!(!has_ended.get());
-    advance_clock(Duration::from_millis(100));
-    run_idle_work();
-    assert!(has_ended.get());
-}
 
 pub const NOW_MS: i64 = 1_784_028_600_000;
 

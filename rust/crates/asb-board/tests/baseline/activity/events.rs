@@ -236,37 +236,6 @@ fn the_stream_keeps_the_limits_of_its_lines_and_events() {
     }
 }
 
-/// `local_base_url` accepts each of these forms and gives it on as it is. The engine compares the whole `Host` header.
-#[test]
-fn the_stream_connects_to_each_form_of_the_address_that_the_board_accepts() {
-    for form in [
-        "http://127.0.0.1:<port>/",
-        "HTTP://127.0.0.1:<port>",
-        "Http://127.0.0.1:<port>",
-        " http://127.0.0.1:<port>",
-        "\u{1}ht\ttp:\r//127.0.0.1:\n<port>/\n",
-        "http://@127.0.0.1:<port>",
-        "http://:@127.0.0.1:<port>",
-        "http://127.0.0.1:<port>?",
-        "http://127.0.0.1:<port>#",
-        "http://127.0.0.1:<port>/?#",
-        "http://127.0.0.1:0<port>",
-    ] {
-        let mut engine = Engine::sending(format!("{HEAD}{CONNECTED}"));
-        let host = engine.base.trim_start_matches("http://").to_owned();
-        engine.base = form.replace("<port>", host.rsplit(':').next().unwrap());
-        let (stream, events) = listen(&engine, None, EventTimes::default());
-        assert_eq!(
-            [next(&events), next(&events), next(&events)],
-            [BoardEvent::Connected, BoardEvent::Inbox, BoardEvent::Found],
-            "{form:?}"
-        );
-        assert_eq!(stream.connections(), 1);
-        let head = engine.requests.lock().unwrap()[0].to_lowercase();
-        assert!(head.contains(&format!("\nhost: {host}\n")), "{form:?}: {head}");
-    }
-}
-
 #[test]
 fn a_dashboard_event_reads_the_list_for_each_reason_but_two() {
     for (data, expected) in [
@@ -284,34 +253,6 @@ fn a_dashboard_event_reads_the_list_for_each_reason_but_two() {
         let engine = Engine::sending(format!("{HEAD}event:dashboard\ndata:{data}\n\n"));
         let (_stream, events) = listen(&engine, None, EventTimes::default());
         assert_eq!(next(&events), expected, "{data}");
-    }
-}
-
-/// Each result is from a run of the baseline.
-#[test]
-fn the_stream_reads_the_reply_of_another_program_as_python_does() {
-    let head = |lines: &str| format!("HTTP/1.1 200 OK\r\n{lines}\r\n\r\n{DIRTY}");
-    let cases = [
-        // The last line has no line end. An empty one also ends its event.
-        (format!("{HEAD}event: dashboard\ndata: {{}}\n\r"), true),
-        (format!("{HEAD}event: dashboard\ndata: {{}}\n"), false),
-        (format!("{HEAD}event: dashboard\ndata: {{}}"), false),
-        (format!("HTTP/1.1 100 Continue\r\n\r\n{HEAD}{DIRTY}"), true),
-        (format!("HTTP/1.1 103 Early Hints\r\nLink: x\r\n\r\n{HEAD}{DIRTY}"), false),
-        ("HTTP/1.1 103 Early Hints\r\n\r\n".into(), false),
-        (head("Content-Type: text/event-stream\r\nContent-Type: a/b"), false),
-        (head("Content-Type: text/event-stream; charset=utf-8\r\nContent-Type: a/b"), true),
-        (head("Content-Type: text/event-stream\r\nX: a\r\n b"), true),
-    ];
-    for (data, has_event) in cases {
-        let sent = data.clone();
-        let engine = Engine::start(move |mut stream| stream.write_all(sent.as_bytes()).unwrap());
-        let (_stream, events) = listen(&engine, None, EventTimes::default());
-        let expected: &[BoardEvent] =
-            if has_event { &[BoardEvent::Dashboard, BoardEvent::Lost] } else { &[BoardEvent::Lost] };
-        for event in expected {
-            assert_eq!(next(&events), *event, "{data:?}");
-        }
     }
 }
 

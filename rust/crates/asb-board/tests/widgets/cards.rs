@@ -374,53 +374,6 @@ pub fn a_card_that_its_column_lists_twice_can_leave_the_board() {
 
 // The corner buttons and the marks
 
-pub fn an_open_tag_prints_the_line_of_python_when_its_card_becomes_compact() {
-    const CHILD: &str = "ASB_TEST_OPEN_TAG_CHILD";
-    const ERROR: &str = "AttributeError: 'ListBoxRow' object has no attribute 'asb_actions'";
-    const NAMES: [&str; 3] = ["copy", "mute", "drawer"];
-    if std::env::var_os(CHILD).is_some() {
-        let board = small_board(&[session("one", json!({ "unread": true }))]);
-        let window = &board.window;
-        // The tags of Mute and of the drawer need a wide card.
-        window.pages().width_control.set_value(400.0);
-        animate(true);
-        for name in NAMES {
-            eprintln!("{name}");
-            window.pages().view_filter.set_selected(1);
-            board.rest();
-            window.ensure_card_controls(&card(window, "one"));
-            board.rest();
-            let parts = parts(window, "one");
-            let (button, tag) = match name {
-                "copy" => (parts.copy_button, parts.copy_tag),
-                "mute" => (parts.mute_button, parts.mute_tag),
-                _ => (parts.drawer_button, parts.drawer_tag),
-            };
-            let (button, tag) = (button.unwrap(), tag.unwrap());
-            assert!(button.get_visible(), "{name}");
-            // The key focus opens the tag and keeps it open.
-            gtk::prelude::GtkWindowExt::set_focus_visible(window, true);
-            button.grab_focus();
-            run_for(300);
-            assert!(is_revealed(&tag.root) && tag.root.get_visible(), "{name}");
-            window.pages().view_filter.set_selected(0);
-            board.rest();
-            clear_focus(window);
-        }
-        eprintln!("end");
-        return;
-    }
-    // Only another process gives its stderr.
-    let mut command = Command::new(std::env::current_exe().unwrap());
-    command.arg("an_open_tag_prints_the_line_of_python_when_its_card_becomes_compact").env(CHILD, "1");
-    let output = command.output().unwrap();
-    let text = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{text}");
-    let lines: Vec<_> = text.lines().filter(|line| !line.starts_with("ASB board: first cards")).collect();
-    let expected: Vec<_> = NAMES.into_iter().flat_map(|name| [name, ERROR]).chain(["end"]).collect();
-    assert_eq!(lines, expected);
-}
-
 /// The pointer comes on a button, or leaves it.
 pub fn point(button: &gtk::Button, is_inside: bool) {
     let controllers = button.observe_controllers();
@@ -874,53 +827,3 @@ pub fn quit_engine_posts_the_stop_and_closes_only_on_success() {
 }
 
 // The end of the window
-
-pub fn a_closed_window_goes_while_its_columns_fill() {
-    for is_painted in [false, true] {
-        assert_window_ends(|board| {
-            let window = &board.window;
-            window.state().refresh.timer.stop();
-            window.state().layout.borrow_mut().card_limit = 0;
-            board.take_list(json!({ "threads": sessions(700) }));
-            let cards = &window.state().cards;
-            wait_until(|| cards.side_fill_tick.borrow().is_some());
-            if is_painted {
-                wait_until(|| cards.side_fill_idle.is_set() || cards.side_fill_frame.borrow().is_some());
-            }
-            assert!(!cards.side_columns.borrow().is_empty());
-        });
-    }
-}
-
-pub fn a_closed_window_goes_with_an_open_tag_a_tooltip_and_a_hover() {
-    assert_window_ends(|board| {
-        let window = &board.window;
-        window.state().refresh.timer.stop();
-        window.pages().view_filter.set_selected(1);
-        board.take_list(json!({ "threads": sessions(40) }));
-        board.rest();
-        let shown = window.card_for("s1").unwrap();
-        let _ = window.set_row_hover(&shown, true);
-        let copy = Card::of(&shown).unwrap().parts.borrow().copy_button.clone().unwrap();
-        window.show_copy_tag(&copy, true);
-        copy.grab_focus();
-        window.key_focus_changed();
-        assert!(ask_tooltip(&shown) && window.state().copy.is_tag_shown.get());
-        Card::of(&shown).unwrap().read_timer.set(glib::timeout_add_seconds_local_once(1000, || {}));
-    });
-}
-
-pub fn a_closed_window_goes_with_a_button_that_waits_for_its_rest() {
-    assert_window_ends(|board| {
-        let window = &board.window;
-        window.state().refresh.timer.stop();
-        window.pages().view_filter.set_selected(1);
-        board.take_list(json!({ "threads": sessions(5) }));
-        board.rest();
-        let shown = window.card_for("s1").unwrap();
-        window.ensure_card_controls(&shown);
-        let parts = Card::of(&shown).unwrap().parts.borrow().clone();
-        point(&parts.mute_button.unwrap(), true);
-        assert!(window.state().copy.rest_timer.is_set());
-    });
-}

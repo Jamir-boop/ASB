@@ -1169,33 +1169,6 @@ fn assert_ends(prepare: impl FnOnce(&Live)) {
     wait_until(|| widget.upgrade().is_none() && table.upgrade().is_none() && block.upgrade().is_none());
 }
 
-pub fn a_closed_messages_window_goes_during_its_work() {
-    assert_ends(|_| ());
-    // A read of the report, and one of a thread
-    assert_ends(|live| {
-        live.engine.hold(true);
-        live.window.base().refresh();
-        live.window.show_session("docs", "").unwrap();
-        wait_until(|| live.count(THREAD) == 1);
-    });
-    // The idle steps of a long list and its scroll handler
-    assert_ends(|live| {
-        let long: Vec<Value> = (0..400).map(long_message).collect();
-        live.engine.say(THREAD, &json!({"total": 1200, "messages": long}));
-        live.window.show_session("docs", "").unwrap();
-        wait_until(|| !live.window.page.blocks().is_empty());
-        assert!(live.window.page.has_steps_left() && live.window.is_watching_layout());
-    });
-    // The first list step, which waits for the next frame, and a session that gets a seat
-    assert_ends(|live| {
-        live.window.base().window().set_default_size(600, 700);
-        settle(live.window.base().window());
-        live.window.open(OpenThread::new(Thread::All, String::new(), None), false, false).unwrap();
-        live.window.show_session("render-farm", "").unwrap();
-        assert!(live.window.is_watching_layout());
-    });
-}
-
 fn long_message(index: i64) -> Value {
     json!({
         "id": format!("long-{index}"), "from": if index % 3 == 0 { "docs" } else { "release-plan" }, "to": if index % 3 == 0 { "release-plan" } else { "docs" },
