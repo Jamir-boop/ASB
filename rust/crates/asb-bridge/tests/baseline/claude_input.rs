@@ -1,7 +1,7 @@
 //! Tests of `deliver_claude_native_with_deps` with injected dependencies.
 //! Never reads or touches real `/proc`, real terminals, or external processes.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io;
 use std::rc::Rc;
 
@@ -296,6 +296,34 @@ fn deliver_claude_native_writes_the_whole_line_through_short_writes() {
         assert!(list.iter().map(Vec::len).max().unwrap() <= 1000);
         let joined: Vec<u8> = list.iter().flatten().copied().collect();
         assert_eq!(String::from_utf8(joined).unwrap(), claude_input_line(&Units::from(text.as_str())));
+    });
+}
+
+#[test]
+fn a_line_waits_for_a_full_input_and_the_line_of_another_message_does_not_come_in_between() {
+    run_local(async {
+        let written: Rc<RefCell<Vec<u8>>> = Rc::default();
+        let (own, is_full) = (Rc::clone(&written), Cell::new(false));
+        let mut deps = stub_deps(Platform::Linux);
+        deps.readlink = Rc::new(|_| Box::pin(async { Ok("pipe:[1]".to_owned()) }));
+        deps.read_file = Rc::new(|_| Box::pin(async { Ok("claude\0--input-format\0stream-json\0".to_owned()) }));
+        deps.open_sync = Rc::new(|_| Ok(77));
+        // Full after each part of a line.
+        deps.write_sync = Rc::new(move |_, data| {
+            let mut written = own.borrow_mut();
+            if written.last().is_some_and(|byte| *byte != b'\n') && !is_full.replace(true) {
+                return Err(io::Error::from(io::ErrorKind::WouldBlock));
+            }
+            is_full.set(false);
+            let take = data.len().min(1000);
+            written.extend_from_slice(&data[..take]);
+            Ok(take)
+        });
+        let texts = ["a", "b"].map(|text| Units::from(text.repeat(3000).as_str()));
+        let send = |text: &Units| deliver_claude_native_with_deps(4242, None, text.clone(), always_true(), &deps);
+        let (first, second) = tokio::join!(send(&texts[0]), send(&texts[1]));
+        assert_eq!([first.unwrap(), second.unwrap()], [ClaudeNativeOutcome::Sent; 2]);
+        assert_eq!(String::from_utf8(written.take()).unwrap(), texts.map(|text| claude_input_line(&text)).concat());
     });
 }
 

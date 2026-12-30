@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::io;
 use std::rc::Rc;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use asb_core::agy::mailbox::typed_agy_text;
 use asb_core::focus::{is_digits, is_kitty_listen_on};
@@ -16,7 +16,8 @@ use asb_core::platform::Platform;
 use asb_core::process::random_hex;
 use indexmap::IndexMap;
 use regex::Regex;
-use tokio::time::sleep;
+use tokio::sync::Mutex;
+use tokio::time::{Instant, sleep};
 
 use crate::host::LocalFuture;
 use crate::platform::exec_file;
@@ -24,8 +25,8 @@ use crate::terminal_host::kitty;
 use crate::zod::pattern;
 
 const EXEC_MAX_BUFFER: usize = 4 * 1024 * 1024;
-const PTY_PASTE_TIMEOUT: Duration = Duration::from_secs(3);
-const PTY_RETRY_DELAY: Duration = Duration::from_millis(10);
+const INPUT_TIMEOUT: Duration = Duration::from_secs(3);
+const INPUT_RETRY_DELAY: Duration = Duration::from_millis(10);
 const PTY_CHUNK_BYTES: usize = 1024;
 
 #[cfg(target_os = "linux")]
@@ -352,8 +353,13 @@ where
     None
 }
 
-/// Writes the whole payload; after the first byte goes out, any error still returns `Sent`.
-fn write_all(fd: i32, payload: &[u8], write: &WriteSyncFn) -> io::Result<ClaudeNativeOutcome> {
+/// A full input stops a write in the middle of its line: the line of another message must not come in between.
+static ONE_LINE: Mutex<()> = Mutex::const_new(());
+
+/// Writes the whole payload, and waits up to 3 s for a reader of a full input after the first byte. After the first byte goes out, any error still
+/// returns `Sent`.
+async fn write_all(fd: i32, payload: &[u8], write: &WriteSyncFn) -> io::Result<ClaudeNativeOutcome> {
+    let deadline = Instant::now() + INPUT_TIMEOUT;
     let mut off = 0;
     while off < payload.len() {
         match write(fd, &payload[off..]) {
@@ -364,6 +370,9 @@ fn write_all(fd: i32, payload: &[u8], write: &WriteSyncFn) -> io::Result<ClaudeN
                 return Ok(ClaudeNativeOutcome::Sent);
             }
             Ok(n) => off += n,
+            Err(err) if off > 0 && err.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                sleep(INPUT_RETRY_DELAY).await;
+            }
             Err(err) => {
                 if off == 0 {
                     return Err(err);
@@ -378,14 +387,14 @@ fn write_all(fd: i32, payload: &[u8], write: &WriteSyncFn) -> io::Result<ClaudeN
 /// Pastes text into a pty master with bracketed paste, retrying `EAGAIN` for up to 3 s, then presses Enter.
 async fn paste_to_pty(fd: i32, text: &str, write: &WriteSyncFn) -> io::Result<ClaudeNativeOutcome> {
     let payload = format!("\x1b[200~{}\x1b[201~", text.replace('\t', "    ").replace('\n', "\r")).into_bytes();
-    let deadline = Instant::now() + PTY_PASTE_TIMEOUT;
+    let deadline = Instant::now() + INPUT_TIMEOUT;
     let mut off = 0;
     while off < payload.len() {
         let end = (off + PTY_CHUNK_BYTES).min(payload.len());
         match write(fd, &payload[off..end]) {
             Ok(n) if n > 0 => off += n,
             Err(err) if err.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
-                sleep(PTY_RETRY_DELAY).await;
+                sleep(INPUT_RETRY_DELAY).await;
             }
             Err(err) => {
                 if off == 0 {
@@ -433,13 +442,14 @@ pub async fn deliver_claude_native_with_deps(
     if is_desktop(entrypoint) && has_stream || is_stream_json(&argv) {
         let payload = claude_input_line(&text).into_bytes();
         if fd0.starts_with("pipe:[") {
+            let _turn = ONE_LINE.lock().await;
             if !recheck()? {
                 return Ok(ClaudeNativeOutcome::TargetChanged);
             }
             let Ok(fd) = (deps.open_sync)(&format!("/proc/{pid}/fd/0")) else {
                 return Ok(ClaudeNativeOutcome::Fallback);
             };
-            let outcome = write_all(fd, &payload, &deps.write_sync).unwrap_or(ClaudeNativeOutcome::Fallback);
+            let outcome = write_all(fd, &payload, &deps.write_sync).await.unwrap_or(ClaudeNativeOutcome::Fallback);
             (deps.close_sync)(fd);
             return Ok(outcome);
         }
@@ -464,9 +474,12 @@ pub async fn deliver_claude_native_with_deps(
             let Some(fds) = (deps.pidfd_get_fd)(peer_pid, peer_fd) else {
                 return Ok(ClaudeNativeOutcome::Fallback);
             };
+            let _turn = ONE_LINE.lock().await;
             let outcome = match recheck() {
                 Ok(false) => ClaudeNativeOutcome::TargetChanged,
-                Ok(true) => write_all(fds.dup_fd, &payload, &deps.write_sync).unwrap_or(ClaudeNativeOutcome::Fallback),
+                Ok(true) => {
+                    write_all(fds.dup_fd, &payload, &deps.write_sync).await.unwrap_or(ClaudeNativeOutcome::Fallback)
+                }
                 Err(_) => ClaudeNativeOutcome::Fallback,
             };
             (deps.close_sync)(fds.dup_fd);

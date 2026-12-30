@@ -269,6 +269,8 @@ pub fn start_claude(claude: &WakeCommand) -> io::Result<WakeProcess> {
     // Not a normal pipe: the native input of a message looks at the kind of the stdin, and it must be a socket.
     let ((input, child_input), (output, child_output)) = (UnixStream::pair()?, UnixStream::pair()?);
     output.set_nonblocking(true)?;
+    // The native input of a message writes to a copy of it: a session that does not read must not stop the engine.
+    input.set_nonblocking(true)?;
     let output = tokio::net::UnixStream::from_std(output)?;
     let mut command = Command::new(&claude.program);
     command.args(&claude.args).current_dir(&claude.cwd).env_clear().envs(&claude.env);

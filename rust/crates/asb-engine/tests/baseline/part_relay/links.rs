@@ -122,7 +122,7 @@ async fn relay_of(
     change(&mut options);
     let relay = RelaySupervisor::new(options);
     let bridge = || -> asb_engine::group::Reply { ready(Ok(PeerReply::new(200, json!({ "bridge": "made-up" })))) };
-    machine.group.set_relay(Rc::new(MemberRelay { relay: relay.clone(), bridge: Box::new(bridge) }));
+    machine.group.set_relay(MemberRelay { relay: relay.clone(), bridge: Box::new(bridge) });
     relay
 }
 

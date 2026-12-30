@@ -22,7 +22,7 @@ use super::outbox::OutboxError;
 use super::supervisor::{BindRequest, RELAY_DELIVER_MS, RelayError, RelaySupervisor, Wake};
 use crate::HttpError;
 use crate::gateway::PeerReply;
-use crate::group::{GroupTls, PeerCall, PollerState, RelayRoutes, Reply};
+use crate::group::{GroupTls, PeerCall, PollerState, Reply};
 use crate::http::{ClientError, ClientReply};
 use crate::ordered::OrderedMap;
 use crate::targets::{Binding, Identity, ReturnTarget};
@@ -812,32 +812,4 @@ fn binding_json(binding: &Binding) -> Lossless {
 pub struct MemberRelay {
     pub relay: RelaySupervisor,
     pub bridge: Box<dyn Fn() -> Reply>,
-}
-
-impl MemberRelay {
-    fn reply(reply: LocalFuture<PeerReply>) -> Reply {
-        Box::pin(async { Ok(reply.await) })
-    }
-}
-
-impl RelayRoutes for MemberRelay {
-    fn peers(&self) -> Reply {
-        Self::reply(self.relay.peer_peers())
-    }
-
-    fn deliver(&self, value: Option<Lossless>, caller: String) -> Reply {
-        Self::reply(self.relay.peer_deliver(value.unwrap_or(Lossless::Null), &caller))
-    }
-
-    fn bridge(&self) -> Reply {
-        (self.bridge)()
-    }
-
-    fn resolve_exact(&self, value: Option<Lossless>, _caller: String) -> Reply {
-        Self::reply(self.relay.peer_resolve_exact(value.unwrap_or(Lossless::Null)))
-    }
-
-    fn deliver_exact(&self, value: Option<Lossless>, caller: String) -> Reply {
-        Self::reply(self.relay.peer_deliver_exact(value.unwrap_or(Lossless::Null), &caller))
-    }
 }

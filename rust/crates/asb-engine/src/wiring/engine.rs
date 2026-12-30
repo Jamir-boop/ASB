@@ -367,7 +367,7 @@ impl Engine {
             let coverage = coverage.clone();
             Box::pin(async move { Ok(coverage.report().await) })
         });
-        group.set_relay(Rc::new(MemberRelay { relay: relay.clone(), bridge }));
+        group.set_relay(MemberRelay { relay: relay.clone(), bridge });
         Ok(Self(Rc::new(Parts {
             port,
             board,

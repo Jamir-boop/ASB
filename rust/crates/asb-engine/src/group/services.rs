@@ -245,15 +245,6 @@ pub trait GroupUpdater {
     fn package(&self, query: Vec<(String, String)>) -> LocalFuture<Result<TextReply, HttpError>>;
 }
 
-/// The member routes of the message relay and of the server (`peers`, `deliver`, `resolveExact`, `deliverExact`, and `bridge`).
-pub trait RelayRoutes {
-    fn peers(&self) -> Reply;
-    fn deliver(&self, value: Option<Lossless>, caller: String) -> Reply;
-    fn bridge(&self) -> Reply;
-    fn resolve_exact(&self, value: Option<Lossless>, caller: String) -> Reply;
-    fn deliver_exact(&self, value: Option<Lossless>, caller: String) -> Reply;
-}
-
 /// The body of a request to a member.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PeerBody {

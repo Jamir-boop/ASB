@@ -38,6 +38,7 @@ use crate::gateway::{ChatRequest, GroupEngine, GroupPhone, PeerReply, PeerRoutes
 use crate::http::{Address, ClientError, ClientReply};
 use crate::load::join_all;
 use crate::ordered::OrderedMap;
+use crate::relay::{MemberRelay, RelaySupervisor};
 use crate::targets::{GroupMember, NATIVE_UNAVAILABLE, NATIVE_UNAVAILABLE_LINUX};
 use crate::tasks::{blocking, run_to_end};
 use crate::usage::{Clock, LocalFuture, Shared};
@@ -207,7 +208,7 @@ struct Inner {
     options: GroupOptions,
     gateway: OnceCell<Rc<dyn GroupGateway>>,
     server: OnceCell<Rc<dyn GroupServer>>,
-    relay: OnceCell<Rc<dyn RelayRoutes>>,
+    relay: OnceCell<MemberRelay>,
     tls: RefCell<Option<GroupTls>>,
     queue: Rc<Mutex<()>>,
     state: RefCell<State>,
@@ -267,7 +268,7 @@ impl MachineGroup {
         let _ = self.0.server.set(server);
     }
 
-    pub fn set_relay(&self, relay: Rc<dyn RelayRoutes>) {
+    pub fn set_relay(&self, relay: MemberRelay) {
         let _ = self.0.relay.set(relay);
     }
 
@@ -1762,15 +1763,13 @@ impl SyncGroup for MachineGroup {
 type Answer<T> = LocalFuture<Result<T, HttpError>>;
 
 impl MachineGroup {
-    fn relay(&self) -> Result<&Rc<dyn RelayRoutes>, HttpError> {
+    fn relay(&self) -> Result<&MemberRelay, HttpError> {
         self.0.relay.get().ok_or_else(|| internal("The machine group has no relay."))
     }
 
-    fn relay_reply(&self, ask: impl FnOnce(&dyn RelayRoutes) -> Reply) -> Reply {
-        match self.relay() {
-            Ok(relay) => ask(&**relay),
-            Err(error) => Box::pin(async { Err(error) }),
-        }
+    fn relay_reply(&self, ask: impl FnOnce(&RelaySupervisor) -> LocalFuture<PeerReply>) -> Reply {
+        let reply = self.relay().map(|member| ask(&member.relay));
+        Box::pin(async { Ok(reply?.await) })
     }
 
     /// Runs a member route with its own copy of the group.
@@ -1868,7 +1867,7 @@ impl PeerRoutes for MachineGroup {
     }
 
     fn peers(&self) -> Answer<PeerReply> {
-        self.relay_reply(|relay| relay.peers())
+        self.relay_reply(RelaySupervisor::peer_peers)
     }
 
     fn join(&self, value: Lossless, caller: String) -> Answer<PeerReply> {
@@ -1887,11 +1886,12 @@ impl PeerRoutes for MachineGroup {
     }
 
     fn deliver(&self, value: Option<Lossless>, caller: String) -> Answer<PeerReply> {
-        self.relay_reply(|relay| relay.deliver(value, caller))
+        self.relay_reply(|relay| relay.peer_deliver(value.unwrap_or(Lossless::Null), &caller))
     }
 
     fn bridge(&self) -> Answer<PeerReply> {
-        self.relay_reply(|relay| relay.bridge())
+        let reply = self.relay().map(|member| (member.bridge)());
+        Box::pin(async { reply?.await })
     }
 
     /// Contract 4: the local records of this machine only.
@@ -1932,12 +1932,12 @@ impl PeerRoutes for MachineGroup {
         self.answered(|group| async move { Ok(group.update_from(&caller).await) })
     }
 
-    fn resolve_exact(&self, value: Option<Lossless>, caller: String) -> Answer<PeerReply> {
-        self.relay_reply(|relay| relay.resolve_exact(value, caller))
+    fn resolve_exact(&self, value: Option<Lossless>, _caller: String) -> Answer<PeerReply> {
+        self.relay_reply(|relay| relay.peer_resolve_exact(value.unwrap_or(Lossless::Null)))
     }
 
     fn deliver_exact(&self, value: Option<Lossless>, caller: String) -> Answer<PeerReply> {
-        self.relay_reply(|relay| relay.deliver_exact(value, caller))
+        self.relay_reply(|relay| relay.peer_deliver_exact(value.unwrap_or(Lossless::Null), &caller))
     }
 
     /// `POST` and `GET /peer/v2/board`: the board sync of the server.

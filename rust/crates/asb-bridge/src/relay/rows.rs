@@ -21,7 +21,7 @@ use indexmap::IndexMap;
 use regex::Regex;
 use tokio::process::{Child, ChildStdin};
 use tokio::sync::Mutex;
-use tokio::task::spawn_local;
+use tokio::task::{spawn_local, yield_now};
 
 use super::plan::{RemoteAgent, RemotePeer, ReverseNeed, phone_name, proxy_name, row_key};
 use super::receipts::{EXACT_IDS, ExactEntry};
@@ -465,6 +465,8 @@ impl RowStore {
             if res.is_err() {
                 log_error("ASB relay: cannot write a proxy row.");
             }
+            // A new row starts a program: the other work goes on between two rows.
+            yield_now().await;
         }
     }
 
