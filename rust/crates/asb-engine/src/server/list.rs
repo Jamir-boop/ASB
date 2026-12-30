@@ -158,7 +158,7 @@ fn question_hash(board: &Board, requests: &impl Fn(&Row) -> Vec<Lossless>) -> St
         (!question.is_empty() || !ids.is_empty()).then(|| json!([row.text(key::ID), question, ids.join(",")]))
     };
     let rows: Vec<Value> = board.threads.iter().filter_map(entry).collect();
-    if rows.is_empty() { String::new() } else { hash_of(&js::stringify(&rows.into())) }
+    if rows.is_empty() { String::new() } else { hash_of(&js::stringify(&rows)) }
 }
 
 /// What a reader gets of a row.

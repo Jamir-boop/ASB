@@ -13,7 +13,7 @@ use super::lifecycle::{
 };
 use super::pattern;
 use super::question::{OFFER_TOOL, QUESTION_TOOL, QuestionText, WRAP_UP_ID, is_claude_question_tool};
-use crate::js::{self, NoPrimitive};
+use crate::js;
 use crate::thread::PendingTool;
 
 /// The names in small letters. `.` is the one of JavaScript.
@@ -68,23 +68,23 @@ pub(super) struct SignalState {
 }
 
 /// `Number(value)` when it is finite, else 0 (`coerceNumber`).
-pub(super) fn coerce_number(value: Option<&Value>) -> Result<f64, NoPrimitive> {
-    let number = value.map_or(Ok(0.0), js::try_number_of)?;
-    Ok(if number.is_finite() { number } else { 0.0 })
+pub(super) fn coerce_number(value: Option<&Value>) -> f64 {
+    let number = value.map_or(0.0, js::number_of);
+    if number.is_finite() { number } else { 0.0 }
 }
 
 /// A record time: a number of seconds or milliseconds, or a text that JavaScript reads as a date. 0 for each other value.
-pub(super) fn timestamp_to_ms(value: Option<&Value>) -> Result<f64, NoPrimitive> {
-    let Some(value) = value.filter(|value| !value.is_null() && value.as_str() != Some("")) else { return Ok(0.0) };
-    let number = js::try_number_of(value)?;
+pub(super) fn timestamp_to_ms(value: Option<&Value>) -> f64 {
+    let Some(value) = value.filter(|value| !value.is_null() && value.as_str() != Some("")) else { return 0.0 };
+    let number = js::number_of(value);
     if number.is_finite() {
-        return Ok(match number {
+        return match number {
             ..=0.0 => 0.0,
             ..=1e12 => number * 1000.0,
             _ => number,
-        });
+        };
     }
-    Ok(js::date_parse(&js::string_of(value)).map_or(0.0, |ms| ms as f64))
+    js::date_parse(&js::string_of(value)).map_or(0.0, |ms| ms as f64)
 }
 
 /// `undefined || old`: a record with no time keeps the old one.
@@ -97,13 +97,13 @@ pub(super) fn is_permission_tool_name(name: &str) -> bool {
     name != OFFER_TOOL && PERMISSION_TOOL.is_match(&name.to_ascii_lowercase())
 }
 
-fn is_permission_tool_use(tool: &Value) -> Result<bool, NoPrimitive> {
-    let name = first_truthy_text(tool, &["name", "tool"])?;
+fn is_permission_tool_use(tool: &Value) -> bool {
+    let name = first_truthy_text(tool, &["name", "tool"]);
     if name == OFFER_TOOL {
         let initiation = tool.get("input").and_then(|input| input.get("initiation"));
-        return Ok(initiation.and_then(Value::as_str) == Some("offer"));
+        return initiation.and_then(Value::as_str) == Some("offer");
     }
-    Ok(is_permission_tool_name(&name))
+    is_permission_tool_name(&name)
 }
 
 pub(super) fn tool_use_title(name: &str) -> String {
@@ -122,31 +122,30 @@ pub(super) fn tool_use_title(name: &str) -> String {
 /// A user record that a peer message, a task notification, an envelope, or another non-human origin sent: its turn answers no question, so
 /// it keeps the open wrap-up ask. The record kinds are the ones of the chat reader. A next-step answer from the
 /// phone is a human answer; a free phone message is not.
-fn is_peer_start(event: &Value) -> Result<bool, NoPrimitive> {
+fn is_peer_start(event: &Value) -> bool {
     let origin = event.get("origin");
     if let Some(kind) = origin.and_then(|origin| origin.get("kind")) {
         if kind.as_str() == Some("peer") {
             // `String(undefined)` is no phone name and no answer.
-            let text = |key: &str| origin.and_then(|origin| origin.get(key)).map_or(Ok("".into()), js::try_string_of);
-            return Ok(!is_phone_peer(&text("name")?));
+            let text = |key: &str| origin.and_then(|origin| origin.get(key)).map_or("".into(), js::string_of);
+            return !is_phone_peer(&text("name"));
         }
-        return Ok(kind.as_str() != Some("human"));
+        return kind.as_str() != Some("human");
     }
     let text = content_text(content(event));
     let text = js::trim(&text);
     if parse_cross_session_envelope(text, 199).is_some_and(|envelope| is_phone_peer(&envelope.name)) {
-        return Ok(false);
+        return false;
     }
     let is_not_a_prompt =
         text.strip_prefix('<').is_some_and(|tag| NOT_A_PROMPT.iter().any(|start| tag.starts_with(start)));
-    Ok(is_not_a_prompt || !cross_session_sender(text, 199).is_empty())
+    is_not_a_prompt || !cross_session_sender(text, 199).is_empty()
 }
 
-fn fill(field: &mut String, event: &Value, keys: &[&str]) -> Result<(), NoPrimitive> {
+fn fill(field: &mut String, event: &Value, keys: &[&str]) {
     if field.is_empty() {
-        *field = first_truthy_text(event, keys)?;
+        *field = first_truthy_text(event, keys);
     }
-    Ok(())
 }
 
 fn set_text(field: &mut String, text: Option<&str>) {
@@ -162,36 +161,31 @@ impl SignalState {
     }
 
     /// Applies one line. A line that is no JSON object is skipped. An error is a value that JavaScript cannot make a text of.
-    pub fn apply_line(
-        &mut self,
-        line: &str,
-        lifecycle_only: bool,
-        questions: &QuestionText,
-    ) -> Result<(), NoPrimitive> {
+    pub fn apply_line(&mut self, line: &str, lifecycle_only: bool, questions: &QuestionText) {
         let Some(event) = js::parse(line).ok().filter(|event| js::is_object(event) || event.is_array()) else {
-            return Ok(());
+            return;
         };
-        let at_ms = timestamp_to_ms(first_truthy(&event, &["timestamp", "_audit_timestamp"]))?;
+        let at_ms = timestamp_to_ms(first_truthy(&event, &["timestamp", "_audit_timestamp"]));
         if lifecycle_only {
             return Arc::make_mut(&mut self.fields.lifecycle).apply(&event, line, at_ms, questions);
         }
         self.remember_timestamp(&event, at_ms);
-        Arc::make_mut(&mut self.fields.lifecycle).apply(&event, line, at_ms, questions)?;
-        self.apply_turn_change(&event, at_ms, questions)?;
+        Arc::make_mut(&mut self.fields.lifecycle).apply(&event, line, at_ms, questions);
+        self.apply_turn_change(&event, at_ms, questions);
 
-        fill(&mut self.fields.session_id, &event, &["sessionId", "session_id"])?;
-        fill(&mut self.fields.cwd, &event, &["cwd"])?;
-        fill(&mut self.fields.entrypoint, &event, &["entrypoint", "client_platform"])?;
-        fill(&mut self.fields.version, &event, &["version", "claude_code_version"])?;
-        fill(&mut self.fields.git_branch, &event, &["gitBranch", "git_branch"])?;
+        fill(&mut self.fields.session_id, &event, &["sessionId", "session_id"]);
+        fill(&mut self.fields.cwd, &event, &["cwd"]);
+        fill(&mut self.fields.entrypoint, &event, &["entrypoint", "client_platform"]);
+        fill(&mut self.fields.version, &event, &["version", "claude_code_version"]);
+        fill(&mut self.fields.git_branch, &event, &["gitBranch", "git_branch"]);
 
         let text = |key: &str| event.get(key).and_then(Value::as_str);
         // Title records: only these two fields are read; the last one wins.
         match text("type") {
             Some("custom-title") => set_text(&mut self.fields.custom_title, text("customTitle")),
             Some("agent-name") => set_text(&mut self.fields.agent_name, text("agentName")),
-            Some("user") => self.apply_user(&event, at_ms)?,
-            Some("assistant") => self.apply_assistant(&event, at_ms, questions)?,
+            Some("user") => self.apply_user(&event, at_ms),
+            Some("assistant") => self.apply_assistant(&event, at_ms, questions),
             Some("result") => {
                 self.clear_pending_tools();
                 if !is_true(event.get("is_error")) && text("terminal_reason") != Some("interrupted") {
@@ -201,15 +195,14 @@ impl SignalState {
             Some("system") => match text("subtype") {
                 Some("stop_hook_summary") => self.remember_agent_completion(at_ms),
                 Some("init") => {
-                    fill(&mut self.fields.cwd, &event, &["cwd"])?;
-                    fill(&mut self.fields.model, &event, &["model"])?;
-                    fill(&mut self.fields.version, &event, &["claude_code_version"])?;
+                    fill(&mut self.fields.cwd, &event, &["cwd"]);
+                    fill(&mut self.fields.model, &event, &["model"]);
+                    fill(&mut self.fields.version, &event, &["claude_code_version"]);
                 }
                 _ => {}
             },
             _ => {}
         }
-        Ok(())
     }
 
     /// Only a turn record is activity. When a chat opens or resumes, the app and Claude Code also write attachments, queue records,
@@ -227,7 +220,7 @@ impl SignalState {
     }
 
     /// The pending tools that end or start with the turn state after this record.
-    fn apply_turn_change(&mut self, event: &Value, at_ms: f64, questions: &QuestionText) -> Result<(), NoPrimitive> {
+    fn apply_turn_change(&mut self, event: &Value, at_ms: f64, questions: &QuestionText) {
         let is_turn_event = self.fields.lifecycle.event_at_ms == at_ms;
         let kind = self.fields.lifecycle.kind;
         if is_turn_event && matches!(kind, TurnKind::Cancelled | TurnKind::Failed) {
@@ -245,13 +238,13 @@ impl SignalState {
         }
         // A human prompt ends the wait: the pending wrap-ups and their texts go with it. A peer message or a task notification
         // starts a turn without an answer, so the app keeps its next-step box, and the ask stays.
-        if has_type(event, "user") && is_turn_event && kind == TurnKind::Started && !is_peer_start(event)? {
+        if has_type(event, "user") && is_turn_event && kind == TurnKind::Started && !is_peer_start(event) {
             self.drop_wrap_ups(questions);
         }
         // A wrap-up with a question ends the turn, and the chat waits for the answer like a pending AskUserQuestion.
         // The key has a prefix, so no tool result deletes it: only the next turn, a cancel, a failure, or a result does.
         if is_turn_event && kind == TurnKind::Complete {
-            let id = wrap_up_result_id(&self.fields.lifecycle, event)?;
+            let id = wrap_up_result_id(&self.fields.lifecycle, event);
             if !id.is_empty() && self.fields.lifecycle.wrap_ups.get(&id).is_some_and(|ask| *ask != 0) {
                 let title = tool_use_title(QUESTION_TOOL);
                 self.remember_pending_tool(PendingTool {
@@ -263,7 +256,6 @@ impl SignalState {
                 });
             }
         }
-        Ok(())
     }
 
     fn drop_wrap_ups(&mut self, questions: &QuestionText) {
@@ -299,37 +291,36 @@ impl SignalState {
         }
     }
 
-    fn apply_user(&mut self, event: &Value, at_ms: f64) -> Result<(), NoPrimitive> {
+    fn apply_user(&mut self, event: &Value, at_ms: f64) {
         if is_true(event.get("isMeta")) {
-            return Ok(());
+            return;
         }
         for item in content_items(event).unwrap_or_default().iter().filter(|item| has_type(item, "tool_result")) {
             // The text of an ID can be empty (`[]`).
             if let Some(id) = first_truthy(item, &["tool_use_id", "toolUseId"]) {
-                self.pending_tools.shift_remove(&*js::try_string_of(id)?);
+                self.pending_tools.shift_remove(&*js::string_of(id));
             }
         }
         if is_user_prompt_text(&content_text(content(event))) {
             self.fields.latest_user_message_at_ms = known(at_ms).or(self.fields.latest_user_message_at_ms);
         }
-        Ok(())
     }
 
-    fn apply_assistant(&mut self, event: &Value, at_ms: f64, questions: &QuestionText) -> Result<(), NoPrimitive> {
-        let stop_reason = stop_reason(event)?;
+    fn apply_assistant(&mut self, event: &Value, at_ms: f64, questions: &QuestionText) {
+        let stop_reason = stop_reason(event);
         if let Some(model) = event.get("message").and_then(|message| first_truthy(message, &["model"])) {
-            self.fields.model = js::try_string_of(model)?.into_owned();
+            self.fields.model = js::string_of(model).into_owned();
         }
         for tool in content_items(event).unwrap_or_default().iter().filter(|item| has_type(item, "tool_use")) {
             let Some(id) = first_truthy(tool, &["id"]) else { continue };
-            if !is_permission_tool_use(tool)? {
+            if !is_permission_tool_use(tool) {
                 continue;
             }
-            let name = first_truthy_text(tool, &["name"])?;
+            let name = first_truthy_text(tool, &["name"]);
             self.remember_pending_tool(PendingTool {
-                id: js::try_string_of(id)?.into_owned(),
+                id: js::string_of(id).into_owned(),
                 tool: if name.is_empty() { "tool".to_owned() } else { name },
-                title: tool_use_title(&first_truthy_text(tool, &["name", "tool"])?),
+                title: tool_use_title(&first_truthy_text(tool, &["name", "tool"])),
                 signal_at_ms: at_ms,
                 question: questions.of_tool(tool),
             });
@@ -337,7 +328,6 @@ impl SignalState {
         if is_final_stop(&stop_reason) {
             self.remember_agent_completion(at_ms);
         }
-        Ok(())
     }
 
     /// The signals that a reader sees.
@@ -354,8 +344,8 @@ impl SignalState {
 }
 
 /// `parseClaudeJsonlSignals`
-pub(super) fn parse_jsonl(text: &str, questions: &QuestionText) -> Result<Signals, NoPrimitive> {
+pub(super) fn parse_jsonl(text: &str, questions: &QuestionText) -> Signals {
     let mut state = SignalState::default();
-    text.split('\n').try_for_each(|line| state.apply_line(line, false, questions))?;
-    Ok(state.finish())
+    text.split('\n').for_each(|line| state.apply_line(line, false, questions));
+    state.finish()
 }

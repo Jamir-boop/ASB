@@ -306,7 +306,8 @@ fn through_of(through: &str) -> Result<[f64; 2], ChatError> {
 }
 
 fn range_of(newest: &Row) -> Option<String> {
-    let number = |name: &str| newest[name].as_f64().filter(|value| is_safe_integer(*value)).map(js::number_text);
+    let number =
+        |name: &str| newest[name].as_f64().filter(|value| is_safe_integer(*value)).map(|value| value.to_string());
     Some(format!("{}_{}", number("time_created")?, number("sort_key")?))
 }
 

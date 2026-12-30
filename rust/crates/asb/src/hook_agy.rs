@@ -83,7 +83,7 @@ fn old_record(file: &str, platform: Platform) -> Option<OldRecord> {
     handle.read_to_end(&mut bytes).ok()?;
     let value = js::parse_lossless(&String::from_utf8_lossy(&bytes)).ok().filter(|value| *value != Lossless::Null)?;
     let created_at_ms = match value.get("createdAtMs") {
-        Some(time) => js::try_number_of(&time.to_value()).ok()?,
+        Some(time) => js::number_of(&time.to_value()),
         None => 0.0,
     };
     let created_at_ms = if created_at_ms.is_finite() && created_at_ms > 0.0 { created_at_ms } else { 0.0 };

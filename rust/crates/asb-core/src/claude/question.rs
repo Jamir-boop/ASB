@@ -74,7 +74,7 @@ impl QuestionText {
         if !self.is_kept() {
             return;
         }
-        let text = js::read_lossless(line).ok().and_then(|event| wrap_up_text(&event, index));
+        let text = js::parse_lossless(line).ok().and_then(|event| wrap_up_text(&event, index));
         let mut wrap_ups = lock(&self.wrap_ups);
         // The switch can change during the parse.
         if !self.is_kept() {

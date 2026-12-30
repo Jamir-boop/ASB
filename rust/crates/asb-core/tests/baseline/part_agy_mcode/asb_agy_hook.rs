@@ -162,16 +162,3 @@ fn stop_replaces_a_stale_taken_marker_and_continues_with_the_new_input() {
     assert_eq!(file_mode(&mailbox.file("taken")), 0o600);
     assert_eq!(names(&mailbox.dir), [format!("{ID}.continued"), format!("{ID}.taken")]);
 }
-
-/// Not in a baseline test: a damaged message file, whose other value is nested deeper than the lossless form reads (1000).
-#[test]
-fn stop_takes_a_message_next_to_a_value_of_any_depth() {
-    for depth in [999, 1000, 1001, 3000] {
-        let mailbox = Mailbox::new();
-        let deep = "[".repeat(depth) + &"]".repeat(depth);
-        write_private(mailbox.file("msg"), &format!(r#"{{"id":"{INPUT}","text":"a","x":{deep}}}"#));
-        assert_eq!(mailbox.stop().as_deref(), Some("a"), "{depth}");
-        assert_eq!(fs::read_to_string(mailbox.file("taken")).unwrap(), INPUT);
-        assert_eq!(names(&mailbox.dir), [format!("{ID}.continued"), format!("{ID}.taken")]);
-    }
-}

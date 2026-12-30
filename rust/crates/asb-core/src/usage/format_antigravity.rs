@@ -187,7 +187,7 @@ fn model_name(name: &str, id: f64) -> String {
 }
 
 fn unknown_model(id: f64) -> String {
-    if id > 0.0 { format!("{ID_MODEL}{}", js::number_text(id)) } else { String::new() }
+    if id > 0.0 { format!("{ID_MODEL}{id}") } else { String::new() }
 }
 
 /// A usage message with tokens.

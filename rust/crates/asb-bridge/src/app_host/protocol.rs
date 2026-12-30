@@ -142,7 +142,7 @@ pub fn encode_to_extension(message: &ToExtension) -> String {
 
 /// Parses one extension-to-sidecar JSON line; `None` for a line that is no known message.
 pub fn parse_to_host(line: &str) -> Option<ToHost> {
-    let Lossless::Object(map) = js::read_lossless(line).ok()? else {
+    let Lossless::Object(map) = js::parse_lossless(line).ok()? else {
         return None;
     };
     let field = |name: &str| map.get(&Units::from(name));

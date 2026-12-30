@@ -226,7 +226,7 @@ fn read_record(file: &str) -> Option<SavedRecord> {
     if bytes.len() as u64 != info.len() {
         return None;
     }
-    let mut record = js::read_lossless(&String::from_utf8_lossy(&bytes)).ok()?;
+    let mut record = js::parse_lossless(&String::from_utf8_lossy(&bytes)).ok()?;
     let value = record.to_value();
     let machine_id = value.get("machineId")?.as_str().filter(|id| !id.is_empty())?.to_owned();
     let is_valid = js::is_object(&value)

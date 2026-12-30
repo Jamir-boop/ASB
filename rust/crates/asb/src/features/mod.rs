@@ -390,7 +390,7 @@ fn phone_state(context: &FeatureContext) -> io::Result<Current> {
     let mut addresses = Vec::new();
     for address in items(phone.and_then(|phone| phone.get("bindAddresses"))) {
         let address = address.to_value();
-        let address = js::try_string_of(&address).map_err(|error| io::Error::other(error.to_string()))?;
+        let address = js::string_of(&address);
         if !is_ipv4(&address) {
             addresses.clear();
             break;
@@ -478,9 +478,7 @@ fn group_state(context: &FeatureContext) -> io::Result<Current> {
     let Some(group) = group.filter(|group| js::truthy(&group.to_value())) else {
         return Ok(Current::new(State::Off, "Not in a group."));
     };
-    let group = Group::read(&group, true, valid_peer_address);
-    let group = group.map_err(|_| io::Error::other("Cannot convert object to primitive value"))?;
-    Ok(match group.map(|group| group.active_members().count()) {
+    Ok(match Group::read(&group, true, valid_peer_address).map(|group| group.active_members().count()) {
         None => Current::new(State::Off, "group.json is not valid."),
         Some(1) => Current::new(State::On, "1 machine."),
         Some(count) => Current::new(State::On, format!("{count} machines.")),

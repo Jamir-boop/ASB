@@ -22,7 +22,7 @@ fn rows_have_the_columns_in_order_and_the_values_of_node_sqlite() {
     );
     let query = |sql: &str| {
         query_sqlite_json(&file, sql)
-            .map(|rows| js::stringify(&rows.into_iter().map(|row| Value::Object(row.0)).collect()))
+            .map(|rows| js::stringify(&rows.into_iter().map(|row| Value::Object(row.0)).collect::<Vec<_>>()))
     };
     assert_eq!(
         query("select n, id, r as \"the r\", b, count(*) over () from t order by rowid;").unwrap(),

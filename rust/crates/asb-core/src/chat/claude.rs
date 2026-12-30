@@ -16,7 +16,7 @@ use super::page::{
 use crate::agy::screen::pattern;
 use crate::claude::desktop::ClaudeReader;
 use crate::data_cache::path_signature;
-use crate::js::{self, NoPrimitive};
+use crate::js;
 use crate::reader::FileScan;
 
 /// `readClaudeChat`
@@ -47,20 +47,20 @@ fn text_of_part(part: &Value) -> Option<&str> {
 }
 
 /// `String(value ?? '')`
-fn text_or_empty(value: &Value) -> Result<std::borrow::Cow<'_, str>, NoPrimitive> {
-    if value.is_null() { Ok("".into()) } else { js::try_string_of(value) }
+fn text_or_empty(value: &Value) -> std::borrow::Cow<'_, str> {
+    if value.is_null() { "".into() } else { js::string_of(value) }
 }
 
-fn record_at_ms(record: &Value) -> Result<f64, NoPrimitive> {
+fn record_at_ms(record: &Value) -> f64 {
     time_of(record.get("timestamp"))
 }
 
-fn peer_of_origin(origin: &Value, record: &Value) -> Result<Option<RawTurn>, NoPrimitive> {
-    let name = first_points(js::trim(&text_or_empty(&origin["name"])?), MAX_NAME);
+fn peer_of_origin(origin: &Value, record: &Value) -> Option<RawTurn> {
+    let name = first_points(js::trim(&text_or_empty(&origin["name"])), MAX_NAME);
     if name.is_empty() {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(RawTurn::peer(name, text_or_empty(&origin["body"])?, record_at_ms(record)?)))
+    Some(RawTurn::peer(name, text_or_empty(&origin["body"]), record_at_ms(record)))
 }
 
 /// An older-shape peer envelope: the sender from `from-name` (else `from`) and only the body, never the envelope itself.
@@ -97,37 +97,37 @@ fn is_no_prompt(prompt: &str) -> bool {
 }
 
 /// The user or peer turn of one record, or `None` when the record makes no turn.
-fn prompt_of(record: &Value) -> Result<Option<RawTurn>, NoPrimitive> {
+fn prompt_of(record: &Value) -> Option<RawTurn> {
     if record["type"] == "attachment" {
         let attachment = &record["attachment"];
         let is_peer = attachment["type"] == "queued_command" && attachment["origin"]["kind"] == "peer";
-        return if is_peer { peer_of_origin(&attachment["origin"], record) } else { Ok(None) };
+        return if is_peer { peer_of_origin(&attachment["origin"], record) } else { None };
     }
     if record["type"] != "user" {
-        return Ok(None);
+        return None;
     }
     // A record with an origin: only a human origin is a user turn (the peer shape is the idle peer message; other kinds make no turn).
     let origin = Some(&record["origin"]).filter(|origin| js::truthy(origin));
     if let Some(origin) = origin.filter(|origin| origin["kind"] != "human") {
-        return if origin["kind"] == "peer" { peer_of_origin(origin, record) } else { Ok(None) };
+        return if origin["kind"] == "peer" { peer_of_origin(origin, record) } else { None };
     }
     if record["isMeta"] == true || record["isCompactSummary"] == true {
-        return Ok(None);
+        return None;
     }
     let content = &record["message"]["content"];
     if content.as_array().is_some_and(|parts| parts.iter().any(|part| part["type"] == "tool_result")) {
-        return Ok(None);
+        return None;
     }
     let prompt = without_reminders(&texts_of(Some(content)).join("\n"));
     let prompt = js::trim(&prompt);
     if prompt.is_empty() || is_no_prompt(prompt) {
-        return Ok(None);
+        return None;
     }
     if origin.is_none() && prompt.starts_with("<cross-session-message") {
-        let Some((name, body)) = envelope_parts(prompt) else { return Ok(None) };
-        return Ok(Some(RawTurn::peer(name, body, record_at_ms(record)?)));
+        let (name, body) = envelope_parts(prompt)?;
+        return Some(RawTurn::peer(name, body, record_at_ms(record)));
     }
-    Ok(Some(RawTurn::user(prompt, record_at_ms(record)?)))
+    Some(RawTurn::user(prompt, record_at_ms(record)))
 }
 
 /// Contract T: the tool name, an MCP tool by its short name only, cut to 64 code points.
@@ -235,7 +235,7 @@ impl Parser {
         }
     }
 
-    fn assistant(&mut self, index: usize, record: &Value, tools: bool) -> Result<(), NoPrimitive> {
+    fn assistant(&mut self, index: usize, record: &Value, tools: bool) {
         let message = &record["message"];
         let content = &message["content"];
         let parts = content.as_array().map_or(&[][..], Vec::as_slice);
@@ -255,7 +255,7 @@ impl Parser {
                     id: id.to_owned(),
                     texts: texts.collect(),
                     phone_messages: phone_messages.collect(),
-                    at_ms: record_at_ms(record)?,
+                    at_ms: record_at_ms(record),
                     first_index: index,
                     text_position,
                 };
@@ -264,7 +264,7 @@ impl Parser {
             }
         }
         if !tools {
-            return Ok(());
+            return;
         }
         for (part_index, part) in parts.iter().enumerate() {
             let Some(name) = part["name"].as_str().filter(|_| part["type"] == "tool_use") else { continue };
@@ -272,16 +272,15 @@ impl Parser {
                 name: tool_name(name),
                 label: tool_label(name, &part["input"]),
                 state: "",
-                at_ms: record_at_ms(record)?,
+                at_ms: record_at_ms(record),
             };
             let id = part["id"].as_str().map(str::to_owned);
             self.entries
                 .push(Entry { position: part_position(index, part_index), item: EntryItem::Tool { item, id, index } });
         }
-        Ok(())
     }
 
-    fn record(&mut self, index: usize, record: &Value, tools: bool) -> Result<(), NoPrimitive> {
+    fn record(&mut self, index: usize, record: &Value, tools: bool) {
         if record["type"] == "assistant" {
             return self.assistant(index, record, tools);
         }
@@ -293,16 +292,15 @@ impl Parser {
                 }
             }
         } else if record["type"] != "attachment" {
-            return Ok(());
+            return;
         }
-        let Some(turn) = prompt_of(record)? else { return Ok(()) };
+        let Some(turn) = prompt_of(record) else { return };
         // A queued peer attachment comes in while the session works (a phone message to a busy session): it does not stop a call.
         if record["type"] == "user" {
             self.last_prompt = Some(index);
         }
         self.end_reply();
         self.push(index as f64, turn);
-        Ok(())
     }
 
     /// The state of a tool call: a matching result is failed or done; without one, a later new prompt (a record that makes a user or peer turn, so not a
@@ -326,7 +324,7 @@ fn parse(bytes: &[u8], offset: u64, tools: bool) -> Result<Vec<ChatItem>, ChatEr
         // A sidechain record is a subagent turn, in every shape: no text turn and no tool item.
         let Ok(record) = js::parse(&line) else { continue };
         if js::is_object(&record) && record["isSidechain"] != true {
-            parser.record(starts.len(), &record, tools)?;
+            parser.record(starts.len(), &record, tools);
             starts.push(start);
         }
     }

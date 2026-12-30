@@ -4,7 +4,6 @@ use std::fs;
 
 use super::UsageRecord;
 use super::sql_opencode::usage_record;
-use crate::js;
 use crate::mcode::live::mcode_store_file;
 use crate::runtime_text::uninterrupted;
 use crate::sqlite::query_sqlite_json;
@@ -21,7 +20,7 @@ fn mcode_usage_sql(since_ms: f64) -> String {
         "select id, session_id as session, model, ts as at, input_tokens as input, output_tokens as output,
     reasoning_tokens as reasoning, cache_read_tokens as cache_read, cache_write_tokens as cache_write
     from local_runtime_token_usage where ts >= {} order by ts, id;",
-        js::number_text(since_ms.trunc())
+        since_ms.trunc()
     )
 }
 

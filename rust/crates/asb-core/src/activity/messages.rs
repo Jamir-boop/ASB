@@ -194,7 +194,7 @@ impl LocalMessages {
             let reason = if has("status_reason") { "status_reason" } else { "'' as status_reason" };
             // A file with no kind column has only messages.
             let kind = if has("kind") { " and kind = 'message'" } else { "" };
-            let since = js::number_text(since);
+            let since = since.to_string();
             let sql = format!(
                 "select id, peer_id, direction, status, text, {reason}, created_at
         from messages where created_at >= {since}{kind};"

@@ -19,7 +19,7 @@ fn asked(ask: &str, actions: Value) -> Value {
 fn card(records: &Value, is_on: bool) -> (Option<Value>, String) {
     let reader = ClaudeReader::default();
     reader.use_question_text(is_on);
-    let signals = reader.parse_signals(&jsonl(records)).unwrap();
+    let signals = reader.parse_signals(&jsonl(records));
     let text = format!("{signals:?}");
     let thread = Thread { cli_session_id: CLI.into(), pending_tools: signals.pending_tools, ..Thread::default() };
     (reader.next_step_question(&thread).map(|question| question.to_json().to_value()), text)
@@ -68,19 +68,6 @@ fn a_wrap_up_with_no_ask_gives_no_card_a_later_user_turn_clears_it_and_the_ask_a
     assert_eq!(question(ASK, json!([])).unwrap()["questions"][0]["options"], json!([]));
 }
 
-/// No baseline test has this: the lossless parser has a limit for the depth, and the record is a good one for Node.js.
-#[test]
-fn a_wrap_up_with_a_very_deep_value_keeps_its_question() {
-    let reader = ClaudeReader::default();
-    reader.use_question_text(true);
-    let text = jsonl(&asked(ASK, json!("DEEP")));
-    let text = text.replace(r#""DEEP""#, &format!("{}{}", "[".repeat(1500), "]".repeat(1500)));
-    let signals = reader.parse_signals(&text).unwrap();
-    let thread = Thread { cli_session_id: CLI.into(), pending_tools: signals.pending_tools, ..Thread::default() };
-    let question = reader.next_step_question(&thread).unwrap().to_json().to_value();
-    assert_eq!(question["ask"], ASK);
-}
-
 /// No baseline test has this: the ask keeps a lone surrogate, and a label has U+FFFD in its place, so two labels can become one. The phone sends
 /// U+FFFD back, and an answer must have the same label.
 #[test]
@@ -90,7 +77,7 @@ fn a_next_step_question_keeps_the_lone_surrogate_of_its_ask_and_not_of_its_label
     let actions = json!([{ "label": "ONE" }, { "label": "TWO" }, { "label": "ONE" }, { "label": "ONE", "action": 1 }, { "label": "x" }]);
     let text = jsonl(&asked(&format!("ASK{}", "x".repeat(WRAP_UP_ASK_CHARS)), actions));
     let text = text.replace("ASK", r"\ud83d").replace("ONE", r"x\ud83d").replace("TWO", r"x\ud83e");
-    let signals = reader.parse_signals(&text).unwrap();
+    let signals = reader.parse_signals(&text);
     let thread = Thread { cli_session_id: CLI.into(), pending_tools: signals.pending_tools, ..Thread::default() };
     let ask = format!(r#""\ud83d{}""#, "x".repeat(WRAP_UP_ASK_CHARS - 1));
     let option = |label: &str| format!(r#"{{"label":"{label}","description":""}}"#);

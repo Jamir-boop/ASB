@@ -77,15 +77,15 @@ pub fn gzip_with_tail(head: &GzipHead, text: &str) -> Vec<u8> {
 pub enum BodyError {
     /// Status 413.
     TooLarge,
-    /// A `SyntaxError` in the baseline: the route chooses the status and the text.
-    Syntax(js::JsonSyntaxError),
+    /// No JSON: the route chooses the status and the text.
+    Syntax(String),
 }
 
 impl fmt::Display for BodyError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooLarge => formatter.write_str("Request body too large"),
-            Self::Syntax(error) => error.fmt(formatter),
+            Self::Syntax(error) => formatter.write_str(error),
         }
     }
 }
@@ -122,11 +122,11 @@ impl JsonBody {
 
     /// An empty body is an empty object. `finish_lossless` is for a body with text that ASB sends on or compares.
     pub fn finish(self) -> Result<Value, BodyError> {
-        js::parse(&self.text()?).map_err(BodyError::Syntax)
+        js::parse(&self.text()?).map_err(|error| BodyError::Syntax(error.to_string()))
     }
 
     pub fn finish_lossless(self) -> Result<Lossless, BodyError> {
-        js::parse_lossless(&self.text()?).map_err(BodyError::Syntax)
+        js::parse_lossless(&self.text()?).map_err(|error| BodyError::Syntax(error.to_string()))
     }
 
     fn text(mut self) -> Result<String, BodyError> {

@@ -458,22 +458,6 @@ fn opencode_roots_map_to_rows_with_states_outcomes_unread_archive_and_subagents(
     }
 }
 
-/// An `INTEGER` column of SQLite takes `9e999` as an infinite number. The JSON of the row has `null`, but the row still sorts by its real time.
-#[test]
-fn an_opencode_row_with_an_infinite_time_is_the_first_row() {
-    let home = Stores::new(&[("opencode", "opencode")]);
-    let rows = ["ses_a", "ses_b", "ses_c"].map(|id| open_code_row(id, json!({}))).concat();
-    let endless = "update session_v2 set time_updated = 9e999 where id = 'ses_b';";
-    home.sql("opencode/opencode.db", &format!("{OPENCODE_TABLES}{rows}{endless}"));
-    // The second scan has the kept row.
-    for _ in 0..2 {
-        let board = home.scan(NOW);
-        let rows = js::parse(&board.to_json()).unwrap()["threads"].clone();
-        assert_eq!([&rows[0]["externalId"], &rows[0]["updatedAtMs"]], [&json!("ses_b"), &Value::Null]);
-        assert_eq!(board.threads.len(), 3);
-    }
-}
-
 #[test]
 fn opencode_background_counts_end_24_hours_after_the_earliest_counted_start_with_no_database_change() {
     let home = Stores::new(&[("opencode", "opencode")]);

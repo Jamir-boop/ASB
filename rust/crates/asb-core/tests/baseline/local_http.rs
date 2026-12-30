@@ -99,9 +99,6 @@ fn the_lossless_forms_keep_a_lone_surrogate() {
     assert!(matches!(finish(&[b"{"]), Err(BodyError::Syntax(_))));
     // The normal form is for a text that is only shown.
     assert_eq!(body(100, &[br#"{"text":"a\ud800b"}"#]).unwrap(), json!({ "text": "a\u{fffd}b" }));
-    // An object that has the key of `js::number(Infinity)`.
-    let text = "{\"\u{fdd0}Infinity\":true}";
-    assert_eq!(send_json(200, &body(100, &[text.as_bytes()]).unwrap()).into_body(), text.as_bytes());
 }
 
 #[test]

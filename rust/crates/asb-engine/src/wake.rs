@@ -758,7 +758,7 @@ impl Hidden {
             }
             // A text has at least as many bytes as units.
             if buffered.len() > MAX_LINE {
-                buffered = js::utf16_slice(&buffered, -(MAX_LINE as isize), None).into_owned();
+                buffered = js::utf16_slice(&buffered, -(MAX_LINE as isize), None).to_owned();
             }
         }
     }

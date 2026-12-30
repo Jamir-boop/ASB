@@ -147,7 +147,7 @@ pub(crate) fn items(value: Option<&Lossless>) -> &[Lossless] {
 
 /// The first units of a text, for a person.
 fn start_of(value: Option<&Lossless>, length: isize) -> String {
-    js::utf16_slice(&shown(value), 0, Some(length)).into_owned()
+    js::utf16_slice(&shown(value), 0, Some(length)).to_owned()
 }
 
 /// Groups of four characters, which two people can compare.

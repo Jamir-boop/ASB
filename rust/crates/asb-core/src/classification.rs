@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use crate::js::{self, NoPrimitive, is_object};
+use crate::js::{self, is_object};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SubagentInfo {
@@ -34,31 +34,31 @@ fn values<'a>(object: Option<&'a Object>, keys: &'a [&str]) -> impl Iterator<Ite
 }
 
 /// The first text that is not blank, without white space at its ends.
-fn first_text<'a>(values: impl IntoIterator<Item = &'a Value>) -> Result<String, NoPrimitive> {
+fn first_text<'a>(values: impl IntoIterator<Item = &'a Value>) -> String {
     for value in values.into_iter().filter(|value| !value.is_null()) {
-        let text = js::try_string_of(value)?;
+        let text = js::string_of(value);
         let text = js::trim(&text);
         if !text.is_empty() {
-            return Ok(text.to_owned());
+            return text.to_owned();
         }
     }
-    Ok(String::new())
+    String::new()
 }
 
 /// The first finite number above 0.
-fn first_number<'a>(values: impl IntoIterator<Item = &'a Value>) -> Result<Option<f64>, NoPrimitive> {
+fn first_number<'a>(values: impl IntoIterator<Item = &'a Value>) -> Option<f64> {
     for value in values {
-        let number = js::try_number_of(value)?;
+        let number = js::number_of(value);
         if number.is_finite() && number > 0.0 {
-            return Ok(Some(number));
+            return Some(number);
         }
     }
-    Ok(None)
+    None
 }
 
-fn has_marker(value: &Value, markers: &[&str]) -> Result<bool, NoPrimitive> {
-    let text = js::try_string_of(value)?.to_lowercase();
-    Ok(markers.iter().any(|marker| text.contains(marker)))
+fn has_marker(value: &Value, markers: &[&str]) -> bool {
+    let text = js::string_of(value).to_lowercase();
+    markers.iter().any(|marker| text.contains(marker))
 }
 
 struct SpawnInfo {
@@ -70,7 +70,7 @@ struct SpawnInfo {
 }
 
 /// `source` is a word such as `cli`, or the JSON (as text or as an object) of a spawned agent.
-fn spawn_info(source: Option<&Value>) -> Result<SpawnInfo, NoPrimitive> {
+fn spawn_info(source: Option<&Value>) -> SpawnInfo {
     let parsed: Option<Cow<Value>> = match source {
         Some(Value::String(text)) => {
             let text = js::trim(text);
@@ -94,7 +94,7 @@ fn spawn_info(source: Option<&Value>) -> Result<SpawnInfo, NoPrimitive> {
     let role_keys = ["agent_role", "agentRole"];
     let mut parent_thread_id = first_text(
         values(spawn, &parent_keys).chain(values(subagent, &parent_keys)).chain(values(parsed, &parent_keys)),
-    )?;
+    );
     if parent_thread_id.is_empty() {
         let text = match source {
             Some(Value::String(text)) => Cow::Borrowed(text.as_str()),
@@ -103,15 +103,15 @@ fn spawn_info(source: Option<&Value>) -> Result<SpawnInfo, NoPrimitive> {
         };
         parent_thread_id = js::trim(parent_in_text(&text)).to_owned();
     }
-    Ok(SpawnInfo {
+    SpawnInfo {
         has_marker: marks_agent(parsed, &subagent_keys)
             || marks_agent(spawn_owner, &spawn_keys)
-            || source.map_or(Ok(false), |source| has_marker(source, &["subagent"]))?,
+            || source.is_some_and(|source| has_marker(source, &["subagent"])),
         parent_thread_id,
-        depth: first_number([spawn, subagent, parsed].into_iter().flat_map(|object| values(object, &["depth"])))?,
-        agent_nickname: first_text(values(spawn, &nickname_keys).chain(values(subagent, &nickname_keys)))?,
-        agent_role: first_text(values(spawn, &role_keys).chain(values(subagent, &role_keys)))?,
-    })
+        depth: first_number([spawn, subagent, parsed].into_iter().flat_map(|object| values(object, &["depth"]))),
+        agent_nickname: first_text(values(spawn, &nickname_keys).chain(values(subagent, &nickname_keys))),
+        agent_role: first_text(values(spawn, &role_keys).chain(values(subagent, &role_keys))),
+    }
 }
 
 /// The parent ID in a text that is no complete JSON.
@@ -126,10 +126,10 @@ fn parent_in_text(text: &str) -> &str {
 }
 
 /// `thread` is a row of the Codex `threads` table, or a thread as JSON. The error is the one of the baseline for an object with an own `toString`.
-pub fn subagent_info(thread: &Object) -> Result<SubagentInfo, NoPrimitive> {
+pub fn subagent_info(thread: &Object) -> SubagentInfo {
     let source_keys = ["source", "threadSource", "thread_source"];
-    let info = spawn_info(truthy_of(thread, &source_keys))?;
-    let mut parent_thread_id = first_text(values(Some(thread), &["parentThreadId", "parent_thread_id"]))?;
+    let info = spawn_info(truthy_of(thread, &source_keys));
+    let mut parent_thread_id = first_text(values(Some(thread), &["parentThreadId", "parent_thread_id"]));
     if parent_thread_id.is_empty() {
         parent_thread_id = info.parent_thread_id;
     }
@@ -137,19 +137,19 @@ pub fn subagent_info(thread: &Object) -> Result<SubagentInfo, NoPrimitive> {
     let markers = ["subagent", "sub-agent", "thread_spawn", "parent_thread_id"];
     let mut source_has_marker = false;
     for value in values(Some(thread), &source_keys).filter(|value| !value.is_null()) {
-        source_has_marker |= has_marker(value, &markers)?;
+        source_has_marker |= has_marker(value, &markers);
     }
-    Ok(SubagentInfo {
+    SubagentInfo {
         is_subagent: truthy_of(thread, &["isSubagent", "isSubAgent", "subagent", "subAgent"]).is_some()
             || !parent_thread_id.is_empty()
             || info.has_marker
             || source_has_marker,
         parent_thread_id,
-        depth: first_number(values(Some(thread), &["subagentDepth", "subagent_depth"]))?.or(info.depth),
+        depth: first_number(values(Some(thread), &["subagentDepth", "subagent_depth"])).or(info.depth),
         agent_nickname: or(
-            first_text(values(Some(thread), &["agentNickname", "agent_nickname", "agentNickName"]))?,
+            first_text(values(Some(thread), &["agentNickname", "agent_nickname", "agentNickName"])),
             info.agent_nickname,
         ),
-        agent_role: or(first_text(values(Some(thread), &["agentRole", "agent_role"]))?, info.agent_role),
-    })
+        agent_role: or(first_text(values(Some(thread), &["agentRole", "agent_role"])), info.agent_role),
+    }
 }

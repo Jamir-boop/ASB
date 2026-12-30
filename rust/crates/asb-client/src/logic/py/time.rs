@@ -2,9 +2,9 @@
 
 use asb_core::js::{self, LocalFields};
 
-/// The local time of `ms`. A time that a Date cannot hold is its first or last one.
+/// The local time of `ms`. A time before the year -9998 or after the year 9998 is in that year.
 pub fn local_time(ms: f64) -> LocalFields {
-    js::local_fields(ms.clamp(-8.64e15, 8.64e15) as i64).expect("a time in the range")
+    js::local_fields(ms.clamp(-3.776e14, 2.533e14) as i64).expect("a time in the range")
 }
 
 /// The number of a calendar day. `month` is 0 to 11; month 12 is the next January.

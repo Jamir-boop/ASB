@@ -135,7 +135,7 @@ fn read_message(claim: &str) -> io::Result<Option<(String, Units)>> {
     if js::now_ms() as f64 - file.at_ms >= AGY_MAILBOX_TTL_MS {
         return Ok(None);
     }
-    let value = js::read_lossless(&file.text).map_err(io::Error::other)?;
+    let value = js::parse_lossless(&file.text).map_err(io::Error::other)?;
     let (Some(Lossless::String(id)), Some(Lossless::String(text))) = (value.get("id"), value.get("text")) else {
         return Ok(None);
     };

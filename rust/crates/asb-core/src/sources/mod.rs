@@ -332,7 +332,7 @@ pub fn store_identity(provider: &str, data_dir: &Units) -> io::Result<Units> {
         if is_file(&database)
             && let Ok(info) = path_signature(&database)
         {
-            let file = format!("codex:{}:{}", js::number_text(info.dev), js::number_text(info.ino));
+            let file = format!("codex:{}:{}", info.dev, info.ino);
             return Ok(Units::from(&*file));
         }
     }

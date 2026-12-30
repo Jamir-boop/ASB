@@ -13,7 +13,7 @@ use super::pattern;
 use super::question::is_claude_question_tool;
 use super::registry::{LiveRecord, is_bridge_session};
 use super::signals::{coerce_number, is_permission_tool_name, timestamp_to_ms};
-use crate::js::{self, NoPrimitive};
+use crate::js;
 use crate::opener::{OpenError, RunOpener, open_thread_in_codex};
 use crate::platform::Platform;
 use crate::references::is_uuid;
@@ -85,15 +85,15 @@ pub fn base_claude_thread(root: &RootSignals, thread: Thread) -> Thread {
     }
 }
 
-fn desktop_code_title(session: &Value) -> Result<String, NoPrimitive> {
+fn desktop_code_title(session: &Value) -> String {
     let metadata = session.get("metadata");
     let title = ["title", "name", "displayName", "conversationTitle"]
         .iter()
         .filter_map(|key| session.get(key))
         .chain(["title", "name"].iter().filter_map(|key| metadata?.get(key)))
         .find(|value| !value.is_null() && value.as_str() != Some(""));
-    let title = title.map_or(Ok(String::new()), |title| Ok(compact_inline_text(&js::try_string_of(title)?)))?;
-    Ok(claude_title(if title.is_empty() { DEFAULT_TITLE } else { &title }))
+    let title = title.map_or(String::new(), |title| compact_inline_text(&js::string_of(title)));
+    claude_title(if title.is_empty() { DEFAULT_TITLE } else { &title })
 }
 
 /// The texts of an array that `is_valid` takes.
@@ -103,8 +103,8 @@ fn id_list(session: &Value, key: &str, is_valid: impl Fn(&str) -> bool) -> Vec<S
 }
 
 /// The session ID in the Claude app and the one of Claude Code.
-pub(super) fn session_ids(session: &Value) -> Result<(String, String), NoPrimitive> {
-    Ok((first_truthy_text(session, &["sessionId", "id"])?, first_truthy_text(session, &["cliSessionId"])?))
+pub(super) fn session_ids(session: &Value) -> (String, String) {
+    (first_truthy_text(session, &["sessionId", "id"]), first_truthy_text(session, &["cliSessionId"]))
 }
 
 /// The thread of a Desktop Code session file with its transcript (`normalizeClaudeDesktopCodeSession`). `file_time_ms` is the time of the
@@ -114,18 +114,17 @@ pub fn normalize_claude_desktop_code_session(
     root: &RootSignals,
     file_time_ms: f64,
     now_ms: f64,
-) -> Result<Thread, NoPrimitive> {
+) -> Thread {
     let signals = &root.signals;
-    let (external_id, cli_session_id) = session_ids(session)?;
-    let cwd = first_truthy(session, &["originCwd", "cwd"])
-        .map_or(Ok(signals.cwd.as_str().into()), js::try_string_of)?
-        .into_owned();
+    let (external_id, cli_session_id) = session_ids(session);
+    let cwd =
+        first_truthy(session, &["originCwd", "cwd"]).map_or(signals.cwd.as_str().into(), js::string_of).into_owned();
     // The app rewrites the metadata file when a chat opens, so its time is only the last fallback.
-    let activity_at_ms = timestamp_to_ms(session.get("lastActivityAt"))?.max(signals.latest_event_at_ms.unwrap_or(0.0));
+    let activity_at_ms = timestamp_to_ms(session.get("lastActivityAt")).max(signals.latest_event_at_ms.unwrap_or(0.0));
     let first_known = |times: &[f64]| times.iter().copied().find(|at_ms| *at_ms != 0.0).unwrap_or(0.0);
     let updated_at_ms = first_known(&[activity_at_ms, file_time_ms, now_ms]);
     let created_at_ms =
-        first_known(&[timestamp_to_ms(session.get("createdAt"))?, signals.oldest_event_at_ms.unwrap_or(0.0)]);
+        first_known(&[timestamp_to_ms(session.get("createdAt")), signals.oldest_event_at_ms.unwrap_or(0.0)]);
     let text = |key: &str| first_truthy(session, &[key]).map(|value| value.as_str().unwrap_or("").to_owned());
     let thread = base_claude_thread(
         root,
@@ -134,7 +133,7 @@ pub fn normalize_claude_desktop_code_session(
             provider: CLAUDE_DESKTOP_CODE.to_owned(),
             provider_label: DESKTOP_CODE_LABEL.to_owned(),
             source: CLAUDE_DESKTOP_CODE.to_owned(),
-            title: desktop_code_title(session)?,
+            title: desktop_code_title(session),
             project_name: project_name_from_cwd(&cwd, DESKTOP_CODE_LABEL).to_owned(),
             cwd,
             // The row shows only a text. A value of another type still stands before the model of the transcript.
@@ -153,14 +152,14 @@ pub fn normalize_claude_desktop_code_session(
             cli_session_id,
             prior_cli_session_ids: id_list(session, "priorCliSessionIds", |id| CLI_SESSION.is_match(id)),
             bridge_session_ids: id_list(session, "bridgeSessionIds", is_bridge_session),
-            permission_mode: first_truthy_text(session, &["permissionMode"])?,
-            completed_turns: coerce_number(session.get("completedTurns"))?,
+            permission_mode: first_truthy_text(session, &["permissionMode"]),
+            completed_turns: coerce_number(session.get("completedTurns")),
             ..Thread::default()
         },
     );
     // A damaged reset time can be infinite in milliseconds. This row then has no limit; the row of a CLI session keeps the value.
     let limit_resets_at_ms = Some(thread.limit_resets_at_ms).filter(|at_ms| at_ms.is_finite()).unwrap_or(0.0);
-    Ok(Thread { limit_resets_at_ms, ..thread })
+    Thread { limit_resets_at_ms, ..thread }
 }
 
 /// The newest live registry record of a session: a record that the session hosts, else a record of one of its CLI session IDs.

@@ -130,11 +130,7 @@
 ["[{\"tabs\":[{\"windows\":[{\"title\":\"t0\"},{\"id\":2,\"title\":\"t1\"}]}]}]","undefined","t0"],
 ["[{\"tabs\":[{\"windows\":[{\"title\":\"t0\"},{\"id\":2,\"title\":\"t1\"}]}]}]","2","t0"],
 ["[{\"tabs\":[{\"windows\":[5]}],\"wm_name\":\"w\"}]","undefined","w"],
-["[{\"tabs\":[{\"windows\":[{\"id\":{\"toString\":1},\"title\":\"t0\"},{\"id\":2,\"title\":\"t1\"}]}]}]","2",null],
-["[{\"tabs\":[{\"windows\":[{\"id\":[{\"toString\":1}],\"title\":\"t0\"},{\"id\":2,\"title\":\"t1\"}]}]}]","2",null],
-["[{\"tabs\":[{\"windows\":[{\"id\":2,\"title\":\"t0\"},{\"id\":{\"toString\":1},\"title\":\"t1\"}]}]}]","2","t0"],
 ["[{\"tabs\":[{\"windows\":[{\"id\":{\"valueOf\":1},\"title\":\"t0\"},{\"id\":2,\"title\":\"t1\"}]}]}]","[object Object]","t0"],
-["[{\"tabs\":[{\"windows\":[{\"id\":{\"﷐Infinity\":true},\"title\":\"t0\"},{\"id\":2,\"title\":\"t1\"}]}]}]","Infinity",null],
 ["[{\"tabs\":[{\"windows\":[{\"id\":null,\"title\":\"t0\"},{\"id\":[3],\"title\":\"t1\"}]}]}]","3","t0"],
 ["[{\"tabs\":[{\"windows\":[{\"id\":null,\"title\":\"t0\"}]}]}]","null","t0"]
 ]

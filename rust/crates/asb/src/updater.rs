@@ -515,7 +515,7 @@ pub fn run_update(plan: &UpdatePlan, tools: UpdaterTools<'_>) -> io::Result<bool
     let mut updater = Updater { plan, tools, previous: join(&[&folder, "previous"]), folder, is_service: false };
     if !updater.is_windows() {
         let main = updater.systemctl(&["show", "-p", "MainPID", "--value", "asb.service"]).unwrap_or_default();
-        updater.is_service = js::trim(&main) == js::number_text(plan.pid);
+        updater.is_service = js::trim(&main) == plan.pid.to_string();
     }
     let (mut boards, mut old_launcher) = (Vec::new(), None);
     let mut error = "";

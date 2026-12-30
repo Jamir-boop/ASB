@@ -10,7 +10,7 @@ use super::*;
 
 /// The thread of a session file with no transcript.
 fn desktop(session: &Value) -> Thread {
-    normalize_claude_desktop_code_session(session, &Default::default(), 0.0, NOW as f64).unwrap()
+    normalize_claude_desktop_code_session(session, &Default::default(), 0.0, NOW as f64)
 }
 
 fn row_of(thread: Thread) -> Row {
@@ -48,7 +48,7 @@ fn codex_event(offset: i64, payload: Value) -> Value {
 
 /// The fields of the thread of these records.
 fn codex(records: &[Value]) -> Value {
-    codex_thread(&parse_rollout_signals(&jsonl(records)).unwrap())
+    codex_thread(&parse_rollout_signals(&jsonl(records)))
 }
 
 fn state_of(thread: &Value) -> &'static str {

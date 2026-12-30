@@ -73,7 +73,7 @@ pub fn normalize_thread(row: &Row, titles: Option<&SessionTitles>) -> Result<Thr
     let cwd = strip_windows_verbatim_path(&text(row, "cwd"));
     let source = text(row, "source");
     let is_codex_cli = ["cli", "terminal", "tui"].contains(&&*source.to_lowercase());
-    let subagent = subagent_info(row).map_err(|error| LoadError::new(error.to_string()))?;
+    let subagent = subagent_info(row);
     let active_goal = text(row, "goal_status").to_lowercase() == "active";
     let updated_at_ms = time("updated_at_ms", "updated_at");
     let goal_updated_at_ms = unix_ms(row, "goal_updated_at_ms");

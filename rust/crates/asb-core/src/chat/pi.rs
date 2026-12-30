@@ -37,8 +37,8 @@ fn parse(
         if !js::truthy(message) {
             continue;
         }
-        let at_ms = match time_of(entry.get("timestamp"))? {
-            0.0 => time_of(message.get("timestamp"))?,
+        let at_ms = match time_of(entry.get("timestamp")) {
+            0.0 => time_of(message.get("timestamp")),
             at_ms => at_ms,
         };
         let tool = |name: &Value, state| {

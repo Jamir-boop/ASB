@@ -82,7 +82,7 @@ fn parse(bytes: &[u8], offset: u64, tools: bool) -> Result<Vec<ChatItem>, ChatEr
     for (start, line) in text_lines(bytes, offset) {
         let Some(Value::Object(record)) = js::parse(&line).ok().filter(js::is_object) else { continue };
         let record = Value::Object(record);
-        let at_ms = time_of(record.get("created_at"))?;
+        let at_ms = time_of(record.get("created_at"));
         let is_from = |source: &str| record.get("source").is_none_or(|value| value == source);
         if record["type"] == "USER_INPUT" && is_from("USER_EXPLICIT") {
             let prompt = user_request_text(record["content"].as_str().unwrap_or_default());

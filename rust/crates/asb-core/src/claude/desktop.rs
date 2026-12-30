@@ -20,7 +20,7 @@ use super::signals::{Signals, parse_jsonl};
 use super::transcript::{ReadOptions, TailText, Transcripts};
 use crate::concurrency::map_with_concurrency;
 use crate::data_cache::{StatSignature, path_signature};
-use crate::js::{self, NoPrimitive};
+use crate::js;
 use crate::path;
 use crate::platform::{Env, Platform, env_text};
 use crate::reader::{
@@ -178,7 +178,7 @@ impl ClaudeReader {
     }
 
     /// The signals of a transcript text (`parseClaudeJsonlSignals`).
-    pub fn parse_signals(&self, text: &str) -> Result<Signals, NoPrimitive> {
+    pub fn parse_signals(&self, text: &str) -> Signals {
         parse_jsonl(text, &self.transcripts.questions)
     }
 
@@ -337,11 +337,10 @@ impl ClaudeReader {
             .into_iter()
             .flatten()
             .map(|DesktopSession { session, root, file_time_ms }| {
-                let thread = normalize_claude_desktop_code_session(&session, &root, file_time_ms, now_ms)?;
-                Ok((thread, root.background))
+                let thread = normalize_claude_desktop_code_session(&session, &root, file_time_ms, now_ms);
+                (thread, root.background)
             })
-            .collect::<Result<_, NoPrimitive>>()
-            .map_err(|error| LoadError::new(error.to_string()))?;
+            .collect();
         let threads = dedupe_threads(threads.into_iter().filter(|(thread, _)| !thread.external_id.is_empty()));
         let knows_processes = platform != Platform::MacOs;
         let threads = threads.into_iter().map(|(mut thread, background)| {
@@ -378,7 +377,7 @@ impl ClaudeReader {
         if session.is_null() {
             return Err("a session file with no session".into());
         }
-        let (external_id, cli_session_id) = session_ids(&session)?;
+        let (external_id, cli_session_id) = session_ids(&session);
         let root = self.current_root(index, &cli_session_id, load.scan, cache_scope).map(|transcript| {
             let prior = session.get("priorCliSessionIds").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
             let cli_session_ids: Vec<&str> =

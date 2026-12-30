@@ -8,7 +8,7 @@ use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 use serde_json::Value;
 
-use crate::js::{self, NoPrimitive};
+use crate::js;
 
 /// Codex refused at 94-98 percent in the observed logs. A window below this level cannot explain a stop.
 const LIMIT_STOP_USED_PERCENT: f64 = 90.0;
@@ -16,12 +16,6 @@ const LIMIT_STOP_USED_PERCENT: f64 = 90.0;
 /// The place where the baseline throws, which makes a log unreadable. No code looks at the cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unreadable;
-
-impl From<NoPrimitive> for Unreadable {
-    fn from(_: NoPrimitive) -> Self {
-        Self
-    }
-}
 
 /// The kinds of a turn event that a lifecycle can have; empty for no event.
 pub const LIFECYCLE_KINDS: [&str; 8] =
@@ -95,14 +89,14 @@ pub(super) fn payload_of(event: &Value) -> Option<&Value> {
 }
 
 /// The time of an entry, or 0. A time that is an object with its own `toString` makes the baseline throw.
-pub(super) fn event_time_ms(event: &Value) -> Result<f64, NoPrimitive> {
-    let Some(timestamp) = truthy(event, "timestamp") else { return Ok(0.0) };
-    Ok(js::date_parse(&js::try_string_of(timestamp)?).unwrap_or(0) as f64)
+pub(super) fn event_time_ms(event: &Value) -> f64 {
+    let Some(timestamp) = truthy(event, "timestamp") else { return 0.0 };
+    js::date_parse(&js::string_of(timestamp)).unwrap_or(0) as f64
 }
 
 impl Lifecycle {
-    pub(super) fn apply(&mut self, payload: &Value, at_ms: f64) -> Result<(), NoPrimitive> {
-        let Some(kind) = text(payload, "type") else { return Ok(()) };
+    pub(super) fn apply(&mut self, payload: &Value, at_ms: f64) {
+        let Some(kind) = text(payload, "type") else { return };
         match kind {
             "task_started" => {
                 self.agent_running = Some(true);
@@ -120,7 +114,7 @@ impl Lifecycle {
                 let windows: Vec<&Value> = windows.filter(|window| js::is_object(window)).collect();
                 if !windows.is_empty() {
                     self.limit_window_at_ms = at_ms;
-                    self.limit_windows = windows.into_iter().map(limit_window).collect::<Result<_, _>>()?;
+                    self.limit_windows = windows.into_iter().map(limit_window).collect();
                 }
             }
             "task_complete" | "turn_aborted" | "turn_cancelled" | "task_cancelled" | "cancelled" => {
@@ -142,7 +136,6 @@ impl Lifecycle {
             }
             _ => {}
         }
-        Ok(())
     }
 
     /// The fields that need the whole result. `latest_event_at_ms` is the last activity of the log.
@@ -169,12 +162,12 @@ fn failure_of(payload: &Value) -> Option<&Value> {
 }
 
 /// `Number(value) || 0` for each number of the window.
-fn limit_window(window: &Value) -> Result<LimitWindow, NoPrimitive> {
+fn limit_window(window: &Value) -> LimitWindow {
     let number = |key: &str, factor: f64| {
-        let value = window.get(key).map_or(Ok(f64::NAN), js::try_number_of)? * factor;
-        Ok(if value.is_nan() { 0.0 } else { value })
+        let value = window.get(key).map_or(f64::NAN, js::number_of) * factor;
+        if value.is_nan() { 0.0 } else { value }
     };
-    Ok(LimitWindow { used_percent: number("used_percent", 1.0)?, resets_at_ms: number("resets_at", 1000.0)? })
+    LimitWindow { used_percent: number("used_percent", 1.0), resets_at_ms: number("resets_at", 1000.0) }
 }
 
 /// The reset of the most-used window (on a tie the later reset) among the windows that reset after the stop and are near the refusal level,
@@ -219,44 +212,43 @@ impl Questions {
     }
 
     /// `true` when the entry ends every earlier question, so that the history before it does not count.
-    pub fn apply(&mut self, payload: &Value, at_ms: f64) -> Result<bool, NoPrimitive> {
+    pub fn apply(&mut self, payload: &Value, at_ms: f64) -> bool {
         match text(payload, "type") {
             Some("turn_aborted" | "turn_cancelled" | "task_cancelled" | "cancelled") => {
                 self.0.clear();
-                return Ok(true);
+                return true;
             }
             Some("task_complete") if failure_of(payload).is_some() => {
                 self.0.clear();
-                return Ok(true);
+                return true;
             }
-            Some("function_call") => self.open(payload, at_ms)?,
+            Some("function_call") => self.open(payload, at_ms),
             Some("function_call_output") => self.close(payload),
             Some("user_message") => return self.apply_user_message(payload),
             Some("message") if text(payload, "role") == Some("user") => return self.apply_user_message(payload),
             _ => {}
         }
-        Ok(false)
+        false
     }
 
-    fn open(&mut self, call: &Value, at_ms: f64) -> Result<(), NoPrimitive> {
+    fn open(&mut self, call: &Value, at_ms: f64) {
         // The baseline tests the text of the name before it looks at the type.
         if let Some(name) = truthy(call, "name") {
-            js::try_string_of(name)?;
+            js::string_of(name);
         }
         let name = text(call, "name").unwrap_or_default();
         let is_async = match name.strip_prefix("functions.").unwrap_or(name) {
             "request_user_input" => false,
             "request_user_input_async" => true,
-            _ => return Ok(()),
+            _ => return,
         };
-        let Some(call_id) = text(call, "call_id").filter(|id| !id.is_empty()) else { return Ok(()) };
+        let Some(call_id) = text(call, "call_id").filter(|id| !id.is_empty()) else { return };
         // Invalid calls are not proof of a pending question.
-        let Some(arguments) = json_or_value(call.get("arguments")) else { return Ok(()) };
+        let Some(arguments) = json_or_value(call.get("arguments")) else { return };
         let count = arguments.get("questions").and_then(Value::as_array).map_or(0, Vec::len) as u64;
         if count > 0 && !self.0.contains_key(call_id) {
             self.0.insert(call_id.to_owned(), Question { is_async, at_ms, remaining: (0..count).collect() });
         }
-        Ok(())
     }
 
     fn close(&mut self, output: &Value) {
@@ -272,28 +264,28 @@ impl Questions {
         }
     }
 
-    fn apply_user_message(&mut self, payload: &Value) -> Result<bool, NoPrimitive> {
-        let message = payload_text(payload)?;
+    fn apply_user_message(&mut self, payload: &Value) -> bool {
+        let message = payload_text(payload);
         let replies = reply_bodies(&message);
         if replies.is_empty() {
             let is_human = !is_internal_goal(payload, &message) && has_human_text(&message);
             if is_human {
                 self.0.clear();
             }
-            return Ok(is_human);
+            return is_human;
         }
         for reply in replies {
             if let Ok(Value::Array(answers)) = js::parse(reply) {
                 self.apply_answers(&answers);
             }
         }
-        Ok(false)
+        false
     }
 
     /// A damaged answer ends its list, and the answers before it stay.
     fn apply_answers(&mut self, answers: &[Value]) {
         for answer in answers {
-            let item = answer.get("questionItemId").and_then(|id| js::try_string_of(id).ok());
+            let item = answer.get("questionItemId").map(js::string_of);
             let parts = match item.and_then(|id| js::parse(&id).ok()) {
                 Some(Value::Array(parts)) => parts,
                 // The baseline takes the first three characters of a text, which name no question.
@@ -326,16 +318,16 @@ fn json_or_value(value: Option<&Value>) -> Option<Cow<'_, Value>> {
     }
 }
 
-fn payload_text(payload: &Value) -> Result<Cow<'_, str>, NoPrimitive> {
+fn payload_text(payload: &Value) -> Cow<'_, str> {
     if let Some(text) = ["message", "text", "content"].into_iter().find_map(|key| text(payload, key)) {
-        return Ok(Cow::Borrowed(text));
+        return Cow::Borrowed(text);
     }
-    let Some(items) = payload.get("content").and_then(Value::as_array) else { return Ok(Cow::Borrowed("")) };
+    let Some(items) = payload.get("content").and_then(Value::as_array) else { return Cow::Borrowed("") };
     let texts = items.iter().map(|item| match item {
-        Value::String(text) => Ok(Cow::Borrowed(text.as_str())),
-        item => truthy(item, "text").map_or(Ok(Cow::Borrowed("")), js::try_string_of),
+        Value::String(text) => Cow::Borrowed(text.as_str()),
+        item => truthy(item, "text").map_or(Cow::Borrowed(""), js::string_of),
     });
-    Ok(Cow::Owned(texts.collect::<Result<Vec<_>, _>>()?.join("\n")))
+    Cow::Owned(texts.collect::<Vec<_>>().join("\n"))
 }
 
 /// The answers of the phone or the app to async questions.
@@ -412,16 +404,16 @@ pub(super) struct SignalParser {
 
 impl SignalParser {
     /// A value that makes the baseline throw stops the parse of the whole text.
-    pub fn line(&mut self, line: &str) -> Result<(), NoPrimitive> {
-        let Ok(event) = js::parse(line) else { return Ok(()) };
-        let Some(payload) = payload_of(&event) else { return Ok(()) };
-        let at_ms = event_time_ms(&event)?;
+    pub fn line(&mut self, line: &str) {
+        let Ok(event) = js::parse(line) else { return };
+        let Some(payload) = payload_of(&event) else { return };
+        let at_ms = event_time_ms(&event);
         let signals = &mut self.signals;
         if at_ms != 0.0 && !is_no_turn_entry(&event) && !is_no_turn_entry(payload) {
             signals.latest_event_at_ms = Some(signals.latest_event_at_ms.unwrap_or(0.0).max(at_ms));
         }
-        signals.lifecycle.apply(payload, at_ms)?;
-        self.question_history_complete |= self.questions.apply(payload, at_ms)?;
+        signals.lifecycle.apply(payload, at_ms);
+        self.question_history_complete |= self.questions.apply(payload, at_ms);
         match text(payload, "type") {
             Some("agent_message") if text(payload, "phase") == Some("final_answer") => {
                 signals.latest_agent_final_at_ms = known(at_ms).or(signals.latest_agent_final_at_ms);
@@ -431,19 +423,18 @@ impl SignalParser {
             }
             _ => {}
         }
-        Ok(())
     }
 
-    pub fn finish(mut self) -> Result<RolloutSignals, Unreadable> {
+    pub fn finish(mut self) -> RolloutSignals {
         self.signals.questions = self.questions.signals();
         self.signals.lifecycle.finalize(self.signals.latest_event_at_ms);
-        Ok(self.signals)
+        self.signals
     }
 }
 
 /// The signals of a whole log text.
-pub fn parse_rollout_signals(jsonl_text: &str) -> Result<RolloutSignals, Unreadable> {
+pub fn parse_rollout_signals(jsonl_text: &str) -> RolloutSignals {
     let mut parser = SignalParser::default();
-    jsonl_text.split('\n').try_for_each(|line| parser.line(line))?;
+    jsonl_text.split('\n').for_each(|line| parser.line(line));
     parser.finish()
 }

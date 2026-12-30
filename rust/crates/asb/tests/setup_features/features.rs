@@ -272,40 +272,6 @@ fn features_add_phone_keeps_saved_listed_addresses_and_remove_uses_the_network_d
 }
 
 #[test]
-fn a_phone_json_with_an_entry_that_has_no_text_stops_each_change_before_the_first_request() {
-    const DETAIL: &str = "Cannot convert object to primitive value";
-    let engine = Engine::new(replies());
-    engine.reply("GET /api/service", 200, json!({ "service": true, "pid": std::process::id() }));
-    let mut fixture = Fixture::new();
-    fixture.fake.env.insert("XDG_RUNTIME_DIR".to_owned(), engine.env["XDG_RUNTIME_DIR"].clone());
-    fixture.fake.use_engine_of(&engine.env);
-    let save = |fixture: &Fixture, addresses: Value| {
-        fixture.fake.save("phone", &json!({ "enabled": true, "bindAddresses": addresses }));
-    };
-    for addresses in [
-        json!([{ "toString": 1 }]),
-        json!(["10.1.2.3", { "toString": "" }]),
-        json!(["10.1.2.3", { "toString": null, "valueOf": null }]),
-    ] {
-        save(&fixture, addresses);
-        let row = &fixture.rows()[1];
-        assert_eq!((&row["state"], &row["detail"]), (&json!("unavailable"), &json!("Cannot check Phone access.")));
-        for action in ["add", "remove"] {
-            let result = &fixture.results(&[action, "phone"], 1)[0];
-            assert_eq!((&result["result"], &result["detail"]), (&json!("failed"), &json!(DETAIL)), "{action}");
-        }
-        assert_eq!(fixture.fake.setup(&["--yes", "--add", "phone"], &mut &b""[..]), 1);
-        assert!(fixture.fake.take_out().contains(&format!("Phone access: {DETAIL}")));
-        let error = fixture.fake.err.take().join("\n");
-        assert!(error.starts_with("asb setup: Some features are not set up: phone."), "{error}");
-    }
-    assert!(engine.take_records().iter().all(|record| record[0] == "GET /api/service"));
-    // The search stops at the first entry that is no address.
-    save(&fixture, json!(["x", { "toString": 1 }]));
-    assert_eq!(fixture.rows()[1]["state"], "off");
-}
-
-#[test]
 fn panel_preserves_a_user_folder_and_other_enabled_extensions() {
     let fixture = Fixture::new();
     let extension = fixture.fake.path("data/gnome-shell/extensions").join(PANEL_UUID);

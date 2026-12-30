@@ -153,7 +153,7 @@ impl AppSourceRegistry {
         if info.size > MAX_FILE_BYTES {
             return None;
         }
-        let value = js::read_lossless(&read_text(&self.config_path).ok()?).ok()?;
+        let value = js::parse_lossless(&read_text(&self.config_path).ok()?).ok()?;
         let (Lossless::Object(fields), Some(Lossless::Array(stored))) = (&value, value.get("sources")) else {
             return None;
         };

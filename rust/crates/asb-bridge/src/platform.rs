@@ -28,7 +28,7 @@ static OUT_PIPE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\\\\\.\\pipe\\LOC
 pub const CODEX_PIPE: &str = r"\\.\pipe\codex-ipc";
 
 pub fn parse_json(text: &str) -> io::Result<Lossless> {
-    js::read_lossless(text).map_err(|_| io::Error::other("The text is not valid JSON."))
+    js::parse_lossless(text).map_err(|_| io::Error::other("The text is not valid JSON."))
 }
 
 /// The JSON of a regular file of this user with at most `max_bytes`, not through a link.

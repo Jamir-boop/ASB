@@ -600,11 +600,9 @@ fn a_secret_shaped_value_in_a_bash_command_a_tool_result_or_another_input_field_
 }
 
 #[test]
-fn no_reply_and_no_error_of_the_reader_has_a_made_up_marker_of_the_transcript() {
+fn no_reply_of_the_reader_has_a_made_up_marker_of_the_transcript() {
     let command = tool("b1", "Bash", json!({ "command": "echo HEAPCOMMANDMARK", "description": "Made-up command" }));
     let edit = tool("e1", "Edit", json!({ "file_path": "/srv/a.txt", "old_string": "HEAPOLDMARK", "new_string": "b" }));
-    // `Date.parse` refuses the object of the last record, and the error of the baseline has no text of it.
-    let broken = with(user(4, "HEAPPROMPTMARK"), json!({ "timestamp": { "toString": "HEAPTIMEMARK" } }));
     let fixture = Fixture::new([
         user(1, "Made-up task."),
         assistant(2, "m1", json!([command, edit])),
@@ -613,10 +611,6 @@ fn no_reply_and_no_error_of_the_reader_has_a_made_up_marker_of_the_transcript() 
     let reply = fixture.read(&TOOLS);
     assert_eq!(reply.turns.len(), 3);
     assert_hidden(&reply, &["MARK"]);
-    append(fixture.file(), &jsonl([broken]));
-    let error = read_claude_chat(&fixture.file(), &TOOLS).unwrap_err();
-    assert_eq!(error, ChatError::Other("Cannot convert object to primitive value".into()));
-    assert!(!format!("{error:?}").contains("MARK"));
 }
 
 #[test]
@@ -753,20 +747,6 @@ fn the_chat_file_is_the_transcript_of_the_first_session_id_that_has_one() {
     let file = |ids: &[String]| claude_chat_file(&reader, folder.path().to_str().unwrap(), ids);
     assert_eq!(file(&[id(1), id(2)]), Some(at(&project, &format!("{}.jsonl", id(2)))));
     assert_eq!((file(&[id(1)]), file(&[])), (None, None));
-}
-
-/// No baseline test: an object in place of the time stops the read only for a message that makes a turn.
-#[test]
-fn an_older_peer_message_with_no_sender_and_a_broken_time_makes_no_turn() {
-    let with_time = |text: &str| with(user(2, text), json!({ "timestamp": { "toString": 1 } }));
-    let read = |text: &str| {
-        let fixture = Fixture::new([user(1, "A prompt."), with_time(text)]);
-        read_claude_chat(&fixture.file(), &PLAIN).map(|page| page.turns.len())
-    };
-    for text in ["<cross-session-message>\nText\n</cross-session-message>", "<cross-session-message from=\"a\""] {
-        assert_eq!(read(text), Ok(1), "{text}");
-    }
-    assert!(read("<cross-session-message from=\"a\">\nText\n</cross-session-message>").is_err());
 }
 
 /// No baseline test: a file server (Samba, NFS) can hold a write lease on the transcript. The system asks for it at an open, and the read waits.

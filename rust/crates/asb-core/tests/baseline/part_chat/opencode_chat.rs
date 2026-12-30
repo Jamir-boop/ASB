@@ -176,13 +176,13 @@ fn a_chat_with_a_damaged_name_of_the_id_column_shows_its_messages() {
 
 /// A database that a person changed: columns with no type keep each value as it is.
 #[test]
-fn a_message_with_an_infinite_id_or_none_shows_only_its_own_parts() {
+fn a_message_with_a_number_as_its_id_or_none_shows_only_its_own_parts() {
     let store = Store::new();
     let tables = "drop table session_message; drop table session_part;
         create table session_message (id, session_id, type, seq, time_created, data);
         create table session_part (session_id, message_id, type, time_created, data);";
     store.database.execute_batch(tables).unwrap();
-    for (at, id) in ["9e999", "-9e999", "null", "5", "'5'"].into_iter().enumerate() {
+    for (at, id) in ["null", "5", "'5'"].into_iter().enumerate() {
         let part = js::stringify(&text(&format!("Part of {id}.")));
         let sql = format!(
             "insert into session_message values ({id}, '{SESSION}', 'assistant', {at}, {at}, '{{}}');
@@ -193,7 +193,7 @@ fn a_message_with_an_infinite_id_or_none_shows_only_its_own_parts() {
         store.database.execute(part_row, [part]).unwrap();
     }
     // No part has the ID null for SQL.
-    let wanted = ["9e999", "-9e999", "5", "'5'"].map(|id| format!("assistant: Part of {id}."));
+    let wanted = ["5", "'5'"].map(|id| format!("assistant: Part of {id}."));
     assert_eq!(roles(&store.read(&PLAIN)), wanted);
 }
 

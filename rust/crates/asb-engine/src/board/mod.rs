@@ -16,7 +16,6 @@ use asb_core::row::{Row, key};
 use asb_core::sources::ProviderEntry;
 use asb_core::thread::{Thread, Threads};
 use serde::Serialize;
-use serde_json::Value;
 
 use messages::deadlines_of;
 pub(crate) use messages::json_number;
@@ -86,13 +85,7 @@ impl Default for BoardHidden {
 impl Board {
     /// The JSON text of the list, without the hidden part.
     pub fn to_json(&self) -> String {
-        // The value of `js::stringify` is a copy of every row. It is necessary only for a field whose text `serde_json` writes in another way.
-        let json = if self.threads.iter().all(is_plain) {
-            serde_json::to_string(self)
-        } else {
-            serde_json::to_value(self).map(|value| js::stringify(&value))
-        };
-        json.unwrap_or_default()
+        js::stringify(self)
     }
 
     /// The row of each native session key: the merged one when the group merge ran, else the one of the
@@ -126,21 +119,6 @@ impl Board {
             rows: local.map(|row| (row.text(key::ID).to_owned(), title_of(row))).collect(),
         }
     }
-}
-
-/// `serde_json` writes the row as `JSON.stringify` does.
-fn is_plain(row: &Row) -> bool {
-    const MAX_EXACT_INTEGER: f64 = 9_007_199_254_740_992.0;
-    row.fields.iter().all(|(key, value)| match value {
-        // An index key has its own place in a JavaScript object, and an infinite number is an object.
-        _ if key.starts_with(|char: char| char.is_ascii_digit()) => false,
-        Value::Array(_) | Value::Object(_) => false,
-        Value::Number(number) => number.as_f64().is_some_and(|value| {
-            let is_exact = value.abs() < MAX_EXACT_INTEGER;
-            is_exact && (!number.is_f64() || (value.abs() >= 1.0 && value.fract() != 0.0))
-        }),
-        _ => true,
-    })
 }
 
 /// The title of the local row of an app and a session ID (`usageSessionTitles`). Rows only: no transcript text becomes a title.

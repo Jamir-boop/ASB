@@ -616,7 +616,7 @@ fn is_system_name(system: &str) -> bool {
 fn version_of(value: &Lossless, build: &str) -> AsbVersion {
     let field = |name| value.get(name).map(Lossless::to_value);
     let version = field("version").filter(js::truthy);
-    let version = version.and_then(|version| js::try_string_of(&version).ok().map(|text| text.into_owned()));
+    let version = version.map(|version| js::string_of(&version).into_owned());
     let built_at_ms = field("builtAtMs").map_or(f64::NAN, |time| js::number_of(&time));
     let build_at_ms = if built_at_ms.is_nan() { i64::MIN } else { built_at_ms.ceil() as i64 };
     AsbVersion { version: version.unwrap_or_default(), build: build.to_owned(), build_at_ms }

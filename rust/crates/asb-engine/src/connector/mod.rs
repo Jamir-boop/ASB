@@ -59,7 +59,7 @@ fn label_ok(label: &str) -> bool {
 
 /// The device token or the URL secret of a valid entry, as the baseline puts it into a header or a path: also from a list with one text.
 fn secret_text(entry: &Lossless, name: &str) -> String {
-    asb_core::connector::tested_text(entry.get(name)).unwrap_or_default()
+    asb_core::connector::tested_text(entry.get(name))
 }
 
 /// `config?.connectors ?? {}`

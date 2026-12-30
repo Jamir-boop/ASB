@@ -114,11 +114,12 @@ fn codex_lines() {
 
 #[test]
 fn price_tables_and_costs() {
-    let models = |table: &RateTable| Value::from(js::stringify(&rate_table_models(table)));
+    let parsed = |text: &Value| js::parse(str(text)).unwrap();
     each("priced", |row| {
-        let table = parse_rate_table(&js::parse(str(&row[0])).unwrap());
-        let saved = rate_table_from_models(&js::parse(str(&row[3])).unwrap());
-        let mut result = vec![(models(&table), row[1].clone()), (models(&saved), row[4].clone())];
+        let table = parse_rate_table(&parsed(&row[0]));
+        let saved = rate_table_from_models(&parsed(&row[3]));
+        let mut result =
+            vec![(rate_table_models(&table), parsed(&row[1])), (rate_table_models(&saved), parsed(&row[4]))];
         for case in items(&row[2]) {
             let model = str(&case[0]);
             let rate = lookup_rate(&table, model).map_or(Value::Null, |rate| {

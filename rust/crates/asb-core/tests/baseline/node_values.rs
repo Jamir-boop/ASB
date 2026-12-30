@@ -86,61 +86,43 @@ fn json_that_goes_back_has_the_bytes_of_node() {
     assert_eq!(js::stringify(&js::parse("\"\u{fdd0}d83d\"").unwrap()), "\"\u{fdd0}d83d\"");
 }
 
-/// No baseline test: V8 has no limit. A value that is too deep is `null`, and the rest of the text stays readable.
 #[test]
-fn a_deep_value_is_null_and_its_text_is_still_checked() {
-    let arrays = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
-    let objects = |depth: usize| format!("{}1{}", "{\"a\":".repeat(depth), "}".repeat(depth));
-    let line = |deep: &str| format!("{{\"before\":1,\"deep\":{deep},\"after\":[2]}}");
-    let check = move || {
-        for deep in [arrays, objects] {
-            assert_eq!(js::stringify(&js::parse(&deep(1000)).unwrap()), deep(1000));
-            // Level 1001 is `null`.
-            let cut = js::stringify(&js::parse(&deep(1001)).unwrap());
-            assert_eq!(
-                (cut.matches("null").count(), cut.len()),
-                (1, deep(1000).len() + if deep(1) == "[]" { 4 } else { 3 })
-            );
-            for depth in [999, 1000, 1001, 100_000] {
-                let value = js::parse(&line(&deep(depth))).unwrap();
-                assert_eq!((&value["before"], &value["after"][0]), (&1.into(), &2.into()));
-                assert_eq!(value.clone(), value);
-            }
-            // The lossless form refuses it.
-            assert!(js::parse_lossless(&deep(1000)).is_ok());
-            assert!(js::parse_lossless(&deep(1001)).is_err());
-        }
-        // Bad text below the limit is an error, as in Node.js.
-        let inside = |text: &str| js::parse(&format!("{}{text}{}", "[".repeat(1500), "]".repeat(1500)));
-        for good in ["", "1,{}", "{\"a\":[1,\"x\\ud83d\"],\"b\":{\"c\":null}} , true", "[ ],[[ 2 ]]", "-1.5e3"] {
-            assert!(inside(good).is_ok(), "{good}");
-        }
-        for bad in [
-            "1,",
-            ",1",
-            "1 2",
-            "{\"a\"}",
-            "{\"a\":}",
-            "{a:1}",
-            "{\"a\":1,}",
-            "{\"a\":1]",
-            "[1}",
-            "\"\\x\"",
-            "\"\t\"",
-            "01",
-            "nul",
-            "]",
-            "}",
-        ] {
-            assert!(inside(bad).is_err(), "{bad}");
-        }
-        assert!(js::parse(&"[".repeat(100_000)).is_err());
-        assert!(js::parse(&"{\"a\":".repeat(100_000)).is_err());
-        assert!(js::parse(&format!("{}]", arrays(100_000))).is_err());
-    };
-    // The stack of a thread of tokio and of std. A debug build needs more on Windows.
-    let megabytes = if cfg!(all(windows, debug_assertions)) { 8 } else { 2 };
-    std::thread::Builder::new().stack_size(megabytes * 1024 * 1024).spawn(check).unwrap().join().unwrap();
+fn half_an_emoji_in_json_is_a_replacement_character() {
+    for (json, text) in [
+        (r#""\ud83d""#, "\u{fffd}"),
+        (r#""\ude00\ud83d""#, "\u{fffd}\u{fffd}"),
+        (r#""a\ud83dA""#, "a\u{fffd}A"),
+        (r#""\ud83d\ud83d\ude00""#, "\u{fffd}\u{1f600}"),
+        (r#""\ud83d\ude00""#, "\u{1f600}"),
+        // An escaped backslash and normal text, alone and next to a half.
+        (r#""\\ud83d""#, r"\ud83d"),
+        (r#""\\ud83d\ud83d""#, "\\ud83d\u{fffd}"),
+    ] {
+        assert_eq!(js::parse(json).unwrap(), json!(text), "{json}");
+    }
+    assert_eq!(js::parse(r#"{"k\ud83d":["\ud83d"]}"#).unwrap(), json!({ "k\u{fffd}": ["\u{fffd}"] }));
+    for bad in [r#""\ud83d"#, r#"{"a":"\ud83d",}"#, r#""\ud83d\x""#] {
+        assert!(js::parse(bad).is_err(), "{bad}");
+    }
+    assert!(js::parse_strict(r#""\ud83d""#).is_err());
+}
+
+#[test]
+fn a_whole_number_is_an_integer_and_a_large_one_stays_exact() {
+    assert_eq!(js::parse("[1.0, 1e2, {\"a\": -0.0}, 0.25]").unwrap(), json!([1, 100, { "a": 0 }, 0.25]));
+    let large = "[12345678901234567890,9007199254740993]";
+    assert_eq!(js::stringify(&js::parse(large).unwrap()), large);
+    assert_eq!(js::stringify(&[1.0, 0.25, f64::NAN]), "[1,0.25,null]");
+}
+
+#[test]
+fn a_cut_drops_an_emoji_that_it_goes_through() {
+    let text = "\u{1f600}ab\u{1f600}";
+    assert_eq!(js::utf16_slice(text, 1, Some(5)), "ab");
+    assert_eq!(js::utf16_slice(text, 0, Some(5)), "\u{1f600}ab");
+    assert_eq!(js::utf16_slice(text, -3, None), "b\u{1f600}");
+    assert_eq!(js::utf16_slice(text, 1, Some(2)), "");
+    assert_eq!(js::utf16_slice(text, 5, Some(6)), "");
 }
 
 /// The zone of this process is Lima (UTC-5), so a time with no zone is five hours later in UTC.

@@ -731,7 +731,7 @@ fn valid_subscription(value: &Lossless) -> bool {
     let Lossless::Object(map) = value else { return false };
     let text = |key: &str| text_of(map.get(&Units::from(key)));
     // As in the baseline, a pattern also takes a number or a list with one text. Such an entry belongs to no account and is dropped on the next prune (D-121).
-    let tested = |key: &str| connector::tested_text(map.get(&Units::from(key))).unwrap_or_default();
+    let tested = |key: &str| connector::tested_text(map.get(&Units::from(key)));
     label_ok(&tested("label"))
         && tested("owner").len() == 64
         && lower_hex(&tested("owner"))

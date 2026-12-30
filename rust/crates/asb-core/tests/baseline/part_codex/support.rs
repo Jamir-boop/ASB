@@ -69,7 +69,7 @@ pub fn file_size(file: &str) -> u64 {
 }
 
 pub fn parse(text: &str) -> RolloutSignals {
-    parse_rollout_signals(text).unwrap()
+    parse_rollout_signals(text)
 }
 
 /// `readRolloutSignals(path, { initialBytes, maxBytes })`

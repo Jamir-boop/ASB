@@ -37,7 +37,7 @@ fn active_or_first(list: &[Value]) -> Option<Option<&Value>> {
 
 /// The parsed `kitty @ ls` reply and the window id that got the focus: the one OS window that holds it gives its title.
 /// The title is the active window's; the active tab title and the OS `wm_name` are the fallbacks (0.41 `wm_name` is the startup name).
-/// A reply that makes the baseline throw gives `None`, which is the result of its one caller.
+/// A reply of another shape gives `None`, which is the result of its one caller.
 pub fn kitty_window_title(os_windows: &Value, window_id: &str) -> Option<String> {
     for os_window in os_windows.as_array()? {
         let tabs = os_window.get("tabs").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
@@ -48,8 +48,8 @@ pub fn kitty_window_title(os_windows: &Value, window_id: &str) -> Option<String>
                     return None;
                 }
                 // `String(undefined)`
-                let id = window.get("id").map_or(Ok("undefined".into()), js::try_string_of);
-                holds_window = id.ok()? == window_id;
+                let id = window.get("id").map_or("undefined".into(), js::string_of);
+                holds_window = id == window_id;
                 if holds_window {
                     break;
                 }

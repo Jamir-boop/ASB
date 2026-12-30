@@ -248,7 +248,7 @@ fn a_good_board_check_is_kept_with_its_key_and_the_next_start_skips_the_probe() 
         kept.program,
         probe(json!({})),
         info.len(),
-        js::number_text(mtime_ms(&info))
+        mtime_ms(&info)
     );
     assert_eq!(fs::read_to_string(&kept.file).unwrap(), expected);
     assert_eq!(mode(&fs::metadata(&kept.file).unwrap()), 0o600);

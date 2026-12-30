@@ -63,7 +63,7 @@ fn tuples(records: &Records) -> Value {
 }
 
 fn ledger(value: &Value) -> Ledger {
-    decode_ledger(&js::parse(text(value)).unwrap()).unwrap().unwrap()
+    decode_ledger(&js::parse(text(value)).unwrap()).unwrap()
 }
 
 #[test]
@@ -87,9 +87,7 @@ fn the_re_key_and_the_merge_of_records() {
 fn ledger_files() {
     each("ledgers", |row| {
         let value = js::parse(text(&row[0])).ok();
-        value
-            .and_then(|value| decode_ledger(&value).unwrap())
-            .map_or(Value::Null, |ledger| encode_ledger(&ledger).into())
+        value.and_then(|value| decode_ledger(&value)).map_or(Value::Null, |ledger| encode_ledger(&ledger).into())
     });
 }
 

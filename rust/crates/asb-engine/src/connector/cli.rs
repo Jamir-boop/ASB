@@ -290,7 +290,7 @@ async fn read_accounts(config: &Lossless, labels: &[String], io: &MainIo<'_>) ->
         Some(SeenAccount {
             account: account(label, entry),
             message: device.map_or_else(|| entry.get("message"), |device| device.get("message")).cloned(),
-            device_name: tested_text(Some(&device_id)).unwrap_or_default(),
+            device_name: tested_text(Some(&device_id)),
             device_id,
             is_missing: devices.is_some() && device.is_none(),
             last_request_at_ms,
@@ -620,7 +620,7 @@ async fn pair_device(
         ("gatewayPort", Lossless::Number(link.port.into())),
         ("fingerprint", text(&link.fingerprint)),
     ]);
-    if !valid_entry(&entry).map_err(fail)? {
+    if !valid_entry(&entry) {
         return Err(fail("ASB sent an invalid pairing reply."));
     }
     // A new device may answer, approve, and message. The connector never answers or approves; it always may send messages.
@@ -629,7 +629,7 @@ async fn pair_device(
         ("approve", Lossless::Bool(false)),
         ("message", Lossless::Bool(true)),
     ]);
-    let id = tested_text(entry.get("deviceId")).map_err(fail)?;
+    let id = tested_text(entry.get("deviceId"));
     api(runtime, &format!("/api/phone/devices/{id}/permissions"), Some(rights)).await?;
     // Read the file again just before the write, so a pairing made meanwhile stays.
     let mut written = config_of(io)?.unwrap_or_else(empty_config);
@@ -689,7 +689,7 @@ async fn unpair(parsed: &Parsed, io: &mut MainIo<'_>) -> Result<(), Failure> {
     for label in &labels {
         let id = entry_of(&config, label).and_then(|entry| entry.get("deviceId"));
         if paired.iter().any(|device| device.get("id") == id) {
-            let route = format!("/api/phone/devices/{}/revoke", tested_text(id).unwrap_or_default());
+            let route = format!("/api/phone/devices/{}/revoke", tested_text(id));
             if let Err(error) = api(&runtime, &route, Some(object([]))).await {
                 failed.get_or_insert(error);
                 continue;
@@ -918,10 +918,8 @@ async fn with_live_gateway(mut config: Lossless, env: &Env, platform: Platform, 
     let Ok(runtime) = engine(env, platform, home) else { return config };
     let Ok(phone) = api(&runtime, "/api/phone", None).await else { return config };
     let fingerprint = phone.get("fingerprint").filter(|value| {
-        text_of(phone.get("fingerprint")).is_some()
-            && tested_text(Some(value)).is_ok_and(|text| {
-                text.len() == 64 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-            })
+        text_of(Some(value))
+            .is_some_and(|text| text.len() == 64 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
     });
     let (Some(fingerprint), Some(Lossless::Array(listening)), Some(port)) =
         (fingerprint, phone.get("listening"), phone.get("port"))
@@ -1073,7 +1071,7 @@ fn exec_detached(file: &str, args: &[&str], timeout_ms: u64, env: &Env) -> Resul
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let mut output = [Vec::new(), Vec::new()];
     let texts = |output: &[Vec<u8>; 2]| {
-        output.each_ref().map(|bytes| js::utf16_slice(&String::from_utf8_lossy(bytes), -16_384, None).into_owned())
+        output.each_ref().map(|bytes| js::utf16_slice(&String::from_utf8_lossy(bytes), -16_384, None).to_owned())
     };
     let status = loop {
         match chunks.recv_timeout(deadline.saturating_duration_since(Instant::now())) {

@@ -89,7 +89,7 @@ fn usage_sql(since_ms: f64, table: &str, has_time_created: bool, has_session_id:
     } else {
         "json_extract(data, '$.sessionID')"
     };
-    let since = js::number_text(since_ms.trunc());
+    let since = since_ms.trunc();
     format!(
         "select id, json_extract(data, '$.tokens.input') as input, json_extract(data, '$.tokens.output') as output,
     json_extract(data, '$.tokens.reasoning') as reasoning, json_extract(data, '$.tokens.cache.read') as cache_read,

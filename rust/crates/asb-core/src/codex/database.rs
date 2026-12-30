@@ -229,7 +229,7 @@ pub fn parse_session_index(jsonl_text: &str) -> SessionTitles {
 fn title_of(record: &Value) -> Option<(String, String)> {
     let id = record.get("id").filter(|id| js::truthy(id))?;
     let title = record.get("thread_name")?.as_str().filter(|title| !js::trim(title).is_empty())?;
-    Some((js::try_string_of(id).ok()?.into_owned(), title.to_owned()))
+    Some((js::string_of(id).into_owned(), title.to_owned()))
 }
 
 #[cfg(test)]

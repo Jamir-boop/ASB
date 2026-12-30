@@ -25,8 +25,7 @@ pub fn truncate_text(value: &str, max_length: usize) -> String {
     cut
 }
 
-/// The title of a row. For a JSON value that can be no string, give `js::try_string_of(value)?`: the baseline throws for an object with an own
-/// `toString`.
+/// The title of a row.
 pub fn claude_title(value: &str) -> String {
     truncate_text(value, 140)
 }

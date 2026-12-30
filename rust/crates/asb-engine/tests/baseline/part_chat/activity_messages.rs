@@ -71,7 +71,7 @@ struct Fixture {
 }
 
 /// The rows of the made-up Bridge database, whose message has this time in seconds.
-fn query(sql: &str, created_at: f64) -> Vec<Row> {
+fn query(sql: &str) -> Vec<Row> {
     let row = |value: Value| Row(value.as_object().unwrap().clone());
     let columns = ["id", "peer_id", "direction", "status", "text", "created_at", "kind"];
     if sql.starts_with("pragma") {
@@ -79,15 +79,11 @@ fn query(sql: &str, created_at: f64) -> Vec<Row> {
     }
     vec![row(
         json!({ "id": MESSAGE, "peer_id": Y, "direction": "out", "status": "delivered", "text": "Kept bridge body.",
-        "status_reason": "", "created_at": created_at }),
+        "status_reason": "", "created_at": (NOW_MS - 60_000) / 1000 }),
     )]
 }
 
 fn fixture() -> Fixture {
-    fixture_at(((NOW_MS - 60_000) / 1000) as f64)
-}
-
-fn fixture_at(created_at: f64) -> Fixture {
     let folder = tempfile::tempdir().unwrap();
     let home = folder.path().to_str().unwrap().to_owned();
     let (bridge, project) = (format!("{home}/codex/plugin-state/asb-bridge"), format!("{home}/projects/p"));
@@ -119,7 +115,7 @@ fn fixture_at(created_at: f64) -> Fixture {
         Some(Box::new(reader)),
         Box::new(move |_, sql| {
             own_calls.queries.fetch_add(1, Ordering::Relaxed);
-            Ok(query(sql, created_at))
+            Ok(query(sql))
         }),
     );
     let sources = vec![
@@ -201,20 +197,6 @@ fn unchanged_idle_reports_and_member_replies_reuse_records_and_texts_for_five_mi
         clock.fetch_add(5 * 60_000, Ordering::Relaxed);
         both(&activity, Period::Hours24).await;
         assert_new_read(&calls, before);
-    });
-}
-
-/// A time in seconds that JavaScript holds, and in milliseconds it does not.
-#[test]
-fn a_kept_member_reply_has_its_message_with_an_infinite_time() {
-    let Fixture { services, calls, _folder, .. } = fixture_at(1e306);
-    let activity = ActivityMessages::new(services);
-    run(async {
-        let first = activity.member_reply(Period::Hours24).await.unwrap();
-        assert_eq!(texts(&first), ["Kept bridge body.", "Kept transcript body."]);
-        let before = calls.now();
-        assert_eq!(activity.member_reply(Period::Hours24).await.unwrap(), first);
-        assert_eq!(calls.now(), before);
     });
 }
 

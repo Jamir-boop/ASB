@@ -243,7 +243,7 @@ impl LocalExport {
         let mut bytes = 0;
         newest.retain(|index| {
             let (row, json) = &rows[*index];
-            let keys = keys_of.get(&*row.id).map_or(4, |keys| js::stringify(&(*keys).clone().into()).len());
+            let keys = keys_of.get(&*row.id).map_or(4, |keys| js::stringify(*keys).len());
             // `[row, row.id, keys]`; a row that does not fit counts too.
             bytes += json.len() + text_json(&row.id).len() + keys + 4;
             bytes <= MAX_EXPORT_BYTES

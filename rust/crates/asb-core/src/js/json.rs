@@ -1,32 +1,79 @@
-use serde_json::{Map, Value};
+use std::io;
+use std::sync::LazyLock;
+
+use regex::{Captures, Regex};
+use serde::Serialize;
+use serde_json::ser::Formatter;
+use serde_json::{Map, Serializer, Value};
 
 use super::json_error::*;
-use super::number::non_finite_of;
-use super::{JsonSyntaxError, Lossless, number, number_text};
+use super::{JsonSyntaxError, Lossless, number};
 
-/// `JSON.parse(text)` for a reader. Compared with `serde_json::from_str`: keys that are array indexes come first, a number has the
-/// precision of JavaScript, a number that is too large is `Infinity` (see `js::number`), and a lone surrogate is U+FFFD and no error.
-/// An array or object below `MAX_DEPTH` others is `null`: ASB reads no value there, and the rest of the text stays readable.
-///
-/// Use `parse_lossless` when ASB gives the JSON of another program back or writes it again.
-pub fn parse(text: &str) -> Result<Value, JsonSyntaxError> {
-    Parser { text, bytes: text.as_bytes(), at: 0, lossless: false }.document()
+/// The JSON of another program for a reader. Claude Code cuts names in half emojis, and `serde_json` refuses such a text: here each half is U+FFFD.
+/// A whole number is an integer (see `js::number`).
+pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
+    // Each escape is one match, so the `ud83d` behind an escaped backslash is normal text. Group 1 is a complete emoji, and group 2 is a half.
+    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
+        let pattern =
+            r"(?s)\\(?:(u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2})|(u[dD][89a-fA-F][0-9a-fA-F]{2})|.)";
+        Regex::new(pattern).expect("a constant pattern")
+    });
+    let mut value =
+        parse_strict(text).or_else(|error| {
+            if !text.contains("\\u") {
+                return Err(error);
+            }
+            let repaired = ESCAPE.replace_all(text, |escape: &Captures| {
+                if escape.get(2).is_some() { "\\ufffd".to_owned() } else { escape[0].to_owned() }
+            });
+            parse_strict(&repaired)
+        })?;
+    make_whole(&mut value);
+    Ok(value)
+}
+
+/// JSON that ASB writes again to a file of another app: a text that `serde_json` cannot read exactly is an error.
+pub fn parse_strict(text: &str) -> Result<Value, serde_json::Error> {
+    serde_json::from_str(text)
+}
+
+fn make_whole(value: &mut Value) {
+    match value {
+        Value::Number(float) if float.is_f64() => *value = number(float.as_f64().unwrap_or(f64::NAN)),
+        Value::Array(items) => items.iter_mut().for_each(make_whole),
+        Value::Object(map) => map.values_mut().for_each(make_whole),
+        _ => {}
+    }
+}
+
+struct WholeNumbers;
+
+impl Formatter for WholeNumbers {
+    /// `1` for `1.0`
+    fn write_f64<W: ?Sized + io::Write>(&mut self, writer: &mut W, value: f64) -> io::Result<()> {
+        write!(writer, "{value}")
+    }
+}
+
+/// `JSON.stringify(value)`
+pub fn stringify<T: Serialize + ?Sized>(value: &T) -> String {
+    let mut text = Vec::new();
+    value.serialize(&mut Serializer::with_formatter(&mut text, WholeNumbers)).expect("a value with text keys");
+    String::from_utf8(text).expect("JSON is UTF-8")
+}
+
+/// `JSON.stringify(value, null, 2)`
+pub fn stringify_pretty(value: &Value) -> String {
+    serde_json::to_string_pretty(value).expect("a value with text keys")
 }
 
 /// `JSON.parse(text)` for JSON of another program that ASB gives back or writes again (the `updatedInput` of a hook, a settings file):
 /// `stringify_lossless` and `stringify_pretty_lossless` then write the bytes that Node.js writes, also for a lone surrogate.
-/// A value that is too deep is an error and not `null`, so ASB never writes less than it read.
 pub fn parse_lossless(text: &str) -> Result<Lossless, JsonSyntaxError> {
-    Parser { text, bytes: text.as_bytes(), at: 0, lossless: true }.document().map(Lossless::from_marked)
+    Parser { text, bytes: text.as_bytes(), at: 0 }.document().map(Lossless::from_marked)
 }
 
-/// `JSON.parse(text)` for a reader that compares or shows a lone surrogate. In a text that is too deep for `parse_lossless`, it is U+FFFD.
-pub fn read_lossless(text: &str) -> Result<Lossless, JsonSyntaxError> {
-    parse_lossless(text).or_else(|_| parse(text).map(Lossless::from))
-}
-
-// shortcut: V8 has no depth limit, and here a deeper value is `null` (`parse`) or an error (`parse_lossless`); upgrade if an app writes such
-// a value where ASB reads it. The limit also bounds the recursion of `stringify`, `clone`, and `drop`.
+// shortcut: V8 has no depth limit, and here a deeper value is an error. The limit bounds the recursion of `stringify_lossless`, `clone`, and `drop`.
 const MAX_DEPTH: usize = 1000;
 
 /// Between the parser or the writer and a `Lossless`, this noncharacter and four hex digits stand for a UTF-16 unit that a Rust text cannot
@@ -37,7 +84,6 @@ struct Parser<'a> {
     text: &'a str,
     bytes: &'a [u8],
     at: usize,
-    lossless: bool,
 }
 
 impl Parser<'_> {
@@ -80,8 +126,7 @@ impl Parser<'_> {
     fn value(&mut self, depth: usize) -> Result<Value, JsonSyntaxError> {
         self.skip_space();
         match self.peek() {
-            b'{' | b'[' if depth == MAX_DEPTH && self.lossless => self.fail(Fault::Token),
-            b'{' | b'[' if depth == MAX_DEPTH => self.skip_container(),
+            b'{' | b'[' if depth == MAX_DEPTH => self.fail(Fault::Token),
             b'{' => self.object(depth),
             b'[' => self.array(depth),
             _ => self.scalar(),
@@ -95,44 +140,6 @@ impl Parser<'_> {
             b'f' => self.word("false", Value::Bool(false)),
             b'n' => self.word("null", Value::Null),
             _ => self.number(),
-        }
-    }
-
-    /// Checks an array or object with all its content, without recursion, and gives `null` for it.
-    fn skip_container(&mut self) -> Result<Value, JsonSyntaxError> {
-        // For each open container: it is an object.
-        let mut open = Vec::new();
-        loop {
-            self.skip_space();
-            if matches!(self.peek(), b'{' | b'[') {
-                let is_object = self.peek() == b'{';
-                self.at += 1;
-                self.skip_space();
-                if !self.take(if is_object { b'}' } else { b']' }) {
-                    open.push(is_object);
-                    if is_object {
-                        self.key(NO_NAME_OR_END)?;
-                    }
-                    continue;
-                }
-            } else {
-                self.scalar()?;
-            }
-            // The value is complete: close the containers that end here, and go to the next value.
-            loop {
-                let Some(&is_object) = open.last() else { return Ok(Value::Null) };
-                self.skip_space();
-                if self.take(b',') {
-                    if is_object {
-                        self.key(NO_NAME)?;
-                    }
-                    break;
-                }
-                if !self.take(if is_object { b'}' } else { b']' }) {
-                    return self.fail(if is_object { NO_COMMA_IN_OBJECT } else { NO_COMMA_IN_ARRAY });
-                }
-                open.pop();
-            }
         }
     }
 
@@ -224,7 +231,7 @@ impl Parser<'_> {
     /// Adds the text from `start` to here, which has no escape.
     fn push_plain(&self, result: &mut String, start: usize) {
         let text = &self.text[start..self.at];
-        if self.lossless && text.contains(MARKER) {
+        if text.contains(MARKER) {
             result.push_str(&text.replace(MARKER, &marked(MARKER.into())));
         } else {
             result.push_str(text);
@@ -243,12 +250,11 @@ impl Parser<'_> {
                 self.at += 1;
                 let unit = self.hex_unit()?;
                 match char::from_u32(unit) {
-                    Some(MARKER) if self.lossless => result.push_str(&marked(unit)),
+                    Some(MARKER) => result.push_str(&marked(unit)),
                     Some(char) => result.push(char),
                     None => match self.low_surrogate(unit) {
                         Some(char) => result.push(char),
-                        None if self.lossless => result.push_str(&marked(unit)),
-                        None => result.push('\u{fffd}'),
+                        None => result.push_str(&marked(unit)),
                     },
                 }
                 return Ok(());
@@ -346,30 +352,19 @@ fn index_rank(key: &str) -> u32 {
     array_index(key).unwrap_or(u32::MAX)
 }
 
-/// `JSON.stringify(value)`
-pub fn stringify(value: &Value) -> String {
-    Writer { out: String::new(), pretty: false, lossless: false }.text_of(value)
-}
-
-/// `JSON.stringify(value, null, 2)`
-pub fn stringify_pretty(value: &Value) -> String {
-    Writer { out: String::new(), pretty: true, lossless: false }.text_of(value)
-}
-
 /// `JSON.stringify(value)` for a value of `parse_lossless`, also with own changes. A lone surrogate is an escape (`\ud83d`), as in Node.js.
 pub fn stringify_lossless(value: &Lossless) -> String {
-    Writer { out: String::new(), pretty: false, lossless: true }.text_of(&value.to_marked())
+    Writer { out: String::new(), pretty: false }.text_of(&value.to_marked())
 }
 
 /// `JSON.stringify(value, null, 2)` for a value of `parse_lossless`, also with own changes.
 pub fn stringify_pretty_lossless(value: &Lossless) -> String {
-    Writer { out: String::new(), pretty: true, lossless: true }.text_of(&value.to_marked())
+    Writer { out: String::new(), pretty: true }.text_of(&value.to_marked())
 }
 
 struct Writer {
     out: String,
     pretty: bool,
-    lossless: bool,
 }
 
 impl Writer {
@@ -382,10 +377,7 @@ impl Writer {
         match value {
             Value::Null => self.out.push_str("null"),
             Value::Bool(value) => self.out.push_str(if *value { "true" } else { "false" }),
-            Value::Number(value) => match value.as_f64() {
-                Some(value) => self.out.push_str(&number_text(value)),
-                None => self.out.push_str("null"),
-            },
+            Value::Number(_) => self.out.push_str(&stringify(value)),
             Value::String(text) => self.string(text),
             Value::Array(items) if items.is_empty() => self.out.push_str("[]"),
             Value::Array(items) => {
@@ -398,7 +390,6 @@ impl Writer {
                 self.out.push(']');
             }
             Value::Object(map) if map.is_empty() => self.out.push_str("{}"),
-            Value::Object(_) if non_finite_of(value).is_some() => self.out.push_str("null"),
             Value::Object(map) => {
                 self.out.push('{');
                 // A map that code built can have its index keys in another order than JavaScript.
@@ -441,7 +432,7 @@ impl Writer {
     fn string(&mut self, text: &str) {
         self.out.push('"');
         let mut parts = text.split(MARKER);
-        if !self.lossless || !text.contains(MARKER) {
+        if !text.contains(MARKER) {
             self.escaped(text);
         } else {
             self.escaped(parts.next().unwrap_or(""));

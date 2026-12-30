@@ -197,7 +197,7 @@ fn peer_input_id(output: &str) -> Option<String> {
     {
         return Some(u.to_string_lossy());
     }
-    let parsed = js::read_lossless(output).ok()?;
+    let parsed = js::parse_lossless(output).ok()?;
     let checked = MARKER.fit(&parsed)?;
     text_of(&checked, "inputId")
 }

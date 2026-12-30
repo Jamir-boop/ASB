@@ -68,7 +68,7 @@ fn format_f64_en_us(value: f64) -> String {
     if value.is_finite() && value.fract() == 0.0 && value >= i64::MIN as f64 && value <= i64::MAX as f64 {
         return format_number_en_us(value as i64);
     }
-    js::number_text(value)
+    value.to_string()
 }
 
 fn plural(value: f64, word: &str) -> String {
@@ -192,11 +192,7 @@ fn bool_val(value: Option<&Lossless>) -> bool {
 
 fn print_status(status: &Lossless, now_ms: i64, print: &dyn Fn(&str)) {
     let keep = number_val(status.get("keep"));
-    let keeps = if keep == 1.0 {
-        "Keeps 1 file.".to_owned()
-    } else {
-        format!("Keeps the last {} files.", js::number_text(keep))
-    };
+    let keeps = if keep == 1.0 { "Keeps 1 file.".to_owned() } else { format!("Keeps the last {} files.", keep) };
     let enabled = bool_val(status.get("enabled"));
     let time = lossy_str(status.get("time"));
     let state = if enabled { format!("on, at {time}") } else { "off".to_owned() };

@@ -52,9 +52,7 @@ fn the_engine_helpers_choose_the_tray_the_tray_launcher_and_the_log_path() {
 fn only_a_whole_port_number_starts_an_engine() {
     let port = |value: &str| switchboard_port(&env_of(&[("PORT", value)])).map_err(|error| error.to_string());
     assert_eq!(switchboard_port(&Env::new()).unwrap(), 4629);
-    for (value, number) in
-        [("1", 1), ("65535", 65535), (" 48000 ", 48000), ("0x1000", 4096), ("1e3", 1000), ("80.0", 80)]
-    {
+    for (value, number) in [("1", 1), ("65535", 65535), (" 48000 ", 48000), ("1e3", 1000), ("80.0", 80)] {
         assert_eq!(port(value), Ok(number), "{value:?}");
     }
     for value in ["", "0", "65536", "-1", "80.5", "x", "NaN", "Infinity", " ", "1 2"] {

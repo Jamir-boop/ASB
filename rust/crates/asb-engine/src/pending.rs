@@ -422,7 +422,6 @@ impl State {
     }
 
     fn text(&self) -> String {
-        // `js::stringify` puts a row ID that is an array index first, as JavaScript does.
         let records = self.records.ordered().into_iter().map(|(id, record)| (id.clone(), record.to_json()));
         js::stringify(&json!({
             "version": 1,

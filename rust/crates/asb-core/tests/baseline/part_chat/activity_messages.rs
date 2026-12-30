@@ -285,7 +285,7 @@ fn a_bridge_to_bridge_message_with_an_out_row_and_an_in_row_is_one_record_and_th
         "hash": body_hash(&text), "label": "", "text": text }]);
     let read = home.read();
     let records = read.local.records_with_texts(read.records(Period::Days7));
-    assert_eq!(js::stringify(&records.into()), js::stringify(&wanted));
+    assert_eq!(js::stringify(&records), js::stringify(&wanted));
 }
 
 #[test]

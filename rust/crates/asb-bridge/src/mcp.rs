@@ -161,7 +161,7 @@ impl Default for ServerConfig {
 pub fn caller_thread(meta: Option<&Lossless>) -> io::Result<String> {
     static TURN: LazyLock<Schema> = LazyLock::new(|| Schema::Object(vec![("thread_id", Field::Needed(zod::uuid()))]));
     let turn = match meta.and_then(|meta| meta.get("x-codex-turn-metadata")) {
-        Some(Lossless::String(text)) => js::read_lossless(&text.to_string_lossy()).ok(),
+        Some(Lossless::String(text)) => js::parse_lossless(&text.to_string_lossy()).ok(),
         turn => turn.cloned(),
     };
     if let Some(id) = turn.and_then(|turn| text_of(&TURN.fit(&turn)?, "thread_id")) {
@@ -672,7 +672,7 @@ impl McpServer {
         if line.bytes().all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n')) {
             return;
         }
-        let Ok(parsed) = js::read_lossless(line) else {
+        let Ok(parsed) = js::parse_lossless(line) else {
             return;
         };
         let Some(msg) = parse_jsonrpc_message(parsed) else {

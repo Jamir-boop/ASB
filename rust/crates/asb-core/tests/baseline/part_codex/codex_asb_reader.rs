@@ -169,7 +169,7 @@ fn codex_cached_native_read_status_keeps_identity_local_host_uuid_and_exact_matc
     };
     let with_hosts = |hosts: Value| state(1, json!({ &identity: hosts }));
     let status = |id: &str, user: &str, state: &GlobalState| {
-        let read = codex_native_read_status(id, &"synthetic-account".into(), &user.into(), state).unwrap();
+        let read = codex_native_read_status(id, &"synthetic-account".into(), &user.into(), state);
         (read.native_unread, read.read_status)
     };
     let (read, unread, unknown) = ((Some(false), "read"), (Some(true), "unread"), (None, "unknown"));

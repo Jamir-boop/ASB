@@ -701,7 +701,7 @@ fn caller_name(name: &Units) -> Units {
         LazyLock::new(|| Regex::new(r"\\(?:[bfnrt]|u00[01][0-9a-f])|[\x7f-\u{9f}]|(\\.)").expect("a constant pattern"));
     let json = js::stringify_lossless(&Lossless::String(name.clone()));
     let keep = |found: &Captures| found.get(1).map_or(" ", |escape| escape.as_str()).to_owned();
-    match js::read_lossless(&CONTROLS.replace_all(&json, keep)) {
+    match js::parse_lossless(&CONTROLS.replace_all(&json, keep)) {
         Ok(Lossless::String(name)) => name.slice(0, Some(MAX_NAME)),
         _ => Units::from(""),
     }

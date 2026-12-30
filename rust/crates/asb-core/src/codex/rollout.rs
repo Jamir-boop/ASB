@@ -15,7 +15,7 @@ use super::signals::{
     Lifecycle, QuestionSignals, Questions, RolloutSignals, SignalParser, Unreadable, event_time_ms, payload_of,
 };
 use crate::data_cache::{SourceCache, StatSignature, path_signature};
-use crate::js::{self, NoPrimitive};
+use crate::js;
 use crate::path;
 use crate::positions_api::{PositionSection, PositionSource};
 use crate::reader::FileScan;
@@ -249,19 +249,17 @@ impl Scan {
     fn apply_line(&mut self, bytes: &[u8]) -> Result<(), Unreadable> {
         let text = buffer_text(bytes)?;
         for line in text.split(OTHER_LINE_BREAKS).filter(|line| SCAN_LINE.is_match(line)) {
-            // A value that makes the baseline throw ends only its line, and what the line changed before stays.
-            let _ = self.apply_entry(line);
+            self.apply_entry(line);
         }
         Ok(())
     }
 
-    fn apply_entry(&mut self, line: &str) -> Result<(), NoPrimitive> {
-        let Ok(event) = js::parse(line) else { return Ok(()) };
-        let Some(payload) = payload_of(&event) else { return Ok(()) };
-        let at_ms = event_time_ms(&event)?;
-        self.lifecycle.apply(payload, at_ms)?;
-        self.questions.apply(payload, at_ms)?;
-        Ok(())
+    fn apply_entry(&mut self, line: &str) {
+        let Ok(event) = js::parse(line) else { return };
+        let Some(payload) = payload_of(&event) else { return };
+        let at_ms = event_time_ms(&event);
+        self.lifecycle.apply(payload, at_ms);
+        self.questions.apply(payload, at_ms);
     }
 }
 
@@ -589,9 +587,9 @@ impl<'a> LogRead<'a> {
             tail_start = tail.start;
             guard = tail.guard;
             count(&self.counters().bytes_read, tail.bytes_read);
-            tail.text.split('\n').try_for_each(|line| parser.line(line))?;
+            tail.text.split('\n').for_each(|line| parser.line(line));
             question_history_complete = parser.question_history_complete;
-            signals = std::mem::take(&mut parser).finish()?;
+            signals = std::mem::take(&mut parser).finish();
             let has_turn_boundary = [signals.latest_user_message_at_ms, signals.latest_agent_final_at_ms]
                 .into_iter()
                 .flatten()
@@ -782,8 +780,11 @@ impl<'a> LogRead<'a> {
         count(&self.counters().decompressions, 1);
         count(&self.counters().bytes_read, size as usize);
         let mut parser = SignalParser::default();
-        read_compressed_lines(File::open(log)?, STREAM_LINE_BYTES, |line, _| Ok::<_, Unreadable>(parser.line(line)?))?;
-        let signals = parser.finish()?;
+        read_compressed_lines(File::open(log)?, STREAM_LINE_BYTES, |line, _| {
+            parser.line(line);
+            Ok::<_, Unreadable>(())
+        })?;
+        let signals = parser.finish();
         let guard = match self.tail_positions {
             Some(_) => LogFile::open(log)?.read_guard(size, guard_bytes_of(size), &self.counters().bytes_read)?,
             None => None,

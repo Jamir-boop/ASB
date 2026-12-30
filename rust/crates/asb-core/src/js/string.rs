@@ -1,11 +1,7 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::fmt;
 
 use serde_json::Value;
-
-use super::number::non_finite_of;
-use super::number_text;
 
 /// `text.length`: UTF-16 units.
 pub fn utf16_len(text: &str) -> usize {
@@ -20,34 +16,24 @@ pub fn utf16_compare(a: &str, b: &str) -> Ordering {
     a.encode_utf16().cmp(b.encode_utf16())
 }
 
-/// `text.slice(start, end)`. A cut inside a surrogate pair gives U+FFFD, as Node writes a lone surrogate in UTF-8.
-pub fn utf16_slice(text: &str, start: isize, end: Option<isize>) -> Cow<'_, str> {
+/// `text.slice(start, end)` in UTF-16 units. A character that the cut goes through is not in the result.
+pub fn utf16_slice(text: &str, start: isize, end: Option<isize>) -> &str {
     let length = utf16_len(text);
     let index = |value: isize| {
         if value < 0 { length.saturating_sub(value.unsigned_abs()) } else { length.min(value.unsigned_abs()) }
     };
     let (start, end) = (index(start), end.map_or(length, index));
-    if start >= end {
-        return Cow::Borrowed("");
-    }
-    if length == text.len() {
-        return Cow::Borrowed(&text[start..end]);
-    }
-    let mut result = String::new();
-    let mut at = 0;
-    for char in text.chars() {
-        let next = at + char.len_utf16();
-        if start <= at && next <= end {
-            result.push(char);
-        } else if start < next && at < end {
-            result.push('\u{fffd}');
+    let (mut at, mut first, mut last) = (0, text.len(), 0);
+    for (byte, char) in text.char_indices() {
+        if at >= start {
+            first = first.min(byte);
         }
-        at = next;
-        if at >= end {
-            break;
+        at += char.len_utf16();
+        if at <= end {
+            last = byte + char.len_utf8();
         }
     }
-    Cow::Owned(result)
+    text.get(first..last).unwrap_or_default()
 }
 
 /// The class `\s`, and the characters that `trim` removes. Unlike `char::is_whitespace`, it has U+FEFF and not U+0085.
@@ -76,49 +62,20 @@ pub fn collapse_white_space(text: &str) -> String {
     result
 }
 
-/// `String(value)` or `Number(value)` refused an object (a `TypeError` in the baseline).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NoPrimitive;
-
-impl fmt::Display for NoPrimitive {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("Cannot convert object to primitive value")
-    }
-}
-
-impl std::error::Error for NoPrimitive {}
-
-/// Refuses an object with an own key `toString`, also inside a list: a JSON value is no function, so JavaScript has nothing to call there. An
-/// own `valueOf` alone changes nothing.
-pub(super) fn to_primitive(value: &Value) -> Result<&Value, NoPrimitive> {
-    match value {
-        Value::Object(map) if map.contains_key("toString") => Err(NoPrimitive),
-        Value::Array(items) => items.iter().try_for_each(|item| to_primitive(item).map(drop)).map(|()| value),
-        _ => Ok(value),
-    }
-}
-
-/// `String(value)` of a value that can be an object of another program: an error where the baseline throws.
-pub fn try_string_of(value: &Value) -> Result<Cow<'_, str>, NoPrimitive> {
-    to_primitive(value).map(string_of)
-}
-
-/// `String(value)`. A missing value (`undefined`) is for the caller. `try_string_of` is for a value where the baseline can throw.
+/// `String(value)`. A missing value (`undefined`) is for the caller.
 pub fn string_of(value: &Value) -> Cow<'_, str> {
     match value {
         Value::String(text) => Cow::Borrowed(text),
         Value::Null => Cow::Borrowed("null"),
         Value::Bool(true) => Cow::Borrowed("true"),
         Value::Bool(false) => Cow::Borrowed("false"),
-        Value::Number(number) => Cow::Owned(number_text(number.as_f64().unwrap_or(f64::NAN))),
+        Value::Number(number) => Cow::Owned(number.to_string()),
         Value::Array(items) => {
             let texts: Vec<_> =
                 items.iter().map(|item| if item.is_null() { Cow::Borrowed("") } else { string_of(item) }).collect();
             Cow::Owned(texts.join(","))
         }
-        Value::Object(_) => {
-            non_finite_of(value).map_or(Cow::Borrowed("[object Object]"), |number| Cow::Owned(number_text(number)))
-        }
+        Value::Object(_) => Cow::Borrowed("[object Object]"),
     }
 }
 
@@ -129,6 +86,6 @@ pub fn truthy(value: &Value) -> bool {
         Value::Bool(value) => *value,
         Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
         Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => !non_finite_of(value).is_some_and(f64::is_nan),
+        Value::Array(_) | Value::Object(_) => true,
     }
 }

@@ -194,7 +194,7 @@ pub fn peer(offset: i64, name: &str, body: &str) -> Value {
 pub fn parse(records: &Value, keeps_text: bool) -> Signals {
     let reader = ClaudeReader::default();
     reader.use_question_text(keeps_text);
-    reader.parse_signals(&jsonl(records)).unwrap()
+    reader.parse_signals(&jsonl(records))
 }
 
 /// The time of a line in the log of the Claude app.

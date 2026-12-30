@@ -10,7 +10,7 @@ use super::envelope::cross_session_sender;
 use super::pattern;
 use super::question::QuestionText;
 use crate::data_cache::remember_bounded;
-use crate::js::{self, NoPrimitive};
+use crate::js;
 use crate::thread::IncomingMessage;
 
 /// The limit of each map of a lifecycle.
@@ -132,8 +132,8 @@ pub(super) fn first_truthy<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Va
 }
 
 /// `String(a || b || '')`
-pub(super) fn first_truthy_text(value: &Value, keys: &[&str]) -> Result<String, NoPrimitive> {
-    first_truthy(value, keys).map_or(Ok(String::new()), |value| Ok(js::try_string_of(value)?.into_owned()))
+pub(super) fn first_truthy_text(value: &Value, keys: &[&str]) -> String {
+    first_truthy(value, keys).map_or(String::new(), |value| js::string_of(value).into_owned())
 }
 
 pub(super) fn content(event: &Value) -> Option<&Value> {
@@ -179,7 +179,7 @@ pub(super) fn is_user_prompt_text(text: &str) -> bool {
 }
 
 /// The stop reason of an assistant record in lower case.
-pub(super) fn stop_reason(event: &Value) -> Result<String, NoPrimitive> {
+pub(super) fn stop_reason(event: &Value) -> String {
     let message = event.get("message");
     let present = |value: &&Value| !value.is_null() && value.as_str() != Some("");
     let reason = ["stop_reason", "stopReason"]
@@ -188,7 +188,7 @@ pub(super) fn stop_reason(event: &Value) -> Result<String, NoPrimitive> {
         .chain(["stop_reason", "stopReason"].iter().filter_map(|key| event.get(key)))
         .find(present)
         .filter(|value| js::truthy(value));
-    reason.map_or(Ok(String::new()), |reason| Ok(js::try_string_of(reason)?.to_lowercase()))
+    reason.map_or(String::new(), |reason| js::string_of(reason).to_lowercase())
 }
 
 pub(super) fn is_final_stop(reason: &str) -> bool {
@@ -292,37 +292,31 @@ fn ends_shell(notice: &str) -> bool {
 }
 
 /// The remembered wrap-up call that this user record answers, or an empty text.
-pub(super) fn wrap_up_result_id(lifecycle: &Lifecycle, event: &Value) -> Result<String, NoPrimitive> {
+pub(super) fn wrap_up_result_id(lifecycle: &Lifecycle, event: &Value) -> String {
     if has_type(event, "user") {
         for item in content_items(event).unwrap_or_default().iter().filter(|item| has_type(item, "tool_result")) {
-            let id = first_truthy_text(item, &["tool_use_id", "toolUseId"])?;
+            let id = first_truthy_text(item, &["tool_use_id", "toolUseId"]);
             if !id.is_empty() && lifecycle.wrap_ups.contains_key(&id) {
-                return Ok(id);
+                return id;
             }
         }
     }
-    Ok(String::new())
+    String::new()
 }
 
 impl Lifecycle {
     /// Applies one record. An error is a value that JavaScript cannot make a text of; the baseline then gives up the whole read.
     /// `line` is the text of the record.
-    pub(super) fn apply(
-        &mut self,
-        event: &Value,
-        line: &str,
-        at_ms: f64,
-        questions: &QuestionText,
-    ) -> Result<(), NoPrimitive> {
+    pub(super) fn apply(&mut self, event: &Value, line: &str, at_ms: f64, questions: &QuestionText) {
         if at_ms == 0.0 {
-            return Ok(());
+            return;
         }
         let is_user = has_type(event, "user");
         let full_text = content_text(content(event));
         let text = js::trim(&full_text);
         self.apply_shells(event, at_ms);
         if is_user {
-            self.apply_launch(event, at_ms)?;
+            self.apply_launch(event, at_ms);
             self.apply_task_stop(event, at_ms);
         }
         self.apply_queued_end(event, at_ms);
@@ -336,14 +330,14 @@ impl Lifecycle {
                 || event.get("queueTranscriptOnly") == Some(&Value::Bool(true))
                 || matches!(status_of(notice), Some("stopped" | "killed"))
             {
-                return Ok(());
+                return;
             }
         }
         let has_sender = self.apply_message(event, text, notice, at_ms);
         if at_ms < self.event_at_ms {
-            return Ok(());
+            return;
         }
-        self.apply_turn(event, text, has_sender, notice, at_ms)?;
+        self.apply_turn(event, text, has_sender, notice, at_ms);
         self.remember_tools(event, line, at_ms, questions)
     }
 
@@ -374,13 +368,13 @@ impl Lifecycle {
     }
 
     /// The launch result of a background agent or workflow, or the resume of an ended agent.
-    fn apply_launch(&mut self, event: &Value, at_ms: f64) -> Result<(), NoPrimitive> {
-        let Some(result) = event.get("toolUseResult") else { return Ok(()) };
+    fn apply_launch(&mut self, event: &Value, at_ms: f64) {
+        let Some(result) = event.get("toolUseResult") else { return };
         let is_launched = text(Some(result), "status") == Some("async_launched");
         let plain_text = |key: &str| text(Some(result), key).filter(|id| is_plain_id(id));
         let launched = result.get("isAsync") == Some(&Value::Bool(true))
             && is_launched
-            && is_plain_id(&first_truthy_text(result, &["agentId"])?);
+            && is_plain_id(&first_truthy_text(result, &["agentId"]));
         // A message to an ended subagent starts it again in the background, with the same ID and transcript.
         let resumed = plain_text("resumedAgentId").filter(|_| result.get("success") == Some(&Value::Bool(true)));
         // A background workflow has no agent ID. Its notification has the task ID, and its logs are in the folder of the run ID.
@@ -389,7 +383,7 @@ impl Lifecycle {
             (true, None, _) => (result.get("agentId").cloned().unwrap_or_default(), None),
             (_, Some(resumed), _) => (Value::from(resumed), None),
             (false, None, Some((task_id, run_id))) => (Value::from(task_id), Some(run_id.to_owned())),
-            (false, None, None) => return Ok(()),
+            (false, None, None) => return,
         };
         let tool = content_items(event)
             .and_then(|items| items.iter().find(|item| has_type(item, "tool_result")))
@@ -412,7 +406,6 @@ impl Lifecycle {
             };
             remember_bounded(&mut self.agents, agent_id, link, MAX_ENTRIES);
         }
-        Ok(())
     }
 
     /// A TaskStop result ends a background agent or workflow at once: a stopped workflow gets no task notification.
@@ -490,29 +483,22 @@ impl Lifecycle {
         true
     }
 
-    fn apply_turn(
-        &mut self,
-        event: &Value,
-        text: &str,
-        has_sender: bool,
-        notice: &str,
-        at_ms: f64,
-    ) -> Result<(), NoPrimitive> {
+    fn apply_turn(&mut self, event: &Value, text: &str, has_sender: bool, notice: &str, at_ms: f64) {
         let (is_user, is_assistant) = (has_type(event, "user"), has_type(event, "assistant"));
         let kind = event_kind(event);
-        let stop_reason = stop_reason(event)?;
+        let stop_reason = stop_reason(event);
         // Only the usage-limit error record with a reset time gives a limited state. Model limits and the old text form have no quotaLimits.
         if is_assistant {
             self.limit_resets_at_ms = limit_resets_at_ms(event);
         }
-        if let Some(end) = self.turn_end(event, text, kind, &stop_reason)? {
+        if let Some(end) = self.turn_end(event, text, kind, &stop_reason) {
             self.running = Some(false);
             self.event_at_ms = at_ms;
             self.kind = end;
             self.ended_at_ms = at_ms;
             self.end_kind = end;
             self.final_at_ms = if end == TurnKind::Complete { at_ms } else { 0.0 };
-            return Ok(());
+            return;
         }
         let is_running = self.running == Some(true);
         let is_human_start = is_user && is_human_start(event, text, has_sender, is_running);
@@ -537,17 +523,10 @@ impl Lifecycle {
         if (self.running == Some(true) && (is_user || is_assistant)) || is_task_start {
             self.activity_at_ms = at_ms;
         }
-        Ok(())
     }
 
     /// How this record ends the turn, if it does.
-    fn turn_end(
-        &self,
-        event: &Value,
-        text: &str,
-        kind: Option<&str>,
-        stop_reason: &str,
-    ) -> Result<Option<TurnKind>, NoPrimitive> {
+    fn turn_end(&self, event: &Value, text: &str, kind: Option<&str>, stop_reason: &str) -> Option<TurnKind> {
         let is_result = has_type(event, "result");
         let is_interrupt = has_type(event, "user")
             && matches!(text, "[Request interrupted by user]" | "[Request interrupted by user for tool use]");
@@ -558,30 +537,24 @@ impl Lifecycle {
         let is_cancelled_result = is_result
             && matches!(self::text(Some(event), "terminal_reason"), Some("interrupted" | "cancelled" | "aborted"));
         // Before the first return: a tool ID that has no text ends the whole read, also in the record of an interrupt.
-        let is_wrap_up_result = !wrap_up_result_id(self, event)?.is_empty();
+        let is_wrap_up_result = !wrap_up_result_id(self, event).is_empty();
         if is_interrupt || is_cancel_kind || is_cancelled_result {
-            return Ok(Some(TurnKind::Cancelled));
+            return Some(TurnKind::Cancelled);
         }
         if is_result && is_true(event.get("is_error")) {
-            return Ok(Some(TurnKind::Failed));
+            return Some(TurnKind::Failed);
         }
         // The app runs a tool call also after a stop reason such as refusal, so a record with a tool call is not the end of a turn.
         let is_complete = is_result
             || matches!(kind, Some("stop_hook_summary" | "task_complete"))
             || is_wrap_up_result
             || (has_type(event, "assistant") && is_final_stop(stop_reason) && !has_item(event, "tool_use"));
-        Ok(is_complete.then_some(TurnKind::Complete))
+        is_complete.then_some(TurnKind::Complete)
     }
 
-    fn remember_tools(
-        &mut self,
-        event: &Value,
-        line: &str,
-        at_ms: f64,
-        questions: &QuestionText,
-    ) -> Result<(), NoPrimitive> {
+    fn remember_tools(&mut self, event: &Value, line: &str, at_ms: f64, questions: &QuestionText) {
         if !has_type(event, "assistant") {
-            return Ok(());
+            return;
         }
         let items = content_items(event).unwrap_or_default().iter().enumerate();
         for (index, tool) in items.filter(|(_, tool)| has_type(tool, "tool_use")) {
@@ -594,7 +567,7 @@ impl Lifecycle {
             }
             // Only a flag, never the text. It goes into the saved lifecycle, so a restored read keeps its `blocked` value.
             if name == WRAP_UP_TOOL {
-                let id = js::try_string_of(id)?.into_owned();
+                let id = js::string_of(id).into_owned();
                 let input = tool.get("input");
                 let asks = text(input, "ask").is_some_and(|ask| !js::trim(ask).is_empty());
                 let is_blocked = input.and_then(|input| input.get("blocked")) == Some(&Value::Bool(true));
@@ -602,7 +575,6 @@ impl Lifecycle {
                 remember_bounded(&mut self.wrap_ups, id, u8::from(asks) + u8::from(asks && is_blocked), MAX_ENTRIES);
             }
         }
-        Ok(())
     }
 }
 

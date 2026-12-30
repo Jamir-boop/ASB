@@ -646,7 +646,7 @@ fn the_build_takes_only_a_whole_number_of_seconds_as_its_time() {
         factory.env.insert("SOURCE_DATE_EPOCH".into(), epoch.into());
         assert_eq!(factory.error(), "SOURCE_DATE_EPOCH must be a non-negative integer.", "{epoch}");
     }
-    for epoch in ["", " ", "0", "0x10", "1e3", " 5\n", "9007199254740991"] {
+    for epoch in ["", " ", "0", "1e3", " 5\n", "9007199254740991"] {
         factory.env.insert("SOURCE_DATE_EPOCH".into(), epoch.into());
         assert!(factory.error().starts_with("Missing runtime file: programs/"), "{epoch}");
     }

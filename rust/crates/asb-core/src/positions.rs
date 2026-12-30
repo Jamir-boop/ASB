@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use crate::claude::positions::{ClaudeLifecyclePositions, ClaudeTailPositions};
 use crate::claude::remote::ClaudeSources;
 use crate::codex::rows::CodexReader;
-use crate::js::{self, NoPrimitive};
+use crate::js;
 use crate::path;
 use crate::platform::{Env, Platform};
 use crate::platform_paths::cache_dir;
@@ -176,10 +176,10 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The baseline tests the text of any value, so a list with one digest passes too.
-fn is_hex32(value: Option<&Value>) -> Result<bool, NoPrimitive> {
+fn is_hex32(value: Option<&Value>) -> bool {
     let is_digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
-    let text = value.map(js::try_string_of).transpose()?;
-    Ok(text.is_some_and(|text| text.len() == 32 && text.bytes().all(is_digit)))
+    let text = value.map(js::string_of);
+    text.is_some_and(|text| text.len() == 32 && text.bytes().all(is_digit))
 }
 
 fn at_ms_of(record: &Value) -> f64 {
@@ -188,12 +188,12 @@ fn at_ms_of(record: &Value) -> f64 {
 
 /// The cheap checks. The full check of a record (`PositionSection::valid`) runs only when a reader takes it, or before a record is written
 /// again.
-fn is_usable(record: &Value, now_ms: i64) -> Result<bool, NoPrimitive> {
+fn is_usable(record: &Value, now_ms: i64) -> bool {
     let at_ms = at_ms_of(record);
-    Ok(is_hex32(record.get("k"))?
-        && is_hex32(record.get("guard"))?
+    is_hex32(record.get("k"))
+        && is_hex32(record.get("guard"))
         && at_ms >= 0.0
-        && now_ms as f64 - at_ms <= MAX_POSITION_AGE_MS)
+        && now_ms as f64 - at_ms <= MAX_POSITION_AGE_MS
 }
 
 fn section_text(section: &Section, records: &[String]) -> String {
@@ -248,7 +248,7 @@ impl ReaderPositions {
         Builder::new().spawn(move || sender.send(key())).ok()?;
         let key = receiver.recv_timeout(self.key_wait).ok().flatten().filter(|key| !key.is_empty())?;
         let digest = KeyedDigest::new(&key)?;
-        self.load_records(&digest).ok()?;
+        self.load_records(&digest);
         if !self.is_off.load(Memory::Relaxed) {
             for section in &self.sections {
                 let Section { reader, saved } = section;
@@ -260,12 +260,12 @@ impl ReaderPositions {
     }
 
     /// An error ends the use of the positions in this run.
-    fn load_records(&self, digest: &KeyedDigest) -> Result<(), NoPrimitive> {
-        let Some(file) = self.read_private_file().and_then(|text| js::parse(&text).ok()) else { return Ok(()) };
+    fn load_records(&self, digest: &KeyedDigest) {
+        let Some(file) = self.read_private_file().and_then(|text| js::parse(&text).ok()) else { return };
         let is_version = file.get("version").and_then(Value::as_f64) == Some(f64::from(READER_POSITIONS_VERSION));
         let key_check = file.get("keyCheck").and_then(Value::as_str);
         if !is_version || key_check != Some(&digest.of(KEY_CHECK.as_bytes())) {
-            return Ok(());
+            return;
         }
         let now_ms = (self.now_ms)();
         // A section with another format version, or with no records (a file of phase 1 has no claude section), loads nothing.
@@ -276,7 +276,7 @@ impl ReaderPositions {
             let Some(Value::Array(records)) = part.and_then(|part| part.get("records")) else { continue };
             let mut saved = lock(&section.saved);
             for record in records {
-                if !is_usable(record, now_ms)? {
+                if !is_usable(record, now_ms) {
                     continue;
                 }
                 // A key that is no text belongs to no log and is equal to no other key, but its record is written again.
@@ -289,7 +289,6 @@ impl ReaderPositions {
                 }
             }
         }
-        Ok(())
     }
 
     fn read_private_file(&self) -> Option<String> {
@@ -374,7 +373,7 @@ impl ReaderPositions {
             entry.shift_insert(0, "k".to_owned(), key.clone().into());
             let entry = Value::Object(entry);
             // A record with an ID that is not a plain ID is not written: that log gets a full read at the next start.
-            if is_usable(&entry, now_ms).unwrap_or(false) && reader.valid(&entry) {
+            if is_usable(&entry, now_ms) && reader.valid(&entry) {
                 records.insert(key, Arc::new(entry));
             }
         }
@@ -431,7 +430,7 @@ impl ReaderPositions {
         *logged = Some(total);
         let sections = self.sections.iter().zip(dropped).filter(|(_, count)| **count > 0);
         let list: Vec<String> = sections.map(|(section, count)| format!("{} {count}", section.reader.name())).collect();
-        let limit = js::number_text(self.max_file_bytes as f64 / 1_048_576.0);
+        let limit = self.max_file_bytes as f64 / 1_048_576.0;
         let list = list.join(", ");
         (self.log)(&format!("ASB reader positions: {total} records did not fit in the {limit} MiB file ({list})."));
     }

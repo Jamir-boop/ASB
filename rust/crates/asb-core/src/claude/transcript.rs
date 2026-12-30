@@ -14,7 +14,7 @@ use super::question::{QuestionText, is_claude_question_tool};
 use super::signals::{SignalState, Signals};
 use super::{is_inside, lock, positions};
 use crate::data_cache::{SourceCache, StatSignature};
-use crate::js::{self, NoPrimitive};
+use crate::js;
 use crate::positions_api::PositionSource;
 use crate::reader::FileScan;
 use crate::runtime_text::{read_range, uninterrupted};
@@ -320,12 +320,12 @@ impl Transcripts {
         let tail = self.read_tail_text(file_path, max_bytes, Some(size))?;
         let (complete, trailing) = tail.text.rsplit_once('\n').unwrap_or(("", &tail.text));
         let mut state = SignalState::default();
-        complete.split('\n').try_for_each(|line| state.apply_line(line, false, &self.questions))?;
+        complete.split('\n').for_each(|line| state.apply_line(line, false, &self.questions));
         let mut signals = if trailing.is_empty() {
             state.finish()
         } else {
             let mut visible = state.clone();
-            visible.apply_line(trailing, false, &self.questions)?;
+            visible.apply_line(trailing, false, &self.questions);
             visible.finish()
         };
         let TailText { mut offset, mut guard, .. } = tail;
@@ -411,15 +411,15 @@ impl Transcripts {
                 })?;
             }
             if let Some(line) = lines.finish() {
-                state.apply_line(&std::mem::replace(&mut last_line, line), lifecycle_only, &self.questions)?;
+                state.apply_line(&std::mem::replace(&mut last_line, line), lifecycle_only, &self.questions);
             }
             self.count_bytes((position - start) as usize);
             // A valid final record without a newline is visible, but it is not committed until its line is complete.
             if offset == size {
-                state.apply_line(&last_line, lifecycle_only, &self.questions)?;
+                state.apply_line(&last_line, lifecycle_only, &self.questions);
             } else {
                 let mut visible = state.clone();
-                visible.apply_line(&last_line, lifecycle_only, &self.questions)?;
+                visible.apply_line(&last_line, lifecycle_only, &self.questions);
                 signals = Some(visible.finish());
             }
         }
@@ -506,7 +506,7 @@ struct Lines {
 }
 
 impl Lines {
-    fn push(&mut self, chunk: &[u8], mut on_line: impl FnMut(&[u8]) -> Result<(), NoPrimitive>) -> ReadResult<()> {
+    fn push(&mut self, chunk: &[u8], mut on_line: impl FnMut(&[u8])) -> ReadResult<()> {
         if self.buffer.len() > MAX_LINE_BYTES {
             return Err("Invalid string length".into());
         }
@@ -525,7 +525,7 @@ impl Lines {
                     continue;
                 }
             };
-            on_line(&self.buffer[start..at])?;
+            on_line(&self.buffer[start..at]);
             at += length;
             start = at;
         }

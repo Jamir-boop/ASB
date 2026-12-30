@@ -665,7 +665,7 @@ async fn attempt(
         Lossless::Null
     } else {
         let invalid = |_| sent(ClientError { code: String::new(), ..ClientError::own("invalid-json") });
-        js::read_lossless(&String::from_utf8_lossy(&data)).map_err(invalid)?
+        js::parse_lossless(&String::from_utf8_lossy(&data)).map_err(invalid)?
     };
     Ok(ClientReply { status, etag: etag.unwrap_or_default(), body, address: address.into() })
 }

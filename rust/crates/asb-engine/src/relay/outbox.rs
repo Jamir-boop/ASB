@@ -94,7 +94,7 @@ pub async fn write_outbox(inbox: &str, request: &Lossless, limit: Duration) -> R
             }
             reply.extend_from_slice(&part[..count]);
             if let Some(end) = reply.iter().position(|byte| *byte == b'\n') {
-                let value = js::read_lossless(&String::from_utf8_lossy(&reply[..end])).ok();
+                let value = js::parse_lossless(&String::from_utf8_lossy(&reply[..end])).ok();
                 let applied = value.as_ref().and_then(applied_count);
                 return applied
                     .map(|count| count as u64)

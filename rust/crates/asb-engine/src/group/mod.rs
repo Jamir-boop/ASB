@@ -672,7 +672,7 @@ impl MachineGroup {
     async fn apply_group(&self, value: &Lossless) -> Result<(), HttpError> {
         let address_ok = self.options().address_ok;
         let Some(group) = self.group_now() else { return Ok(()) };
-        let Some(remote) = Group::read(value, false, address_ok).map_err(internal)? else { return Ok(()) };
+        let Some(remote) = Group::read(value, false, address_ok) else { return Ok(()) };
         let merged = group.merge(&remote);
         let fingerprint = self.tls().await?.fingerprint;
         if merged.own.as_ref().is_some_and(|own| merged.is_removed(&own.machine_id, &fingerprint)) {
@@ -682,7 +682,7 @@ impl MachineGroup {
         if js::stringify_lossless(&json) == js::stringify_lossless(&group.to_json()) {
             return Ok(());
         }
-        if !merged.is_valid(address_ok).map_err(internal)? {
+        if !merged.is_valid(address_ok) {
             self.log("ASB did not apply a group update from another machine: the merged group is not valid.");
             return Ok(());
         }
@@ -988,7 +988,7 @@ impl MachineGroup {
     fn online_member_of(&self, row: &Row) -> Option<(PollerState, String)> {
         let state = self.poller(row.text(key::MACHINE_ID))?.state().clone();
         let prefix = format!("m:{}:", state.member.machine_id).len();
-        let thread_id = js::utf16_slice(row.text(key::ID), prefix.cast_signed(), None).into_owned();
+        let thread_id = js::utf16_slice(row.text(key::ID), prefix.cast_signed(), None).to_owned();
         state.is_online.then_some((state, thread_id))
     }
 
@@ -1202,7 +1202,7 @@ impl MachineGroup {
                 getrandom::fill(&mut id).expect("the system has a random source");
                 let id: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
                 let next = Group::new(&id, own, member, phones);
-                if !next.is_valid(address_ok).map_err(internal)? {
+                if !next.is_valid(address_ok) {
                     return Err(refuse("ASB cannot create a group with these network addresses."));
                 }
                 Some(next)
@@ -1218,7 +1218,7 @@ impl MachineGroup {
                 } else {
                     let mut next = (*group).clone();
                     next.members[place] = own.with_network(addresses.clone(), port);
-                    if !next.is_valid(address_ok).map_err(internal)? {
+                    if !next.is_valid(address_ok) {
                         return Err(refuse("ASB cannot save these network addresses in the group."));
                     }
                     Some(next)
@@ -1396,7 +1396,7 @@ impl MachineGroup {
                 *item = member.with_network(addresses.clone(), port);
             }
         }
-        if next.is_valid(address_ok).map_err(internal)? { self.save(next).await } else { Ok(()) }
+        if next.is_valid(address_ok) { self.save(next).await } else { Ok(()) }
     }
 
     /// The reply of the join route: the checks of the inviter.
@@ -1435,7 +1435,7 @@ impl MachineGroup {
                 "This machine name is not valid."
             };
             let wanted = value.get("name").map(Lossless::to_value).filter(js::truthy).unwrap_or_else(|| "".into());
-            let wanted = js::try_string_of(&wanted).map_err(internal)?;
+            let wanted = js::string_of(&wanted);
             let suggestion = suggest_name(&wanted, active.iter().map(|member| &*member.name));
             return Ok(PeerReply::new(409, json!({ "error": error, "suggestion": suggestion })));
         }
@@ -1715,7 +1715,7 @@ fn joined_group(
     if !is_text(group, "groupId", &link.group_id) {
         return Ok(None);
     }
-    Ok(Group::read(group, false, address_ok).map_err(internal)?.and_then(|group| {
+    Ok(Group::read(group, false, address_ok).and_then(|group| {
         let own = group.members.iter().find(|member| member.machine_id == own_id);
         let own = own.filter(|own| own.fingerprint == own_fingerprint)?;
         let has_inviter = group.active_members().any(|member| member.fingerprint == link.fingerprint);

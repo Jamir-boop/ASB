@@ -69,7 +69,7 @@ fn without_self(mut group: Value) -> Value {
 }
 
 fn read(value: &Value, with_self: bool) -> Option<Group> {
-    Group::read(&value.clone().into(), with_self, valid_peer_address).unwrap()
+    Group::read(&value.clone().into(), with_self, valid_peer_address)
 }
 
 fn is_valid(value: &Value) -> bool {
@@ -118,7 +118,7 @@ fn group_validation_is_strict_about_keys_ids_names_addresses_and_self() {
         json!([{ "machineId": id("b"), "certFingerprint": "b".repeat(64), "removedBy": id("a"), "removedAtMs": 20 }]);
     let two = [member("a", "debian"), member("b", "debian")];
     assert!(is_valid(&group(json!({ "members": two, "removed": removed }))));
-    assert!(Group::read(&group(json!({})).into(), true, |_, _| false).unwrap().is_none());
+    assert!(Group::read(&group(json!({})).into(), true, |_, _| false).is_none());
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn the_merge_is_a_union_where_the_older_entry_wins_and_tombstones_win_and_stay()
     assert_eq!(member_names(&merged), ["debian", "homeLP-new"]);
     assert_eq!(names(&merged), ["Older"]);
     assert_eq!([merged.removed.len(), merged.removed_phones.len()], [1, 1]);
-    assert!(merged.is_valid(valid_peer_address).unwrap());
+    assert!(merged.is_valid(valid_peer_address));
     // The tombstone also wins when the entry comes back from a member that has not seen it.
     let back = json!({ "members": [member("c", "workLP")], "phones": [phone("ba9876543210")] });
     let again = merged.merge(&read(&without_self(group(back)), false).unwrap());

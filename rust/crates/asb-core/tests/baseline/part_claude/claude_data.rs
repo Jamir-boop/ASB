@@ -30,7 +30,7 @@ const OFFER_TOOL: &str = "mcp__ccd_session__start_session";
 
 fn normalize(session: &Value, signals: Signals, file_time_ms: f64, now_ms: f64) -> Thread {
     let root = RootSignals { signals: Arc::new(signals), ..RootSignals::default() };
-    normalize_claude_desktop_code_session(session, &root, file_time_ms, now_ms).unwrap()
+    normalize_claude_desktop_code_session(session, &root, file_time_ms, now_ms)
 }
 
 fn tool_names(signals: &Signals) -> Vec<&str> {
@@ -125,7 +125,7 @@ fn a_claude_desktop_offer_card_keeps_its_card_text_and_title_only_while_the_ques
     let long = jsonl(&records).replace("Synthetic side task", words.trim());
     let reader = ClaudeReader::default();
     reader.use_question_text(true);
-    let long = reader.parse_signals(&long).unwrap().pending_tools[0].question.clone().unwrap();
+    let long = reader.parse_signals(&long).pending_tools[0].question.clone().unwrap();
     assert!(long.chars().count() <= 300, "{long}");
     assert!(long.starts_with("Start this in its own session? word") && long.ends_with("word..."), "{long}");
 }
@@ -135,7 +135,7 @@ fn a_wrap_up_ask_and_an_offer_card_in_one_claude_chat_both_count_as_questions() 
     let reader = ClaudeReader::default();
     reader.use_question_text(true);
     let records = json!([prompt(0), offer(Some("offer")), wrap_up_ask(120_000, "wrap")]);
-    let signals = reader.parse_signals(&jsonl(&records)).unwrap();
+    let signals = reader.parse_signals(&jsonl(&records));
     assert_eq!(tool_names(&signals), ["AskUserQuestion", OFFER_TOOL]);
     let thread = offer_thread(signals);
     assert!(thread.awaiting_user_input);

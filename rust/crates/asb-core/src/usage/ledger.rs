@@ -33,7 +33,7 @@ const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 fn push_number(text: &mut String, value: f64) {
     if value.is_finite() {
-        text.push_str(&js::number_text(value));
+        text.push_str(&value.to_string());
     } else {
         text.push_str("null");
     }
@@ -328,26 +328,20 @@ fn decode_own(value: &Value) -> Option<(Ledger, &[Value])> {
 }
 
 /// The ledger of the value of a ledger file; `None` when one part is not valid. A record has no upper time bound here: a clock that is wrong at
-/// load time must not set the history aside. An error where the baseline throws: it then leaves the file as it is.
-pub fn decode_ledger(value: &Value) -> Result<Option<Ledger>, js::NoPrimitive> {
-    let Some((mut ledger, machines)) = decode_own(value) else { return Ok(None) };
+/// load time must not set the history aside.
+pub fn decode_ledger(value: &Value) -> Option<Ledger> {
+    let (mut ledger, machines) = decode_own(value)?;
     for item in machines {
-        let Some([machine_id, name, exported_at_ms, records]) =
-            exact_members(item, ["machineId", "name", "exportedAtMs", "records"])
-        else {
-            return Ok(None);
-        };
+        let [machine_id, name, exported_at_ms, records] =
+            exact_members(item, ["machineId", "name", "exportedAtMs", "records"])?;
         // ASB 1.26 tests the text of any value here, so a number with 16 digits passes: the ledger must not be set aside for it.
-        let machine_id = js::try_string_of(machine_id)?;
-        let machine = || {
-            Some(SavedMachine {
-                machine_id: Some(&*machine_id).filter(|id| is_machine_id(id))?.to_owned(),
-                name: name.as_str().filter(|name| valid_name(name))?.to_owned(),
-                exported_at_ms: safe_count(exported_at_ms)?,
-                records: decode_records(records, f64::INFINITY)?.into(),
-            })
+        let machine_id = js::string_of(machine_id);
+        let machine = SavedMachine {
+            machine_id: Some(&*machine_id).filter(|id| is_machine_id(id))?.to_owned(),
+            name: name.as_str().filter(|name| valid_name(name))?.to_owned(),
+            exported_at_ms: safe_count(exported_at_ms)?,
+            records: decode_records(records, f64::INFINITY)?.into(),
         };
-        let Some(machine) = machine() else { return Ok(None) };
         match ledger.machines.get_mut(&*machine_id) {
             Some(old) => {
                 merge_records(Arc::make_mut(&mut old.records), machine.records.iter());
@@ -356,7 +350,7 @@ pub fn decode_ledger(value: &Value) -> Result<Option<Ledger>, js::NoPrimitive> {
             None => drop(ledger.machines.insert(machine_id.into_owned(), machine)),
         }
     }
-    Ok(Some(ledger))
+    Some(ledger)
 }
 
 /// The ledger at the start of a run.
@@ -389,15 +383,11 @@ pub fn load_ledger(file: &str, platform: Platform, now_ms: impl Fn() -> i64) -> 
         Err(error) if error.kind() == io::ErrorKind::NotFound => return LoadedLedger::default(),
         _ => return LoadedLedger::unreadable(),
     };
-    match js::parse(&text).ok().as_ref().map(decode_ledger) {
-        Some(Ok(Some(ledger))) => {
-            if !platform.is_windows() {
-                let _ = uninterrupted(|| set_mode(file, 0o600));
-            }
-            return LoadedLedger { ledger, ..LoadedLedger::default() };
+    if let Some(ledger) = js::parse(&text).ok().as_ref().and_then(decode_ledger) {
+        if !platform.is_windows() {
+            let _ = uninterrupted(|| set_mode(file, 0o600));
         }
-        Some(Err(_)) => return LoadedLedger::unreadable(),
-        _ => {}
+        return LoadedLedger { ledger, ..LoadedLedger::default() };
     }
     let name = format!("usage-ledger.{}.bad.json", now_ms());
     let aside = path::join(&[path::dirname(file), &name]);

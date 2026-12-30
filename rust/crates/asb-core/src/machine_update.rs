@@ -97,7 +97,7 @@ pub fn program_archive(system: &str) -> String {
 
 /// The SHA-256 of the archive of a system in the text of `PROGRAM_HASHES`.
 pub fn archive_hash(hashes: &[u8], system: &str) -> Option<String> {
-    let hashes = js::read_lossless(&String::from_utf8_lossy(hashes)).ok()?;
+    let hashes = js::parse_lossless(&String::from_utf8_lossy(hashes)).ok()?;
     text_of(hashes.get(system))
 }
 

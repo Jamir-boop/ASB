@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 
 use asb_core::folder::read_dir_entries;
-use asb_core::js::{self, number_text};
+use asb_core::js;
 use asb_core::machine_update::{PROGRAM_HASHES, PROGRAM_SYSTEMS, program_archive, sha256_hex, unpack_program};
 use asb_core::package_files::{RUNTIME_FILES, bridge_program, panel_files, program_names};
 use asb_core::path::posix::{basename, dirname, join};
@@ -226,7 +226,7 @@ impl Build<'_> {
 
     /// Packs these names of a folder, with fixed times and owners. The errors of `tar` also go to stderr at once.
     fn tar(&self, options: &[&str], archive: &str, folder: &str, names: &[&str]) -> io::Result<()> {
-        let time = format!("--mtime=@{}", number_text(self.epoch));
+        let time = format!("--mtime=@{}", self.epoch);
         let fixed = ["--sort=name", &time, "--owner=0", "--group=0", "--numeric-owner"];
         let args = [options, &fixed, &["-cf", archive, "-C", folder], names].concat();
         let result = self.run("tar", &args);
@@ -378,7 +378,7 @@ pub fn build(options: &BuildOptions) -> io::Result<Vec<String>> {
     // shortcut: when this folder cannot be made, the temporary one is not deleted.
     create_dir(options.output_dir, 0o777)?;
     let mut env = options.env.clone();
-    env.insert("SOURCE_DATE_EPOCH".into(), number_text(epoch));
+    env.insert("SOURCE_DATE_EPOCH".into(), epoch.to_string());
     let build = Build { options, release, epoch, temporary, env };
     let packages = build.write_packages();
     remove_all(&build.temporary)?;

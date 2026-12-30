@@ -241,11 +241,11 @@ mod unix {
             return refuse(format!("Invalid registry JSON: {file}"));
         };
         let is_good = if is_key {
-            TOKEN.is_match(&js::try_string_of(&row["peerToken"]).map_err(io::Error::other)?)
+            TOKEN.is_match(&js::string_of(&row["peerToken"]))
         } else {
             const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
             let pid = row["pid"].as_f64().filter(|pid| pid.fract() == 0.0 && pid.abs() <= MAX_SAFE_INTEGER);
-            pid.is_some_and(|pid| name == format!("{}.json", js::number_text(pid)))
+            pid.is_some_and(|pid| name == format!("{}.json", pid))
         };
         if !is_good {
             return refuse(format!("Invalid registry entry: {file}"));

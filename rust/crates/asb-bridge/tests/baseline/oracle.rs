@@ -90,7 +90,7 @@ fn oracle_names_and_addresses() {
     each("names", 1, |row| vec![peer::bridge_name_base(str(&row[0]), row[1].as_str(), str(&row[2])).into()]);
     each("addresses", 1, |row| vec![peer::peer_address(str(&row[0])).into()]);
     each("paths", 2, |row| match peer::socket_path(str(&row[0])) {
-        Ok(path) => vec![js::stringify(&path.into()).into(), Value::Null],
+        Ok(path) => vec![js::stringify(&path).into(), Value::Null],
         Err(error) => vec![Value::Null, error.to_string().into()],
     });
     each("keyNames", 1, |row| vec![platform::key_name(7, str(&row[0])).into()]);
@@ -98,7 +98,7 @@ fn oracle_names_and_addresses() {
         let path = str(&row[0]);
         let peer = platform::check_peer_socket(path, Platform::Windows).err().map(|error| error.to_string());
         match platform::outbox_path(path, Platform::Windows) {
-            Ok(path) => vec![js::stringify(&path.into()).into(), Value::Null, peer.into()],
+            Ok(path) => vec![js::stringify(&path).into(), Value::Null, peer.into()],
             Err(error) => vec![Value::Null, error.to_string().into(), peer.into()],
         }
     });

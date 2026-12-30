@@ -202,7 +202,7 @@ fn withdraw_row(sessions: &str, file: &str) -> io::Result<()> {
         return Ok(());
     }
     remove_file(file)?;
-    let start = format!("{}.", js::number_text(*pid));
+    let start = format!("{}.", pid);
     for other in entries(sessions)? {
         if other.file_type.is_file() && other.name.starts_with(&start) && other.name.ends_with(".key") {
             remove_file(path::join(&[sessions, &other.name]))?;

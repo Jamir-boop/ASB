@@ -174,7 +174,7 @@ pub(crate) fn jsonl(records: &[Value]) -> String {
 /// `{ id, provider: 'codex', nativeUnread: null, ...signals, lifecycleRunning: signals.agentRunning }` of these rollout records
 pub(crate) fn codex(records: &[Value]) -> Value {
     let RolloutSignals { lifecycle, questions, latest_user_message_at_ms, latest_agent_final_at_ms, .. } =
-        parse_rollout_signals(&jsonl(records)).unwrap();
+        parse_rollout_signals(&jsonl(records));
     json!({
         "id": ID, "provider": "codex", "nativeUnread": null,
         "lifecycleRunning": lifecycle.agent_running,

@@ -18,7 +18,7 @@ use crate::claude::desktop::default_claude_projects_dir;
 use crate::claude::envelope::{Envelope, parse_cross_session_envelope};
 use crate::data_cache::{StatSignature, path_signature};
 use crate::folder::read_dir_entries;
-use crate::js::{self, NoPrimitive};
+use crate::js;
 use crate::message_text::{body_hash, cut_text};
 use crate::path;
 use crate::platform::Platform;
@@ -164,12 +164,6 @@ impl From<io::Error> for Unreadable {
     }
 }
 
-impl From<NoPrimitive> for Unreadable {
-    fn from(_: NoPrimitive) -> Self {
-        Self
-    }
-}
-
 /// A message as its line has it.
 struct Message {
     id: String,
@@ -179,43 +173,38 @@ struct Message {
     body: String,
 }
 
-fn content_text(content: &Value) -> Result<String, NoPrimitive> {
-    let Value::Array(items) = content else { return Ok(content.as_str().unwrap_or_default().to_owned()) };
+fn content_text(content: &Value) -> String {
+    let Value::Array(items) = content else { return content.as_str().unwrap_or_default().to_owned() };
     let texts = items.iter().filter(|item| item["type"] == "text").map(|item| match &item["text"] {
-        text if js::truthy(text) => js::try_string_of(text),
-        _ => Ok("".into()),
+        text if js::truthy(text) => js::string_of(text),
+        _ => "".into(),
     });
-    Ok(texts.collect::<Result<Vec<_>, _>>()?.join("\n"))
+    texts.collect::<Vec<_>>().join("\n")
 }
 
-fn sent_message(item: &Value, session: &Value, at_ms: f64) -> Result<Option<Message>, NoPrimitive> {
+fn sent_message(item: &Value, session: &Value, at_ms: f64) -> Option<Message> {
     static TOOL_NAME: LazyLock<Regex> = LazyLock::new(|| pattern("(?:SendMessage|send_message)$"));
     static AGENT: LazyLock<Regex> = LazyLock::new(|| pattern("^a[0-9a-f]{16}$"));
-    if item["type"] != "tool_use" || !TOOL_NAME.is_match(&js::try_string_of(&item["name"])?) {
-        return Ok(None);
+    if item["type"] != "tool_use" || !TOOL_NAME.is_match(&js::string_of(&item["name"])) {
+        return None;
     }
     let input = &item["input"];
     let id = item["id"].as_str().filter(|id| !id.is_empty());
     let body = input["message"].as_str().map(js::trim).filter(|body| !body.is_empty());
     let to = if input["to"].is_null() { &input["session_id"] } else { &input["to"] };
     let to = to.as_str().filter(|to| !to.is_empty() && *to != "main" && !AGENT.is_match(to));
-    let (Some(id), Some(body), Some(to)) = (id, body, to) else { return Ok(None) };
+    let (Some(id), Some(body), Some(to)) = (id, body, to) else { return None };
     // A socket address changes with each start and names no session: keep only its kind, so no path goes to the group.
     let is_socket = to.starts_with("uds:");
     let is_session = is_uuid(to) || strip_local(to).is_some_and(is_uuid);
-    // A half of an emoji at the cut is U+FFFD (D-24 of the allowed differences): the label is only shown.
-    let label = if is_socket || is_session { "".into() } else { js::utf16_slice(to, 0, Some(120)) };
-    Ok(Some(Message {
+    let label = if is_socket || is_session { "" } else { js::utf16_slice(to, 0, Some(120)) };
+    Some(Message {
         id: format!("claude:{id}"),
         direction: Direction::Out,
-        names: Names {
-            from: session.clone(),
-            to: if is_socket { "uds:" } else { to }.into(),
-            label: label.into_owned(),
-        },
+        names: Names { from: session.clone(), to: if is_socket { "uds:" } else { to }.into(), label: label.to_owned() },
         at_ms,
         body: body.to_owned(),
-    }))
+    })
 }
 
 /// The rest of a text with `local_` in any case.
@@ -224,10 +213,10 @@ fn strip_local(text: &str) -> Option<&str> {
 }
 
 /// The messages of one transcript record.
-fn messages_of(event: &Value, owner: &str) -> Result<Vec<Message>, NoPrimitive> {
-    let Some(timestamp) = event.get("timestamp") else { return Ok(Vec::new()) };
-    let Some(at_ms) = js::date_parse(&js::try_string_of(timestamp)?).map(|at_ms| at_ms as f64) else {
-        return Ok(Vec::new());
+fn messages_of(event: &Value, owner: &str) -> Vec<Message> {
+    let Some(timestamp) = event.get("timestamp") else { return Vec::new() };
+    let Some(at_ms) = js::date_parse(&js::string_of(timestamp)).map(|at_ms| at_ms as f64) else {
+        return Vec::new();
     };
     let session = match &event["sessionId"] {
         session if js::truthy(session) => session.clone(),
@@ -235,10 +224,10 @@ fn messages_of(event: &Value, owner: &str) -> Result<Vec<Message>, NoPrimitive> 
     };
     let content = &event["message"]["content"];
     if let Some(items) = content.as_array().filter(|_| event["type"] == "assistant") {
-        return items.iter().filter_map(|item| sent_message(item, &session, at_ms).transpose()).collect();
+        return items.iter().filter_map(|item| sent_message(item, &session, at_ms)).collect();
     }
     let envelope = if event["type"] == "user" && event["isMeta"] == true {
-        parse_cross_session_envelope(js::trim(&content_text(content)?), 199)
+        parse_cross_session_envelope(js::trim(&content_text(content)), 199)
     } else if event["type"] == "attachment" && event["attachment"]["type"] == "queued_command" {
         let prompt = js::trim(event["attachment"]["prompt"].as_str().unwrap_or_default());
         Some(prompt)
@@ -248,28 +237,27 @@ fn messages_of(event: &Value, owner: &str) -> Result<Vec<Message>, NoPrimitive> 
         None
     };
     let id = event["uuid"].as_str().filter(|id| !id.is_empty());
-    let (Some(Envelope { sender, name, body }), Some(id)) = (envelope, id) else { return Ok(Vec::new()) };
-    Ok(vec![Message {
+    let (Some(Envelope { sender, name, body }), Some(id)) = (envelope, id) else { return Vec::new() };
+    vec![Message {
         id: format!("claude:{id}"),
         direction: Direction::In,
         names: Names { from: sender.into(), to: session, label: name },
         at_ms,
         body,
-    }])
+    }]
 }
 
 /// Adds the IDs of the messages that a tool result calls failed.
-fn add_failed(failed: &mut HashSet<String>, event: &Value) -> Result<(), NoPrimitive> {
+fn add_failed(failed: &mut HashSet<String>, event: &Value) {
     let items = event["message"]["content"].as_array().filter(|_| event["type"] == "user");
     for item in items.into_iter().flatten().filter(|item| item["type"] == "tool_result") {
         if event["toolUseResult"]["success"] == false
-            || content_text(&item["content"])?.starts_with("{\"success\":false")
+            || content_text(&item["content"]).starts_with("{\"success\":false")
         {
-            let id = item.get("tool_use_id").map_or(Ok("undefined".into()), js::try_string_of)?;
+            let id = item.get("tool_use_id").map_or("undefined".into(), js::string_of);
             failed.insert(format!("claude:{id}"));
         }
     }
-    Ok(())
 }
 
 fn owner_of(file: &str) -> &str {
@@ -303,7 +291,7 @@ impl Entry {
         let Some(event) = Some(line).filter(|line| MESSAGE.is_match(line)).and_then(|line| js::parse(line).ok()) else {
             return Ok(());
         };
-        let messages = messages_of(&event, owner)?.into_iter().filter(|message| message.at_ms >= since_ms);
+        let messages = messages_of(&event, owner).into_iter().filter(|message| message.at_ms >= since_ms);
         self.rows.extend(messages.map(|message| Row {
             id: message.id,
             direction: message.direction,
@@ -313,7 +301,8 @@ impl Entry {
             length: (end - start) as u64,
             names: Some(message.names),
         }));
-        Ok(add_failed(&mut self.failed, &event)?)
+        add_failed(&mut self.failed, &event);
+        Ok(())
     }
 }
 
@@ -559,8 +548,8 @@ impl ClaudeMessages {
             return None;
         }
         let event = js::parse(&buffer_text(&bytes).ok()?).ok()?;
-        let messages = messages_of(&event, owner_of(&place.file)).ok()?;
-        messages.into_iter().find(|message| message.id == id).filter(|message| hash == body_hash(&message.body))
+        let mut messages = messages_of(&event, owner_of(&place.file)).into_iter();
+        messages.find(|message| message.id == id).filter(|message| hash == body_hash(&message.body))
     }
 
     /// The body of a message, cut to the limit; `None` when its line changed.

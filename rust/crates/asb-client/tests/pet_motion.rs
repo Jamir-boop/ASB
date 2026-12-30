@@ -8,7 +8,6 @@ use asb_client::logic::pets::{
     PET_FRAMES, Pet, PetEnd, PetPhase, PetRun, load_pets, pet_box, pet_envelope, pet_particles, pet_plan, pet_pose,
     pet_tints,
 };
-use asb_core::js::number_text;
 use asb_core::machine_update::sha256_hex;
 use serde_json::{Map, Value, json};
 
@@ -24,7 +23,7 @@ const CASES: [([i32; 3], [i32; 3], i32); 4] = [
 
 fn runs_text(runs: &[PetRun]) -> String {
     let run = |PetRun { color, x, y, width }: &PetRun| {
-        let [x, y, width] = [x, y, width].map(|number| number_text(*number));
+        let [x, y, width] = [x, y, width].map(|number| number.to_string());
         format!("{},{x},{y},{width};", color.as_deref().unwrap_or("A"))
     };
     runs.iter().map(run).collect()

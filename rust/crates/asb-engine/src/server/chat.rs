@@ -199,7 +199,7 @@ impl Inner {
         let machine_id = row.text(key::MACHINE_ID);
         let prefix = format!("m:{machine_id}:").len();
         let mut path = Serializer::new(String::new());
-        path.append_pair("threadId", &utf16_slice(row.text(key::ID), prefix.cast_signed(), None));
+        path.append_pair("threadId", utf16_slice(row.text(key::ID), prefix.cast_signed(), None));
         if !is_phone {
             path.append_pair("board", "1");
         }

@@ -15,7 +15,7 @@ use super::page::{
 use crate::claude::registry::is_phone_name;
 use crate::codex::rollout::read_compressed_lines;
 use crate::data_cache::{StatSignature, path_signature};
-use crate::js::{self, NoPrimitive};
+use crate::js;
 use crate::limits::{CHAT_HISTORY_LIMIT, MESSAGE_TEXT_LIMIT};
 use crate::message_text::cut_text;
 use crate::runtime_text::SystemCall as _;
@@ -82,7 +82,7 @@ fn rollout_page(file: &str, stat: &StatSignature, options: &ChatOptions) -> Resu
     read_file_page(file, stat, options, |bytes, offset| {
         let mut parser = Parser::new(|position| position.to_string());
         for (start, line) in text_lines(bytes, offset) {
-            parser.line(&line, start)?;
+            parser.line(&line, start);
         }
         let (turns, dropped) = parser.finish();
         Ok((turns.into_iter().map(|turn| turn.item(options.tools)).collect(), dropped))
@@ -243,41 +243,40 @@ impl Parser {
     }
 
     /// One rollout line. A line without one of these record types is not parsed: tool output and other lines never reach the JSON parser.
-    fn line(&mut self, text: &str, position: u64) -> Result<(), NoPrimitive> {
+    fn line(&mut self, text: &str, position: u64) {
         static RECORD_MARKER: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r#""(?:user_message|agent_message|item_completed)""#).expect("a constant pattern")
         });
         self.position = position;
         if !RECORD_MARKER.is_match(text) {
-            return Ok(());
+            return;
         }
-        let Ok(record) = js::parse(text) else { return Ok(()) };
+        let Ok(record) = js::parse(text) else { return };
         if record["type"] != "event_msg" {
-            return Ok(());
+            return;
         }
         let payload = &record["payload"];
         let at_ms = || time_of(record.get("timestamp"));
         match (payload["type"].as_str(), payload["message"].as_str()) {
-            (Some("user_message"), Some(message)) => self.add_user(Shape::Old, message, at_ms()?),
-            (Some("agent_message"), Some(message)) => self.add_assistant(Shape::Old, message, at_ms()?),
-            (Some("item_completed"), _) => self.item(&payload["item"], at_ms)?,
+            (Some("user_message"), Some(message)) => self.add_user(Shape::Old, message, at_ms()),
+            (Some("agent_message"), Some(message)) => self.add_assistant(Shape::Old, message, at_ms()),
+            (Some("item_completed"), _) => self.item(&payload["item"], at_ms),
             _ => {}
         }
-        Ok(())
     }
 
-    fn item(&mut self, item: &Value, at_ms: impl Fn() -> Result<f64, NoPrimitive>) -> Result<(), NoPrimitive> {
+    fn item(&mut self, item: &Value, at_ms: impl Fn() -> f64) {
         let is_bridge = |field: &str| item[field] == "asb_bridge";
         match item["type"].as_str() {
-            Some("UserMessage") => self.add_user(Shape::New, &content_text(&item["content"], &["text"]), at_ms()?),
+            Some("UserMessage") => self.add_user(Shape::New, &content_text(&item["content"], &["text"]), at_ms()),
             // phase (`commentary`/`final_answer`) does not matter: any AgentMessage text is assistant text.
             Some("AgentMessage") => {
-                self.add_assistant(Shape::New, &content_text(&item["content"], &["Text", "text"]), at_ms()?);
+                self.add_assistant(Shape::New, &content_text(&item["content"], &["Text", "text"]), at_ms());
             }
             // Codex 0.173 logs a Bridge delivery as the output of the Bridge's own `peer_message` tool: a peer turn when it has the header.
             Some("FunctionCallOutput") if is_bridge("namespace") && item["name"] == "peer_message" => {
                 if let Some(output) = item["output"].as_str().filter(|output| has_peer_prefix(output)) {
-                    self.add_user(Shape::New, output, at_ms()?);
+                    self.add_user(Shape::New, output, at_ms());
                 }
             }
             // A Bridge send_message to the phone row of this session is an assistant turn with its text (the phone is no real peer).
@@ -285,12 +284,11 @@ impl Parser {
                 let arguments = &item["arguments"];
                 let is_reply = arguments["sessionId"].as_str().is_some_and(|id| self.phone_sessions.contains(id));
                 if let Some(text) = arguments["text"].as_str().filter(|_| is_reply) {
-                    self.add_phone_reply(text, at_ms()?);
+                    self.add_phone_reply(text, at_ms());
                 }
             }
             _ => {}
         }
-        Ok(())
     }
 
     fn finish(mut self) -> (VecDeque<CodexTurn>, bool) {
@@ -375,7 +373,8 @@ fn read_packed_turns(file: &str, frame_size: u64) -> Result<PackedTurns, ChatErr
     }
     let mut parser = Parser::new(|position| position_tag(&js::number(position as f64)));
     read_compressed_lines(open_file(file)?, MAX_STREAM_LINE_BYTES, |line, number| {
-        Ok::<_, ChatError>(parser.line(line, number)?)
+        parser.line(line, number);
+        Ok::<_, ChatError>(())
     })?;
     let (turns, dropped) = parser.finish();
     Ok(PackedTurns { turns, dropped, is_pageable: frame_size <= MAX_PACKED_HISTORY_BYTES })

@@ -40,7 +40,7 @@ pub fn parse_cross_session_envelope(text: &str, max_index: usize) -> Option<Enve
         return None;
     }
     let start = js::utf16_slice(envelope, 0, Some(4096));
-    let tag = OPEN_TAG.captures(&start)?;
+    let tag = OPEN_TAG.captures(start)?;
     let attribute = |name: &str| {
         let found = ATTRIBUTE.captures_iter(tag.get(1)?.as_str()).filter(|found| &found[1] == name).last()?;
         Some(found[2].to_owned())
@@ -58,7 +58,7 @@ pub fn parse_cross_session_envelope(text: &str, max_index: usize) -> Option<Enve
     let body = &envelope[tag[0].len()..];
     Some(Envelope {
         sender,
-        name: js::utf16_slice(js::trim(&name), 0, Some(120)).into_owned(),
+        name: js::utf16_slice(js::trim(&name), 0, Some(120)).to_owned(),
         body: body.rfind(END_TAG).map_or("", |end| js::trim(&body[..end])).to_owned(),
     })
 }

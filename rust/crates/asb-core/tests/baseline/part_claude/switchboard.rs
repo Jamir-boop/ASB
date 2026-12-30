@@ -20,7 +20,7 @@ fn result(offset: i64, extra: Value) -> Value {
 
 /// The session with no transcript.
 fn unread(session: &Value) -> Thread {
-    normalize_claude_desktop_code_session(session, &RootSignals::default(), 0.0, NOW).unwrap()
+    normalize_claude_desktop_code_session(session, &RootSignals::default(), 0.0, NOW)
 }
 
 /// The end of the last turn of the group: its kind and its time.

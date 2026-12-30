@@ -601,7 +601,7 @@ fn the_switchboard_gives_the_bridge_coverage_the_rows_and_the_machine() {
 fn successful_opens_acknowledge_question_and_native_attention_without_changing_execution_also_after_a_restart() {
     run(async {
         let records = [codex_question("request_user_input_async", "attention"), codex_event("task_started", 1)];
-        assert!(parse_rollout_signals(&jsonl(&records)).unwrap().questions.awaiting_user_input);
+        assert!(parse_rollout_signals(&jsonl(&records)).questions.awaiting_user_input);
         let home = Home::new();
         let data_dir = home.at(".codex");
         let thread = |is_native: bool, final_at_ms: i64| {

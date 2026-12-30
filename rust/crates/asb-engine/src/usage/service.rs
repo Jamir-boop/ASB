@@ -415,10 +415,7 @@ struct ScanJob {
 
 /// The size and change time of a database file; `null` for a missing one.
 fn stat_text(file: &str) -> String {
-    path_signature(file).map_or_else(
-        |_| "null".to_owned(),
-        |info| format!("{}:{}", js::number_text(info.size), js::number_text(info.mtime_ms)),
-    )
+    path_signature(file).map_or_else(|_| "null".to_owned(), |info| format!("{}:{}", info.size, info.mtime_ms))
 }
 
 impl ScanJob {

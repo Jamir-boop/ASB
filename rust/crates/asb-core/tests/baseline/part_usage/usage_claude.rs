@@ -190,6 +190,6 @@ fn the_scan_tags_claude_records_at_or_after_its_tier_start_and_keeps_the_1_hour_
 fn a_time_that_is_no_text_or_no_time_gives_no_record() {
     let line = claude_line("msg_1", None, "text", 1);
     for time in ["\"bad\"", "5", "null", "\"\""] {
-        assert_eq!(parse_claude_line(&line.replace(&js::stringify(&TIME.into()), time), None), []);
+        assert_eq!(parse_claude_line(&line.replace(&js::stringify(TIME), time), None), []);
     }
 }

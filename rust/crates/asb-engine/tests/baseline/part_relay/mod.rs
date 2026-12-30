@@ -84,7 +84,7 @@ fn text_of(value: &Lossless) -> String {
 }
 
 fn read_json(text: &str) -> Lossless {
-    js::read_lossless(text).unwrap_or_else(|error| panic!("{error}: {text}"))
+    js::parse_lossless(text).unwrap_or_else(|error| panic!("{error}: {text}"))
 }
 
 /// `[status, body]`

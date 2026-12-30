@@ -4,7 +4,6 @@
 use std::fmt;
 use std::io;
 
-use crate::js::NoPrimitive;
 use crate::runtime_text::sqlite_message;
 
 pub mod agy;
@@ -59,11 +58,5 @@ impl From<io::Error> for ChatError {
 impl From<rusqlite::Error> for ChatError {
     fn from(error: rusqlite::Error) -> Self {
         Self::new(sqlite_message(&error))
-    }
-}
-
-impl From<NoPrimitive> for ChatError {
-    fn from(error: NoPrimitive) -> Self {
-        Self::new(error.to_string())
     }
 }

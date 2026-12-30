@@ -14,7 +14,7 @@ use crate::focus::{
     kitty_ancestor, kitty_focus_target,
 };
 use crate::folder::{FolderEntry, read_dir_entries, read_dir_sorted};
-use crate::js::{self, NoPrimitive};
+use crate::js;
 use crate::opener::OpenError;
 use crate::path;
 use crate::platform::{Env, Platform, env_text};
@@ -234,30 +234,15 @@ fn apply_live(thread: &mut Thread, record: &PiRecord, now_ms: i64, can_focus: bo
     }
 }
 
-/// A first line that is no JSON, or a time that JavaScript cannot read as a text. The file is read again at each scan.
-struct UnreadableSession;
-
-impl From<js::JsonSyntaxError> for UnreadableSession {
-    fn from(_: js::JsonSyntaxError) -> Self {
-        Self
-    }
-}
-
-impl From<NoPrimitive> for UnreadableSession {
-    fn from(_: NoPrimitive) -> Self {
-        Self
-    }
-}
-
 /// `Date.parse(entry.timestamp) || 0`
-fn timestamp(entry: &Value) -> Result<f64, NoPrimitive> {
-    let Some(timestamp) = entry.get("timestamp") else { return Ok(0.0) };
-    Ok(js::date_parse(&js::try_string_of(timestamp)?).unwrap_or(0) as f64)
+fn timestamp(entry: &Value) -> f64 {
+    let Some(timestamp) = entry.get("timestamp") else { return 0.0 };
+    js::date_parse(&js::string_of(timestamp)).unwrap_or(0) as f64
 }
 
-/// The row of a session file, or `None` for a file with no good header. A lone surrogate in the ID is U+FFFD, so two IDs that differ only there
+/// The row of a session file, or `None` for a file with no good header. A first line that is no JSON is an error, and the file is read again at each scan. A lone surrogate in the ID is U+FFFD, so two IDs that differ only there
 /// are one ID (D-37). Pi makes UUIDs.
-fn parse_session(text: &str, file: &str, mtime_ms: f64) -> Result<Option<Thread>, UnreadableSession> {
+fn parse_session(text: &str, file: &str, mtime_ms: f64) -> serde_json::Result<Option<Thread>> {
     let mut lines = text.split('\n');
     let header = js::parse(lines.next().unwrap_or_default())?;
     let text_of = |key: &str| header.get(key).and_then(Value::as_str);
@@ -270,7 +255,7 @@ fn parse_session(text: &str, file: &str, mtime_ms: f64) -> Result<Option<Thread>
     let (mut title, mut model, mut updated_at_ms, mut closed) = (String::new(), String::new(), 0.0, false);
     for line in lines {
         let Ok(entry) = js::parse(line) else { continue };
-        let at_ms = timestamp(&entry)?;
+        let at_ms = timestamp(&entry);
         if at_ms != 0.0 {
             updated_at_ms = at_ms;
         }
@@ -318,7 +303,7 @@ fn parse_session(text: &str, file: &str, mtime_ms: f64) -> Result<Option<Thread>
         cwd: cwd.to_owned(),
         project_name: project_name_from_cwd(cwd, "Pi").to_owned(),
         model,
-        created_at_ms: timestamp(&header)?,
+        created_at_ms: timestamp(&header),
         updated_at_ms,
         transcript_activity_at_ms: updated_at_ms,
         pi_status: Some(ThreadStatus { state, reason: reason.to_owned() }),

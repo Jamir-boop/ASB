@@ -208,8 +208,7 @@ impl CodexReader {
         if options.codex_native_read_enabled {
             for (thread, row) in threads.iter_mut().zip(&rows) {
                 let [account_id, user_id] = ["creator_account_id", "creator_user_id"].map(|name| column(row, name));
-                let read = codex_native_read_status(&thread.id, account_id, user_id, &inputs.global_state)
-                    .map_err(|error| LoadError::new(error.to_string()))?;
+                let read = codex_native_read_status(&thread.id, account_id, user_id, &inputs.global_state);
                 thread.native_unread = read.native_unread;
                 thread.read_status = read.read_status.to_owned();
             }

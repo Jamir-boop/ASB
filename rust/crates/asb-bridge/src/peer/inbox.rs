@@ -89,7 +89,7 @@ async fn serve(mut connection: ServerConnection, token: Option<Rc<str>>, receive
             if js::utf16_len(&line) > MAX_LINE_LENGTH {
                 return;
             }
-            let value = js::read_lossless(&line);
+            let value = js::parse_lossless(&line);
             if !is_open {
                 is_open = value.is_ok_and(|value| authorized(&value, token.as_deref().unwrap_or_default()));
                 if !is_open {

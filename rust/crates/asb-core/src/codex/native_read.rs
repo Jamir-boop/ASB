@@ -5,23 +5,17 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::js::{self, JsonSyntaxError, NoPrimitive};
+use crate::js;
 use crate::references::is_uuid;
 
 /// The local host in the unread lists: `local:` and the SHA-256 of `["local","local",null]`.
 const LOCAL_READ_HOST: &str = "local:092af2cb59bdd804c6f7f1cd1d85464b682974e43cd517397d25510024034d1c";
 
 /// The part of `.codex-global-state.json` that ASB reads. The file has about 1 MB, so ASB keeps only this.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GlobalState {
-    /// `None` when the state cannot prove what is read. The error is for the first thread that asks, as in the baseline.
-    unread: Result<Option<UnreadThreads>, NoPrimitive>,
-}
-
-impl Default for GlobalState {
-    fn default() -> Self {
-        Self { unread: Ok(None) }
-    }
+    /// `None` when the state cannot prove what is read.
+    unread: Option<UnreadThreads>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,21 +32,16 @@ pub struct NativeRead {
     pub read_status: &'static str,
 }
 
-pub fn parse_codex_global_state(text: &str) -> Result<GlobalState, JsonSyntaxError> {
+pub fn parse_codex_global_state(text: &str) -> serde_json::Result<GlobalState> {
     let state = js::parse(text)?;
-    Ok(GlobalState { unread: state.get("electron-thread-read-state-v1").map_or(Ok(None), unread_threads) })
+    Ok(GlobalState { unread: state.get("electron-thread-read-state-v1").and_then(unread_threads) })
 }
 
 /// One identity, format version 1, and a list with only thread IDs: every other state proves nothing.
-fn unread_threads(state: &Value) -> Result<Option<UnreadThreads>, NoPrimitive> {
-    let Some((identity, ids)) = local_list(state) else { return Ok(None) };
-    for id in ids {
-        if !is_uuid(&js::try_string_of(id)?) {
-            return Ok(None);
-        }
-    }
+fn unread_threads(state: &Value) -> Option<UnreadThreads> {
+    let (identity, ids) = local_list(state).filter(|(_, ids)| ids.iter().all(|id| is_uuid(&js::string_of(id))))?;
     let thread_ids = ids.iter().filter_map(Value::as_str).map(str::to_owned).collect();
-    Ok(Some(UnreadThreads { identity: identity.to_owned(), thread_ids }))
+    Some(UnreadThreads { identity: identity.to_owned(), thread_ids })
 }
 
 /// The one identity of the state, and its list for the local host.
@@ -73,24 +62,18 @@ fn local_list(state: &Value) -> Option<(&str, &[Value])> {
 }
 
 /// The mark of a thread of this account and user, which are columns of its row. The thread ID must agree in letter case.
-pub fn codex_native_read_status(
-    id: &str,
-    account_id: &Value,
-    user_id: &Value,
-    state: &GlobalState,
-) -> Result<NativeRead, NoPrimitive> {
+pub fn codex_native_read_status(id: &str, account_id: &Value, user_id: &Value, state: &GlobalState) -> NativeRead {
     let unknown = NativeRead { native_unread: None, read_status: "unknown" };
     if !js::truthy(account_id) || !js::truthy(user_id) {
-        return Ok(unknown);
+        return unknown;
     }
-    let unread = state.unread.as_ref().map_err(|error| *error)?.as_ref();
-    Ok(match unread.filter(|unread| unread.identity == creator_identity(account_id, user_id)) {
+    match state.unread.as_ref().filter(|unread| unread.identity == creator_identity(account_id, user_id)) {
         Some(unread) if unread.thread_ids.contains(id) => {
             NativeRead { native_unread: Some(true), read_status: "unread" }
         }
         Some(_) => NativeRead { native_unread: Some(false), read_status: "read" },
         None => unknown,
-    })
+    }
 }
 
 fn creator_identity(account_id: &Value, user_id: &Value) -> String {

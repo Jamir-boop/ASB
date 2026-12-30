@@ -444,7 +444,7 @@ fn split_item(item: &Units) -> (Units, Option<Group>) {
 impl Store {
     fn read(file: &str) -> Self {
         let mut store = Self::default();
-        let value = read_text(file).ok().and_then(|text| js::read_lossless(&text).ok()).unwrap_or(Lossless::Null);
+        let value = read_text(file).ok().and_then(|text| js::parse_lossless(&text).ok()).unwrap_or(Lossless::Null);
         let Some(Lossless::Object(cards)) = value.get("entries") else { return store };
         if value.get("version") != Some(&Lossless::Number(1.0)) {
             return store;
@@ -897,7 +897,7 @@ impl BoardSync {
         }
         self.ready().await;
         let since = self.0.store.borrow().since.get(machine_id).copied().unwrap_or_default();
-        let path = format!("/peer/v2/board?since={}", js::number_text(since));
+        let path = format!("/peer/v2/board?since={}", since);
         let call = MemberCall { body: None, timeout_ms: 5_000, max_bytes: None };
         let reply = self.0.options.group.fetch_member(machine_id, &path, call).await;
         // Sync off there (409), or a bad reply: nothing to merge.

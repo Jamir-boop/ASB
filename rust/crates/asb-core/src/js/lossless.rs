@@ -1,7 +1,6 @@
 use indexmap::IndexMap;
 use serde_json::Value;
 
-use super::number::non_finite_of;
 use super::{Units, number};
 
 /// JSON of another program that ASB gives back or writes again, with each lone surrogate. It is not a `Value`, so no normal writer or compare
@@ -66,9 +65,6 @@ impl Lossless {
     }
 
     fn build(value: Value, units: fn(&str) -> Units) -> Self {
-        if let Some(number) = non_finite_of(&value) {
-            return Self::Number(number);
-        }
         match value {
             Value::Null => Self::Null,
             Value::Bool(value) => Self::Bool(value),

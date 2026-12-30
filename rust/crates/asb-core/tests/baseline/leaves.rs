@@ -118,7 +118,7 @@ fn references_are_the_texts_of_the_baseline() {
 #[test]
 fn classification_and_connector_accounts_have_the_results_of_the_baseline() {
     each("subagentInfo", |arguments| {
-        let info = classification::subagent_info(arguments[0].as_object().unwrap()).unwrap();
+        let info = classification::subagent_info(arguments[0].as_object().unwrap());
         json!({
             "isSubagent": info.is_subagent,
             "parentThreadId": info.parent_thread_id,

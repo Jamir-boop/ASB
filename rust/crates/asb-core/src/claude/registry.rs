@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::{lock, pattern};
 use crate::data_cache::{StatSignature, path_signature, stat_signature};
 use crate::folder::read_dir_sorted;
-use crate::js::{self, Lossless, NoPrimitive, Units};
+use crate::js::{self, Lossless, Units};
 use crate::path;
 use crate::platform::Platform;
 use crate::platform_paths::strip_windows_verbatim_path;
@@ -262,8 +262,7 @@ impl ClaudeRegistry {
             let parsed = self.parse_files(key, &files, io);
             for file in &files {
                 let (Some(parsed), Some(pid)) = (parsed.get(file), file_pid(file)) else { continue };
-                let live = live_record(&parsed.record, pid, windows, io, &pipes).map_err(io::Error::other)?;
-                if let Some(live) = live {
+                if let Some(live) = live_record(&parsed.record, pid, windows, io, &pipes) {
                     records.insert((live.pid, live.proc_start.clone()), live);
                 }
             }
@@ -354,21 +353,15 @@ fn file_pid(file: &str) -> Option<u32> {
     RECORD_NAME.captures(file)?[1].parse().ok()
 }
 
-fn live_record(
-    record: &RegistryRecord,
-    pid: u32,
-    windows: bool,
-    io: &RegistryIo,
-    pipes: &Pipes,
-) -> Result<Option<LiveRecord>, NoPrimitive> {
+fn live_record(record: &RegistryRecord, pid: u32, windows: bool, io: &RegistryIo, pipes: &Pipes) -> Option<LiveRecord> {
     let (record, name) = (&record.value, &record.name);
     let text = |key: &str| record.get(key).and_then(Value::as_str);
     let own_text = |key: &str| text(key).map(str::to_owned);
     let time = |key: &str| record.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-    let (Some(name), Some(session_id)) = (name, text("sessionId")) else { return Ok(None) };
-    let Some(proc_start) = record.get("procStart").filter(|start| !start.is_null()) else { return Ok(None) };
+    let (Some(name), Some(session_id)) = (name, text("sessionId")) else { return None };
+    let proc_start = record.get("procStart").filter(|start| !start.is_null())?;
     if record.get("pid").and_then(Value::as_f64) != Some(f64::from(pid)) {
-        return Ok(None);
+        return None;
     }
     let address = text("messagingSocketPath");
     let start = if windows {
@@ -379,13 +372,13 @@ fn live_record(
             .filter(|_| (io.is_alive)(pid) && pipes.lists(address))
     } else {
         match (io.process_start)(pid) {
-            Some(start) if start == js::try_string_of(proc_start)? => Some(start),
+            Some(start) if start == js::string_of(proc_start) => Some(start),
             _ => None,
         }
     };
-    let Some(proc_start) = start else { return Ok(None) };
+    let proc_start = start?;
     let has_inbox = record.get("peerProtocol").and_then(Value::as_f64) == Some(1.0);
-    Ok(Some(LiveRecord {
+    Some(LiveRecord {
         pid,
         proc_start,
         session_id: session_id.to_owned(),
@@ -402,7 +395,7 @@ fn live_record(
         messaging_socket_path: address
             .filter(|address| has_inbox && (!windows || peer_pipe_name(address).is_some()))
             .map(str::to_owned),
-    }))
+    })
 }
 
 /// `^[0-9]{1,20}$`

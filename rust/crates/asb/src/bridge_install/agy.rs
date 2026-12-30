@@ -217,9 +217,7 @@ fn is_registered(paths: &Paths, shown: &str) -> io::Result<bool> {
     }
     let command = match command {
         None => "undefined".into(),
-        Some(command) => js::try_string_of(&command.to_value())
-            .map_err(|_| io::Error::other("Cannot convert object to primitive value"))?
-            .into_owned(),
+        Some(command) => js::string_of(&command.to_value()).into_owned(),
     };
     Ok(shown == format!("{command} {}", paths.bundle))
 }

@@ -62,7 +62,7 @@ fn the_claude_session_cache_keeps_only_the_fields_that_the_readers_read() {
 }
 
 fn normalize(session: &Value) -> Thread {
-    normalize_claude_desktop_code_session(session, &RootSignals::default(), 0.0, NOW).unwrap()
+    normalize_claude_desktop_code_session(session, &RootSignals::default(), 0.0, NOW)
 }
 
 #[test]

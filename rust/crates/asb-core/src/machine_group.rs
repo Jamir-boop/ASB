@@ -12,7 +12,7 @@ use std::sync::Arc;
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine as _};
 use indexmap::IndexMap;
 
-use crate::js::{self, Lossless, NoPrimitive, Units};
+use crate::js::{self, Lossless, Units};
 use crate::names::{valid_name, valid_phone_name};
 use crate::path;
 use crate::platform::{Env, Platform};
@@ -90,10 +90,10 @@ fn is_hex(text: &str, length: usize) -> bool {
 }
 
 /// The test of a regular expression takes the text of any value, so a number of 16 digits or a list with one good text is an ID too.
-fn is_hex_value(value: Option<&Lossless>, length: usize) -> Result<bool, NoPrimitive> {
+fn is_hex_value(value: Option<&Lossless>, length: usize) -> bool {
     match value {
-        Some(value) => Ok(is_hex(&js::try_string_of(&value.to_value())?, length)),
-        None => Ok(false),
+        Some(value) => is_hex(&js::string_of(&value.to_value()), length),
+        None => false,
     }
 }
 
@@ -143,24 +143,23 @@ impl Member {
         Arc::new(Self { value, machine_id, name: name.to_owned(), fingerprint: fingerprint.to_owned(), port })
     }
 
-    fn read(value: &Lossless, address_ok: AddressOk) -> Result<Option<Self>, NoPrimitive> {
+    fn read(value: &Lossless, address_ok: AddressOk) -> Option<Self> {
         const KEYS: [&str; 7] = ["machineId", "name", "certFingerprint", "addresses", "port", "addedBy", "addedAtMs"];
         let (id, fingerprint) = (value.get("machineId"), value.get("certFingerprint"));
-        if !has_fields(value, &KEYS) || !is_hex_value(id, 16)? {
-            return Ok(None);
+        if !has_fields(value, &KEYS) || !is_hex_value(id, 16) {
+            return None;
         }
-        let Some(name) = text_of(value.get("name")).filter(|name| valid_name(name)) else { return Ok(None) };
-        if !is_hex_value(fingerprint, 64)? {
-            return Ok(None);
+        let name = text_of(value.get("name")).filter(|name| valid_name(name))?;
+        if !is_hex_value(fingerprint, 64) {
+            return None;
         }
         // A list that has the text of an ID is not equal to the start of the fingerprint.
-        let (Some(machine_id), Some(fingerprint)) = (text_of(id), text_of(fingerprint)) else { return Ok(None) };
+        let (Some(machine_id), Some(fingerprint)) = (text_of(id), text_of(fingerprint)) else { return None };
         let port = port_of(value.get("port")).filter(|_| {
             machine_id == machine_id_of(&fingerprint) && valid_addresses(value.get("addresses"), address_ok)
-        });
-        let Some(port) = port else { return Ok(None) };
-        let is_valid = is_hex_value(value.get("addedBy"), 16)? && is_time(value.get("addedAtMs"));
-        Ok(is_valid.then(|| Self { value: value.clone(), machine_id, name, fingerprint, port }))
+        })?;
+        let is_valid = is_hex_value(value.get("addedBy"), 16) && is_time(value.get("addedAtMs"));
+        is_valid.then(|| Self { value: value.clone(), machine_id, name, fingerprint, port })
     }
 
     pub fn addresses(&self) -> &Lossless {
@@ -201,28 +200,28 @@ pub fn machine_id_of(fingerprint: &str) -> &str {
 /// A phone or a tombstone. Its ID can be another value than a text (see `is_hex_value`), and is compared as text.
 type Entry = Arc<Lossless>;
 
-fn removed_entry(value: &Lossless) -> Result<bool, NoPrimitive> {
-    Ok(has_fields(value, &["machineId", "certFingerprint", "removedBy", "removedAtMs"])
-        && is_hex_value(value.get("machineId"), 16)?
-        && is_hex_value(value.get("certFingerprint"), 64)?
-        && is_hex_value(value.get("removedBy"), 16)?
-        && is_time(value.get("removedAtMs")))
+fn removed_entry(value: &Lossless) -> bool {
+    has_fields(value, &["machineId", "certFingerprint", "removedBy", "removedAtMs"])
+        && is_hex_value(value.get("machineId"), 16)
+        && is_hex_value(value.get("certFingerprint"), 64)
+        && is_hex_value(value.get("removedBy"), 16)
+        && is_time(value.get("removedAtMs"))
 }
 
-fn phone_entry(value: &Lossless) -> Result<bool, NoPrimitive> {
-    Ok(has_fields(value, &["deviceId", "name", "tokenHash", "addedBy", "addedAtMs"])
-        && is_hex_value(value.get("deviceId"), 12)?
+fn phone_entry(value: &Lossless) -> bool {
+    has_fields(value, &["deviceId", "name", "tokenHash", "addedBy", "addedAtMs"])
+        && is_hex_value(value.get("deviceId"), 12)
         && text_of(value.get("name")).is_some_and(|name| valid_phone_name(&name))
-        && is_hex_value(value.get("tokenHash"), 64)?
-        && is_hex_value(value.get("addedBy"), 16)?
-        && is_time(value.get("addedAtMs")))
+        && is_hex_value(value.get("tokenHash"), 64)
+        && is_hex_value(value.get("addedBy"), 16)
+        && is_time(value.get("addedAtMs"))
 }
 
-fn removed_phone_entry(value: &Lossless) -> Result<bool, NoPrimitive> {
-    Ok(has_fields(value, &["deviceId", "removedBy", "removedAtMs"])
-        && is_hex_value(value.get("deviceId"), 12)?
-        && is_hex_value(value.get("removedBy"), 16)?
-        && is_time(value.get("removedAtMs")))
+fn removed_phone_entry(value: &Lossless) -> bool {
+    has_fields(value, &["deviceId", "removedBy", "removedAtMs"])
+        && is_hex_value(value.get("deviceId"), 12)
+        && is_hex_value(value.get("removedBy"), 16)
+        && is_time(value.get("removedAtMs"))
 }
 
 /// A paired phone, for the entry of a group.
@@ -323,9 +322,8 @@ impl Group {
         }
     }
 
-    /// The strict check of a loaded group (with `self`) or a received one (without it): `validateGroup`. The error is the one that the baseline throws
-    /// for an ID that is an object with its own `toString`.
-    pub fn read(value: &Lossless, with_self: bool, address_ok: AddressOk) -> Result<Option<Self>, NoPrimitive> {
+    /// The strict check of a loaded group (with `self`) or a received one (without it): `validateGroup`.
+    pub fn read(value: &Lossless, with_self: bool, address_ok: AddressOk) -> Option<Self> {
         let mut keys = vec!["schema", "groupId"];
         keys.extend(LISTS);
         if with_self {
@@ -333,36 +331,34 @@ impl Group {
         }
         let group_id = text_of(value.get("groupId")).filter(|id| is_hex(id, 16));
         let is_group = has_fields(value, &keys) && value.get("schema") == Some(&Lossless::Number(1.0));
-        let Some(group_id) = group_id.filter(|_| is_group) else { return Ok(None) };
+        let group_id = group_id.filter(|_| is_group)?;
         let list = |name: &str, limit: usize| match value.get(name) {
             Some(Lossless::Array(items)) if items.len() <= limit => Some(items),
             _ => None,
         };
-        let entries =
-            |name: &str, limit: usize, check: fn(&Lossless) -> Result<bool, NoPrimitive>, key: fn(&Entry) -> String| {
-                let Some(items) = list(name, limit) else { return Ok(None) };
-                let mut entries: Vec<Entry> = Vec::with_capacity(items.len());
-                for item in items {
-                    if !check(item)? {
-                        return Ok(None);
-                    }
-                    entries.push(Arc::new(item.clone()));
+        let entries = |name: &str, limit: usize, check: fn(&Lossless) -> bool, key: fn(&Entry) -> String| {
+            let items = list(name, limit)?;
+            let mut entries: Vec<Entry> = Vec::with_capacity(items.len());
+            for item in items {
+                if !check(item) {
+                    return None;
                 }
-                Ok(Some(entries).filter(|entries| is_unique(entries, key)))
-            };
-        let Some(items) = list("members", MAX_MEMBERS) else { return Ok(None) };
+                entries.push(Arc::new(item.clone()));
+            }
+            Some(entries).filter(|entries| is_unique(entries, key))
+        };
+        let items = list("members", MAX_MEMBERS)?;
         let mut members = Vec::with_capacity(items.len());
         for item in items {
-            let Some(member) = Member::read(item, address_ok)? else { return Ok(None) };
+            let member = Member::read(item, address_ok)?;
             members.push(Arc::new(member));
         }
         if !is_unique(&members, |member| member.machine_id.clone()) {
-            return Ok(None);
+            return None;
         }
-        let Some(removed) = entries("removed", MAX_TOMBSTONES, removed_entry, removed_key)? else { return Ok(None) };
-        let Some(phones) = entries("phones", MAX_PHONES, phone_entry, device_key)? else { return Ok(None) };
+        let removed = entries("removed", MAX_TOMBSTONES, removed_entry, removed_key)?;
+        let phones = entries("phones", MAX_PHONES, phone_entry, device_key)?;
         let removed_phones = entries("removedPhones", MAX_TOMBSTONES, removed_phone_entry, device_key)?;
-        let Some(removed_phones) = removed_phones else { return Ok(None) };
         if let Lossless::Object(fields) = value {
             keys.sort_by_key(|key| fields.get_index_of(&Units::from(*key)));
         }
@@ -370,31 +366,28 @@ impl Group {
             Self { order: keys, group_id, own: None, members, removed, phones, removed_phones, has_name_first: false };
         let names: Vec<String> = group.active_members().map(|member| member.name.to_lowercase()).collect();
         if !is_unique(&names, String::clone) {
-            return Ok(None);
+            return None;
         }
         if !with_self {
-            return Ok(Some(group));
+            return Some(group);
         }
-        let Some(own) = value.get("self").filter(|own| has_fields(own, &["machineId", "name"])) else {
-            return Ok(None);
-        };
-        if !is_hex_value(own.get("machineId"), 16)? {
-            return Ok(None);
+        let own = value.get("self").filter(|own| has_fields(own, &["machineId", "name"]))?;
+        if !is_hex_value(own.get("machineId"), 16) {
+            return None;
         }
         let (machine_id, name) = (text_of(own.get("machineId")), text_of(own.get("name")));
         let own_member = |id: &String| group.members.iter().any(|member| member.machine_id == *id);
-        let own = name.filter(|name| valid_name(name)).zip(machine_id.filter(own_member));
-        let Some((name, machine_id)) = own else { return Ok(None) };
+        let (name, machine_id) = name.filter(|name| valid_name(name)).zip(machine_id.filter(own_member))?;
         if let Some(Lossless::Object(fields)) = value.get("self") {
             group.has_name_first = fields.get_index_of(&Units::from("name")) == Some(0);
         }
         group.own = Some(Own { machine_id, name });
-        Ok(Some(group))
+        Some(group)
     }
 
     /// The group passes the check of the file.
-    pub fn is_valid(&self, address_ok: AddressOk) -> Result<bool, NoPrimitive> {
-        Self::read(&self.to_json(), true, address_ok).map(|group| group.is_some())
+    pub fn is_valid(&self, address_ok: AddressOk) -> bool {
+        Self::read(&self.to_json(), true, address_ok).is_some()
     }
 
     pub fn to_json(&self) -> Lossless {
@@ -558,7 +551,7 @@ pub fn load_group(file: &str, address_ok: AddressOk) -> io::Result<LoadedGroup> 
         Err(error) => return Err(error),
     };
     let value = js::parse_lossless(&raw).unwrap_or(Lossless::Null);
-    let Some(group) = Group::read(&value, true, address_ok).map_err(io::Error::other)? else {
+    let Some(group) = Group::read(&value, true, address_ok) else {
         let bad = format!("{file}.bad");
         uninterrupted(|| fs::rename(file, &bad)).with_paths("rename", file, &bad)?;
         return Ok(LoadedGroup { group: None, warning: "ASB moved an invalid group.json to group.json.bad." });

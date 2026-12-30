@@ -16,7 +16,7 @@ use crate::agy::screen::pattern;
 use crate::claude::envelope::is_phone_peer;
 use crate::data_cache::{StatSignature, path_signature};
 use crate::folder::is_file;
-use crate::js::{self, Lossless, NoPrimitive};
+use crate::js::{self, Lossless};
 use crate::limits::{CHAT_HISTORY_LIMIT, MAX_CHAT_REPLY_BYTES, MESSAGE_TEXT_LIMIT};
 use crate::message_text::cut_text;
 use crate::path;
@@ -239,9 +239,9 @@ impl Turn {
 }
 
 /// `Date.parse(record.timestamp)`, or 0.
-pub(super) fn time_of(timestamp: Option<&Value>) -> Result<f64, NoPrimitive> {
-    let Some(timestamp) = timestamp else { return Ok(0.0) };
-    Ok(js::date_parse(&js::try_string_of(timestamp)?).unwrap_or(0) as f64)
+pub(super) fn time_of(timestamp: Option<&Value>) -> f64 {
+    let Some(timestamp) = timestamp else { return 0.0 };
+    js::date_parse(&js::string_of(timestamp)).unwrap_or(0) as f64
 }
 
 /// `[...text].slice(0, count).join('')`
@@ -314,7 +314,7 @@ pub(super) struct Scope(String);
 
 impl Scope {
     pub fn new(values: &[Value]) -> Self {
-        Self(js::stringify(&values.into()))
+        Self(js::stringify(values))
     }
 
     /// `chatFileIdentity`: the file, also when it grows.
@@ -334,7 +334,7 @@ impl Scope {
             getrandom::fill(&mut key).expect("the system has a random source");
             key
         });
-        let text = format!("[{},{}]", self.0, js::stringify(&position.into()));
+        let text = format!("[{},{}]", self.0, js::stringify(position));
         let mac = Hmac::<Sha256>::new_from_slice(&*CURSOR_KEY).expect("each key length is good").chain_update(text);
         BASE64_URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
     }
@@ -547,7 +547,7 @@ pub(super) fn read_file_page(
         count: options.count(),
         position: position.as_ref(),
         scope: Some(&scope),
-        through: &js::number_text(end as f64),
+        through: &end.to_string(),
     };
     let check_file = || -> Result<(), ChatError> {
         let current = path_signature(file)?;
