@@ -36,7 +36,7 @@ pub use codex::{CodexResult, has_old_plugin};
 pub use main::{install, main, next_steps, run_bridge_process, uninstall};
 pub use mcode::{McodeStatus, status_mcode};
 pub use opencode::{OpencodeInstall, OpencodePaths, opencode_paths, parse_debug_paths};
-pub use pi::{PiInstall, PiStatus, pi_doctor, status_pi};
+pub use pi::{PiExtension, PiInstall, PiStatus, pi_doctor, status_pi};
 pub use registry::{LinkResult, link_claude_registry};
 pub use skill::{SkillState, skill_state};
 pub use status::{

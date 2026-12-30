@@ -74,7 +74,7 @@ impl Fixture {
         self.make_gemini();
         self.set_hooks("installed", "installed", "installed");
         self.fake.bridge.state.replace(all_apps());
-        self.fake.extensions.replace(Some(vec![PANEL_UUID.to_owned()]));
+        *self.fake.extensions.lock().unwrap() = Some(vec![PANEL_UUID.to_owned()]);
         self.fake.save("phone", &json!({ "enabled": true, "bindAddresses": ["192.168.1.1", "10.0.0.1"] }));
         self.fake.save(
             "connector",
@@ -319,8 +319,8 @@ fn panel_preserves_a_user_folder_and_other_enabled_extensions() {
         assert_eq!(fs::read_to_string(extension.join("mine")).unwrap(), "keep");
     }
     assert_eq!(fixture.results(&["remove", "panel"], 0)[0]["result"], "unchanged");
-    assert_eq!(fixture.fake.panel_calls.take(), ["enable", "disable"]);
-    assert_eq!(*fixture.fake.extensions.borrow(), Some(vec!["other".to_owned()]));
+    assert_eq!(*fixture.fake.panel_changes.lock().unwrap(), 2);
+    assert_eq!(*fixture.fake.extensions.lock().unwrap(), Some(vec!["other".to_owned()]));
 }
 
 #[test]
@@ -348,7 +348,7 @@ fn panel_on_windows_is_unavailable_without_running_commands() {
         json!(results),
         json!([{ "id": "panel", "result": "unavailable", "detail": "Needs GNOME Shell 45 or later." }])
     );
-    assert!(fixture.fake.panel_calls.take().is_empty() && fixture.fake.program_calls.lock().unwrap().is_empty());
+    assert!(fixture.fake.program_calls.lock().unwrap().is_empty());
 }
 
 #[test]

@@ -47,10 +47,17 @@ impl<'a> HookSetup<'a> {
         }
     }
 
-    fn refuse(&self, code: i32, message: &str) -> io::Result<i32> {
+    fn refuse(&self, code: i32, message: &str) -> io::Result<HookReply> {
         (self.error)(message);
-        Ok(code)
+        Ok(HookReply { code, states: Vec::new() })
     }
+}
+
+/// The result of a command: its exit code, and the state or the result of each target.
+#[derive(Debug, PartialEq, Eq)]
+pub struct HookReply {
+    pub code: i32,
+    pub states: Vec<&'static str>,
 }
 
 /// A result that needs the user.
@@ -125,16 +132,16 @@ static CODEX: App = App {
     no_targets: "No Codex homes.",
 };
 
-/// The exit code of `asb agent claude-hook`. `args` start with the action.
-pub fn claude_hook(args: &[String], setup: &HookSetup) -> io::Result<i32> {
+/// `asb agent claude-hook`. `args` start with the action.
+pub fn claude_hook(args: &[String], setup: &HookSetup) -> io::Result<HookReply> {
     hook_setup(&CLAUDE, args, setup)
 }
 
-pub fn codex_hook(args: &[String], setup: &HookSetup) -> io::Result<i32> {
+pub fn codex_hook(args: &[String], setup: &HookSetup) -> io::Result<HookReply> {
     hook_setup(&CODEX, args, setup)
 }
 
-fn hook_setup(app: &App, args: &[String], setup: &HookSetup) -> io::Result<i32> {
+fn hook_setup(app: &App, args: &[String], setup: &HookSetup) -> io::Result<HookReply> {
     let platform = setup.platform;
     let is_codex = app.command == CODEX.command;
     let SetupArgs { action, path, is_json } = match SetupArgs::of(args, app.option) {
@@ -190,8 +197,9 @@ fn hook_setup(app: &App, args: &[String], setup: &HookSetup) -> io::Result<i32> 
         let lines = lines.collect::<Vec<_>>().join("\n");
         (setup.log)(if lines.is_empty() { app.no_targets } else { &lines });
     }
+    let states = targets.iter().map(|target| target.state).collect();
     if action.is_none() {
-        return Ok(0);
+        return Ok(HookReply { code: 0, states });
     }
     let mut is_failed = targets.iter().any(|target| is_refused(target.state));
     if is_codex && is_install {
@@ -203,11 +211,11 @@ fn hook_setup(app: &App, args: &[String], setup: &HookSetup) -> io::Result<i32> 
     if targets.iter().any(|target| target.state == SETTINGS_CHANGED) {
         (setup.error)(CHANGED_MESSAGE);
     }
-    Ok(is_failed.into())
+    Ok(HookReply { code: is_failed.into(), states })
 }
 
 /// `asb agent agy-hook install|remove|status [--file <path>] [--json]`. Without --file: ~/.gemini/config/hooks.json.
-pub fn agy_hook_setup(args: &[String], setup: &HookSetup) -> io::Result<i32> {
+pub fn agy_hook_setup(args: &[String], setup: &HookSetup) -> io::Result<HookReply> {
     let platform = setup.platform;
     let SetupArgs { action, path, is_json } = match SetupArgs::of(args, "--file") {
         Ok(args) => args,
@@ -256,17 +264,18 @@ pub fn agy_hook_setup(args: &[String], setup: &HookSetup) -> io::Result<i32> {
         let (file, title_file) = (shown(&file), shown(&title_file));
         (setup.log)(&format!("agy hook ({file}): {state}\nagy title ({title_file}): {title_state}"));
     }
+    let states = vec![state, title_state];
     if action.is_none() {
-        return Ok(0);
+        return Ok(HookReply { code: 0, states });
     }
     if [state, title_state].contains(&SETTINGS_CHANGED) {
         (setup.error)(CHANGED_MESSAGE);
     }
-    Ok((is_refused(state) || is_refused(title_state)).into())
+    Ok(HookReply { code: (is_refused(state) || is_refused(title_state)).into(), states })
 }
 
 /// `asb agent mcode-hook install|remove|status [--file <path>] [--data-dir <dir>] [--json]`
-pub fn mcode_hook_setup(args: &[String], setup: &HookSetup) -> io::Result<i32> {
+pub fn mcode_hook_setup(args: &[String], setup: &HookSetup) -> io::Result<HookReply> {
     const USAGE: &str = "Usage: asb agent mcode-hook install|remove|status [--file <path>] [--data-dir <dir>] [--json]";
     let platform = setup.platform;
     let mut words = args.iter().map(String::as_str).filter(|arg| *arg != "--json");
@@ -306,5 +315,5 @@ pub fn mcode_hook_setup(args: &[String], setup: &HookSetup) -> io::Result<i32> {
     } else {
         format!("mcode hook ({file}): {state}")
     });
-    Ok((action.is_some() && is_refused(state)).into())
+    Ok(HookReply { code: (action.is_some() && is_refused(state)).into(), states: vec![state] })
 }

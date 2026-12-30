@@ -8,13 +8,13 @@ use asb::bridge_install::{self, BridgeOptions};
 use asb::doctor::{self, BridgeState, DoctorOptions};
 use asb::engine::{self, EngineRun, EngineTools};
 use asb::engine_windows::{self, WindowsTools};
-use asb::features::{self, FeatureContext, Panel};
+use asb::features::{self, FeatureContext};
 use asb::group::LONGEST_TEXT;
 use asb::package::{self, PackageOptions};
 use asb::service::{self, BoxFuture, ServiceOptions};
 use asb::setup::{self, SetupOptions};
 use asb::usage::{self, UsageOptions};
-use asb::{agent, desktop, follow, group, hook, panel, updater};
+use asb::{agent, desktop, follow, group, hook, updater};
 use asb_core::linux_system::{BoardProbe, board_check, package_program};
 use asb_core::machine_update::UPDATER_COMMAND;
 use asb_core::memory_trim::forget_process_malloc_env;
@@ -174,17 +174,9 @@ fn with_bridge_state<T>(env: &Env, work: impl FnOnce(BridgeState<'_>) -> T) -> T
     work(BridgeState { pi: &|| bridge_install::pi_doctor(&options) })
 }
 
-const PANEL: Panel<'static> = Panel {
-    uuid: panel::PANEL_UUID,
-    gnome_shell_major: &|run| panel::gnome_shell_major(run, &panel::exec_file_options()),
-    enabled_extensions: &|run| panel::enabled_extensions(run).ok().flatten(),
-    enable: &|run| panel::enable_panel(run),
-    disable: &|run| panel::disable_panel(run),
-};
-
 fn run_features(words: &[&str], system: (&Env, &str, Platform)) -> io::Result<i32> {
     let (root, program) = (package_root()?, own_program()?);
-    features::with_system(system, (&root, &program), PANEL, |context| {
+    features::with_system(system, (&root, &program), |context| {
         block_on("", async { Ok(features::main(words, &context).await) })
     })
 }
@@ -203,7 +195,7 @@ fn run_setup(words: &[&str], system: (&Env, &str, Platform)) -> io::Result<i32> 
         Box::pin(async move { service::main(&["install"], &ServiceOptions::new(env, home, platform)).await })
     };
     let install_engine = || -> BoxFuture<'_, _> { Box::pin(engine_command(&["install"], system, (&root, &program))) };
-    features::with_system(system, (&root, &program), PANEL, |context| {
+    features::with_system(system, (&root, &program), |context| {
         let options = SetupOptions {
             features: FeatureContext {
                 print: &|line| program::write_stdout(&format!("{line}\n")),

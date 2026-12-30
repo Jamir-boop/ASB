@@ -5,46 +5,19 @@ use std::io;
 use asb_core::platform::{Env, Platform, env_text};
 
 use crate::bridge_install::{
-    BridgeOptions, CodexResult, PiInstall, SkillState, install, next_steps, status, status_agy, status_pi, uninstall,
+    BridgeOptions, ClaudeStatus, CodexResult, CodexStatus, OpencodeStatus, PiInstall, PiStatus, SkillState, install,
+    next_steps, status, status_agy, status_pi, uninstall,
 };
 use crate::group::shown;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CodexHome {
-    pub home: String,
-    pub is_installed: bool,
-    pub warning: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ClaudeHome {
-    pub home: String,
-    pub skill: SkillState,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OpencodeConfig {
-    pub config: String,
-    pub plugin: SkillState,
-    pub warning: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PiState {
-    pub is_detected: bool,
-    /// `missing`, `modified`, `old`, or `current`
-    pub extension: &'static str,
-    pub directory: String,
-}
-
 /// The apps that ASB found, with the state of ASB Bridge in each one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BridgeState {
-    pub codex: Vec<CodexHome>,
-    pub claude: Option<ClaudeHome>,
-    pub opencode: Option<OpencodeConfig>,
+    pub codex: Vec<CodexStatus>,
+    pub claude: Option<ClaudeStatus>,
+    pub opencode: Option<OpencodeStatus>,
     pub is_agy_registered: bool,
-    pub pi: PiState,
+    pub pi: PiStatus,
 }
 
 /// The result of `uninstall_apps`.
@@ -58,7 +31,7 @@ pub struct RemovedApps {
 pub trait Bridge {
     fn status(&self) -> io::Result<BridgeState>;
     fn is_agy_registered(&self) -> io::Result<bool>;
-    fn pi(&self) -> io::Result<PiState>;
+    fn pi(&self) -> io::Result<PiStatus>;
     fn install_codex(&self, home: &str) -> io::Result<Option<CodexResult>>;
     fn install_claude(&self, home: &str) -> io::Result<()>;
     /// Gives the version.
@@ -104,29 +77,12 @@ impl Bridge for AsbBridge<'_> {
             folder => Some(folder.to_owned()),
         };
         let status = status(&BridgeOptions { claude_home, ..self.state_options() })?;
-        let (claude, opencode) = (status.claude, status.opencode);
         Ok(BridgeState {
-            codex: status
-                .codex
-                .into_iter()
-                .map(|codex| CodexHome {
-                    home: codex.home,
-                    is_installed: codex.is_installed,
-                    warning: codex.warning.map(str::to_owned),
-                })
-                .collect(),
-            claude: claude.detected.then_some(ClaudeHome { home: claude.home, skill: claude.skill }),
-            opencode: opencode.detected.then(|| OpencodeConfig {
-                config: opencode.config,
-                plugin: opencode.plugin,
-                warning: opencode.warning.map(str::to_owned),
-            }),
+            codex: status.codex,
+            claude: Some(status.claude).filter(|claude| claude.detected),
+            opencode: Some(status.opencode).filter(|opencode| opencode.detected),
             is_agy_registered: status.agy.registered,
-            pi: PiState {
-                is_detected: status.pi.detected,
-                extension: status.pi.extension.as_str(),
-                directory: status.pi.directory,
-            },
+            pi: status.pi,
         })
     }
 
@@ -134,9 +90,8 @@ impl Bridge for AsbBridge<'_> {
         Ok(status_agy(&self.state_options(), self.root, None, &Default::default())?.registered)
     }
 
-    fn pi(&self) -> io::Result<PiState> {
-        let pi = status_pi(&self.state_options(), self.root, &Default::default())?;
-        Ok(PiState { is_detected: pi.detected, extension: pi.extension.as_str(), directory: pi.directory })
+    fn pi(&self) -> io::Result<PiStatus> {
+        status_pi(&self.state_options(), self.root, &Default::default())
     }
 
     fn install_codex(&self, home: &str) -> io::Result<Option<CodexResult>> {
@@ -204,7 +159,7 @@ pub fn setup_bridge(state: &BridgeState, bridge: &dyn Bridge, print: &dyn Fn(&st
         print(&format!("Warning: {place}: {message}"));
         has_failure = true;
     };
-    for CodexHome { home, is_installed, warning } in &state.codex {
+    for CodexStatus { home, is_installed, warning, .. } in &state.codex {
         if *is_installed {
             print(&format!("Codex {home}: already installed"));
             has_existing = true;
@@ -222,7 +177,7 @@ pub fn setup_bridge(state: &BridgeState, bridge: &dyn Bridge, print: &dyn Fn(&st
             }
         }
     }
-    if let Some(ClaudeHome { home, skill }) = &state.claude {
+    if let Some(ClaudeStatus { home, skill, .. }) = &state.claude {
         match skill {
             SkillState::Ok | SkillState::Modified => {
                 print(&format!("Claude {home}: already installed"));
@@ -238,7 +193,7 @@ pub fn setup_bridge(state: &BridgeState, bridge: &dyn Bridge, print: &dyn Fn(&st
             },
         }
     }
-    if let Some(OpencodeConfig { config, plugin, warning }) = &state.opencode {
+    if let Some(OpencodeStatus { config, plugin, warning, .. }) = &state.opencode {
         match (plugin, warning) {
             (SkillState::Ok | SkillState::Modified, _) => {
                 print(&format!("OpenCode {config}: already installed"));

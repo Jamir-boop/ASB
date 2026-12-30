@@ -22,7 +22,7 @@ use asb_engine::instance::{RequestOptions, ServiceRuntime, read_service_runtime}
 use crate::hook::{is_text, is_truthy, object, text_in, text_of};
 use crate::{hook_agy, hook_mcode, hook_wait};
 use engine::Engine;
-use hooks::HookSetup;
+use hooks::{HookReply, HookSetup};
 use sources::SourceCommand;
 
 const USAGE: &str = "Usage: asb agent status [--json] | peers [--json] | sources list [--json] | sources get <id|name> [--json] | sources add --file <json-file|-> [--json] | sources update <id|name> --file <json-file|-> [--json] | sources remove <id|name> [--json] | resolve-session <reference> [--source <source-id>] [--json] | open-session <reference> [--wait <seconds>] [--json] | claude-wait | codex-wait | agy-hook <event> | agy-hook install|remove|status [--file <path>] [--json] | mcode-hook install|remove|status [--file <path>] [--data-dir <dir>] [--json] | claude-hook install|remove|status [--config-dir <dir>] [--json] | codex-hook install|remove|status [--codex-home <dir>] [--json]";
@@ -237,7 +237,7 @@ pub fn main(args: &[String]) -> i32 {
     // 1.26.0 asks for it before each command, when `src/codex-data.mjs` loads.
     let home = home_dir().unwrap_or_else(|error| uncaught("SystemError [ERR_SYSTEM_ERROR]", &error.to_string()));
     let words: Vec<_> = args.iter().map(String::as_str).collect();
-    let setup: fn(&[String], &HookSetup) -> io::Result<i32> = match words[..] {
+    let setup: fn(&[String], &HookSetup) -> io::Result<HookReply> = match words[..] {
         ["claude-wait"] => return hook_wait::main(hook_wait::Provider::Claude),
         ["codex-wait"] => return hook_wait::main(hook_wait::Provider::Codex),
         ["agy-hook", "install" | "remove" | "status", ..] => hooks::agy_hook_setup,
@@ -250,7 +250,8 @@ pub fn main(args: &[String]) -> i32 {
         _ => return engine_command(args, &home),
     };
     let env = current_env();
-    setup(&args[1..], &HookSetup::new(&env)).unwrap_or_else(|error| uncaught("Error", &error.to_string()))
+    let reply = setup(&args[1..], &HookSetup::new(&env));
+    reply.unwrap_or_else(|error| uncaught("Error", &error.to_string())).code
 }
 
 fn uncaught(name: &str, message: &str) -> ! {

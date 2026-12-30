@@ -397,12 +397,12 @@ fn asb_setup_accepts_1_6_and_repeated_add_lists() {
         let none = json!({ "detected": false });
         let mut fake = with_apps(state.fake(), json!([codex("/fake")]), none.clone(), none);
         fake.gnome_shell_major = 46.0;
-        fake.extensions.replace(Some(Vec::new()));
+        *fake.extensions.lock().unwrap() = Some(Vec::new());
         let result = run(fake, args, &mut &b"1 6\n"[..]);
         assert_eq!(result.code, 0);
         assert_eq!(result.fake.bridge.calls.take(), ["install codex /fake"]);
-        assert_eq!(result.fake.panel_calls.take(), ["enable"]);
-        assert_eq!(*result.fake.extensions.borrow(), Some(vec![PANEL_UUID.to_owned()]));
+        assert_eq!(*result.fake.panel_changes.lock().unwrap(), 1);
+        assert_eq!(*result.fake.extensions.lock().unwrap(), Some(vec![PANEL_UUID.to_owned()]));
         assert_eq!(result.prompts.len(), usize::from(args.is_empty()));
         assert_eq!(result.all.last().unwrap(), LATER);
     }

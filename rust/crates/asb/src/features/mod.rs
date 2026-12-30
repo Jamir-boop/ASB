@@ -7,9 +7,9 @@ use std::io;
 
 use asb_core::connector::connector_path;
 use asb_core::folder::is_folder;
-use asb_core::hook_install::QUESTIONS_ONLY;
-use asb_core::hook_install::agy::{CHANGED, agy_home, agy_hooks_file};
+use asb_core::hook_install::agy::{CHANGED, NO_AGY, OTHER, agy_home, agy_hooks_file};
 use asb_core::hook_install::mcode::{mcode_hook_status, mcode_hooks_file};
+use asb_core::hook_install::{INSTALLED, NOT_FOUND, NOT_INSTALLED, QUESTIONS_ONLY, UNCHANGED};
 use asb_core::js::{self, Lossless};
 use asb_core::machine_group::{Group, group_path, object, text, valid_peer_address};
 use asb_core::mcode::live::mcode_data_dir;
@@ -27,16 +27,17 @@ use asb_engine::instance::find_running_service;
 use indexmap::IndexSet;
 use serde_json::{Value, json};
 
-use crate::agent::hooks::{self, HookSetup};
-use crate::bridge_install::{CodexResult, SkillState};
+use crate::agent::hooks::{self, HookReply, HookSetup};
+use crate::bridge_install::{CodexResult, PiExtension, PiStatus, SkillState};
 use crate::doctor::read_or_empty;
 use crate::engine::FindFn;
 use crate::group::{GroupOptions, items, main_with as group_main};
+use crate::panel::{PANEL_UUID, disable_panel, enable_panel, enabled_extensions, exec_file_options, gnome_shell_major};
 
 pub mod bridge;
 pub mod phone;
 
-use bridge::{AsbBridge, Bridge, BridgeState, PiState, setup_bridge};
+use bridge::{AsbBridge, Bridge, BridgeState, setup_bridge};
 use phone::{PhoneSetup, enable_phone, is_ipv4};
 
 const USAGE: &str = "Usage: asb features [list] [--json] | add <id>... [--json] | remove <id>... [--json]";
@@ -185,38 +186,16 @@ pub enum Hook {
     Mcode,
 }
 
-pub type HookFn<'a> = &'a dyn Fn(Hook, &[String], &HookSetup) -> io::Result<i32>;
+pub type HookFn<'a> = &'a dyn Fn(Hook, &[String], &HookSetup) -> io::Result<HookReply>;
 
 /// The hook command itself.
-pub fn run_hook(hook: Hook, args: &[String], setup: &HookSetup) -> io::Result<i32> {
+pub fn run_hook(hook: Hook, args: &[String], setup: &HookSetup) -> io::Result<HookReply> {
     match hook {
         Hook::Claude => hooks::claude_hook(args, setup),
         Hook::Codex => hooks::codex_hook(args, setup),
         Hook::Agy => hooks::agy_hook_setup(args, setup),
         Hook::Mcode => hooks::mcode_hook_setup(args, setup),
     }
-}
-
-/// The top-bar extension in the settings of GNOME Shell (`asb::panel`).
-#[derive(Clone, Copy)]
-pub struct Panel<'a> {
-    pub uuid: &'a str,
-    pub gnome_shell_major: &'a dyn Fn(Runner) -> f64,
-    /// `None` when the list cannot be read.
-    pub enabled_extensions: &'a dyn Fn(Runner) -> Option<Vec<String>>,
-    pub enable: &'a dyn Fn(Runner) -> bool,
-    pub disable: &'a dyn Fn(Runner) -> bool,
-}
-
-impl Panel<'_> {
-    /// For the default features, which have no top bar.
-    const NONE: Self = Self {
-        uuid: "",
-        gnome_shell_major: &|_| 0.0,
-        enabled_extensions: &|_| None,
-        enable: &|_| false,
-        disable: &|_| false,
-    };
 }
 
 /// What the features use of the system. `with_system` gives the values of this PC, and tests give their own.
@@ -237,7 +216,6 @@ pub struct FeatureContext<'a> {
     pub find: FindFn<'a>,
     pub bridge: &'a dyn Bridge,
     pub run_hook: HookFn<'a>,
-    pub panel: Panel<'a>,
     /// The features that the user turned off.
     pub features_file: &'a str,
     /// The details have all lines, because nothing else is printed.
@@ -254,7 +232,6 @@ pub fn features_file(env: &Env, platform: Platform, home: &str) -> String {
 pub fn with_system<T>(
     (env, home, platform): (&Env, &str, Platform),
     (root, program): (&str, &str),
-    panel: Panel<'_>,
     work: impl FnOnce(FeatureContext<'_>) -> T,
 ) -> T {
     work(FeatureContext {
@@ -269,7 +246,6 @@ pub fn with_system<T>(
         find: &|| Box::pin(find_running_service(env, platform, home)),
         bridge: &AsbBridge { env, home, platform, root },
         run_hook: &run_hook,
-        panel,
         features_file: &features_file(env, platform, home),
         is_json: false,
         print: &program::log,
@@ -288,7 +264,8 @@ fn own_uid() -> Option<u32> {
 }
 
 impl FeatureContext<'_> {
-    fn run_hook(&self, hook: Hook, args: &[&str], log: &dyn Fn(&str), error: &dyn Fn(&str)) -> io::Result<i32> {
+    /// `action` is `install`, `remove`, or `status`. `log` gets each line, also of an error.
+    fn run_hook(&self, hook: Hook, action: &str, log: &dyn Fn(&str)) -> io::Result<HookReply> {
         let has_launcher = self.platform.is_windows() || !env_text(self.env, "ASB_INSTALLED_LAUNCHER").is_empty();
         let env = if has_launcher || matches!(hook, Hook::Claude | Hook::Codex) {
             Cow::Borrowed(self.env)
@@ -299,9 +276,8 @@ impl FeatureContext<'_> {
             env.insert("ASB_INSTALLED_LAUNCHER".into(), launcher);
             Cow::Owned(env)
         };
-        let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-        let setup = HookSetup { env: &env, platform: self.platform, log, error, before_rename: &|_| Ok(()) };
-        (self.run_hook)(hook, &args, &setup)
+        let setup = HookSetup { env: &env, platform: self.platform, log, error: log, before_rename: &|_| Ok(()) };
+        (self.run_hook)(hook, &[action.to_owned()], &setup)
     }
 
     /// The home folder of `phone.json` and `group.json`.
@@ -316,13 +292,13 @@ impl FeatureContext<'_> {
 /// What a change needs of the state that it read.
 enum Found {
     Nothing,
-    Bridge(BridgeState),
+    Bridge(Box<BridgeState>),
     Hooks {
         hooks: Vec<Hook>,
         /// ASB Bridge in agy. `None` for the other hooks, and on a system that has no Bridge for agy.
         registered: Option<bool>,
     },
-    Pi(PiState),
+    Pi(PiStatus),
     Panel {
         is_unreadable: bool,
     },
@@ -392,21 +368,6 @@ fn installation(apps: &[(&str, Vec<Target>)]) -> Current {
     Current::new(state, lines.join(" "))
 }
 
-/// The rows of `asb agent <hook> status --json` without the folders that the app never used.
-fn hook_targets(hook: Hook, context: &FeatureContext) -> io::Result<Vec<Value>> {
-    let (output, message) = (RefCell::new(String::new()), RefCell::new(String::new()));
-    let log = |line: &str| *output.borrow_mut() = line.to_owned();
-    let error = |line: &str| *message.borrow_mut() = line.to_owned();
-    if context.run_hook(hook, &["status", "--json"], &log, &error)? != 0 {
-        let message = message.take();
-        return Err(io::Error::other(if message.is_empty() { "Cannot check the hook.".to_owned() } else { message }));
-    }
-    let mut status = js::parse(&output.take()).map_err(io::Error::other)?;
-    let Value::Array(mut targets) = status["targets"].take() else { return Ok(Vec::new()) };
-    targets.retain(|target| target["state"] != "not found");
-    Ok(targets)
-}
-
 fn bridge_state(bridge: BridgeState) -> Current {
     let is_there = |state: SkillState| Target::from(matches!(state, SkillState::Ok | SkillState::Modified));
     let mut apps = Vec::new();
@@ -420,7 +381,7 @@ fn bridge_state(bridge: BridgeState) -> Current {
     } else {
         installation(&apps)
     };
-    Current { found: Found::Bridge(bridge), ..current }
+    Current { found: Found::Bridge(Box::new(bridge)), ..current }
 }
 
 fn phone_state(context: &FeatureContext) -> io::Result<Current> {
@@ -446,16 +407,15 @@ fn phone_state(context: &FeatureContext) -> io::Result<Current> {
 fn phone_answers_state(context: &FeatureContext) -> io::Result<Current> {
     let (mut apps, mut hooks) = (Vec::new(), Vec::new());
     for (name, hook) in [("Claude Code", Hook::Claude), ("Codex", Hook::Codex)] {
-        let targets = hook_targets(hook, context)?;
-        if targets.is_empty() {
+        let mut states = context.run_hook(hook, "status", &|_| {})?.states;
+        // A folder that the app never used.
+        states.retain(|state| *state != NOT_FOUND);
+        if states.is_empty() {
             continue;
         }
         hooks.push(hook);
-        let target = |target: &Value| match target["state"].as_str() {
-            Some(QUESTIONS_ONLY) => Target::QuestionsOnly,
-            state => (state == Some("installed")).into(),
-        };
-        apps.push((name, targets.iter().map(target).collect()));
+        let target = |state| if state == QUESTIONS_ONLY { Target::QuestionsOnly } else { (state == INSTALLED).into() };
+        apps.push((name, states.into_iter().map(target).collect()));
     }
     if hooks.is_empty() {
         return Ok(Current::new(State::Unavailable, "ASB did not find Claude Code or Codex."));
@@ -468,13 +428,12 @@ fn agy_state(context: &FeatureContext, is_registered: impl FnOnce() -> io::Resul
     if !is_folder(path::dirname(path::dirname(&file))) {
         return Ok(Current::new(State::Unavailable, "agy has not run for this user."));
     }
-    let targets = hook_targets(Hook::Agy, context)?;
-    let hook = targets.iter().find(|target| target["kind"] == "hooks");
-    let hook = hook.and_then(|target| target["state"].as_str()).unwrap_or_default();
+    // The second state is the one of the title.
+    let hook = context.run_hook(Hook::Agy, "status", &|_| {})?.states[0];
     let registered = if context.platform == Platform::Linux { Some(is_registered()?) } else { None };
     let state = match (hook, registered) {
-        ("installed", None | Some(true)) => State::On,
-        ("not installed", None | Some(false)) => State::Off,
+        (INSTALLED, None | Some(true)) => State::On,
+        (NOT_INSTALLED, None | Some(false)) => State::Off,
         _ => State::Partial,
     };
     let bridge = registered.map_or_else(String::new, |is_registered| {
@@ -487,26 +446,25 @@ fn agy_state(context: &FeatureContext, is_registered: impl FnOnce() -> io::Resul
     })
 }
 
-fn pi_state(pi: PiState) -> Current {
-    if !pi.is_detected {
+fn pi_state(pi: PiStatus) -> Current {
+    if !pi.detected {
         return Current::new(State::Unavailable, "Pi is not installed.");
     }
     let (state, words) = match pi.extension {
-        "current" => (State::On, "is installed"),
-        "missing" => (State::Off, "is not installed"),
-        "old" => (State::Partial, "is out of date"),
-        _ => (State::Partial, "folder was changed. ASB does not change it"),
+        PiExtension::Current => (State::On, "is installed"),
+        PiExtension::Missing => (State::Off, "is not installed"),
+        PiExtension::Old => (State::Partial, "is out of date"),
+        PiExtension::Modified => (State::Partial, "folder was changed. ASB does not change it"),
     };
     Current { found: Found::Pi(pi), ..Current::new(state, format!("The ASB Pi extension {words}.")) }
 }
 
 fn panel_state(context: &FeatureContext) -> Current {
-    let FeatureContext { panel, run, platform, .. } = *context;
-    if platform != Platform::Linux || (panel.gnome_shell_major)(run) < 45.0 {
+    if context.platform != Platform::Linux || gnome_shell_major(context.run, &exec_file_options()) < 45.0 {
         return Current::new(State::Unavailable, "Needs GNOME Shell 45 or later.");
     }
-    let list = (panel.enabled_extensions)(run);
-    let is_on = list.as_ref().is_some_and(|list| list.iter().any(|name| name == panel.uuid));
+    let list = enabled_extensions(context.run).ok().flatten();
+    let is_on = list.as_ref().is_some_and(|list| list.iter().any(|name| name == PANEL_UUID));
     Current {
         state: if is_on { State::On } else { State::Off },
         detail: "Shows the sessions that need you in the GNOME top bar.".to_owned(),
@@ -674,7 +632,7 @@ fn change_now(id: FeatureId, action: Action, context: &FeatureContext, current: 
         Found::Panel { .. } if is_add => add_panel(state, detail, context),
         Found::Panel { is_unreadable } => Ok(if state == State::Off && !is_unreadable {
             Change::new(Outcome::Unchanged, detail)
-        } else if (context.panel.disable)(context.run) {
+        } else if disable_panel(context.run) {
             Change::new(Outcome::Done, "The top bar is off.")
         } else {
             Change::new(Outcome::Failed, "Turn off ASB in the Extensions app.")
@@ -687,7 +645,7 @@ fn change_pi(
     action: Action,
     state: State,
     detail: String,
-    pi: PiState,
+    pi: PiStatus,
     context: &FeatureContext,
 ) -> io::Result<Change> {
     if action == Action::Remove {
@@ -734,14 +692,6 @@ fn remove_bridge(bridge: &BridgeState, context: &FeatureContext) -> io::Result<C
     Ok(Change::new(outcome, if warnings.is_empty() { "Removed.".to_owned() } else { warnings.join(" ") }))
 }
 
-/// A line of a hook command that says no change: its last word, alone or after a colon.
-fn is_unchanged(line: &str) -> bool {
-    ["unchanged", "not installed", "not found", "other", "no agy"]
-        .iter()
-        .filter_map(|word| line.strip_suffix(word))
-        .any(|start| start.is_empty() || start.ends_with(": "))
-}
-
 fn change_hooks(
     id: FeatureId,
     action: Action,
@@ -752,16 +702,18 @@ fn change_hooks(
     let is_add = action == Action::Add;
     let lines = Lines::new(context.print);
     let log = |line: &str| lines.log(line);
-    let mut has_failure = false;
+    let (mut has_failure, mut has_change) = (false, false);
     for hook in hooks {
-        let code = context.run_hook(*hook, &[if is_add { "install" } else { "remove" }], &log, &log)?;
-        has_failure |= code != 0;
+        let reply = context.run_hook(*hook, if is_add { "install" } else { "remove" }, &log)?;
+        has_failure |= reply.code != 0;
+        has_change |=
+            reply.states.iter().any(|state| ![UNCHANGED, NOT_INSTALLED, NOT_FOUND, OTHER, NO_AGY].contains(state));
     }
     if registered.is_some_and(|is_registered| is_registered != is_add) && !(is_add && has_failure) {
         if is_add { context.bridge.install_agy() } else { context.bridge.uninstall_agy() }?;
         log(&format!("agy Bridge: {}", if is_add { "registered" } else { "removed" }));
+        has_change = true;
     }
-    let has_change = lines.lines.borrow().iter().any(|line| !is_unchanged(line));
     let mut detail = lines.joined();
     if is_add && has_change && !has_failure {
         let apps = if id == FeatureId::AgySessions { "agy" } else { "Claude Code and Codex" };
@@ -787,7 +739,7 @@ fn link(_target: &str, _link: &str) -> io::Result<()> {
 }
 
 fn add_panel(state: State, detail: String, context: &FeatureContext) -> io::Result<Change> {
-    let relative = path::join(&["gnome-shell", "extensions", context.panel.uuid]);
+    let relative = path::join(&["gnome-shell", "extensions", PANEL_UUID]);
     let data = match (env_text(context.env, "XDG_DATA_HOME"), context.env.get("HOME")) {
         ("", Some(home)) => path::join(&[home, ".local", "share"]),
         ("", None) => {
@@ -805,7 +757,7 @@ fn add_panel(state: State, detail: String, context: &FeatureContext) -> io::Resu
             result => is_linked = result.is_ok(),
         }
     }
-    Ok(if !(context.panel.enable)(context.run) {
+    Ok(if !enable_panel(context.run) {
         Change::new(Outcome::Failed, "Turn on ASB in the Extensions app.")
     } else if !is_linked && state == State::On {
         Change::new(Outcome::Unchanged, detail)
@@ -913,8 +865,8 @@ fn refresh_mcode_hook(context: &FeatureContext) -> io::Result<()> {
         );
         return Ok(());
     }
-    let code = context.run_hook(Hook::Mcode, &["install"], &|_| {}, &|_| {})?;
-    (context.print)(if code == 0 {
+    let reply = context.run_hook(Hook::Mcode, "install", &|_| {})?;
+    (context.print)(if reply.code == 0 {
         "Updated the ASB mcode hook. Start new mcode sessions to use it."
     } else {
         "Warning: ASB could not update its mcode hook. Run: asb agent mcode-hook install"
@@ -1022,9 +974,7 @@ pub fn update_default_features(env: &Env) -> io::Result<()> {
     let key = if Platform::CURRENT.is_windows() { "USERPROFILE" } else { "HOME" };
     let home = env.get(key).cloned().map_or_else(home_dir, Ok)?;
     let (root, program) = (program::package_root()?.to_string_lossy(), program::own_program()?.to_string_lossy());
-    with_system((env, &home, Platform::CURRENT), (&root, &program), Panel::NONE, |context| {
-        add_default_features(&context, &[], true)
-    })
+    with_system((env, &home, Platform::CURRENT), (&root, &program), |context| add_default_features(&context, &[], true))
 }
 
 /// `postinstall` of npm. `add` is `update_default_features`. The exit code is 0 whatever happens.

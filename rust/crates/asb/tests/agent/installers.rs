@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::os::unix::fs::symlink;
 
-use asb::agent::hooks::{HookSetup, agy_hook_setup, claude_hook, codex_hook};
+use asb::agent::hooks::{HookReply, HookSetup, agy_hook_setup, claude_hook, codex_hook};
 use asb_core::folder::read_dir_sorted;
 use asb_core::hook_install::agy::{agy_hook_entry, agy_title_entry};
 use asb_core::hook_install::claude::HOOK_TIMEOUT;
@@ -20,7 +20,7 @@ const WINDOWS_LAUNCHER: &str = r"C:\Users\A B\AppData\Roaming\npm\asb.cmd";
 const HOOK_LINE: &str = "agy hook (~/.gemini/config/hooks.json)";
 const TITLE_LINE: &str = "agy title (~/.gemini/antigravity-cli/settings.json)";
 
-type Installer = fn(&[String], &HookSetup) -> io::Result<i32>;
+type Installer = fn(&[String], &HookSetup) -> io::Result<HookReply>;
 
 /// A made-up home folder.
 struct Folder {
@@ -116,7 +116,7 @@ fn call(
     );
     let setup = HookSetup { platform, log: &log, error: &error, before_rename, ..HookSetup::new(env) };
     let args: Vec<_> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    let code = install(&args, &setup).unwrap();
+    let code = install(&args, &setup).unwrap().code;
     Output { code, stdout: stdout.take().join("\n"), stderr: stderr.take().join("\n") }
 }
 

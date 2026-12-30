@@ -9,22 +9,26 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use asb::agent::hooks::HookSetup;
-use asb::bridge_install::{CodexResult, PiInstall, SkillState};
+use asb::agent::hooks::{HookReply, HookSetup};
+use asb::bridge_install::{
+    ClaudeStatus, CodexResult, CodexStatus, OpencodeStatus, PiExtension, PiInstall, PiStatus, SkillState,
+};
 use asb::distros::Mode;
 use asb::doctor::{Check, Commands, Report, System};
-use asb::features::bridge::{Bridge, BridgeState, ClaudeHome, CodexHome, OpencodeConfig, PiState, RemovedApps};
-use asb::features::{self, FeatureContext, Hook, Panel, run_hook};
+use asb::features::bridge::{Bridge, BridgeState, RemovedApps};
+use asb::features::{self, FeatureContext, Hook, run_hook};
 use asb::instance::{ServiceRuntime, read_service_runtime};
+pub use asb::panel::PANEL_UUID;
+use asb::panel::{format_string_list, parse_string_list};
 use asb::setup::{self, SetupOptions};
 use asb_core::folder::read_dir_sorted;
+use asb_core::js::Lossless;
 use asb_core::linux_system::BoardCheck;
 use asb_core::platform::{Env, Platform};
 use asb_core::process::{RunError, RunOutput};
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
-pub const PANEL_UUID: &str = "asb@jamir-boop.github.io";
 /// The package.
 pub const ROOT: &str = "/opt/asb-test";
 /// The program in the firewall rule of Windows.
@@ -45,10 +49,6 @@ pub struct FakeBridge {
 
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
-}
-
-fn fixed(value: &Value) -> &'static str {
-    text(value).leak()
 }
 
 fn skill(value: &Value) -> SkillState {
@@ -74,21 +74,50 @@ impl Bridge for FakeBridge {
         if let Some(error) = state.as_str() {
             return Err(io::Error::other(error.to_owned()));
         }
-        let warning = |value: &Value| value["warning"].as_str().map(str::to_owned);
-        let codex = |codex: &Value| CodexHome {
+        let warning = |value: &Value| value["warning"].as_str().map(|text| &*text.to_owned().leak());
+        let codex = |codex: &Value| CodexStatus {
             home: text(&codex["home"]),
+            has_marketplace: false,
+            marketplace_source: None,
             is_installed: codex["plugin"]["installed"] == true,
+            is_enabled: false,
+            versions: Vec::new(),
+            expected_version: None,
+            version_matches: false,
+            trusts_session_start: false,
+            trusts_session_end: false,
+            skill: SkillState::Missing,
+            skill_current: None,
+            old_plugin: false,
             warning: warning(codex),
+            state_files: 0,
         };
         let (claude, opencode) = (&state["claude"], &state["opencode"]);
         Ok(BridgeState {
             codex: state["codex"].as_array().unwrap().iter().map(codex).collect(),
-            claude: (claude["detected"] == true)
-                .then(|| ClaudeHome { home: text(&claude["home"]), skill: skill(&claude["skill"]) }),
-            opencode: (opencode["detected"] == true).then(|| OpencodeConfig {
+            claude: (claude["detected"] == true).then(|| ClaudeStatus {
+                home: text(&claude["home"]),
+                detected: true,
+                skill: skill(&claude["skill"]),
+                skill_current: None,
+                version: None,
+                requirement: "",
+            }),
+            opencode: (opencode["detected"] == true).then(|| OpencodeStatus {
                 config: text(&opencode["config"]),
+                detected: true,
                 plugin: skill(&opencode["plugin"]),
+                version: Lossless::Null,
+                expected_version: None,
+                version_matches: false,
+                skill: SkillState::Missing,
+                skill_current: None,
+                claude_config_dir: String::new(),
+                state_dir: String::new(),
+                opencode_version: None,
                 warning: warning(opencode),
+                live_receivers: 0,
+                live_receiver_sessions: Vec::new(),
             }),
             is_agy_registered: state["agy"]["registered"] == true,
             pi: self.pi()?,
@@ -99,12 +128,21 @@ impl Bridge for FakeBridge {
         Ok(self.state.borrow()["agy"]["registered"] == true)
     }
 
-    fn pi(&self) -> io::Result<PiState> {
+    fn pi(&self) -> io::Result<PiStatus> {
         let pi = &self.state.borrow()["pi"];
-        Ok(PiState {
-            is_detected: pi["detected"] == true,
-            extension: fixed(&pi["extension"]),
+        Ok(PiStatus {
+            detected: pi["detected"] == true,
+            bun: true,
             directory: text(&pi["directory"]),
+            extension: match pi["extension"].as_str().unwrap() {
+                "current" => PiExtension::Current,
+                "old" => PiExtension::Old,
+                "modified" => PiExtension::Modified,
+                _ => PiExtension::Missing,
+            },
+            version: Lossless::Null,
+            live_receivers: 0,
+            live_receiver_sessions: Vec::new(),
         })
     }
 
@@ -176,10 +214,10 @@ pub struct Fake {
     pub hook_calls: RefCell<Vec<String>>,
     pub runtime: Option<ServiceRuntime>,
     /// The enabled extensions of GNOME Shell; `None` cannot be read.
-    pub extensions: RefCell<Option<Vec<String>>>,
+    pub extensions: Mutex<Option<Vec<String>>>,
     pub gnome_shell_major: f64,
-    pub has_panel_failure: bool,
-    pub panel_calls: RefCell<Vec<&'static str>>,
+    /// How often `gsettings` got a new list.
+    pub panel_changes: Mutex<usize>,
     /// The stdout for each command line. Another line is a missing program.
     pub programs: BTreeMap<String, String>,
     pub program_calls: Mutex<Vec<String>>,
@@ -243,10 +281,9 @@ impl Fake {
             hooks: RefCell::default(),
             hook_calls: RefCell::default(),
             runtime: None,
-            extensions: RefCell::new(Some(vec!["other".to_owned()])),
+            extensions: Mutex::new(Some(vec!["other".to_owned()])),
             gnome_shell_major: 0.0,
-            has_panel_failure: false,
-            panel_calls: RefCell::default(),
+            panel_changes: Mutex::default(),
             programs: BTreeMap::new(),
             program_calls: Mutex::default(),
             ufw: String::new(),
@@ -279,7 +316,7 @@ impl Fake {
         self.runtime = Some(runtime.unwrap());
     }
 
-    fn fake_hook(&self, hook: Hook, args: &[String], setup: &HookSetup) -> io::Result<i32> {
+    fn fake_hook(&self, hook: Hook, args: &[String], setup: &HookSetup) -> io::Result<HookReply> {
         let Some(states) = &*self.hooks.borrow() else { return run_hook(hook, args, setup) };
         let name = match hook {
             Hook::Claude => "claude",
@@ -288,32 +325,20 @@ impl Fake {
             Hook::Mcode => return run_hook(hook, args, setup),
         };
         if args[0] == "status" {
-            (setup.log)(&json!({ "targets": [{ "kind": "hooks", "state": states[name] }] }).to_string());
-        } else {
-            self.hook_calls.borrow_mut().push(format!("{name} {}", args[0]));
-            (setup.log)(&format!("{name}: {}", if args[0] == "install" { "installed" } else { "removed" }));
+            return Ok(HookReply { code: 0, states: vec![states[name]] });
         }
-        Ok(0)
-    }
-
-    fn set_panel(&self, name: &'static str, is_on: bool) -> bool {
-        self.panel_calls.borrow_mut().push(name);
-        if self.has_panel_failure {
-            return false;
-        }
-        if let Some(list) = &mut *self.extensions.borrow_mut() {
-            list.retain(|item| item != PANEL_UUID);
-            if is_on {
-                list.push(PANEL_UUID.to_owned());
-            }
-        }
-        true
+        self.hook_calls.borrow_mut().push(format!("{name} {}", args[0]));
+        let result = if args[0] == "install" { "installed" } else { "removed" };
+        (setup.log)(&format!("{name}: {result}"));
+        Ok(HookReply { code: 0, states: vec![result] })
     }
 
     pub fn with<T>(&self, work: impl FnOnce(FeatureContext<'_>) -> T) -> T {
         let home = self.home();
         // The runner is also for other threads, and the rest of the made-up system is for one.
         let (programs, calls) = (&self.programs, &self.program_calls);
+        let (extensions, changes) = (&self.extensions, &self.panel_changes);
+        let gnome_shell_major = self.gnome_shell_major;
         work(FeatureContext {
             env: &self.env,
             home: &home,
@@ -322,11 +347,25 @@ impl Fake {
             root: ROOT,
             program: PROGRAM,
             run: &|program, args, _| {
+                let missing = || RunError { code: Some("ENOENT".to_owned()), ..RunError::default() };
+                let output = |stdout| Ok(RunOutput { stdout, ..RunOutput::default() });
+                match (program, args) {
+                    ("gnome-shell", _) => return output(format!("GNOME Shell {gnome_shell_major}.0")),
+                    ("gsettings", ["get", ..]) => {
+                        let list = extensions.lock().unwrap();
+                        return output(format_string_list(list.as_deref().ok_or_else(missing)?));
+                    }
+                    ("gsettings", ["set", .., list]) => {
+                        *changes.lock().unwrap() += 1;
+                        *extensions.lock().unwrap() = parse_string_list(list);
+                        return output(String::new());
+                    }
+                    _ => {}
+                }
                 let line = [&[program], args].concat().join(" ");
                 let stdout = programs.get(&line).cloned();
                 calls.lock().unwrap().push(line);
-                let missing = || RunError { code: Some("ENOENT".to_owned()), ..RunError::default() };
-                Ok(RunOutput { stdout: stdout.ok_or_else(missing)?, ..RunOutput::default() })
+                output(stdout.ok_or_else(missing)?)
             },
             read: &|file| {
                 self.reads.borrow_mut().push(file.to_owned());
@@ -335,13 +374,6 @@ impl Fake {
             find: &|| Box::pin(async { self.runtime.clone() }),
             bridge: &self.bridge,
             run_hook: &|hook, args, setup| self.fake_hook(hook, args, setup),
-            panel: Panel {
-                uuid: PANEL_UUID,
-                gnome_shell_major: &|_| self.gnome_shell_major,
-                enabled_extensions: &|_| self.extensions.borrow().clone(),
-                enable: &|_| self.set_panel("enable", true),
-                disable: &|_| self.set_panel("disable", false),
-            },
             features_file: &format!("{home}/config/asb/features.json"),
             is_json: false,
             print: &|line| self.out.borrow_mut().push(line.to_owned()),
