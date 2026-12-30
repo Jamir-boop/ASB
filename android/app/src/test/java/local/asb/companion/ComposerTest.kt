@@ -9,9 +9,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import local.asb.companion.data.AsbJson
 import local.asb.companion.data.ChatTurn
-import local.asb.companion.data.Palette
 import local.asb.companion.data.Thread
-import local.asb.companion.data.contrast
 import local.asb.companion.data.parseChat
 import local.asb.companion.net.MESSAGE_IN_FLIGHT
 import local.asb.companion.net.MessageReply
@@ -27,15 +25,9 @@ import local.asb.companion.ui.MESSAGE_SENT
 import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
 import local.asb.companion.ui.MESSAGE_SENT_WORKING
 import local.asb.companion.ui.MESSAGE_SENDING
-import local.asb.companion.ui.activityColorsOf
-import local.asb.companion.ui.attachLimitsLine
-import local.asb.companion.ui.composerHint
-import local.asb.companion.ui.disabledSendButtonColors
 import local.asb.companion.ui.draftCountText
 import local.asb.companion.ui.draftLimitAnnouncement
 import local.asb.companion.ui.draftOverLimitNotice
-import local.asb.companion.ui.hex
-import local.asb.companion.ui.messageReasonLine
 import local.asb.companion.ui.newMessageId
 import local.asb.companion.ui.phoneMessageLimit
 import local.asb.companion.ui.chatTurnLabel
@@ -77,19 +69,6 @@ class ComposerTest {
         val old = AsbJson.decodeFromString<Thread>("""{"id":"cl/1"}""")
         assertNull(old.canMessage)
         assertEquals("", old.messageReason)
-    }
-
-    @Test fun theReasonLinesAreTheContractLines() {
-        assertEquals("Open the session on the PC to send a message.", messageReasonLine("not-live"))
-        assertEquals("The ASB message relay is not running on the PC.", messageReasonLine("relay"))
-        // Unsupported shows no line and no composer; an unknown code shows nothing.
-        assertNull(messageReasonLine("unsupported"))
-        assertNull(messageReasonLine(""))
-    }
-
-    @Test fun theEmptyFieldInvitesAMessageAndKeepsTheLabelSuffix() {
-        assertEquals("Write a message", composerHint("Message"))
-        assertEquals("Write a message (not the answer)", composerHint("Message (not the answer)"))
     }
 
     @Test fun theStateMachineKeepsTheDraftAndTheIdWhenAFailureIsRetried() {

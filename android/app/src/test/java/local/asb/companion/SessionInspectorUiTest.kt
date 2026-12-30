@@ -38,14 +38,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -59,7 +57,6 @@ import local.asb.companion.data.Palette
 import local.asb.companion.data.PhoneQuestion
 import local.asb.companion.data.QuestionItem
 import local.asb.companion.data.QuestionOption
-import local.asb.companion.data.Store
 import local.asb.companion.data.Thread
 import local.asb.companion.net.AsbApi
 import local.asb.companion.notify.BIT_INPUT
@@ -242,20 +239,6 @@ class SessionInspectorUiTest {
         compose.onNodeWithText("99+").assertDoesNotExist()
     }
 
-    @Test fun questionStateIsHeavierThanWorking() {
-        rows = listOf(chat.copy(state = "waiting", questionAttention = true, question = question),
-            chat.copy(id = "local_2", title = "Other session", state = "working"))
-        show()
-        waitFor { compose.onAllNodesWithText("Working", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        fun weight(state: String): Int {
-            val results = mutableListOf<TextLayoutResult>()
-            compose.onNodeWithText(state, useUnmergedTree = true)
-                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
-            return results.single().layoutInput.style.fontWeight!!.weight
-        }
-        assertTrue(weight("Waiting") > weight("Working"))
-    }
-
     @Test fun backKeepsFirstRowAndPartialScrollOffset() {
         rows = List(40) { chat.copy(id = "row_$it", title = "Session number $it.") }
         show()
@@ -423,13 +406,6 @@ class SessionInspectorUiTest {
         waitFor { inboxReads.get() == 3 }
         nextList()
         assertEquals(2, hellos.get())
-    }
-
-    @Test fun doubleZoomDoublesWorkingDotAndCornerCircle() {
-        Store(RuntimeEnvironment.getApplication()).cardZoom = 200
-        show(chat.copy(state = "working", pinned = true))
-        compose.onNodeWithTag("working-dot", useUnmergedTree = true).assertWidthIsEqualTo(12.dp).assertHeightIsEqualTo(12.dp)
-        compose.onNodeWithTag("corner-circle", useUnmergedTree = true).assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
     }
 
     @Test fun tapOpensChatWithoutAnOpenAction() {

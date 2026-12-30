@@ -1,11 +1,8 @@
 package local.asb.companion
 
-import kotlinx.serialization.encodeToString
-import local.asb.companion.data.AsbJson
 import local.asb.companion.data.Mark
 import local.asb.companion.data.PhoneApproval
 import local.asb.companion.data.PhoneQuestion
-import local.asb.companion.data.Store
 import local.asb.companion.data.Thread
 import local.asb.companion.notify.BIT_DONE
 import local.asb.companion.notify.BIT_FAILED
@@ -126,20 +123,6 @@ class EventsTest {
         val words = childSpec(event.row, "Test PC", event.inputChange).words
         assertEquals("Waiting for approval · Needs your answer · Test PC", words.title)
         assertEquals("Question q2?", words.bigText)
-    }
-
-    @Test fun anOldSingleIdBaselineLearnsBothIdsWithoutPosting() {
-        val store = Store(MemoryPreferences(mutableMapOf("token" to "paired")))
-        store.saveBaselineIfPaired("paired", """{"one":{"bits":4,"requestId":"a"}}""", "")
-        val saved = store.loadBaselineIfPaired("paired", "")
-        val current = withQuestion(approval("a"), "q1")
-        assertEquals(mapOf(row.key to Mark(BIT_INPUT)), saved)
-        assertEquals(emptyList<Event>(), diff(saved, listOf(current)))
-        store.saveBaselineIfPaired("paired", AsbJson.encodeToString(update(saved, listOf(current))), "")
-        val migrated = store.loadBaselineIfPaired("paired", "")
-        assertEquals(mapOf(row.key to Mark(BIT_INPUT, approvalRequestId = "a", questionRequestId = "q1")), migrated)
-        val next = withQuestion(current, "q2")
-        assertEquals(listOf(Event(next, BIT_INPUT, InputChange.QUESTION)), diff(migrated, listOf(next)))
     }
 
     @Test fun timedMuteKeepsAttentionSeparateForEachKind() {

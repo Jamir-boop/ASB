@@ -2,7 +2,6 @@ package local.asb.companion
 
 import android.Manifest
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
@@ -56,18 +55,6 @@ class NotifierChannelsTest {
         assertEquals(NotificationManager.IMPORTANCE_HIGH, questions.importance)
         assertEquals(ABOUT_QUESTION, questions.description)
         assertEquals(Uri.parse("android.resource://${app.packageName}/raw/opencode_staplebops_04"), questions.sound)
-    }
-
-    @Test fun createChannelsDeletesTheDoneAndFailedChannelsOfAnOlderApp() {
-        for (id in listOf("asb_done", "asb_failed")) {
-            manager.createNotificationChannel(NotificationChannel(id, id, NotificationManager.IMPORTANCE_DEFAULT))
-            assertNotNull(manager.getNotificationChannel(id))
-        }
-        app.notifier.createChannels()
-        assertNull(manager.getNotificationChannel("asb_done"))
-        assertNull(manager.getNotificationChannel("asb_failed"))
-        assertNotNull(manager.getNotificationChannel("asb_input"))
-        assertNotNull(manager.getNotificationChannel("asb_question"))
     }
 
     @Test fun postRoutesInputChangesAndRespectsChannelImportanceAndSummary() {

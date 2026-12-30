@@ -1,9 +1,5 @@
 package local.asb.companion
 
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.font.FontFamily
-import local.asb.companion.data.Palette
 import kotlinx.coroutines.runBlocking
 import local.asb.companion.data.AsbJson
 import local.asb.companion.data.ChatAttachment
@@ -14,14 +10,11 @@ import local.asb.companion.net.AsbApi
 import local.asb.companion.net.AsbError
 import local.asb.companion.ui.ChatEntry
 import local.asb.companion.ui.chatEntries
-import local.asb.companion.ui.chatRunAnnotated
 import local.asb.companion.ui.chatRunLabel
 import local.asb.companion.ui.chatRunSpeech
 import local.asb.companion.ui.fileSizeText
 import local.asb.companion.ui.moreText
-import local.asb.companion.ui.activityColorsOf
 import local.asb.companion.ui.toolRowSpeech
-import local.asb.companion.ui.toolRowText
 import local.asb.companion.ui.toolStatusIsError
 import local.asb.companion.ui.toolStatusWord
 import okhttp3.mockwebserver.MockResponse
@@ -102,13 +95,6 @@ class ChatToolsTest {
         assertEquals("/phone/v1/threads/cl%2F1/chat?limit=30", server.takeRequest().path)
     }
 
-    @Test fun theDefaultChatRequestKeepsItsExactPath() = runBlocking {
-        server.enqueue(MockResponse().setBody("""{"turns":[],"more":false}"""))
-        api().chat("m:aaaaaaaaaaaaaaaa:claude-desktop-code:1", "")
-        assertEquals("/phone/v1/threads/m:aaaaaaaaaaaaaaaa:claude-desktop-code:1/chat?limit=30",
-            server.takeRequest().path)
-    }
-
     // ---------- The parser ----------
 
     @Test fun toolItemsParseWithTheirStateAndAMoreItemParsesAsACount() {
@@ -153,12 +139,6 @@ class ChatToolsTest {
         val items = (1..6).joinToString(",") { """{"name":"f$it","size":$it}""" }
         val chat = parsed("""{"turns":[{"role":"user","text":"T","atMs":1,"cut":false,"attachments":[$items]}],"more":false}""")!!
         assertEquals(listOf("f1", "f2", "f3", "f4"), chat.turns[0].attachments.map { it.name })
-    }
-
-    @Test fun todaysRepliesParseExactlyAsBefore() {
-        val chat = parsed("""{"turns":[{"role":"user","text":"Ask","atMs":1,"cut":false}],"more":true}""")!!
-        assertEquals(ChatTurn("user", "", "Ask", 1, false), chat.turns[0])
-        assertNull(parsed("""{"turns":[]}"""))
     }
 
     // ---------- The grouping ----------

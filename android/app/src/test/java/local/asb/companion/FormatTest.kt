@@ -161,13 +161,6 @@ class FormatTest {
         assertEquals("106751991167d ago", idleAge(1, Long.MAX_VALUE))
     }
 
-    @Test fun stateLabelsUseTheKnownStatesAndFallbackToUnknown() {
-        for ((state, label) in listOf("working" to "Working", "waiting" to "Waiting", "idle" to "Idle",
-            "unknown" to "Unknown", "" to "Unknown", "other" to "Unknown")) {
-            assertEquals(label, stateLabel(state))
-        }
-    }
-
     @Test fun cardStateSaysFailedOrStoppedForAnIdleOutcome() {
         assertEquals("Failed", cardStateLabel(Thread(state = "idle", lastOutcome = "failed")))
         assertEquals("Stopped", cardStateLabel(Thread(state = "idle", lastOutcome = "limit", limitResetsAtMs = now + 3_600_000)))

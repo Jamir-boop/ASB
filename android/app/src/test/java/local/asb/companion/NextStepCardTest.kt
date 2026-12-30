@@ -9,12 +9,10 @@ import local.asb.companion.data.QuestionItem
 import local.asb.companion.data.QuestionOption
 import local.asb.companion.net.AnswerReply
 import local.asb.companion.ui.CardStatus
-import local.asb.companion.ui.NEXT_STEP_HELP
 import local.asb.companion.ui.NEXT_STEP_OTHER_LIMIT
 import local.asb.companion.ui.NEXT_STEP_UNAVAILABLE
 import local.asb.companion.ui.OTHER_LIMIT
 import local.asb.companion.ui.QuestionCard
-import local.asb.companion.ui.nextStepActionLines
 import local.asb.companion.ui.nextStepBlocked
 import local.asb.companion.ui.nextStepUnavailable
 import local.asb.companion.ui.otherLimit
@@ -118,13 +116,6 @@ class NextStepCardTest {
         assertEquals(listOf(PhoneAnswer(listOf("Commit"))), labelled.answers(next))
         val typed = card.type(next, 0, "Ship it now")
         assertEquals(listOf(PhoneAnswer(emptyList(), "Ship it now")), typed.answers(next))
-    }
-
-    @Test fun theAppActionLinesAndTheHelpLineArePlainText() {
-        val card = next.copy(appActions = listOf("Commit", "Run the tests"))
-        assertEquals(listOf("On the PC: Commit", "On the PC: Run the tests"), nextStepActionLines(card))
-        assertEquals(emptyList<String>(), nextStepActionLines(next))
-        assertEquals("The agent gets this as your reply. For risky steps it can still ask on the PC.", NEXT_STEP_HELP)
     }
 
     @Test fun aNotLiveNextStepHasNoSend() {

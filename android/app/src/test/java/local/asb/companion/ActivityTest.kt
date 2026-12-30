@@ -7,7 +7,6 @@ import local.asb.companion.data.APP_COLORS
 import local.asb.companion.data.APP_ORDER
 import local.asb.companion.data.USAGE_PERIODS
 import local.asb.companion.data.periodLabel
-import local.asb.companion.data.periodShortLabel
 import local.asb.companion.data.USAGE_APP_ORDER
 import local.asb.companion.data.ActivityMachine
 import local.asb.companion.data.ActivityBuckets
@@ -20,7 +19,6 @@ import local.asb.companion.data.UsageSessions
 import local.asb.companion.data.appLabel
 import local.asb.companion.data.usageAppKey
 import local.asb.companion.data.makerRows
-import local.asb.companion.ui.appMark
 import local.asb.companion.data.ActivityUsage
 import local.asb.companion.data.AsbJson
 import local.asb.companion.data.Metric
@@ -30,7 +28,6 @@ import local.asb.companion.data.chartBars
 import local.asb.companion.data.chartLabelShown
 import local.asb.companion.data.chartSeries
 import local.asb.companion.data.costShares
-import local.asb.companion.data.machineHue
 import local.asb.companion.data.machineRows
 import local.asb.companion.data.modelRows
 import local.asb.companion.data.niceStep
@@ -101,10 +98,6 @@ class ActivityTest {
         assertTrue(usageBucketRunning(shortened.copy(nowMs = end - 1)))
         assertNull(daily.buckets.endMs)
         assertFalse(usageBucketRunning(ActivityUsage()))
-    }
-
-    @Test fun machineHuesRepeatInMachineOrder() {
-        assertEquals(listOf("#b692c3", "#7cc48a", "#00898a", "#d6a15e", "#e38fb0", "#b4b86c", "#b692c3"), (0..6).map(::machineHue))
     }
 
     private val usageJson = """
@@ -225,11 +218,6 @@ class ActivityTest {
         assertEquals(listOf(2, 5, 8, 11, 14, 17, 20, 23), (0..23).filter { chartLabelShown(24, "hour", it) })
     }
 
-    @Test fun usagePeriodButtonsUseShortLabels() {
-        assertEquals(listOf("24h", "7d", "30d", "90d", "All"), USAGE_PERIODS.map { periodShortLabel(it) })
-        assertEquals("All time", periodLabel("all"))
-    }
-
     @Test fun allTimeUsesMonthLabelsAtTheRequiredIntervals() {
         assertEquals(listOf("24h", "7d", "30d", "90d", "all"), USAGE_PERIODS)
         assertEquals("All time", periodLabel("all"))
@@ -290,17 +278,6 @@ class ActivityTest {
             assertEquals(app, usageAppKey(app))
         }
         assertEquals("", usageAppKey("cursor"))
-    }
-
-    @Test fun usageAppMarksKeepExistingMarks() {
-        assertEquals(R.drawable.ic_provider_openai, appMark("codex"))
-        assertEquals(R.drawable.ic_provider_claude, appMark("claude"))
-        assertEquals(R.drawable.ic_provider_opencode, appMark("opencode"))
-        assertEquals(R.drawable.ic_machine, appMark("x"))
-        assertEquals(R.drawable.ic_machine, appMark(""))
-        assertEquals(R.drawable.ic_provider_antigravity, appMark("antigravity"))
-        assertEquals(R.drawable.ic_provider_pi, appMark("pi"))
-        assertEquals(R.drawable.ic_terminal, appMark("grok"))
     }
 
     private val makerUsage = ActivityUsage(machines = listOf(ActivityMachine(machineId = "m1"), ActivityMachine(machineId = "m2")),

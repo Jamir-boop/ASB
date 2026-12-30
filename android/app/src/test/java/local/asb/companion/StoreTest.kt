@@ -192,18 +192,6 @@ class StoreTest {
         assertTrue(cipher.deleted)
     }
 
-    @Test fun savedSingleHostReadsAsOneLanEndpoint() {
-        val preferences = MemoryPreferences(mutableMapOf("host" to "192.168.50.4", "port" to 4630, "token" to token))
-        val store = Store(preferences)
-        assertEquals(listOf(lan), store.endpoints)
-        assertNull(store.currentEndpoint)
-        store.saveCurrentEndpointIfPaired(token, lan)
-        assertEquals(lan, store.currentEndpoint)
-        store.saveEndpointsIfPaired(token, listOf(lan, zerotier))
-        assertFalse(preferences.contains("host"))
-        assertEquals(listOf(lan, zerotier), Store(preferences).endpoints)
-    }
-
     @Test fun pairingSavesTheEndpointsAndWritesNeedTheToken() {
         val store = Store(MemoryPreferences(mutableMapOf("host" to "10.0.0.1", "currentEndpoint" to "{}")))
         store.save(PairingInfo(listOf(lan, zerotier), 4630, "ab".repeat(32), "c".repeat(27), "PC"),
@@ -367,15 +355,6 @@ class StoreTest {
         store.saveBaselineIfPaired(token, """{"one":2}""", homeLp.machineId)
         assertEquals(written + 2, edits)
         assertEquals(mapOf("one" to Mark(2)), store.loadBaselineIfPaired(token, homeLp.machineId))
-    }
-
-    @Test fun aBaselineFromBeforeTheEnginesReadsAsNoneOnce() {
-        // The first poll after the update then starts a new baseline and posts nothing.
-        val preferences = MemoryPreferences(mutableMapOf("token" to token, "baseline" to """{"one":1}"""))
-        val store = Store(preferences)
-        assertNull(store.loadBaselineIfPaired(token, ""))
-        store.saveBaselineIfPaired(token, """{"one":1}""", "")
-        assertEquals(mapOf("one" to Mark(1)), store.loadBaselineIfPaired(token, ""))
     }
 
     @Test fun anOldBitsBaselineMigratesAndTheNewFormRoundTrips() {

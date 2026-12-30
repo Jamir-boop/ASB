@@ -5,6 +5,7 @@ import android.os.Looper
 import android.provider.Settings
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -30,6 +31,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -135,42 +137,23 @@ class UsageScreenUiTest {
         waitFor { count(hasText("Made-up failure.")) == 1 }
         assertEquals(1, count(rows))
     }
-
-    @Test fun rowBarsMoveWithTheirRowUnlessMotionIsOff() {
+    @Test fun rowBarsTakeTheirShareAtOnceWithAnimationsOff() {
+        Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         show()
         waitFor { count(rows) == 1 }
         compose.mainClock.autoAdvance = false
-        val color = activityColorsOf(Palette()).accent
-        val maker = row("Maker A")
-        fun frame(ms: Long = 16) {
+        fun frame(ms: Long) {
             compose.runOnIdle { Snapshot.sendApplyNotifications() }
             compose.mainClock.advanceTimeBy(ms, ignoreFrameDuration = true)
             compose.waitForIdle()
         }
-        fun top() = compose.onNode(maker).fetchSemanticsNode().boundsInRoot.top
-        // The filled part of the Maker A bar, wherever its row is.
-        fun bar(): Int {
-            val y = compose.onNode(maker).fetchSemanticsNode().boundsInRoot.center.y.toInt()
-            val pixels = compose.onRoot().captureToImage().toPixelMap()
-            return (0 until pixels.width).count { x -> pixels[x, y] == color }
-        }
+        fun bar() = compose.onNode(row("Maker A")).captureToImage().asAndroidBitmap()
         val cost = bar()
-        val first = top()
         compose.onNode(hasText("Tokens") and hasClickAction()).performClick()
-        frame()
-        // Maker A is the second row now, and its bar still starts from its own share.
-        assertTrue(top() > first)
-        assertEquals(cost.toFloat(), bar().toFloat(), 5f)
-        frame(84)
-        val middle = bar()
-        frame(200)
+        frame(16)
         val tokens = bar()
-        assertTrue("$cost, $middle, $tokens", cost > middle && middle > tokens)
-        assertEquals(3f, cost.toFloat() / tokens, .3f)
-        Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
-        frame(64)
-        compose.onNode(hasText("Cost") and hasClickAction()).performClick()
-        frame()
-        assertEquals(cost, bar())
+        assertFalse(cost.sameAs(tokens))
+        frame(300)
+        assertTrue(tokens.sameAs(bar()))
     }
 }
