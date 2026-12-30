@@ -141,7 +141,7 @@ impl Whole {
         for _ in 0..5 {
             let mut settings = json!({ "enabled": true, "bindAddresses": [LOOPBACK], "port": free_port().await });
             settings.as_object_mut().unwrap().extend(switches.as_object().unwrap().clone());
-            if self.engine.gateway().update_settings(settings.into()).await.unwrap().running {
+            if self.engine.gateway().update_settings(settings).await.unwrap().running {
                 return self;
             }
         }
@@ -153,7 +153,7 @@ impl Whole {
         let port = self.engine.gateway().status().await.unwrap().port;
         let mut settings = json!({ "enabled": true, "bindAddresses": [LOOPBACK], "port": port });
         settings.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
-        self.engine.gateway().update_settings(settings.into()).await.unwrap();
+        self.engine.gateway().update_settings(settings).await.unwrap();
     }
 
     async fn post(&self, path: &str, body: Value) -> (u16, Value) {

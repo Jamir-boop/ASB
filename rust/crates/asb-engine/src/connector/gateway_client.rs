@@ -10,7 +10,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
+use serde_json::Value;
 
 use crate::http::tls;
 use crate::http::{Call, ClientError, Limits, Security, Target, send};
@@ -37,7 +38,7 @@ impl fmt::Debug for Gateway {
 
 pub struct GatewayReply {
     pub status: u16,
-    pub body: Option<Lossless>,
+    pub body: Option<Value>,
 }
 
 #[derive(Clone, Debug)]
@@ -58,7 +59,7 @@ impl std::error::Error for GatewayError {}
 
 pub struct GatewayCall {
     pub method: &'static str,
-    pub body: Option<Lossless>,
+    pub body: Option<Value>,
     pub timeout_ms: u64,
     pub max_bytes: usize,
 }
@@ -109,7 +110,7 @@ async fn once(
     route: &str,
     call: &GatewayCall,
 ) -> Result<GatewayReply, GatewayError> {
-    let body = call.body.as_ref().map(|value| js::stringify_lossless(value).into_bytes());
+    let body = call.body.as_ref().map(|value| js::stringify(value).into_bytes());
     let mut headers = Vec::new();
     if !gateway.token.is_empty() {
         headers.push(("authorization", format!("Bearer {}", gateway.token)));
@@ -127,7 +128,7 @@ async fn once(
     let mut reply = send(&target, request).await.map_err(explain)?;
     let bytes = reply.bytes(call.max_bytes).await.map_err(explain)?;
     let text = String::from_utf8_lossy(&bytes);
-    Ok(GatewayReply { status: reply.status, body: js::parse_lossless(&text).ok() })
+    Ok(GatewayReply { status: reply.status, body: js::parse(&text).ok() })
 }
 
 /// `gatewayRequest`, or the one of a test.

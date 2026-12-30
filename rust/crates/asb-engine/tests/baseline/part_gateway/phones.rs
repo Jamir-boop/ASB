@@ -24,7 +24,7 @@ fn pairing_is_single_use_expires_replaces_old_codes_and_ends_after_eight_wrong_c
         assert_eq!(link_value(&info.uri, "v"), "2");
         assert_eq!(link_value(&info.uri, "a"), "lan:127.0.0.1");
         let names = async || -> Vec<String> {
-            f.gateway.status().await.unwrap().devices.iter().map(|device| device.name.to_string_lossy()).collect()
+            f.gateway.status().await.unwrap().devices.iter().map(|device| device.name.clone()).collect()
         };
         assert_eq!(names().await, ["Testphone"]);
         assert_eq!(f.pair_with(&code, "Phone").await.status, 403);
@@ -134,7 +134,7 @@ fn status_omits_pairing_codes_tokens_and_hashes_and_returns_independent_data() {
         let token = f.token().await;
         let active = f.gateway.create_pairing().await.unwrap();
         let status = f.gateway.status().await.unwrap();
-        let text = js::stringify_lossless(&status.to_json());
+        let text = js::stringify(&status.to_json());
         for secret in ["\"token\"", "tokenSha256", &token, &sha256(&token), &link_value(&active.uri, "c")] {
             assert!(!text.contains(secret), "{secret}");
         }

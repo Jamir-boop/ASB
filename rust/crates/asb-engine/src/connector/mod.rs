@@ -16,12 +16,12 @@ pub use mcp::{Connector, ConnectorOptions, Timers, UsageOptions, serve};
 pub use tools::{INSTRUCTIONS, board_summary, label_from_title};
 pub use tunnel::{ExecError, ExecOutput, funnel_command};
 
-use asb_core::js::Lossless;
-use asb_core::machine_group::{text, text_of};
+use asb_core::js;
 use base64::Engine as _;
 use base64::alphabet::STANDARD;
 use base64::engine::DecodePaddingMode;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
+use serde_json::{Map, Value};
 
 /// Standard base64, with or without its padding; empty for a text that is not.
 fn decode_base64(text: &str) -> Vec<u8> {
@@ -29,23 +29,6 @@ fn decode_base64(text: &str) -> Vec<u8> {
         .with_decode_padding_mode(DecodePaddingMode::Indifferent)
         .with_decode_allow_trailing_bits(true);
     GeneralPurpose::new(&STANDARD, LOOSE).decode(text).unwrap_or_default()
-}
-
-fn text_or_null(value: Option<&str>) -> Lossless {
-    value.map_or(Lossless::Null, text)
-}
-
-fn number_of(value: Option<&Lossless>) -> Option<f64> {
-    match value {
-        Some(Lossless::Number(value)) => Some(*value),
-        _ => None,
-    }
-}
-
-fn set(value: &mut Lossless, key: &str, next: Lossless) {
-    if let Lossless::Object(fields) = value {
-        fields.insert(key.into(), next);
-    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -58,27 +41,24 @@ fn label_ok(label: &str) -> bool {
 }
 
 /// The device token or the URL secret of a valid entry, as the baseline puts it into a header or a path: also from a list with one text.
-fn secret_text(entry: &Lossless, name: &str) -> String {
-    asb_core::connector::tested_text(entry.get(name))
+fn secret_text(entry: &Value, name: &str) -> String {
+    js::string_of(&entry[name]).into_owned()
 }
 
 /// `config?.connectors ?? {}`
-fn connectors_of(config: Option<&Lossless>) -> Lossless {
-    match config.and_then(|value| value.get("connectors")) {
-        Some(value @ Lossless::Object(_)) => value.clone(),
-        _ => Lossless::Object(Default::default()),
-    }
+fn connectors_of(config: Option<&Value>) -> Map<String, Value> {
+    config.and_then(|config| config["connectors"].as_object()).cloned().unwrap_or_default()
 }
 
 /// The gateway of a valid entry.
-fn gateway_of(entry: &Lossless) -> Gateway {
-    let addresses = match entry.get("addresses") {
-        Some(Lossless::Array(items)) => items.iter().filter_map(|item| text_of(Some(item))).collect(),
-        _ => Vec::new(),
-    };
-    let port = number_of(entry.get("gatewayPort")).unwrap_or_default() as u32;
-    let fingerprint = text_of(entry.get("fingerprint")).unwrap_or_default();
-    Gateway { addresses, port, fingerprint, token: secret_text(entry, "token") }
+fn gateway_of(entry: &Value) -> Gateway {
+    let addresses = entry["addresses"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    Gateway {
+        addresses: addresses.map(str::to_owned).collect(),
+        port: entry["gatewayPort"].as_u64().unwrap_or_default() as u32,
+        fingerprint: entry["fingerprint"].as_str().unwrap_or_default().to_owned(),
+        token: secret_text(entry, "token"),
+    }
 }
 
 /// `left.length === right.length && timingSafeEqual(left, right)`

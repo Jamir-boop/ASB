@@ -183,7 +183,7 @@ fn hello_lists_the_group_engines_with_the_live_values_of_this_engine_also_for_a_
             port,
             fingerprint: fingerprint.into(),
             // The order of the keys is the one of the group.
-            addresses: json!([{ "address": address, "kind": "zerotier" }]).into(),
+            addresses: json!([{ "address": address, "kind": "zerotier" }]),
         };
         // The saved member entry of this engine is old; hello gives the listening addresses and the port of now.
         let other = "b".repeat(64);
@@ -692,7 +692,7 @@ fn a_group_that_loads_later_gets_its_listener_and_phone_access_stays_off() {
             name: "laptop".into(),
             port: 4999,
             fingerprint,
-            addresses: json!([]).into(),
+            addresses: json!([]),
         }]);
         f.gateway.refresh_peer_listener().await.unwrap();
         let status = f.gateway.status().await.unwrap();

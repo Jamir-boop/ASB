@@ -12,7 +12,7 @@ fn a_new_install_defaults_all_switches_on_and_toggling_message_text_leaves_answe
         let base = |extra: Value| {
             let mut value = json!({ "enabled": false, "bindAddresses": [], "port": 4630 });
             value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-            Lossless::from(value)
+            value
         };
         let store = store();
         let gateway = store.gateway();
@@ -42,7 +42,7 @@ fn phone_defaults_keep_the_listener_off_with_switches_on_and_paths_use_home_when
         assert_eq!((PHONE_API_VERSION, DEFAULT_PHONE_PORT), (1, 4630));
         let status = gateway.start().await.unwrap();
         let wanted = r#"{"enabled":false,"bindAddresses":[],"port":4630,"sendText":true,"answer":true,"approve":true,"message":true,"addresses":[],"listening":[],"running":false,"error":"","warning":"","fingerprint":"","devices":[],"pairing":{"expiresAtMs":0}}"#;
-        assert_eq!(js::stringify_lossless(&status.to_json()), wanted);
+        assert_eq!(js::stringify(&status.to_json()), wanted);
         assert_eq!(gateway.create_pairing().await, Err(HttpError::new(400, "Turn on phone access first.")));
         assert!(!exists(&store.settings));
         assert_eq!(
@@ -62,7 +62,7 @@ fn per_phone_defaults_strict_device_file_private_writes_restart_and_revoke() {
         store.write_settings(&original);
         let on = json!({ "answer": true, "approve": true, "message": true });
         let off = json!({ "answer": false, "approve": false, "message": false });
-        let shown = |status: PhoneStatus| js::stringify_lossless(&status.to_json().get("devices").unwrap().clone());
+        let shown = |status: PhoneStatus| js::stringify(&status.to_json()["devices"]);
         let visible = |rights: &Value| {
             let mut value = json!({ "id": id, "name": "Phone", "createdAtMs": 1, "lastSeenAtMs": 0 });
             value.as_object_mut().unwrap().extend(rights.as_object().unwrap().clone());
@@ -80,7 +80,7 @@ fn per_phone_defaults_strict_device_file_private_writes_restart_and_revoke() {
             assert_eq!(shown(store.gateway().status().await.unwrap()), visible(&on));
         }
         let gateway = store.gateway();
-        let set = async |id: &str, rights: &Value| gateway.update_device_permissions(id, rights.clone().into()).await;
+        let set = async |id: &str, rights: &Value| gateway.update_device_permissions(id, rights.clone()).await;
         assert_eq!(set("000000000000", &on).await.unwrap_err().status_code, 400);
         let extra = json!({ "answer": false, "approve": false, "message": false, "extra": false });
         assert_eq!(set(id, &extra).await.unwrap_err().status_code, 400);
@@ -104,7 +104,7 @@ fn a_connector_device_always_may_send_messages_a_phone_with_the_message_right_of
         let devices = [device(connector, "Claude connector (x)", "connector"), device(phone, "Phone", "phone")];
         store.write_settings(&saved(json!({ "devices": devices })));
         let gateway = store.gateway();
-        let off = || json!({ "answer": false, "approve": false, "message": false }).into();
+        let off = || json!({ "answer": false, "approve": false, "message": false });
         gateway.update_device_permissions(connector, off()).await.unwrap();
         let status = gateway.update_device_permissions(phone, off()).await.unwrap();
         let rights = |device: &PhoneDevice| (device.rights.answer, device.rights.approve, device.rights.message);
@@ -192,7 +192,7 @@ fn a_phone_json_without_switch_keys_defaults_them_on_and_saving_writes_all_switc
                 "{value}"
             );
             let next = json!({ "enabled": false, "bindAddresses": [], "port": 4631 });
-            gateway.update_settings(next.into()).await.unwrap();
+            gateway.update_settings(next).await.unwrap();
             let extra = json!({ "port": 4631, "sendText": wanted, "answer": true, "approve": true });
             assert_eq!(read_json(&store.settings), saved(extra));
         }
@@ -318,7 +318,7 @@ fn a_revoke_whose_rights_cannot_be_saved_gives_a_warning() {
         store.write_settings(&saved(json!({ "devices": [device(id, "Phone", "synthetic")] })));
         let gateway = store.gateway();
         let off = json!({ "answer": false, "approve": false, "message": false });
-        gateway.update_device_permissions(id, off.into()).await.unwrap();
+        gateway.update_device_permissions(id, off).await.unwrap();
         std::fs::create_dir(store.next_to_settings("phone-devices.json.tmp")).unwrap();
         let status = gateway.revoke_device(id).await.unwrap();
         assert_eq!((status.devices.len(), &*status.warning), (0, "ASB cannot remove saved phone permissions."));

@@ -1800,10 +1800,6 @@ impl PeerRoutes for MachineGroup {
     fn phones(&self) -> Vec<GroupPhone> {
         let Some(group) = self.group_now() else { return Vec::new() };
         let phone = |phone: &Arc<Lossless>| {
-            let name = match phone.get("name") {
-                Some(Lossless::String(name)) => name.clone(),
-                _ => Units::from(""),
-            };
             GroupPhone {
                 // A list or a number is the hash of no token.
                 token_hash: text_of(phone.get("tokenHash")).unwrap_or_default(),
@@ -1811,7 +1807,7 @@ impl PeerRoutes for MachineGroup {
                     .get("deviceId")
                     .map(|id| js::string_of(&id.to_value()).into_owned())
                     .unwrap_or_default(),
-                name,
+                name: text_of(phone.get("name")).unwrap_or_default(),
             }
         };
         group.active_phones().map(phone).collect()
@@ -1826,8 +1822,8 @@ impl PeerRoutes for MachineGroup {
             port: member.port,
             fingerprint: member.fingerprint.clone(),
             addresses: match self.poller(&member.machine_id) {
-                Some(poller) => poller.state().member.addresses.clone(),
-                None => member.addresses().clone(),
+                Some(poller) => poller.state().member.addresses.to_value(),
+                None => member.addresses().to_value(),
             },
         };
         group.active_members().map(engine).collect()

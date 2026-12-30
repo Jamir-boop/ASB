@@ -106,7 +106,7 @@ fn a_failed_windows_certificate_leaves_no_partial_files_and_no_identity() {
         assert_eq!(gateway.identity().await, "");
         assert!(gateway.reference_scopes().await.is_none() && gateway.reader_positions_key().await.is_none());
         let value = json!({ "enabled": true, "bindAddresses": [LOOPBACK], "port": free_port().await });
-        let status = gateway.update_settings(value.into()).await.unwrap();
+        let status = gateway.update_settings(value).await.unwrap();
         assert_eq!(status.error, "ASB cannot create the phone certificate. Windows PowerShell failed.");
         assert!(!status.running);
     });
@@ -141,7 +141,7 @@ fn the_keys_of_the_identity_follow_the_secret_and_the_configured_folders_and_hol
     assert_ne!(reader_positions_key(b"other").unwrap(), key);
     assert!(reader_positions_key(b"").is_none() && ReferenceScopes::new(b"").is_none());
     let tag = |secret: &str, provider: &str, data: &str, projects: &str| {
-        ReferenceScopes::new(secret.as_bytes()).unwrap().tag(provider, &data.into(), &projects.into(), "/home/a")
+        ReferenceScopes::new(secret.as_bytes()).unwrap().tag(provider, data, projects, "/home/a")
     };
     let (secret, claude) = ("c".repeat(64), "claude-desktop-code");
     assert_eq!(tag(&secret, "codex", "/synthetic/codex", ""), "f24eb52b7876e2f525b35971b18363f6");
@@ -165,7 +165,7 @@ fn the_keys_of_the_identity_follow_the_secret_and_the_configured_folders_and_hol
 #[test]
 fn the_gateway_keys_scope_tags_with_the_identity_secret_it_already_loads_on_linux_and_windows() {
     local(async {
-        let tag = |scopes: &ReferenceScopes| scopes.tag("codex", &"/synthetic/codex".into(), &"".into(), "/home/a");
+        let tag = |scopes: &ReferenceScopes| scopes.tag("codex", "/synthetic/codex", "", "/home/a");
         // Any bytes are a secret, also when they are no key.
         let (linux, key) = (store(), "synthetic private key");
         linux.write_tls("key.pem", key);

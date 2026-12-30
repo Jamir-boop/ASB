@@ -423,7 +423,8 @@ impl Switchboard {
 
     fn scope_tags(&self, sources: &[AppSource], tagger: Option<&ReferenceScopes>) -> HashMap<String, String> {
         let tag = |scopes: &ReferenceScopes, source: &AppSource| {
-            scopes.tag(&source.provider(), &source.units("dataDir"), &source.units("projectsDir"), &self.0.options.home)
+            let folder = |key: &str| source.units(key).to_string_lossy();
+            scopes.tag(&source.provider(), &folder("dataDir"), &folder("projectsDir"), &self.0.options.home)
         };
         let tagger = tagger.into_iter();
         tagger.flat_map(|scopes| sources.iter().map(move |source| (source.id(), tag(scopes, source)))).collect()

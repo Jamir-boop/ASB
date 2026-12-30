@@ -365,10 +365,9 @@ fn mute_and_unmute_go_to_the_pc_route_only_with_the_allowed_bodies() {
             r#"{"durationMs":3600000}"#,
             r#"{"durationMs":28800000}"#,
             r#"{"durationMs":86400000}"#,
-            // Baseline bug kept: the joined names of this object are the ones of an empty object.
-            r#"{"":1}"#,
         ];
         let bad = [
+            r#"{"":1}"#,
             r#"{"durationMs":60000}"#,
             r#"{"durationMs":"1800000"}"#,
             r#"{"durationMs":1800000,"extra":1}"#,

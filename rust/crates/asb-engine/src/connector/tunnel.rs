@@ -2,13 +2,11 @@
 
 use std::sync::LazyLock;
 
-use asb_core::js::{self, Lossless, Units};
-use asb_core::machine_group::{object, text, text_of};
+use asb_core::js;
 use asb_core::platform::Platform;
 use asb_core::runtime_text;
 use regex::Regex;
-
-use super::{number_of, set, text_or_null};
+use serde_json::{Value, json};
 
 const HTTPS_PORTS: [u16; 3] = [443, 8443, 10000];
 pub const DEFAULT_PORT: u16 = 4631;
@@ -43,8 +41,8 @@ pub type Exec<'a> = &'a dyn Fn(&str, &[&str], u64) -> Result<ExecOutput, ExecErr
 pub fn tunnel(action: &str, io: &TunnelIo<'_>, print: &mut dyn FnMut(String)) -> Result<(), String> {
     let port = io.config_port;
     check_tunnel_port(port, port)?;
-    let mut report = |text: String, value: Lossless| {
-        print(if io.json { js::stringify_lossless(&value) } else { text });
+    let mut report = |text: String, value: Value| {
+        print(if io.json { js::stringify(&value) } else { text });
         Ok(())
     };
     let (mut user, mut release) = (String::new(), Release::default());
@@ -59,21 +57,16 @@ pub fn tunnel(action: &str, io: &TunnelIo<'_>, print: &mut dyn FnMut(String)) ->
         };
     }
     let status = tunnel_status(io.platform, io.exec, port)?;
-    let next = text_of(status.get("next")).unwrap_or_default();
-    let public_url = text_of(status.get("publicUrl"));
-    let https_port = number_of(status.get("httpsPort"));
+    let next = status["next"].as_str().unwrap_or_default().to_owned();
     if action == "status" {
-        let text = format!("Public address: {}. Next: {next}.", public_url.as_deref().unwrap_or("off"));
+        let text = format!("Public address: {}. Next: {next}.", status["publicUrl"].as_str().unwrap_or("off"));
         return report(text, status);
     }
     if action == "stop" {
-        let Some(https_port) = https_port else {
-            return report(
-                "No public address to stop.".into(),
-                object([("stopped", Lossless::Bool(false)), ("httpsPort", Lossless::Null)]),
-            );
+        let Some(https_port) = status["httpsPort"].as_u64() else {
+            return report("No public address to stop.".into(), json!({ "stopped": false, "httpsPort": null }));
         };
-        if taken(&status).contains(&https_port) {
+        if taken(&status).contains(&(https_port as u16)) {
             return Err("Another mapping uses this port.".into());
         }
         if (io.exec)("tailscale", &["funnel", &format!("--https={https_port}"), "off"], 30_000).is_err() {
@@ -81,7 +74,7 @@ pub fn tunnel(action: &str, io: &TunnelIo<'_>, print: &mut dyn FnMut(String)) ->
         }
         return report(
             format!("Stopped the public address on port {https_port}."),
-            object([("stopped", Lossless::Bool(true)), ("httpsPort", Lossless::Number(https_port))]),
+            json!({ "stopped": true, "httpsPort": https_port }),
         );
     }
     let plan = tunnel_plan(&status, port, io.exec, &release, &user)?;
@@ -94,24 +87,17 @@ pub fn tunnel(action: &str, io: &TunnelIo<'_>, print: &mut dyn FnMut(String)) ->
     if !io.json {
         print(plan.text.clone());
         for command in &plan.commands {
-            print(js::stringify_lossless(&string_array(command)));
+            print(js::stringify(command));
         }
     }
     if action == "plan" {
         return Ok(());
     }
-    let mut report = |text: String, value: Lossless| {
-        print(if io.json { js::stringify_lossless(&value) } else { text });
+    let mut report = |text: String, value: Value| {
+        print(if io.json { js::stringify(&value) } else { text });
         Ok(())
     };
-    let done = |after: &str, url: Option<&str>, public_url: Option<&str>| {
-        object([
-            ("done", Lossless::String(Units::from(next.as_str()))),
-            ("next", text(after)),
-            ("url", text_or_null(url)),
-            ("publicUrl", text_or_null(public_url)),
-        ])
-    };
+    let done = |after: &str, url: Option<&str>, public_url: Option<&str>| json!({ "done": next, "next": after, "url": url, "publicUrl": public_url });
     for command in &plan.commands {
         let Some((file, args)) = command.split_first() else { continue };
         let timeout = if next == "install" { 600_000 } else { 120_000 };
@@ -134,10 +120,10 @@ pub fn tunnel(action: &str, io: &TunnelIo<'_>, print: &mut dyn FnMut(String)) ->
         }
     }
     let after = if plan.commands.is_empty() { status } else { tunnel_status(io.platform, io.exec, port)? };
-    let after_next = text_of(after.get("next")).unwrap_or_default();
-    let after_url = text_of(after.get("publicUrl"));
-    let value = done(&after_next, None, after_url.as_deref());
-    report(after_url.unwrap_or_else(|| format!("Next: {after_next}. Run asb connector tunnel setup again.")), value)
+    let (after_next, after_url) = (after["next"].as_str().unwrap_or_default(), after["publicUrl"].as_str());
+    let text = after_url.map(str::to_owned);
+    let text = text.unwrap_or_else(|| format!("Next: {after_next}. Run asb connector tunnel setup again."));
+    report(text, done(after_next, None, after_url))
 }
 
 /// `userInfo().username`
@@ -159,9 +145,9 @@ pub fn public_address(public_url: Option<&str>, port: u16, exec: Exec<'_>) -> (O
     }
     if check_tunnel_port(port, port).is_ok()
         && let Ok(mapping) = funnel_mappings(exec, port)
-        && let Some(url) = text_of(mapping.get("publicUrl"))
+        && let Some(url) = mapping["publicUrl"].as_str()
     {
-        return (Some(url), Some("detected"));
+        return (Some(url.to_owned()), Some("detected"));
     }
     (None, None)
 }
@@ -225,73 +211,64 @@ fn release_name_ok(value: &str) -> bool {
         && value.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'-'))
 }
 
-fn tunnel_status(platform: Platform, exec: Exec<'_>, port: u16) -> Result<Lossless, String> {
-    let mut status = object([
-        ("platform", text("unsupported")),
-        ("installed", Lossless::Bool(false)),
-        ("version", Lossless::Null),
-        ("running", Lossless::Bool(false)),
-        ("signedIn", Lossless::Bool(false)),
-        ("operator", Lossless::Bool(false)),
-        ("funnel", text("off")),
-        ("httpsPort", Lossless::Null),
-        ("publicUrl", Lossless::Null),
-        ("taken", Lossless::Array(Vec::new())),
-        ("next", text("unsupported")),
-    ]);
+fn tunnel_status(platform: Platform, exec: Exec<'_>, port: u16) -> Result<Value, String> {
+    let mut status = json!({
+        "platform": "unsupported", "installed": false, "version": null, "running": false, "signedIn": false,
+        "operator": false, "funnel": "off", "httpsPort": null, "publicUrl": null, "taken": [], "next": "unsupported",
+    });
     if platform != Platform::Linux {
         return Ok(status);
     }
-    set(&mut status, "platform", text("linux"));
+    status["platform"] = "linux".into();
     let version = match exec("tailscale", &["version"], 3_000) {
         Ok(output) => output.stdout,
         Err(error) if error.is_missing => {
-            set(&mut status, "next", text("install"));
+            status["next"] = "install".into();
             return Ok(status);
         }
         Err(_) => return Err("Cannot read the Tailscale version.".into()),
     };
     static VERSION: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^[0-9]+\.[0-9]+\.[0-9]+(?-u:\b)").expect("a constant pattern"));
-    set(&mut status, "version", text_or_null(VERSION.find(&version).map(|found| found.as_str())));
-    set(&mut status, "installed", Lossless::Bool(true));
+    status["version"] = VERSION.find(&version).map(|found| found.as_str()).into();
+    status["installed"] = true.into();
     let reply = match exec("tailscale", &["status", "--json"], 3_000) {
         Ok(output) => output.stdout,
         Err(error) if error.stdout.is_empty() => {
-            set(&mut status, "next", text("start"));
+            status["next"] = "start".into();
             return Ok(status);
         }
         Err(error) => error.stdout,
     };
-    let state = js::parse_lossless(&reply).ok().and_then(|value| value.get("BackendState").cloned());
-    let Some(state) = state.filter(truthy) else { return Err("Cannot read the Tailscale state.".into()) };
-    let state = text_of(Some(&state)).unwrap_or_default();
-    set(&mut status, "running", Lossless::Bool(true));
+    let state = js::parse(&reply).unwrap_or_default();
+    let Some(state) = state["BackendState"].as_str().filter(|state| !state.is_empty()) else {
+        return Err("Cannot read the Tailscale state.".into());
+    };
+    status["running"] = true.into();
     if state == "NeedsLogin" {
-        set(&mut status, "next", text("sign-in"));
+        status["next"] = "sign-in".into();
         return Ok(status);
     }
     if state != "Running" {
         return Err("Start Tailscale or finish sign-in first.".into());
     }
-    set(&mut status, "signedIn", Lossless::Bool(true));
+    status["signedIn"] = true.into();
     match funnel_mappings(exec, port) {
         Ok(mapping) => {
             for key in ["funnel", "httpsPort", "publicUrl", "taken"] {
-                if let Some(value) = mapping.get(key).cloned() {
-                    set(&mut status, key, value);
+                if mapping[key] != Value::Null {
+                    status[key] = mapping[key].clone();
                 }
             }
         }
         Err(error) if permission_denied(&error) => {
-            set(&mut status, "next", text("operator"));
+            status["next"] = "operator".into();
             return Ok(status);
         }
         Err(_) => return Err("Cannot read the Funnel settings.".into()),
     }
-    let next = if text_of(status.get("publicUrl")).is_some() { "done" } else { "funnel" };
-    set(&mut status, "operator", Lossless::Bool(true));
-    set(&mut status, "next", text(next));
+    status["operator"] = true.into();
+    status["next"] = if status["publicUrl"].is_string() { "done" } else { "funnel" }.into();
     Ok(status)
 }
 
@@ -302,22 +279,13 @@ fn permission_denied(error: &str) -> bool {
         .any(|needle| lower.contains(needle))
 }
 
-/// `Boolean(value)`
-fn truthy(value: &Lossless) -> bool {
-    js::truthy(&value.to_value())
-}
-
-fn funnel_mappings(exec: Exec<'_>, port: u16) -> Result<Lossless, String> {
+fn funnel_mappings(exec: Exec<'_>, port: u16) -> Result<Value, String> {
     let output = exec("tailscale", &["funnel", "status", "--json"], 3_000)
         .map_err(|error| format!("{} {}", error.stderr, error.message))?;
-    // The error of `JSON.parse` has the start of the text, and `permission_denied` looks for its words there.
-    let data = js::parse_lossless(&output.stdout).map_err(|error| error.to_string())?;
-    let is_record = |value: &Lossless| matches!(value, Lossless::Object(_));
-    if !is_record(&data)
-        || ["Web", "TCP", "Foreground"]
-            .iter()
-            .filter_map(|key| data.get(key))
-            .any(|value| !matches!(value, Lossless::Null) && !is_record(value))
+    // `permission_denied` looks for its words in a text that is no JSON.
+    let data = js::parse(&output.stdout).map_err(|_| output.stdout.clone())?;
+    if !data.is_object()
+        || ["Web", "TCP", "Foreground"].iter().any(|key| !data[key].is_null() && !data[key].is_object())
     {
         return Err("Invalid Funnel status.".into());
     }
@@ -326,58 +294,45 @@ fn funnel_mappings(exec: Exec<'_>, port: u16) -> Result<Lossless, String> {
     for https_port in HTTPS_PORTS {
         let suffix = format!(":{https_port}");
         let key = https_port.to_string();
-        let sites: Vec<_> =
-            object_entries(data.get("Web")).into_iter().filter(|(host, _)| host.ends_with(&suffix)).collect();
-        let matches: Vec<_> =
-            sites.iter().filter(|(_, site)| proxy_of(site) == Some(format!("http://127.0.0.1:{port}"))).collect();
+        let sites: Vec<_> = object_entries(&data["Web"]).filter(|(host, _)| host.ends_with(&suffix)).collect();
+        let target = format!("http://127.0.0.1:{port}");
+        let matches: Vec<_> = sites.iter().filter(|(_, site)| site["Handlers"]["/"]["Proxy"] == target).collect();
         let origin =
             matches.first().and_then(|(host, _)| asb_core::connector::https_origin(&format!("https://{host}")));
         if let Some(origin) = origin.as_ref().filter(|_| found.is_none()) {
             found = Some((https_port, origin.clone()));
         }
         let mut foreground = false;
-        for (_, entry) in object_entries(data.get("Foreground")) {
-            if matches!(entry, Lossless::Null) {
-                return Err("Cannot read properties of null (reading 'TCP')".into());
+        for (_, entry) in object_entries(&data["Foreground"]) {
+            if entry.is_null() {
+                return Err("Invalid Funnel status.".into());
             }
-            foreground = entry.get("TCP").and_then(|tcp| tcp.get(&key)).is_some_and(truthy)
-                || object_entries(entry.get("Web")).iter().any(|(host, _)| host.ends_with(&suffix));
+            foreground = js::truthy(&entry["TCP"][&key])
+                || object_entries(&entry["Web"]).any(|(host, _)| host.ends_with(&suffix));
             if foreground {
                 break;
             }
         }
-        let extra_handlers = matches.iter().any(|(_, site)| object_entries(site.get("Handlers")).len() != 1);
-        let tcp = data.get("TCP").and_then(|tcp| tcp.get(&key)).filter(|value| truthy(value));
+        let extra_handlers = matches.iter().any(|(_, site)| object_entries(&site["Handlers"]).count() != 1);
+        let tcp = &data["TCP"][&key];
         // A stop by port also removes other handlers on that port.
         if foreground
             || sites.len() != matches.len()
             || extra_handlers
-            || tcp.is_some_and(|tcp| origin.is_none() || !tcp.get("HTTPS").is_some_and(truthy))
+            || (js::truthy(tcp) && (origin.is_none() || !js::truthy(&tcp["HTTPS"])))
         {
             taken.push(https_port);
         }
     }
     let (https_port, public_url) = found.unzip();
-    Ok(object([
-        ("funnel", Lossless::String(Units::from(if https_port.is_some() { "on" } else { "off" }))),
-        ("httpsPort", https_port.map_or(Lossless::Null, |port| Lossless::Number(f64::from(port)))),
-        ("publicUrl", text_or_null(public_url.as_deref())),
-        ("taken", Lossless::Array(taken.into_iter().map(|port| Lossless::Number(f64::from(port))).collect())),
-    ]))
+    Ok(json!({
+        "funnel": if https_port.is_some() { "on" } else { "off" },
+        "httpsPort": https_port, "publicUrl": public_url, "taken": taken,
+    }))
 }
 
-fn proxy_of(site: &Lossless) -> Option<String> {
-    match site.get("Handlers").and_then(|handlers| handlers.get("/")).and_then(|handler| handler.get("Proxy")) {
-        Some(Lossless::String(units)) => Some(units.to_string_lossy()),
-        _ => None,
-    }
-}
-
-fn object_entries(value: Option<&Lossless>) -> Vec<(String, Lossless)> {
-    match value {
-        Some(Lossless::Object(map)) => map.iter().map(|(key, value)| (key.to_string_lossy(), value.clone())).collect(),
-        _ => Vec::new(),
-    }
+fn object_entries(value: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    value.as_object().into_iter().flatten()
 }
 
 struct Plan {
@@ -390,12 +345,8 @@ impl Plan {
         Self { commands, text: text.into() }
     }
 
-    fn value(&self, next: &str) -> Lossless {
-        object([
-            ("next", text(next)),
-            ("commands", Lossless::Array(self.commands.iter().map(|command| string_array(command)).collect())),
-            ("text", text(&self.text)),
-        ])
+    fn value(&self, next: &str) -> Value {
+        json!({ "next": next, "commands": self.commands, "text": self.text })
     }
 }
 
@@ -412,9 +363,9 @@ pub fn funnel_command(connector_port: u16, target_port: u16, https_port: Option<
     Ok(words(&["tailscale", "funnel", "--bg", &https, "--yes", &target]))
 }
 
-fn tunnel_plan(status: &Lossless, port: u16, exec: Exec<'_>, release: &Release, user: &str) -> Result<Plan, String> {
+fn tunnel_plan(status: &Value, port: u16, exec: Exec<'_>, release: &Release, user: &str) -> Result<Plan, String> {
     let operator = format!("--operator={user}");
-    Ok(match text_of(status.get("next")).unwrap_or_default().as_str() {
+    Ok(match status["next"].as_str().unwrap_or_default() {
         "install" => install_plan(exec, release),
         "start" => Plan::new(
             vec![words(&["pkexec", "systemctl", "enable", "--now", "tailscaled"])],
@@ -430,7 +381,7 @@ fn tunnel_plan(status: &Lossless, port: u16, exec: Exec<'_>, release: &Release, 
         ),
         "funnel" => {
             let taken = taken(status);
-            let free = HTTPS_PORTS.into_iter().find(|port| !taken.contains(&f64::from(*port)));
+            let free = HTTPS_PORTS.into_iter().find(|port| !taken.contains(port));
             Plan::new(
                 vec![funnel_command(port, port, free)?],
                 "Give only the connector port a public HTTPS address with Tailscale Funnel.",
@@ -492,19 +443,6 @@ fn login_url(text: &str) -> Option<&str> {
     PATTERN.find(text).map(|found| found.as_str())
 }
 
-fn string_array(items: &[String]) -> Lossless {
-    Lossless::Array(items.iter().map(|item| text(item)).collect())
-}
-
-fn taken(status: &Lossless) -> Vec<f64> {
-    match status.get("taken") {
-        Some(Lossless::Array(items)) => items
-            .iter()
-            .filter_map(|item| match item {
-                Lossless::Number(value) => Some(*value),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
+fn taken(status: &Value) -> Vec<u16> {
+    status["taken"].as_array().into_iter().flatten().filter_map(Value::as_u64).map(|port| port as u16).collect()
 }

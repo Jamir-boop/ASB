@@ -65,7 +65,7 @@ impl Machine {
         let mut is_running = false;
         for _ in 0..5 {
             let settings = json!({ "enabled": true, "bindAddresses": [LOOPBACK], "port": free_port().await });
-            is_running = gateway.update_settings(settings.into()).await.unwrap().running;
+            is_running = gateway.update_settings(settings).await.unwrap().running;
             if is_running {
                 break;
             }

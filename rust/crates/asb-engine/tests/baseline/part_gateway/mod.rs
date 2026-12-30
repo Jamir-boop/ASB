@@ -343,7 +343,7 @@ impl Fixture {
     async fn save(&self, extra: Value) -> Result<PhoneStatus, HttpError> {
         let mut value = json!({ "enabled": true, "bindAddresses": [LOOPBACK], "port": self.port.get() });
         value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-        self.gateway.update_settings(value.into()).await
+        self.gateway.update_settings(value).await
     }
 
     async fn refused(&self, extra: Value) -> (u16, String) {

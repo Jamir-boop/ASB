@@ -110,22 +110,22 @@ pub trait PhoneActions {
 impl PhoneActions for Gateway {
     fn status(&self) -> Outcome<Lossless> {
         let gateway = self.clone();
-        Box::pin(async move { Ok(gateway.status().await?.to_json()) })
+        Box::pin(async move { Ok(gateway.status().await?.to_json().into()) })
     }
 
     fn update_settings(&self, value: Lossless) -> Outcome<Lossless> {
         let gateway = self.clone();
-        Box::pin(async move { Ok(gateway.update_settings(value).await?.to_json()) })
+        Box::pin(async move { Ok(gateway.update_settings(value.to_value()).await?.to_json().into()) })
     }
 
     fn update_device_permissions(&self, id: String, rights: Lossless) -> Outcome<Lossless> {
         let gateway = self.clone();
-        Box::pin(async move { Ok(gateway.update_device_permissions(&id, rights).await?.to_json()) })
+        Box::pin(async move { Ok(gateway.update_device_permissions(&id, rights.to_value()).await?.to_json().into()) })
     }
 
     fn revoke_device(&self, id: String) -> Outcome<Lossless> {
         let gateway = self.clone();
-        Box::pin(async move { Ok(gateway.revoke_device(&id).await?.to_json()) })
+        Box::pin(async move { Ok(gateway.revoke_device(&id).await?.to_json().into()) })
     }
 
     fn create_pairing(&self) -> Outcome<Lossless> {

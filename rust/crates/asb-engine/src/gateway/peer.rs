@@ -2,16 +2,16 @@
 
 use std::rc::Rc;
 
-use asb_core::js::{Lossless, Units};
+use asb_core::js::Lossless;
 use asb_core::limits::BOARD_SYNC_MAX_BYTES;
-use asb_core::local_http::DEFAULT_BODY_LIMIT;
+use asb_core::local_http::{DEFAULT_BODY_LIMIT, exact_keys};
 use asb_core::phone_files::{FILE_IN_FLIGHT, INVALID_FILE, MAX_FILE_BYTES, PhoneFileError};
 use asb_core::usage::buckets::Period;
 use serde_json::{Value, json};
 
 use super::proxy::Exchange;
 use super::routes::{BodyFault, NO_ROUTE, Query, activity_period, chat_query, is_time, is_valid_answer, json_of};
-use super::settings::{has_fields, text_of};
+
 use super::{Gateway, blocking, read_file_body};
 use crate::HttpError;
 use crate::http::{Request, tls};
@@ -45,7 +45,7 @@ pub struct TextReply {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GroupPhone {
     pub device_id: String,
-    pub name: Units,
+    pub name: String,
     pub token_hash: String,
 }
 
@@ -57,14 +57,14 @@ pub struct GroupEngine {
     pub port: u16,
     pub fingerprint: String,
     /// The list of `{ kind, address }`, with the order of the keys that the group has.
-    pub addresses: Lossless,
+    pub addresses: Value,
 }
 
 impl GroupEngine {
     pub(super) fn to_json(&self) -> Value {
         json!({
             "machineId": self.machine_id, "name": self.name, "port": self.port, "fingerprint": self.fingerprint,
-            "addresses": self.addresses.to_value(),
+            "addresses": self.addresses,
         })
     }
 }
@@ -274,10 +274,9 @@ impl Gateway {
         match end {
             Ok(End::Text(TextReply { status, etag, body })) => exchange.tagged(status, &etag, body).await,
             Ok(End::Json(PeerReply { status: 401, body })) => {
-                let error = text_of(body.get("error")).map(Units::to_string_lossy).unwrap_or_default();
-                exchange.refuse(401, &error);
+                exchange.refuse(401, body.to_value()["error"].as_str().unwrap_or_default());
             }
-            Ok(End::Json(PeerReply { status, body })) => drop(exchange.json(status, &body)),
+            Ok(End::Json(PeerReply { status, body })) => drop(exchange.json(status, &body.to_value())),
             Ok(End::Refused(status, message)) => exchange.refuse(status, message),
             Err(HttpError { status_code: 408, message, .. }) => exchange.refuse(408, &message),
             Err(HttpError { status_code: 413, .. }) => exchange.refuse_body(BodyFault::TooLarge),
@@ -322,7 +321,7 @@ impl Gateway {
             Err(PhoneFileError::Refused(refusal)) => (refusal.status, json!({ "error": refusal.message })),
             Err(PhoneFileError::Io(_)) => return exchange.refuse_if_open(500, INVALID_FILE),
         };
-        exchange.json(status, &body.into());
+        exchange.json(status, &body);
     }
 }
 
@@ -331,23 +330,23 @@ async fn peer_answer(
     peer: &dyn PeerRoutes,
     route: PeerRoute,
     method: &str,
-    value: Option<Lossless>,
+    value: Option<Value>,
     query: &Query,
     caller: String,
     if_none_match: Option<String>,
 ) -> Result<End, HttpError> {
     const INVALID_QUERY: End = End::Refused(400, "Invalid query.");
     let get = |name: &str| query.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
-    let is_empty = value.as_ref().is_some_and(|value| has_fields(value, &[]));
+    let is_empty = value.as_ref().is_some_and(|value| *value == json!({}));
     Ok(match route {
         PeerRoute::Join => {
-            let is_valid = |value: &Lossless| {
-                has_fields(value, &["code", "name", "addresses", "port"])
-                    && text_of(value.get("code")).is_some()
-                    && text_of(value.get("name")).is_some()
+            let is_valid = |value: &Value| {
+                exact_keys(value, &["code", "name", "addresses", "port"], &[])
+                    && value["code"].is_string()
+                    && value["name"].is_string()
             };
             match value.filter(is_valid) {
-                Some(value) => peer.join(value, caller).await?.into(),
+                Some(value) => peer.join(value.into(), caller).await?.into(),
                 None => End::Refused(400, "Invalid join request."),
             }
         }
@@ -357,9 +356,9 @@ async fn peer_answer(
         PeerRoute::Update => peer.update(caller).await?.into(),
         PeerRoute::Peers => peer.peers().await?.into(),
         PeerRoute::Bridge => peer.bridge().await?.into(),
-        PeerRoute::Deliver => peer.deliver(value, caller).await?.into(),
+        PeerRoute::Deliver => peer.deliver(value.map(Into::into), caller).await?.into(),
         PeerRoute::Answer => match value.filter(|value| value.get("answer").is_some_and(is_valid_answer)) {
-            Some(value) => peer.answer(value).await?.into(),
+            Some(value) => peer.answer(value.into()).await?.into(),
             None => End::Refused(400, "Invalid answer."),
         },
         // The member checks its own switch and row. The chat query has the same limits as the phone route.
@@ -368,10 +367,10 @@ async fn peer_answer(
             None => INVALID_QUERY,
         },
         // The exact body is the check of the server.
-        PeerRoute::Message => peer.message(value, caller).await?.into(),
-        PeerRoute::ResolveExact => peer.resolve_exact(value, caller).await?.into(),
-        PeerRoute::DeliverExact => peer.deliver_exact(value, caller).await?.into(),
-        PeerRoute::Board if method == "POST" => peer.board(value, caller).await?.into(),
+        PeerRoute::Message => peer.message(value.map(Into::into), caller).await?.into(),
+        PeerRoute::ResolveExact => peer.resolve_exact(value.map(Into::into), caller).await?.into(),
+        PeerRoute::DeliverExact => peer.deliver_exact(value.map(Into::into), caller).await?.into(),
+        PeerRoute::Board if method == "POST" => peer.board(value.map(Into::into), caller).await?.into(),
         PeerRoute::Board => {
             const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
             let since = match query {

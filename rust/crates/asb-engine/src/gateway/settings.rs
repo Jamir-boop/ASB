@@ -4,19 +4,21 @@ use std::cell::Cell;
 use std::io::{self, Write as _};
 use std::rc::Rc;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::limits::is_connector_device;
+use asb_core::local_http::exact_keys;
 use asb_core::path;
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::config_dir;
 use asb_core::runtime_text::remove_file;
 use asb_core::safe_file::{TemporaryFile, create_private_dir};
+use serde_json::{Value, json};
 
 pub const DEFAULT_PHONE_PORT: u16 = 4630;
 pub(super) const MAX_DEVICES: usize = 8;
 const MAX_ADDRESSES: usize = 8;
 pub(super) const MAX_NAME_POINTS: usize = 64;
-const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
 pub fn phone_settings_path(env: &Env, platform: Platform, home: &str) -> String {
     path::join(&[&config_dir(env, platform, home), "phone.json"])
@@ -26,47 +28,13 @@ pub fn phone_tls_dir(env: &Env, platform: Platform, home: &str) -> String {
     path::join(&[path::dirname(&phone_settings_path(env, platform, home)), "phone-tls"])
 }
 
-/// `fields(value, names)`: an object with exactly these keys. The baseline compares the joined names, so `{"":1}` has no keys, and one key can have a
-/// comma in place of two.
-pub(super) fn has_fields(value: &Lossless, names: &[&str]) -> bool {
-    let Lossless::Object(entries) = value else { return false };
-    let mut keys: Vec<String> = entries.keys().map(Units::to_string_lossy).collect();
-    let mut names = names.to_vec();
-    keys.sort_unstable();
-    names.sort_unstable();
-    keys.join(",") == names.join(",")
-}
-
-pub(super) fn object<'a>(entries: impl IntoIterator<Item = (&'a str, Lossless)>) -> Lossless {
-    Lossless::Object(entries.into_iter().map(|(key, value)| (Units::from(key), value)).collect())
-}
-
-pub(super) fn text_of(value: Option<&Lossless>) -> Option<&Units> {
-    match value {
-        Some(Lossless::String(text)) => Some(text),
-        _ => None,
-    }
-}
-
-pub(super) fn bool_of(value: Option<&Lossless>) -> Option<bool> {
-    match value {
-        Some(Lossless::Bool(value)) => Some(*value),
-        _ => None,
-    }
-}
-
 /// `Number.isSafeInteger(value) && value >= 0`
-fn time_of(value: Option<&Lossless>) -> Option<i64> {
-    match value {
-        Some(Lossless::Number(value)) if value.fract() == 0.0 && (0.0..=MAX_SAFE_INTEGER).contains(value) => {
-            Some(*value as i64)
-        }
-        _ => None,
-    }
+fn time_of(value: &Value) -> Option<i64> {
+    value.as_i64().filter(|time| (0..=MAX_SAFE_INTEGER).contains(time))
 }
 
 /// `validPort`: the port of a listener.
-pub fn port_of(value: Option<&Lossless>) -> Option<u16> {
+pub fn port_of(value: &Value) -> Option<u16> {
     time_of(value).and_then(|port| u16::try_from(port).ok()).filter(|port| *port >= 1024)
 }
 
@@ -74,8 +42,8 @@ pub(super) fn is_hex(text: &str, length: usize) -> bool {
     text.len() == length && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn hex_of(value: Option<&Lossless>, length: usize) -> Option<String> {
-    text_of(value).map(Units::to_string_lossy).filter(|text| is_hex(text, length))
+fn hex_of(value: &Value, length: usize) -> Option<String> {
+    value.as_str().filter(|text| is_hex(text, length)).map(str::to_owned)
 }
 
 /// `validDeviceId`
@@ -84,12 +52,9 @@ pub(super) fn is_device_id(id: &str) -> bool {
 }
 
 /// `validAddresses`: at most 8 texts, each one time.
-pub(super) fn addresses_of(value: Option<&Lossless>) -> Option<Vec<Units>> {
-    let Some(Lossless::Array(items)) = value else { return None };
-    if items.len() > MAX_ADDRESSES {
-        return None;
-    }
-    let addresses: Vec<Units> = items.iter().map(|item| text_of(Some(item)).cloned()).collect::<Option<_>>()?;
+pub(super) fn addresses_of(value: &Value) -> Option<Vec<String>> {
+    let items = value.as_array().filter(|items| items.len() <= MAX_ADDRESSES)?;
+    let addresses: Vec<String> = items.iter().map(|item| item.as_str().map(str::to_owned)).collect::<Option<_>>()?;
     let is_double = addresses.iter().enumerate().any(|(index, address)| addresses[..index].contains(address));
     (!is_double).then_some(addresses)
 }
@@ -98,7 +63,7 @@ pub(super) fn addresses_of(value: Option<&Lossless>) -> Option<Vec<Units>> {
 #[derive(Debug)]
 pub struct Device {
     pub id: String,
-    pub name: Units,
+    pub name: String,
     pub token_sha256: String,
     pub created_at_ms: i64,
     pub last_seen_at_ms: Cell<i64>,
@@ -109,49 +74,43 @@ pub struct Device {
 const DEVICE_KEYS: [&str; 5] = ["id", "name", "tokenSha256", "createdAtMs", "lastSeenAtMs"];
 
 impl Device {
-    pub(super) fn new(id: String, name: Units, token_sha256: String, created_at_ms: i64) -> Self {
+    pub(super) fn new(id: String, name: String, token_sha256: String, created_at_ms: i64) -> Self {
         Self { id, name, token_sha256, created_at_ms, last_seen_at_ms: Cell::new(0), keys: DEVICE_KEYS }
     }
 
-    fn read(value: &Lossless) -> Option<Self> {
-        if !has_fields(value, &DEVICE_KEYS) {
+    fn read(value: &Value) -> Option<Self> {
+        if !exact_keys(value, &DEVICE_KEYS, &[]) {
             return None;
         }
-        let name = text_of(value.get("name"))?;
-        // A lone surrogate is one character here, as in `Array.from`.
-        let shown = name.to_string_lossy();
-        if !(1..=MAX_NAME_POINTS).contains(&shown.chars().count()) || shown.contains(char::is_control) {
+        let name = value["name"].as_str()?;
+        if !(1..=MAX_NAME_POINTS).contains(&name.chars().count()) || name.contains(char::is_control) {
             return None;
         }
         Some(Self {
-            id: hex_of(value.get("id"), 12)?,
-            name: name.clone(),
-            token_sha256: hex_of(value.get("tokenSha256"), 64)?,
-            created_at_ms: time_of(value.get("createdAtMs"))?,
-            last_seen_at_ms: time_of(value.get("lastSeenAtMs"))?.into(),
+            id: hex_of(&value["id"], 12)?,
+            name: name.to_owned(),
+            token_sha256: hex_of(&value["tokenSha256"], 64)?,
+            created_at_ms: time_of(&value["createdAtMs"])?,
+            last_seen_at_ms: time_of(&value["lastSeenAtMs"])?.into(),
             keys: key_order(value, DEVICE_KEYS),
         })
     }
 
-    fn to_json(&self) -> Lossless {
-        object(self.keys.map(|key| {
-            let value = match key {
-                "id" => Units::from(&*self.id).into(),
-                "name" => self.name.clone().into(),
-                "tokenSha256" => Units::from(&*self.token_sha256).into(),
-                "createdAtMs" => Lossless::Number(self.created_at_ms as f64),
-                _ => Lossless::Number(self.last_seen_at_ms.get() as f64),
-            };
-            (key, value)
-        }))
+    fn to_json(&self) -> Value {
+        let field = |key| match key {
+            "id" => json!(self.id),
+            "name" => json!(self.name),
+            "tokenSha256" => json!(self.token_sha256),
+            "createdAtMs" => json!(self.created_at_ms),
+            _ => json!(self.last_seen_at_ms.get()),
+        };
+        self.keys.into_iter().map(|key| (key, field(key))).collect()
     }
 }
 
 /// `names` in the order that the object has. The caller checked that it has all of them.
-fn key_order<const N: usize>(value: &Lossless, mut names: [&'static str; N]) -> [&'static str; N] {
-    if let Lossless::Object(entries) = value {
-        names.sort_by_key(|name| entries.get_index_of(&Units::from(*name)));
-    }
+fn key_order<const N: usize>(value: &Value, mut names: [&'static str; N]) -> [&'static str; N] {
+    names.sort_by_key(|name| value.as_object().and_then(|entries| entries.keys().position(|key| key == name)));
     names
 }
 
@@ -161,7 +120,7 @@ const SETTINGS_KEYS: [&str; 5] = ["schema", "enabled", "bindAddresses", "port", 
 #[derive(Clone, Debug)]
 pub(super) struct Settings {
     pub enabled: bool,
-    pub bind_addresses: Vec<Units>,
+    pub bind_addresses: Vec<String>,
     pub port: u16,
     pub devices: Vec<Rc<Device>>,
     pub send_text: bool,
@@ -190,35 +149,28 @@ impl Default for Settings {
 impl Settings {
     /// The settings of a file, or `None` when the file is not valid.
     pub fn read(text: &str) -> Option<Self> {
-        let value = js::parse_lossless(text).ok()?;
+        const SWITCHES: [&str; 3] = ["sendText", "answer", "approve"];
+        let value = js::parse(text).ok()?;
         // `sendText`, `answer`, and `approve` are saved only when they are true, so an older ASB keeps reading a file saved with the switches off.
-        let switches = ["sendText", "answer", "approve"].map(|name| value.get(name));
-        let is_first_schema = value.get("schema") == Some(&Lossless::Number(1.0));
-        let (bind_addresses, keys) = if is_first_schema {
+        let switches = SWITCHES.map(|name| value.get(name));
+        let (bind_addresses, keys) = if value["schema"] == 1 {
             const OLD_KEYS: [&str; 5] = ["schema", "enabled", "bindAddress", "port", "devices"];
             // Schema 1 had one address; the next save writes schema 2.
-            let address = text_of(value.get("bindAddress")).filter(|_| has_fields(&value, &OLD_KEYS))?;
+            let address = value["bindAddress"].as_str().filter(|_| exact_keys(&value, &OLD_KEYS, &[]))?;
             let old = key_order(&value, OLD_KEYS);
             let mut keys = SETTINGS_KEYS;
             for (place, key) in old.into_iter().filter(|key| *key != "bindAddress").chain(["bindAddresses"]).enumerate()
             {
                 keys[place] = key;
             }
-            (Some(address.clone()).filter(|address| !address.is_empty()).into_iter().collect(), keys)
+            (Some(address.to_owned()).filter(|address| !address.is_empty()).into_iter().collect(), keys)
         } else {
-            let mut names = SETTINGS_KEYS.to_vec();
-            names.extend(
-                ["sendText", "answer", "approve"].iter().zip(switches).filter_map(|(name, own)| own.and(Some(name))),
-            );
-            let is_valid = has_fields(&value, &names)
-                && switches.iter().flatten().all(|switch| matches!(switch, Lossless::Bool(_)))
-                && value.get("schema") == Some(&Lossless::Number(2.0));
-            (addresses_of(value.get("bindAddresses")).filter(|_| is_valid)?, key_order(&value, SETTINGS_KEYS))
+            let is_valid = exact_keys(&value, &SETTINGS_KEYS, &SWITCHES)
+                && switches.iter().flatten().all(|switch| switch.is_boolean())
+                && value["schema"] == 2;
+            (addresses_of(&value["bindAddresses"]).filter(|_| is_valid)?, key_order(&value, SETTINGS_KEYS))
         };
-        let Some(Lossless::Array(devices)) = value.get("devices") else { return None };
-        if devices.len() > MAX_DEVICES {
-            return None;
-        }
+        let devices = value["devices"].as_array().filter(|devices| devices.len() <= MAX_DEVICES)?;
         let devices: Vec<Device> = devices.iter().map(Device::read).collect::<Option<_>>()?;
         let is_double = devices.iter().enumerate().any(|(index, device)| {
             devices[..index].iter().any(|other| other.id == device.id || other.token_sha256 == device.token_sha256)
@@ -226,11 +178,11 @@ impl Settings {
         if is_double {
             return None;
         }
-        let [send_text, answer, approve] = switches.map(|switch| bool_of(switch).unwrap_or(true));
+        let [send_text, answer, approve] = switches.map(|switch| switch.is_none_or(|switch| *switch != false));
         Some(Self {
-            enabled: bool_of(value.get("enabled"))?,
+            enabled: value["enabled"].as_bool()?,
             bind_addresses,
-            port: port_of(value.get("port"))?,
+            port: port_of(&value["port"])?,
             devices: devices.into_iter().map(Rc::new).collect(),
             send_text,
             answer,
@@ -242,20 +194,16 @@ impl Settings {
     pub fn to_text(&self) -> String {
         let fields = self.keys.map(|key| {
             let value = match key {
-                "schema" => Lossless::Number(2.0),
-                "enabled" => Lossless::Bool(self.enabled),
-                "bindAddresses" => address_list(&self.bind_addresses),
-                "port" => Lossless::Number(self.port.into()),
-                _ => Lossless::Array(self.devices.iter().map(|device| device.to_json()).collect()),
+                "schema" => json!(2),
+                "enabled" => json!(self.enabled),
+                "bindAddresses" => json!(self.bind_addresses),
+                "port" => json!(self.port),
+                _ => self.devices.iter().map(|device| device.to_json()).collect(),
             };
             (key, value)
         });
-        let switches = [
-            ("sendText", Lossless::Bool(self.send_text)),
-            ("answer", Lossless::Bool(self.answer)),
-            ("approve", Lossless::Bool(self.approve)),
-        ];
-        file_text(&object(fields.into_iter().chain(switches)))
+        let switches = [("sendText", self.send_text), ("answer", self.answer), ("approve", self.approve)];
+        file_text(&fields.into_iter().chain(switches.map(|(key, on)| (key, on.into()))).collect())
     }
 
     pub fn device(&self, id: &str) -> Option<&Rc<Device>> {
@@ -263,12 +211,8 @@ impl Settings {
     }
 }
 
-pub(super) fn address_list(addresses: &[Units]) -> Lossless {
-    Lossless::Array(addresses.iter().cloned().map(Lossless::from).collect())
-}
-
-fn file_text(value: &Lossless) -> String {
-    js::stringify_pretty_lossless(value) + "\n"
+fn file_text(value: &Value) -> String {
+    js::stringify_pretty(value) + "\n"
 }
 
 /// What a phone may do.
@@ -308,12 +252,10 @@ impl Default for Rights {
 
 impl Rights {
     /// `validPermissions`
-    pub(super) fn read(value: &Lossless) -> Option<Self> {
-        if !has_fields(value, &RIGHT_KEYS) {
-            return None;
-        }
-        let [answer, approve, message] = RIGHT_KEYS.map(|name| bool_of(value.get(name)));
-        Some(Self { answer: answer?, approve: approve?, message: message?, keys: key_order(value, RIGHT_KEYS) })
+    pub(super) fn read(value: &Value) -> Option<Self> {
+        let [answer, approve, message] = RIGHT_KEYS.map(|name| value[name].as_bool());
+        let rights = Self { answer: answer?, approve: approve?, message: message?, keys: key_order(value, RIGHT_KEYS) };
+        exact_keys(value, &RIGHT_KEYS, &[]).then_some(rights)
     }
 
     pub(super) fn has(&self, right: Right) -> bool {
@@ -325,14 +267,14 @@ impl Rights {
         }
     }
 
-    pub(super) fn entries(&self) -> [(&'static str, Lossless); 3] {
+    pub(super) fn entries(&self) -> [(&'static str, Value); 3] {
         self.keys.map(|key| {
             let on = match key {
                 "answer" => self.answer,
                 "approve" => self.approve,
                 _ => self.message,
             };
-            (key, Lossless::Bool(on))
+            (key, on.into())
         })
     }
 }
@@ -344,15 +286,13 @@ pub(super) struct Permissions(Vec<(String, Rights)>);
 impl Permissions {
     /// `None` keeps the old value: a file with one bad entry does not count. The entries of other phones go.
     pub fn read(text: &str, settings: &Settings) -> Option<Self> {
-        let value = js::parse_lossless(text).ok()?;
-        if !has_fields(&value, &["schema", "devices"]) || value.get("schema") != Some(&Lossless::Number(1.0)) {
+        let value = js::parse(text).ok()?;
+        if !exact_keys(&value, &["schema", "devices"], &[]) || value["schema"] != 1 {
             return None;
         }
-        let Some(Lossless::Object(devices)) = value.get("devices") else { return None };
-        let entries = devices.iter().map(|(id, rights)| {
-            let id = id.to_string_lossy();
-            is_device_id(&id).then_some(())?;
-            Some((id, Rights::read(rights)?))
+        let entries = value["devices"].as_object()?.iter().map(|(id, rights)| {
+            is_device_id(id).then_some(())?;
+            Some((id.clone(), Rights::read(rights)?))
         });
         let mut entries: Vec<_> = entries.collect::<Option<_>>()?;
         entries.retain(|(id, _)| settings.device(id).is_some());
@@ -360,8 +300,8 @@ impl Permissions {
     }
 
     pub fn to_text(&self) -> String {
-        let devices = self.0.iter().map(|(id, rights)| (id.as_str(), object(rights.entries())));
-        file_text(&object([("schema", Lossless::Number(1.0)), ("devices", object(devices))]))
+        let devices = self.0.iter().map(|(id, rights)| (id.as_str(), Value::from_iter(rights.entries())));
+        file_text(&json!({ "schema": 1, "devices": devices.collect::<Value>() }))
     }
 
     pub fn has(&self, id: &str) -> bool {
@@ -384,24 +324,19 @@ impl Permissions {
     /// The rights of a phone. A connector device (an AI account) always may send messages; "Send messages from phones" still gates them all.
     pub fn of(&self, id: &str, settings: &Settings) -> Rights {
         let rights = self.0.iter().find(|(own, _)| own == id).map_or_else(Rights::default, |(_, rights)| *rights);
-        let is_connector =
-            settings.device(id).is_some_and(|device| is_connector_device(&device.name.to_string_lossy()));
+        let is_connector = settings.device(id).is_some_and(|device| is_connector_device(&device.name));
         Rights { message: rights.message || is_connector, ..rights }
     }
 }
 
 /// The message switch defaults to on once phone access is enabled; `{ schema: 1, message: false }` turns it off explicitly.
 pub(super) fn message_switch(text: Option<&str>) -> bool {
-    let Some(text) = text else { return true };
-    let Ok(value) = js::parse_lossless(text) else { return true };
-    if has_fields(&value, &["schema", "message"]) && value.get("schema") == Some(&Lossless::Number(1.0)) {
-        return value.get("message") != Some(&Lossless::Bool(false));
-    }
-    true
+    let value = text.and_then(|text| js::parse(text).ok()).unwrap_or_default();
+    value != json!({ "schema": 1, "message": false })
 }
 
 pub(super) fn message_switch_text(on: bool) -> String {
-    file_text(&object([("schema", Lossless::Number(1.0)), ("message", Lossless::Bool(on))]))
+    file_text(&json!({ "schema": 1, "message": on }))
 }
 
 /// `writePrivateJson`: mode 0600 in a 0700 folder, in one step.

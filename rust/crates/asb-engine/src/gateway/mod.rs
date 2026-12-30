@@ -10,7 +10,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
+use asb_core::local_http::exact_keys;
 use asb_core::path;
 use asb_core::phone_files::{
     FILES_PROXY_TIMEOUT_MS, PhoneFiles, PhoneFilesOptions, SWEEP_INTERVAL_MS, UPLOAD_TIMEOUT_MS,
@@ -22,7 +23,7 @@ use asb_core::runtime_text::{SystemCall as _, read_text, uninterrupted};
 use asb_core::safe_file::set_mode;
 use asb_core::uri::encode_component;
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine as _};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::{Mutex, oneshot};
 use tokio::task::{AbortHandle, spawn_blocking, spawn_local};
 
@@ -53,8 +54,7 @@ pub use upload::{UploadedFile, read_file_body};
 use identity::CertificateStore;
 use routes::Caller;
 use settings::{
-    MAX_DEVICES, Permissions, Settings, address_list, addresses_of, bool_of, has_fields, is_device_id, message_switch,
-    message_switch_text, object, write_private,
+    MAX_DEVICES, Permissions, Settings, addresses_of, is_device_id, message_switch, message_switch_text, write_private,
 };
 
 pub const PHONE_API_VERSION: i64 = 1;
@@ -169,7 +169,7 @@ impl GatewayOptions {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PhoneDevice {
     pub id: String,
-    pub name: Units,
+    pub name: String,
     pub created_at_ms: i64,
     pub last_seen_at_ms: i64,
     pub rights: Rights,
@@ -183,7 +183,7 @@ pub struct Listening {
 }
 
 impl Listening {
-    fn to_json(&self) -> serde_json::Value {
+    fn to_json(&self) -> Value {
         json!({ "kind": self.kind.name(), "address": self.address })
     }
 }
@@ -192,7 +192,7 @@ impl Listening {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PhoneStatus {
     pub enabled: bool,
-    pub bind_addresses: Vec<Units>,
+    pub bind_addresses: Vec<String>,
     pub port: u16,
     pub send_text: bool,
     pub answer: bool,
@@ -210,37 +210,26 @@ pub struct PhoneStatus {
 
 impl PhoneStatus {
     /// The reply of the loopback routes.
-    pub fn to_json(&self) -> Lossless {
-        let text = |text: &str| Lossless::from(Units::from(text));
+    pub fn to_json(&self) -> Value {
         let addresses = self.addresses.iter().map(|PhoneAddress { address, interface, kind }| {
-            json!({ "address": address, "interface": interface, "kind": kind.name() }).into()
+            json!({ "address": address, "interface": interface, "kind": kind.name() })
         });
         let devices = self.devices.iter().map(|device| {
-            let own = [
-                ("id", text(&device.id)),
-                ("name", device.name.clone().into()),
-                ("createdAtMs", Lossless::Number(device.created_at_ms as f64)),
-                ("lastSeenAtMs", Lossless::Number(device.last_seen_at_ms as f64)),
-            ];
-            object(own.into_iter().chain(device.rights.entries()))
+            let mut value = json!({
+                "id": device.id, "name": device.name, "createdAtMs": device.created_at_ms,
+                "lastSeenAtMs": device.last_seen_at_ms,
+            });
+            device.rights.entries().into_iter().for_each(|(key, on)| value[key] = on);
+            value
         });
-        object([
-            ("enabled", Lossless::Bool(self.enabled)),
-            ("bindAddresses", address_list(&self.bind_addresses)),
-            ("port", Lossless::Number(self.port.into())),
-            ("sendText", Lossless::Bool(self.send_text)),
-            ("answer", Lossless::Bool(self.answer)),
-            ("approve", Lossless::Bool(self.approve)),
-            ("message", Lossless::Bool(self.message)),
-            ("addresses", Lossless::Array(addresses.collect())),
-            ("listening", Lossless::Array(self.listening.iter().map(|item| item.to_json().into()).collect())),
-            ("running", Lossless::Bool(self.running)),
-            ("error", text(&self.error)),
-            ("warning", text(&self.warning)),
-            ("fingerprint", text(&self.fingerprint)),
-            ("devices", Lossless::Array(devices.collect())),
-            ("pairing", json!({ "expiresAtMs": self.pairing_expires_at_ms }).into()),
-        ])
+        json!({
+            "enabled": self.enabled, "bindAddresses": self.bind_addresses, "port": self.port,
+            "sendText": self.send_text, "answer": self.answer, "approve": self.approve, "message": self.message,
+            "addresses": addresses.collect::<Value>(),
+            "listening": self.listening.iter().map(Listening::to_json).collect::<Value>(),
+            "running": self.running, "error": self.error, "warning": self.warning, "fingerprint": self.fingerprint,
+            "devices": devices.collect::<Value>(), "pairing": { "expiresAtMs": self.pairing_expires_at_ms },
+        })
     }
 }
 
@@ -307,7 +296,7 @@ struct State {
     warning: String,
     pairing: Option<Pairing>,
     /// The selected addresses that were on this PC at the last start.
-    bound: Vec<Units>,
+    bound: Vec<String>,
     address_check: Option<Interval>,
     file_sweep: Option<Interval>,
     seen_saved_at: HashMap<String, i64>,
@@ -549,9 +538,9 @@ impl Gateway {
     }
 
     /// The selected addresses that are on this PC now, in the saved order.
-    fn available(&self, listed: &[PhoneAddress]) -> Vec<Units> {
+    fn available(&self, listed: &[PhoneAddress]) -> Vec<String> {
         let state = self.state();
-        let is_listed = |address: &&Units| listed.iter().any(|item| Units::from(&*item.address) == **address);
+        let is_listed = |address: &&String| listed.iter().any(|item| item.address == **address);
         state.settings.bind_addresses.iter().filter(is_listed).cloned().collect()
     }
 
@@ -679,8 +668,8 @@ impl Gateway {
         let (selected, port) = {
             let mut state = self.state_mut();
             let addresses = &state.settings.bind_addresses;
-            let missing: Vec<String> =
-                addresses.iter().filter(|address| !bound.contains(address)).map(Units::to_string_lossy).collect();
+            let missing: Vec<&str> =
+                addresses.iter().filter(|address| !bound.contains(address)).map(String::as_str).collect();
             state.error = match &*missing {
                 [] => String::new(),
                 [address] => {
@@ -691,8 +680,7 @@ impl Gateway {
                     missing.join(", ")
                 ),
             };
-            let selected: Vec<PhoneAddress> =
-                listed.into_iter().filter(|item| bound.contains(&Units::from(&*item.address))).collect();
+            let selected: Vec<PhoneAddress> = listed.into_iter().filter(|item| bound.contains(&item.address)).collect();
             state.bound = bound;
             (selected, state.settings.port)
         };
@@ -850,28 +838,23 @@ impl Gateway {
     }
 
     /// Changes the settings: `enabled`, `bindAddresses`, and `port`, and the switches that the value has. The errors have the status 400.
-    pub async fn update_settings(&self, value: Lossless) -> Result<PhoneStatus, HttpError> {
+    pub async fn update_settings(&self, value: Value) -> Result<PhoneStatus, HttpError> {
         let gateway = self.clone();
         self.queued(async move { gateway.update(&value).await }).await
     }
 
-    async fn update(&self, value: &Lossless) -> Result<PhoneStatus, HttpError> {
+    async fn update(&self, value: &Value) -> Result<PhoneStatus, HttpError> {
         const SHAPE: &str = "Invalid phone settings.";
         const PORT: &str = "The phone port must be from 1024 to 65535 and different from the ASB port.";
         const ADDRESS: &str = "Choose a phone address on this PC.";
         self.load().await?;
         // The switches are optional; without them the saved values stay.
-        let mut names = vec!["enabled", "bindAddresses", "port"];
-        let mut switches = [None; 4];
-        for (place, name) in ["sendText", "answer", "approve", "message"].into_iter().enumerate() {
-            if let Some(switch) = value.get(name) {
-                names.push(name);
-                switches[place] = Some(bool_of(Some(switch)).ok_or_else(|| invalid(SHAPE))?);
-            }
-        }
-        let [send_text, answer, approve, message] = switches;
-        let enabled = bool_of(value.get("enabled")).filter(|_| has_fields(value, &names));
-        let (Some(enabled), Some(bind_addresses)) = (enabled, addresses_of(value.get("bindAddresses"))) else {
+        const SWITCHES: [&str; 4] = ["sendText", "answer", "approve", "message"];
+        let is_valid = exact_keys(value, &["enabled", "bindAddresses", "port"], &SWITCHES)
+            && SWITCHES.iter().all(|name| value.get(name).is_none_or(Value::is_boolean));
+        let [send_text, answer, approve, message] = SWITCHES.map(|name| value[name].as_bool());
+        let enabled = value["enabled"].as_bool().filter(|_| is_valid);
+        let (Some(enabled), Some(bind_addresses)) = (enabled, addresses_of(&value["bindAddresses"])) else {
             return Err(invalid(SHAPE));
         };
         let (before, message_before) = (self.state().settings.clone(), self.state().message_on);
@@ -879,12 +862,12 @@ impl Gateway {
         let answer = answer.unwrap_or(before.answer);
         let approve = approve.unwrap_or(before.approve);
         let message = message.unwrap_or(message_before);
-        let port = port_of(value.get("port")).filter(|port| *port != self.options().local_port);
+        let port = port_of(&value["port"]).filter(|port| *port != self.options().local_port);
         let port = port.ok_or_else(|| invalid(PORT))?;
         let listed = (self.options().list_addresses)().map_err(internal)?;
         // A saved address that is absent now can stay selected; it is bound only when it is on this PC again.
-        let is_known = |address: &Units| {
-            listed.iter().any(|item| Units::from(&*item.address) == *address) || before.bind_addresses.contains(address)
+        let is_known = |address: &String| {
+            listed.iter().any(|item| item.address == *address) || before.bind_addresses.contains(address)
         };
         if (enabled && bind_addresses.is_empty()) || !bind_addresses.iter().all(is_known) {
             return Err(invalid(ADDRESS));
@@ -934,7 +917,7 @@ impl Gateway {
         .await
     }
 
-    pub async fn update_device_permissions(&self, id: &str, rights: Lossless) -> Result<PhoneStatus, HttpError> {
+    pub async fn update_device_permissions(&self, id: &str, rights: Value) -> Result<PhoneStatus, HttpError> {
         let (gateway, id) = (self.clone(), id.to_owned());
         self.queued(async move {
             gateway.load().await?;

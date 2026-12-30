@@ -10,8 +10,7 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 
 use asb_core::connector::{self, write_exclusive};
-use asb_core::js::{self, Lossless, Units};
-use asb_core::machine_group::{object, text, text_of};
+use asb_core::js;
 use asb_core::path::{posix, win32};
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::state_dir;
@@ -19,11 +18,12 @@ use asb_core::{process, runtime_text};
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD, Engine as _};
 use hmac::{Hmac, KeyInit, Mac};
 use regex::Regex;
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use super::gateway_client::{Device, DeviceCheck};
 use super::mcp::{CurrentFn, Timers};
-use super::{connectors_of, decode_base64, gateway_of, hex, label_ok, number_of};
+use super::{connectors_of, decode_base64, gateway_of, hex, label_ok, secret_text};
 
 pub const INBOX_EVENT_NAME: &str = "inbox.message";
 pub const DEFAULT_HOSTS: &[&str] = &["connectors.api.openai.com"];
@@ -37,7 +37,7 @@ const MAX_URL: usize = 2048;
 
 pub enum EventsError {
     /// The answer to the client.
-    Rpc { code: i64, message: &'static str, data: Option<Lossless> },
+    Rpc { code: i64, message: &'static str, data: Option<Value> },
     /// The `error.code` of a thrown error, or an empty text: HTTP 500 for a client, one log line for a delivery.
     Fault(String),
 }
@@ -132,16 +132,11 @@ impl Events {
         }
     }
 
-    pub(super) async fn subscribe(
-        &self,
-        label: &str,
-        entry: &Lossless,
-        params: &Lossless,
-    ) -> Result<Lossless, EventsError> {
+    pub(super) async fn subscribe(&self, label: &str, entry: &Value, params: &Value) -> Result<Value, EventsError> {
         self.inner.subscribe(label, entry, params).await
     }
 
-    pub(super) fn unsubscribe(&self, label: &str, params: &Lossless) -> Result<Lossless, EventsError> {
+    pub(super) fn unsubscribe(&self, label: &str, params: &Value) -> Result<Value, EventsError> {
         self.inner.unsubscribe(label, params)
     }
 
@@ -246,7 +241,7 @@ fn system_watch() -> crate::watchers::SystemWatch {
     }
 }
 
-fn read_store(file: &Path) -> io::Result<Lossless> {
+fn read_store(file: &Path) -> io::Result<Value> {
     let raw = match runtime_text::read_text(file) {
         Ok(raw) => raw,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(empty_store()),
@@ -254,34 +249,27 @@ fn read_store(file: &Path) -> io::Result<Lossless> {
     };
     // A bad file is an empty store: the account makes its subscription again at its next refresh. Any other read error is not: the caller must
     // not write over the file.
-    Ok(match js::parse_lossless(&raw) {
-        Ok(value) => clean_store(&value),
-        Err(_) => empty_store(),
-    })
+    Ok(js::parse(&raw).ok().and_then(clean_store).unwrap_or_else(empty_store))
 }
 
-fn write_store(file: &Path, store: &Lossless) -> io::Result<()> {
+fn write_store(file: &Path, store: &Value) -> io::Result<()> {
     let parent = file.parent().unwrap_or(Path::new("."));
     asb_core::safe_file::create_private_dir(parent)?;
-    let text = format!("{}\n", js::stringify_lossless(store));
+    let text = format!("{}\n", js::stringify(store));
     write_exclusive(file, text.as_bytes(), true)
 }
 
 /// `forgetConnectorEvents`. A read error that is not a missing file or bad JSON is returned, and the file stays.
 pub fn forget(file: &Path, labels: &[String]) -> io::Result<()> {
     let mut store = read_store(file)?;
-    let before = js::stringify_lossless(&store);
-    if let Lossless::Object(map) = &mut store {
-        if let Some(Lossless::Object(entries)) = map.get_mut(&Units::from("subscriptions")) {
-            entries.retain(|_, value| text_of(value.get("label")).is_none_or(|label| !labels.contains(&label)));
-        }
-        if let Some(Lossless::Object(entries)) = map.get_mut(&Units::from("notified")) {
-            for label in labels {
-                entries.shift_remove(&Units::from(label.as_str()));
-            }
-        }
+    let before = store.clone();
+    if let Some(entries) = store["subscriptions"].as_object_mut() {
+        entries.retain(|_, value| !labels.iter().any(|label| value["label"] == *label));
     }
-    if js::stringify_lossless(&store) != before {
+    for label in labels {
+        remove_child(&mut store, "notified", label);
+    }
+    if store != before {
         write_store(file, &store)?;
     }
     Ok(())
@@ -299,21 +287,15 @@ fn random_bytes<const SIZE: usize>() -> Result<[u8; SIZE], EventsError> {
 }
 
 /// The hash of the URL secret of an entry. A secret in a list is a valid entry, but the hash of the baseline refuses it.
-fn owner_of(entry: &Lossless) -> Result<String, EventsError> {
-    let secret = text_of(entry.get("secret")).ok_or_else(|| EventsError::Fault("ERR_INVALID_ARG_TYPE".into()))?;
-    Ok(hex(&Sha256::digest(secret.as_bytes())))
+fn owner_of(entry: &Value) -> Result<String, EventsError> {
+    let secret = entry["secret"].as_str().ok_or_else(|| EventsError::Fault("ERR_INVALID_ARG_TYPE".into()))?;
+    Ok(hex(&Sha256::digest(secret)))
 }
 
 /// The arguments are always empty (the event takes none), so their canonical JSON is `{}`.
-fn subscription_id(label: &str, url: &Units, name: &str) -> String {
-    let parts = vec![text(label), Lossless::String(url.clone()), text(name), object([])];
-    let canonical = js::stringify_lossless(&Lossless::Array(parts));
-    format!("sub_{}", &hex(&Sha256::digest(canonical.as_bytes()))[..32])
-}
-
-/// `record(params.delivery) ? params.delivery : {}`, and then one of its fields.
-fn delivery_field<'a>(params: &'a Lossless, name: &str) -> Option<&'a Lossless> {
-    params.get("delivery").and_then(|delivery| delivery.get(name))
+fn subscription_id(label: &str, url: &str, name: &str) -> String {
+    let canonical = js::stringify(&json!([label, url, name, {}]));
+    format!("sub_{}", &hex(&Sha256::digest(canonical))[..32])
 }
 
 impl Inner {
@@ -325,11 +307,11 @@ impl Inner {
         (self.options.log)(line);
     }
 
-    fn load(&self) -> io::Result<Lossless> {
+    fn load(&self) -> io::Result<Value> {
         read_store(&self.options.file)
     }
 
-    async fn connectors_now(&self) -> Lossless {
+    async fn connectors_now(&self) -> Map<String, Value> {
         connectors_of((self.current)().await.as_ref())
     }
 
@@ -355,11 +337,11 @@ impl Inner {
     }
 
     /// One read-change-write of the store, with no wait in it. It writes only when the store changed.
-    fn update<T>(&self, change: impl FnOnce(&mut Lossless) -> Result<T, EventsError>) -> Result<T, EventsError> {
+    fn update<T>(&self, change: impl FnOnce(&mut Value) -> Result<T, EventsError>) -> Result<T, EventsError> {
         let mut store = self.load()?;
-        let before = js::stringify_lossless(&store);
+        let before = store.clone();
         let value = change(&mut store)?;
-        if js::stringify_lossless(&store) != before {
+        if store != before {
             write_store(&self.options.file, &store)?;
         }
         Ok(value)
@@ -372,29 +354,27 @@ impl Inner {
         })
     }
 
-    async fn subscribe(&self, label: &str, entry: &Lossless, params: &Lossless) -> Result<Lossless, EventsError> {
+    async fn subscribe(&self, label: &str, entry: &Value, params: &Value) -> Result<Value, EventsError> {
         const TOO_MANY: &str = "Too many subscriptions for this account.";
         let _open = self.work.begin();
         let refuse = |reason: &str, message: &'static str| {
             self.log(format!("events {label} subscribe failed {reason}"));
             EventsError::refused(message)
         };
-        if text_of(params.get("name")).as_deref() != Some(INBOX_EVENT_NAME) {
+        if params["name"] != INBOX_EVENT_NAME {
             return Err(refuse("unknown_event", "Unknown event."));
         }
-        if !empty_arguments(params.get("arguments")) {
+        if !empty_arguments(&params["arguments"]) {
             return Err(refuse("bad_arguments", "inbox.message takes no arguments."));
         }
-        if text_of(delivery_field(params, "mode")).as_deref() != Some("webhook") {
+        let delivery = &params["delivery"];
+        if delivery["mode"] != "webhook" {
             return Err(refuse("bad_delivery", "Only webhook delivery is supported."));
         }
-        // The ID and the store have the text as it came; `new URL` of the check and of the POST gives U+FFFD for a lone surrogate.
-        let url = match delivery_field(params, "url") {
-            Some(Lossless::String(url)) if callback_allowed(&url.to_string_lossy(), &self.options.hosts) => url,
-            _ => return Err(refuse("callback_not_allowed", "The callback URL is not allowed.")),
+        let Some(url) = delivery["url"].as_str().filter(|url| callback_allowed(url, &self.options.hosts)) else {
+            return Err(refuse("callback_not_allowed", "The callback URL is not allowed."));
         };
-        let Some(secret) = text_of(delivery_field(params, "secret")).filter(|secret| valid_webhook_secret(secret))
-        else {
+        let Some(secret) = delivery["secret"].as_str().filter(|secret| valid_webhook_secret(secret)) else {
             return Err(refuse("bad_secret", "The delivery secret is not valid."));
         };
         let now = self.now();
@@ -413,23 +393,20 @@ impl Inner {
         }
         let id = subscription_id(label, url, INBOX_EVENT_NAME);
         let owner = owner_of(entry)?;
-        let too_many = |store: &Lossless, now_ms: f64| {
+        let too_many = |store: &Value, now_ms: f64| {
             !has_key(store, "subscriptions", &id) && count_of(store, label, &owner, now_ms) >= MAX_SUBSCRIPTIONS
         };
         if too_many(&self.load()?, now) {
             return Err(refuse("too_many", TOO_MANY));
         }
-        if let Some(reason) = self.verify(&url.to_string_lossy(), &secret, &id).await? {
+        if let Some(reason) = self.verify(url, secret, &id).await? {
             self.log(format!("events {label} subscribe failed {reason}"));
-            let data = Some(object([("reason", text(reason))]));
+            let data = Some(json!({ "reason": reason }));
             return Err(EventsError::Rpc { code: -32015, message: "CallbackEndpointError", data });
         }
         let now_ms = self.now();
-        let lifetime = match params.get("ttlMs") {
-            Some(Lossless::Number(value)) if *value > 0.0 => value.min(LIFETIME_MS),
-            _ => LIFETIME_MS,
-        };
-        let refresh = (now_ms + lifetime).floor();
+        let lifetime = params["ttlMs"].as_f64().filter(|value| *value > 0.0).unwrap_or(LIFETIME_MS);
+        let refresh = (now_ms + lifetime.min(LIFETIME_MS)).floor();
         // Messages that wait now do not fire.
         let newest = connector::inbox_tail(&self.inbox_dir, label, now_ms).ok().and_then(|(newest, _)| newest);
         let baseline = newest.map_or(0.0, |message| message.id);
@@ -439,39 +416,30 @@ impl Inner {
             if too_many(store, now_ms) {
                 return Err(refuse("too_many", TOO_MANY));
             }
-            let subscription = object([
-                ("label", text(label)),
-                ("owner", text(&owner)),
-                ("name", text(INBOX_EVENT_NAME)),
-                ("url", Lossless::String(url.clone())),
-                ("secret", text(&secret)),
-                ("refreshBeforeMs", Lossless::Number(refresh)),
-            ]);
-            insert_child(store, "subscriptions", &id, subscription);
+            store["subscriptions"][&id] = json!({
+                "label": label, "owner": owner, "name": INBOX_EVENT_NAME, "url": url, "secret": secret,
+                "refreshBeforeMs": js::number(refresh),
+            });
             if !has_key(store, "notified", label) {
-                insert_child(store, "notified", label, Lossless::Number(baseline));
+                store["notified"][label] = js::number(baseline);
             }
             Ok(())
         })?;
         self.log(format!("events {label} subscribe ok {id}"));
-        Ok(object([
-            ("id", text(&id)),
-            ("refreshBefore", text(&js::to_iso_string(refresh).unwrap_or_default())),
-            ("cursor", Lossless::Null),
-            ("truncated", Lossless::Bool(false)),
-        ]))
+        let refresh = js::to_iso_string(refresh).unwrap_or_default();
+        Ok(json!({ "id": id, "refreshBefore": refresh, "cursor": null, "truncated": false }))
     }
 
     /// `None` when the callback gave the challenge back, else the reason.
     async fn verify(&self, url: &str, secret: &str, id: &str) -> Result<Option<&'static str>, EventsError> {
         let challenge = BASE64_URL_SAFE_NO_PAD.encode(random_bytes::<24>()?);
-        let body = js::stringify(&serde_json::json!({ "type": "verification", "challenge": challenge }));
+        let body = js::stringify(&json!({ "type": "verification", "challenge": challenge }));
         let webhook = format!("msg_verification_{}", hex(&random_bytes::<16>()?));
         let headers = signed_headers(secret, &webhook, id, &body, self.now());
         Ok(match (self.options.post)(url.to_owned(), headers, body).await {
             Ok((status, reply)) => {
-                let reply = js::parse_lossless(&reply).ok();
-                let echoed = text_of(reply.as_ref().and_then(|value| value.get("challenge"))).unwrap_or_default();
+                let reply = js::parse(&reply).unwrap_or_default();
+                let echoed = reply["challenge"].as_str().unwrap_or_default();
                 let passed =
                     (200..300).contains(&status) && super::constant_time(echoed.as_bytes(), challenge.as_bytes());
                 (!passed).then_some("challenge_failed")
@@ -481,10 +449,9 @@ impl Inner {
         })
     }
 
-    fn unsubscribe(&self, label: &str, params: &Lossless) -> Result<Lossless, EventsError> {
-        let is_event = text_of(params.get("name")).as_deref() == Some(INBOX_EVENT_NAME)
-            && empty_arguments(params.get("arguments"));
-        if let Some(Lossless::String(url)) = delivery_field(params, "url").filter(|_| is_event) {
+    fn unsubscribe(&self, label: &str, params: &Value) -> Result<Value, EventsError> {
+        let is_event = params["name"] == INBOX_EVENT_NAME && empty_arguments(&params["arguments"]);
+        if let Some(url) = params["delivery"]["url"].as_str().filter(|_| is_event) {
             let id = subscription_id(label, url, INBOX_EVENT_NAME);
             let removed = self.update(|store| {
                 let had = has_key(store, "subscriptions", &id);
@@ -495,7 +462,7 @@ impl Inner {
                 self.log(format!("events {label} unsubscribe {id}"));
             }
         }
-        Ok(object([]))
+        Ok(json!({}))
     }
 
     /// At most one delivery round for each label in 60 s; a message inside that time goes in the next round.
@@ -576,7 +543,7 @@ impl Inner {
             }
         }
         self.last_round.borrow_mut().insert(label.to_owned(), now_ms);
-        let data = object([("from", Lossless::String(newest.from)), ("waiting", Lossless::Number(waiting as f64))]);
+        let data = json!({ "from": newest.from.to_string_lossy(), "waiting": waiting });
         let mut deliveries = tokio::task::JoinSet::new();
         for id in live {
             let (inner, label, data) = (self.clone(), label.to_owned(), data.clone());
@@ -595,7 +562,7 @@ impl Inner {
         results?;
         self.update(|store| {
             let next = number_child(store, "notified", label).unwrap_or(0.0).max(newest.id);
-            insert_child(store, "notified", label, Lossless::Number(next));
+            store["notified"][label] = js::number(next);
             Ok(())
         })
     }
@@ -606,17 +573,14 @@ impl Inner {
         &self,
         id: &str,
         label: &str,
-        data: Lossless,
+        data: Value,
         open: &mut Option<OpenWork>,
     ) -> Result<(), EventsError> {
         let event_id = format!("evt_{}", hex(&random_bytes::<16>()?));
-        let body = js::stringify_lossless(&object([
-            ("eventId", text(&event_id)),
-            ("name", text(INBOX_EVENT_NAME)),
-            ("timestamp", text(&js::to_iso_string(self.now()).unwrap_or_default())),
-            ("data", data),
-            ("cursor", Lossless::Null),
-        ]));
+        let timestamp = js::to_iso_string(self.now()).unwrap_or_default();
+        let body = js::stringify(&json!({
+            "eventId": event_id, "name": INBOX_EVENT_NAME, "timestamp": timestamp, "data": data, "cursor": null,
+        }));
         let mut reason = "error".to_owned();
         for attempt in 0..=RETRY_MS.len() {
             if attempt > 0 {
@@ -630,10 +594,10 @@ impl Inner {
                 *open = Some(self.work.begin());
             }
             let Some(subscription) = self.live_subscription(id).await? else { return Ok(()) };
-            let secret = text_of(subscription.get("secret")).unwrap_or_default();
-            let url = text_of(subscription.get("url")).unwrap_or_default();
-            let headers = signed_headers(&secret, &event_id, id, &body, self.now());
-            match (self.options.post)(url, headers, body.clone()).await {
+            let secret = subscription["secret"].as_str().unwrap_or_default();
+            let url = subscription["url"].as_str().unwrap_or_default();
+            let headers = signed_headers(secret, &event_id, id, &body, self.now());
+            match (self.options.post)(url.to_owned(), headers, body.clone()).await {
                 Ok((status, _)) if (200..300).contains(&status) => {
                     self.log(format!("events {label} delivered {id} HTTP {status}"));
                     return Ok(());
@@ -661,58 +625,39 @@ impl Inner {
     }
 
     /// The subscription of this ID while it is still in force.
-    async fn live_subscription(&self, id: &str) -> Result<Option<Lossless>, EventsError> {
+    async fn live_subscription(&self, id: &str) -> Result<Option<Value>, EventsError> {
         let Some(subscription) = child(&self.load()?, "subscriptions", id).cloned() else { return Ok(None) };
         let connectors = self.connectors_now().await;
-        if !callback_allowed(&text_of(subscription.get("url")).unwrap_or_default(), &self.options.hosts) {
+        if !callback_allowed(subscription["url"].as_str().unwrap_or_default(), &self.options.hosts) {
             self.delete_subscriptions(&[id])?;
             return Ok(None);
         }
-        let label = text_of(subscription.get("label")).unwrap_or_default();
-        let Some(entry) = connectors.get(&label) else { return Ok(None) };
-        let is_live = text_of(subscription.get("owner")) == Some(owner_of(entry)?)
-            && number_of(subscription.get("refreshBeforeMs")).is_some_and(|time| time >= self.now());
+        let label = subscription["label"].as_str().unwrap_or_default();
+        let Some(entry) = connectors.get(label) else { return Ok(None) };
+        let is_live = subscription["owner"] == owner_of(entry)? && is_in_time(&subscription, self.now());
         Ok(is_live.then_some(subscription))
     }
 }
 
-fn empty_store() -> Lossless {
-    object([
-        ("schema", Lossless::Number(1.0)),
-        ("subscriptions", Lossless::Object(Default::default())),
-        ("notified", Lossless::Object(Default::default())),
-    ])
+fn empty_store() -> Value {
+    json!({ "schema": 1, "subscriptions": {}, "notified": {} })
 }
 
-fn clean_store(value: &Lossless) -> Lossless {
-    let Lossless::Object(map) = value else { return empty_store() };
-    if number_of(map.get(&Units::from("schema"))) != Some(1.0) {
-        return empty_store();
+/// The good entries of a store, or `None` for a file of another form.
+fn clean_store(mut value: Value) -> Option<Value> {
+    if value["schema"] != 1 {
+        return None;
     }
-    let group = |name: &str| map.get(&Units::from(name));
-    let (Some(Lossless::Object(subscriptions)), Some(Lossless::Object(notified))) =
-        (group("subscriptions"), group("notified"))
-    else {
-        return empty_store();
-    };
-    let (mut subscriptions, mut notified) = (subscriptions.clone(), notified.clone());
-    subscriptions.retain(|id, subscription| id_ok(&id.to_string_lossy()) && valid_subscription(subscription));
-    notified.retain(|label, id| {
-        label_ok(&label.to_string_lossy()) && number_of(Some(id)).is_some_and(|id| is_safe(id) && id >= 0.0)
-    });
-    object([
-        ("schema", Lossless::Number(1.0)),
-        ("subscriptions", Lossless::Object(subscriptions)),
-        ("notified", Lossless::Object(notified)),
-    ])
+    let mut subscriptions = value["subscriptions"].take();
+    subscriptions.as_object_mut()?.retain(|id, subscription| id_ok(id) && valid_subscription(subscription));
+    let mut notified = value["notified"].take();
+    let is_id = |id: &Value| id.as_f64().is_some_and(|id| is_safe(id) && id >= 0.0);
+    notified.as_object_mut()?.retain(|label, id| label_ok(label) && is_id(id));
+    Some(json!({ "schema": 1, "subscriptions": subscriptions, "notified": notified }))
 }
 
-fn empty_arguments(value: Option<&Lossless>) -> bool {
-    match value {
-        None | Some(Lossless::Null) => true,
-        Some(Lossless::Object(map)) => map.is_empty(),
-        _ => false,
-    }
+fn empty_arguments(value: &Value) -> bool {
+    value.is_null() || *value == json!({})
 }
 
 fn id_ok(id: &str) -> bool {
@@ -727,71 +672,60 @@ fn is_safe(value: f64) -> bool {
     value.is_finite() && value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0
 }
 
-fn valid_subscription(value: &Lossless) -> bool {
-    let Lossless::Object(map) = value else { return false };
-    let text = |key: &str| text_of(map.get(&Units::from(key)));
-    // As in the baseline, a pattern also takes a number or a list with one text. Such an entry belongs to no account and is dropped on the next prune (D-121).
-    let tested = |key: &str| connector::tested_text(map.get(&Units::from(key)));
-    label_ok(&tested("label"))
-        && tested("owner").len() == 64
-        && lower_hex(&tested("owner"))
-        && text("name").as_deref() == Some(INBOX_EVENT_NAME)
-        && matches!(map.get(&Units::from("url")), Some(Lossless::String(_)))
-        && text("secret").is_some_and(|secret| valid_webhook_secret(&secret))
-        && number_of(map.get(&Units::from("refreshBeforeMs"))).is_some_and(is_safe)
+fn valid_subscription(value: &Value) -> bool {
+    // A pattern also takes a number or a list with one text. Such an entry belongs to no account and is dropped on the next prune (D-121).
+    let owner = secret_text(value, "owner");
+    label_ok(&secret_text(value, "label"))
+        && owner.len() == 64
+        && lower_hex(&owner)
+        && value["name"] == INBOX_EVENT_NAME
+        && value["url"].is_string()
+        && value["secret"].as_str().is_some_and(valid_webhook_secret)
+        && value["refreshBeforeMs"].as_f64().is_some_and(is_safe)
 }
 
-fn child<'a>(store: &'a Lossless, group: &str, key: &str) -> Option<&'a Lossless> {
-    store.get(group)?.get(key)
+fn child<'a>(store: &'a Value, group: &str, key: &str) -> Option<&'a Value> {
+    store[group].get(key)
 }
 
-fn has_key(store: &Lossless, group: &str, key: &str) -> bool {
+fn has_key(store: &Value, group: &str, key: &str) -> bool {
     child(store, group, key).is_some()
 }
 
-fn insert_child(store: &mut Lossless, group: &str, key: &str, value: Lossless) {
-    let Lossless::Object(map) = store else { return };
-    let Some(Lossless::Object(inner)) = map.get_mut(&Units::from(group)) else { return };
-    inner.insert(Units::from(key), value);
+fn remove_child(store: &mut Value, group: &str, key: &str) {
+    if let Some(entries) = store[group].as_object_mut() {
+        entries.shift_remove(key);
+    }
 }
 
-fn remove_child(store: &mut Lossless, group: &str, key: &str) {
-    let Lossless::Object(map) = store else { return };
-    let Some(Lossless::Object(inner)) = map.get_mut(&Units::from(group)) else { return };
-    inner.shift_remove(&Units::from(key));
+fn number_child(store: &Value, group: &str, key: &str) -> Option<f64> {
+    store[group][key].as_f64()
 }
 
-fn number_child(store: &Lossless, group: &str, key: &str) -> Option<f64> {
-    number_of(child(store, group, key))
+fn is_in_time(subscription: &Value, now_ms: f64) -> bool {
+    subscription["refreshBeforeMs"].as_f64().is_some_and(|time| time >= now_ms)
 }
 
-fn count_of(store: &Lossless, label: &str, owner: &str, now_ms: f64) -> usize {
-    let Some(Lossless::Object(map)) = store.get("subscriptions") else { return 0 };
-    map.values()
-        .filter(|subscription| {
-            text_of(subscription.get("label")).as_deref() == Some(label)
-                && text_of(subscription.get("owner")).as_deref() == Some(owner)
-                && number_of(subscription.get("refreshBeforeMs")).unwrap_or(0.0) >= now_ms
-        })
-        .count()
+/// The subscriptions of a store with their IDs.
+fn subscriptions(store: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    store["subscriptions"].as_object().into_iter().flatten()
 }
 
-fn subscription_ids(store: &Lossless, label: &str) -> Vec<String> {
-    let Some(Lossless::Object(map)) = store.get("subscriptions") else { return Vec::new() };
-    map.iter()
-        .filter(|(_, subscription)| text_of(subscription.get("label")).as_deref() == Some(label))
-        .map(|(id, _)| id.to_string_lossy())
-        .collect()
+fn count_of(store: &Value, label: &str, owner: &str, now_ms: f64) -> usize {
+    let is_own = |item: &Value| item["label"] == label && item["owner"] == owner && is_in_time(item, now_ms);
+    subscriptions(store).filter(|(_, subscription)| is_own(subscription)).count()
 }
 
-fn subscription_labels(store: &Lossless) -> Vec<String> {
-    let Some(Lossless::Object(map)) = store.get("subscriptions") else { return Vec::new() };
+fn subscription_ids(store: &Value, label: &str) -> Vec<String> {
+    let own = subscriptions(store).filter(|(_, subscription)| subscription["label"] == label);
+    own.map(|(id, _)| id.clone()).collect()
+}
+
+fn subscription_labels(store: &Value) -> Vec<String> {
     let mut labels = Vec::new();
-    for subscription in map.values() {
-        if let Some(label) = text_of(subscription.get("label"))
-            && !labels.contains(&label)
-        {
-            labels.push(label);
+    for label in subscriptions(store).filter_map(|(_, subscription)| subscription["label"].as_str()) {
+        if !labels.iter().any(|own| own == label) {
+            labels.push(label.to_owned());
         }
     }
     labels
@@ -799,35 +733,26 @@ fn subscription_labels(store: &Lossless) -> Vec<String> {
 
 /// Deletes the subscriptions whose label is gone, whose label has a new URL secret, whose time is over, or whose callback is no longer allowed (the
 /// store is a file, and the host list can change), and the marks of labels that are gone.
-fn prune(store: &mut Lossless, connectors: &Lossless, now_ms: f64, hosts: &[String]) -> Result<(), EventsError> {
-    for id in keys_of(store, "subscriptions") {
-        let Some(subscription) = child(store, "subscriptions", &id) else { continue };
-        let entry = connectors.get(&text_of(subscription.get("label")).unwrap_or_default());
-        let is_live = match entry {
+fn prune(store: &mut Value, connectors: &Map<String, Value>, now_ms: f64, hosts: &[String]) -> Result<(), EventsError> {
+    let mut dead = Vec::new();
+    for (id, subscription) in subscriptions(store) {
+        let is_live = match connectors.get(subscription["label"].as_str().unwrap_or_default()) {
             None => false,
             Some(entry) => {
-                text_of(subscription.get("owner")) == Some(owner_of(entry)?)
-                    && number_of(subscription.get("refreshBeforeMs")).is_some_and(|time| time >= now_ms)
-                    && callback_allowed(&text_of(subscription.get("url")).unwrap_or_default(), hosts)
+                subscription["owner"] == owner_of(entry)?
+                    && is_in_time(subscription, now_ms)
+                    && callback_allowed(subscription["url"].as_str().unwrap_or_default(), hosts)
             }
         };
         if !is_live {
-            remove_child(store, "subscriptions", &id);
+            dead.push(id.clone());
         }
     }
-    for label in keys_of(store, "notified") {
-        if connectors.get(&label).is_none() {
-            remove_child(store, "notified", &label);
-        }
+    dead.iter().for_each(|id| remove_child(store, "subscriptions", id));
+    if let Some(notified) = store["notified"].as_object_mut() {
+        notified.retain(|label, _| connectors.contains_key(label));
     }
     Ok(())
-}
-
-fn keys_of(store: &Lossless, group: &str) -> Vec<String> {
-    match store.get(group) {
-        Some(Lossless::Object(map)) => map.keys().map(|key| key.to_string_lossy()).collect(),
-        _ => Vec::new(),
-    }
 }
 
 fn signed_headers(secret: &str, webhook_id: &str, id: &str, body: &str, now_ms: f64) -> Vec<(&'static str, String)> {

@@ -3,12 +3,12 @@
 use std::io::Write as _;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::local_http::accepts_gzip;
 use asb_core::uri::encode_component;
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{Caller, Gateway};
 use crate::http::{Bytes, Call, ClientError, Limits, Reply, Request, Response, Sent, Target, send};
@@ -85,8 +85,8 @@ impl Exchange {
         self.response.send(Self::reply(status, headers).sized(body))
     }
 
-    pub fn json(self, status: u16, body: &Lossless) -> Sent {
-        self.json_with(Vec::new(), status, js::stringify_lossless(body))
+    pub fn json(self, status: u16, body: &Value) -> Sent {
+        self.json_with(Vec::new(), status, js::stringify(body))
     }
 
     fn json_with(self, mut headers: Headers, status: u16, body: String) -> Sent {
@@ -153,7 +153,7 @@ impl Exchange {
             }
         }
         headers.push(("x-asb-phone-device-id", caller.id.clone()));
-        headers.push(("x-asb-phone-device-name", encode_component(&caller.name.to_string_lossy())));
+        headers.push(("x-asb-phone-device-name", encode_component(&caller.name)));
         headers.extend(self.if_none_match().map(|tag| ("if-none-match", tag)));
         let limits = Limits { idle: Some(limit), ..Limits::default() };
         let call = Call { method, path, headers, body: body.map(Bytes::from), limits };

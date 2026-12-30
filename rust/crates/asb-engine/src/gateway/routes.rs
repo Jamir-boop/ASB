@@ -3,9 +3,9 @@
 use std::rc::Rc;
 
 use asb_core::chat::page::valid_chat_cursor;
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::limits::{DRAWER_DURATIONS_MS, MUTE_DURATIONS_MS, is_connector_device};
-use asb_core::local_http::DEFAULT_BODY_LIMIT;
+use asb_core::local_http::{DEFAULT_BODY_LIMIT, exact_keys};
 use asb_core::phone_files::{FILE_IN_FLIGHT, MAX_FILE_BYTES};
 use asb_core::process::random_hex;
 use asb_core::uri::encode_component;
@@ -17,7 +17,7 @@ use tokio::time::timeout;
 use url::form_urlencoded::Serializer;
 
 use super::proxy::{Exchange, Forward};
-use super::settings::{MAX_NAME_POINTS, has_fields, text_of};
+use super::settings::{MAX_NAME_POINTS, is_hex};
 use super::{
     AddressKind, CANNOT_SAVE, Device, Gateway, MAX_DEVICES, NOT_PAIRED, PHONE_API_VERSION, Right, SEEN_SAVE_MS,
     Settings, is_allowed_remote, random_bytes, read_file_body,
@@ -120,34 +120,32 @@ pub fn chat_query(query: &Query) -> Option<String> {
 
 /// The shape of an answer body (a question's answers, or an approval's decision with an optional deny note); the engine checks it against the open
 /// record.
-pub fn is_valid_answer(value: &Lossless) -> bool {
-    let is_request_id = |id: &Units| {
-        let id = id.to_string_lossy();
-        id.len() == 32 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-    };
-    if !text_of(value.get("requestId")).is_some_and(is_request_id) {
+pub fn is_valid_answer(value: &Value) -> bool {
+    if !value["requestId"].as_str().is_some_and(|id| is_hex(id, 32)) {
         return false;
     }
-    if has_fields(value, &["requestId", "answers"]) {
-        return matches!(value.get("answers"), Some(Lossless::Array(answers))
-            if (1..=4).contains(&answers.len()) && answers.iter().all(is_valid_selection));
+    if exact_keys(value, &["requestId", "answers"], &[]) {
+        return value["answers"]
+            .as_array()
+            .is_some_and(|answers| (1..=4).contains(&answers.len()) && answers.iter().all(is_valid_selection));
     }
-    let decision = text_of(value.get("decision")).map(Units::to_string_lossy);
-    if has_fields(value, &["requestId", "decision"]) {
-        return matches!(decision.as_deref(), Some("allow" | "allow_always" | "deny"));
+    let decision = value["decision"].as_str();
+    if exact_keys(value, &["requestId", "decision"], &[]) {
+        return matches!(decision, Some("allow" | "allow_always" | "deny"));
     }
     let is_control = |char| matches!(char, '\0'..='\x08' | '\x0b'..='\x1f' | '\x7f');
-    has_fields(value, &["requestId", "decision", "note"])
-        && decision.as_deref() == Some("deny")
-        && text_of(value.get("note"))
-            .is_some_and(|note| (1..=500).contains(&note.len()) && !note.to_string_lossy().contains(is_control))
+    exact_keys(value, &["requestId", "decision", "note"], &[])
+        && decision == Some("deny")
+        && value["note"]
+            .as_str()
+            .is_some_and(|note| (1..=500).contains(&js::utf16_len(note)) && !note.contains(is_control))
 }
 
-fn is_valid_selection(item: &Lossless) -> bool {
-    let is_label = |label: &Lossless| text_of(Some(label)).is_some_and(|label| (1..=200).contains(&label.len()));
-    (has_fields(item, &["selected"])
-        || (has_fields(item, &["selected", "other"]) && text_of(item.get("other")).is_some()))
-        && matches!(item.get("selected"), Some(Lossless::Array(labels)) if labels.len() <= 8 && labels.iter().all(is_label))
+fn is_valid_selection(item: &Value) -> bool {
+    let is_label = |label: &Value| label.as_str().is_some_and(|label| (1..=200).contains(&js::utf16_len(label)));
+    exact_keys(item, &["selected"], &["other"])
+        && item.get("other").is_none_or(Value::is_string)
+        && item["selected"].as_array().is_some_and(|labels| labels.len() <= 8 && labels.iter().all(is_label))
 }
 
 /// The switches that add routes to the allowlist.
@@ -240,7 +238,7 @@ pub fn phone_route(path: &str, open: OpenRoutes) -> Option<PhoneRoute> {
 #[derive(Clone, Debug)]
 pub(super) struct Caller {
     pub id: String,
-    pub name: Units,
+    pub name: String,
     /// `None` for a phone that another machine of the group paired.
     paired: Option<Rc<Device>>,
 }
@@ -272,8 +270,8 @@ impl Exchange {
 }
 
 /// `JSON.parse(body.toString('utf8'))`; `None` for a body that is no JSON.
-pub(super) fn json_of(body: &[u8]) -> Option<Lossless> {
-    js::parse_lossless(&String::from_utf8_lossy(body)).ok()
+pub(super) fn json_of(body: &[u8]) -> Option<Value> {
+    js::parse(&String::from_utf8_lossy(body)).ok()
 }
 
 /// Compares in a time that does not depend on the place of the first difference.
@@ -294,9 +292,9 @@ fn token_hash(token: &str) -> String {
 }
 
 /// The name of a new phone: trimmed, with no control characters, and at most 64 characters.
-fn device_name(name: &str) -> Units {
+fn device_name(name: &str) -> String {
     let name: String = name.trim().chars().filter(|char| !char.is_control()).take(MAX_NAME_POINTS).collect();
-    Units::from(if name.is_empty() { "Phone" } else { &name })
+    if name.is_empty() { "Phone".into() } else { name }
 }
 
 impl Gateway {
@@ -338,7 +336,7 @@ impl Gateway {
         }
         let token = request.header("authorization").as_deref().and_then(bearer_token).map(token_hash);
         let Some(caller) = self.caller(token).await else { return exchange.refuse(401, NOT_PAIRED) };
-        if route == PhoneRoute::Inbox && is_connector_device(&caller.name.to_string_lossy()) {
+        if route == PhoneRoute::Inbox && is_connector_device(&caller.name) {
             return exchange.refuse(403, "This device cannot read AI account inbox counts.");
         }
         if exchange.is_over(generation) {
@@ -361,7 +359,7 @@ impl Gateway {
             }
         }
         match self.forward_of(&route, &url.query, body, &caller) {
-            Ok(Step::Hello) => drop(exchange.json(200, &self.hello(&caller).into())),
+            Ok(Step::Hello) => drop(exchange.json(200, &self.hello(&caller))),
             Ok(Step::Forward(path, body)) => {
                 let limit = self.options().proxy_limit;
                 let forward = Forward { method: route.method(), path, body, headers: Vec::new(), limit };
@@ -422,9 +420,9 @@ impl Gateway {
         caller.paired.as_ref().is_some_and(|device| !is_paired(device))
     }
 
-    async fn pair(&self, exchange: Exchange, value: Option<Lossless>, generation: u64) {
-        let value = value.filter(|value| has_fields(value, &["code", "deviceName"]));
-        let field = |name| value.as_ref().and_then(|value| text_of(value.get(name))).cloned();
+    async fn pair(&self, exchange: Exchange, value: Option<Value>, generation: u64) {
+        let value = value.filter(|value| exact_keys(value, &["code", "deviceName"], &[])).unwrap_or_default();
+        let field = |name| value[name].as_str().map(str::to_owned);
         let (Some(code), Some(name)) = (field("code"), field("deviceName")) else {
             return exchange.refuse(400, "Invalid pairing request.");
         };
@@ -438,9 +436,8 @@ impl Gateway {
             gateway.pairing_expires_at_ms();
             let is_valid = {
                 let pairing = &mut gateway.state_mut().pairing;
-                let is_valid = pairing
-                    .as_ref()
-                    .is_some_and(|pairing| is_equal(code.to_string_lossy().as_bytes(), pairing.code.as_bytes()));
+                let is_valid =
+                    pairing.as_ref().is_some_and(|pairing| is_equal(code.as_bytes(), pairing.code.as_bytes()));
                 if !is_valid {
                     pairing.take_if(|pairing| {
                         pairing.failures += 1;
@@ -463,8 +460,7 @@ impl Gateway {
             while next.device(&id).is_some() {
                 id = random_hex(6);
             }
-            let device =
-                Rc::new(Device::new(id, device_name(&name.to_string_lossy()), token_hash(&token), gateway.now()));
+            let device = Rc::new(Device::new(id, device_name(&name), token_hash(&token), gateway.now()));
             next.devices.push(device.clone());
             if gateway.save(next).await.is_err() {
                 exchange.refuse_if_open(500, CANNOT_SAVE);
@@ -476,7 +472,7 @@ impl Gateway {
                 "deviceId": device.id, "token": token, "serverName": options.host_name,
                 "asbVersion": options.asb_version, "api": PHONE_API_VERSION,
             });
-            exchange.json(200, &reply.into());
+            exchange.json(200, &reply);
             Some(device)
         };
         // After the queue: the hook can call `devices`.
@@ -618,7 +614,7 @@ impl Gateway {
         })
     }
 
-    fn check_action(&self, action: &str, value: Option<&Lossless>, caller: &Caller) -> Result<(), Refusal> {
+    fn check_action(&self, action: &str, value: Option<&Value>, caller: &Caller) -> Result<(), Refusal> {
         const CLOSED: Refusal = (404, NO_ROUTE);
         let durations: &[i64] = match action {
             "drawer-in" => &DRAWER_DURATIONS_MS,
@@ -644,9 +640,10 @@ impl Gateway {
             }
             _ => return Ok(()),
         };
-        let is_duration = |value: &Lossless| matches!(value.get("durationMs"), Some(Lossless::Number(ms)) if durations.iter().any(|own| *own as f64 == *ms));
-        let is_valid = value
-            .is_some_and(|value| has_fields(value, &[]) || (has_fields(value, &["durationMs"]) && is_duration(value)));
+        let is_valid = value.is_some_and(|value| {
+            exact_keys(value, &[], &["durationMs"])
+                && value.get("durationMs").is_none_or(|ms| durations.iter().any(|own| *ms == *own))
+        });
         if is_valid { Ok(()) } else { Err((400, "Invalid ASB session action.")) }
     }
 
@@ -695,12 +692,7 @@ impl Drop for UploadMark {
 }
 
 /// An open from the phone sends no activation token, and passes `via` (`resume`, `cli`, or `rune`) when given.
-fn open_body(value: Option<&Lossless>) -> Option<Vec<u8>> {
-    let via = value.filter(|value| has_fields(value, &["via"])).and_then(|value| text_of(value.get("via")));
-    match via.map(Units::to_string_lossy).as_deref() {
-        Some("resume") => Some(br#"{"via":"resume"}"#.to_vec()),
-        Some("cli") => Some(br#"{"via":"cli"}"#.to_vec()),
-        Some("rune") => Some(br#"{"via":"rune"}"#.to_vec()),
-        _ => None,
-    }
+fn open_body(value: Option<&Value>) -> Option<Vec<u8>> {
+    let is_via = |value: &&Value| ["resume", "cli", "rune"].iter().any(|via| **value == json!({ "via": via }));
+    value.filter(is_via).map(|value| js::stringify(value).into_bytes())
 }

@@ -98,7 +98,7 @@ impl Port {
     async fn listen(&self, port: u16) -> bool {
         let settings = json!({ "enabled": true, "bindAddresses": [LOOPBACK], "port": port, "sendText": true, "answer": true,
             "approve": true, "message": true });
-        self.gateway.update_settings(settings.into()).await.unwrap().running
+        self.gateway.update_settings(settings).await.unwrap().running
     }
 
     /// Each poller waits with three timers.
@@ -574,7 +574,7 @@ fn a_group_phone_token_works_on_the_phone_routes_and_pairing_and_revoking_follow
         let (status, hello) = machine.phone_hello(&token).await;
         assert_eq!((status, &hello["deviceId"]), (200, &json!("abcdefabcdef")));
         let paired = machine.machine.gateway.devices().await.unwrap();
-        assert_eq!(paired.iter().map(|device| device.name.to_string_lossy()).collect::<Vec<_>>(), ["Before"]);
+        assert_eq!(paired.iter().map(|device| &*device.name).collect::<Vec<_>>(), ["Before"]);
         // A phone that is paired while in the group joins the group list; a revoked phone gets a tombstone.
         let (_, after) = machine.pair("After").await;
         assert_eq!(machine.phone_hello(&after).await.0, 200);
@@ -584,7 +584,7 @@ fn a_group_phone_token_works_on_the_phone_routes_and_pairing_and_revoking_follow
         assert_eq!(machine.phone_hello(&before).await.0, 401);
         // The members get the entry of the phone only, never a switch or its file.
         let settings = json!({ "enabled": true, "bindAddresses": [LOOPBACK], "port": machine.port, "message": false });
-        machine.machine.gateway.update_settings(settings.into()).await.unwrap();
+        machine.machine.gateway.update_settings(settings).await.unwrap();
         let group = PeerRoutes::group(&machine.machine.group).await.unwrap().to_value();
         let phone = &group["phones"][0];
         assert_eq!(

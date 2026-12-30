@@ -227,10 +227,10 @@ impl Pc {
             fingerprint: text("fingerprint"),
             token: text("token"),
         };
-        let call = GatewayCall { method: "POST", body: Some(request.into()), ..GatewayCall::default() };
+        let call = GatewayCall { method: "POST", body: Some(request), ..GatewayCall::default() };
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let reply = tokio::task::LocalSet::new().block_on(&runtime, gateway_request(&gateway, route, &call)).unwrap();
-        (reply.status, reply.body.unwrap().to_value()["error"].as_str().unwrap_or_default().to_owned())
+        (reply.status, reply.body.unwrap()["error"].as_str().unwrap_or_default().to_owned())
     }
 }
 

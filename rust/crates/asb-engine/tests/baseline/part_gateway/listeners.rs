@@ -253,7 +253,7 @@ fn a_busy_port_and_missing_openssl_leave_the_listener_off_with_a_useful_error() 
         };
         let missing = Gateway::new(options()).unwrap();
         let value = json!({ "enabled": true, "bindAddresses": [LOOPBACK], "port": f.port.get() });
-        let failed = missing.update_settings(value.into()).await.unwrap();
+        let failed = missing.update_settings(value).await.unwrap();
         let text = "ASB cannot create the phone certificate. Install openssl.";
         assert_eq!((failed.running, &*failed.error, &*failed.fingerprint), (false, text, ""));
         let restarted = Gateway::new(options()).unwrap().start().await.unwrap();
@@ -327,8 +327,8 @@ fn the_address_check_binds_a_selected_address_that_appears_later_and_restarts_on
         assert!(status.pairing_expires_at_ms > 0);
         // A saved address that is absent now stays selected when the user applies the settings again.
         let value = json!({ "enabled": true, "bindAddresses": addresses, "port": port });
-        let status = gateway.update_settings(value.into()).await.unwrap();
-        assert_eq!(status.to_json().get("bindAddresses").unwrap().to_value(), addresses);
+        let status = gateway.update_settings(value).await.unwrap();
+        assert_eq!(status.to_json()["bindAddresses"], addresses);
         *listed.borrow_mut() = vec![lan.clone(), zerotier.clone()];
         let refresh = async || {
             tick(ADDRESS_CHECK_PERIOD.as_millis() as u64).await;
@@ -382,7 +382,7 @@ fn the_address_check_retries_a_busy_port_or_a_missing_openssl_only_when_the_addr
             missing.start().await.unwrap();
             let save = async |addresses: Value| {
                 let value = json!({ "enabled": true, "bindAddresses": addresses, "port": free_port().await });
-                missing.update_settings(value.into()).await.unwrap().error
+                missing.update_settings(value).await.unwrap().error
             };
             assert_eq!(save(json!([LOOPBACK])).await, "ASB cannot create the phone certificate. Install openssl.");
             let runs = || read(&log).lines().count();
@@ -420,8 +420,7 @@ fn a_reply_that_is_ready_gets_to_the_phone_when_the_listener_closes_directly_beh
                 // A step that waits for its file, so that the one of the request and the change come behind it.
                 let (gateway, rights) =
                     (f.gateway.clone(), json!({ "answer": true, "approve": true, "message": true }));
-                let first =
-                    spawn_local(async move { gateway.update_device_permissions(&id, rights.into()).await.unwrap() });
+                let first = spawn_local(async move { gateway.update_device_permissions(&id, rights).await.unwrap() });
                 settle().await;
                 let request = if path == "pair" {
                     let body = json!({ "code": code, "deviceName": "Second" }).to_string();
@@ -438,7 +437,7 @@ fn a_reply_that_is_ready_gets_to_the_phone_when_the_listener_closes_directly_beh
                 let next = spawn_local(async move {
                     match change {
                         "stop" => gateway.stop().await.unwrap(),
-                        _ => drop(gateway.update_settings(value.into()).await.unwrap()),
+                        _ => drop(gateway.update_settings(value).await.unwrap()),
                     }
                 });
                 settle().await;
@@ -484,8 +483,7 @@ fn a_refusal_that_needs_the_body_comes_behind_a_stop_that_is_next_in_the_queue()
                 let free = hold_files();
                 let rights = json!({ "answer": true, "approve": has_right, "message": has_right });
                 let gateway = f.gateway.clone();
-                let first =
-                    spawn_local(async move { gateway.update_device_permissions(&id, rights.into()).await.unwrap() });
+                let first = spawn_local(async move { gateway.update_device_permissions(&id, rights).await.unwrap() });
                 settle().await;
                 let head = format!("POST /phone/v1/{path} HTTP/1.1\r\nHost: a\r\nAuthorization: Bearer {token}\r\n");
                 socket.write(head + &rest).await;
@@ -496,7 +494,7 @@ fn a_refusal_that_needs_the_body_comes_behind_a_stop_that_is_next_in_the_queue()
                     if is_stop {
                         gateway.stop().await.unwrap();
                     } else {
-                        gateway.update_settings(off.into()).await.unwrap();
+                        gateway.update_settings(off).await.unwrap();
                     }
                 });
                 settle().await;

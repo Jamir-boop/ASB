@@ -5,7 +5,7 @@ use std::io::{self, ErrorKind};
 use std::sync::Arc;
 use std::time::Duration;
 
-use asb_core::js::{self, Units};
+use asb_core::js;
 use asb_core::path;
 use asb_core::platform::{Env, Platform};
 use asb_core::process::{RunError, RunOptions, RunOutput, random_hex, run_command};
@@ -69,9 +69,9 @@ impl ReferenceScopes {
     }
 
     /// The arguments of `asb_core::references::scope_input`.
-    pub fn tag(&self, provider: &str, data_dir: &Units, projects_dir: &Units, home: &str) -> String {
+    pub fn tag(&self, provider: &str, data_dir: &str, projects_dir: &str, home: &str) -> String {
         let mut mac = Hmac::<Sha256>::new_from_slice(&self.0).expect("each key length is good");
-        mac.update(scope_input(provider, data_dir, projects_dir, home).as_bytes());
+        mac.update(scope_input(provider, &data_dir.into(), &projects_dir.into(), home).as_bytes());
         mac.finalize().into_bytes()[..16].iter().map(|byte| format!("{byte:02x}")).collect()
     }
 }

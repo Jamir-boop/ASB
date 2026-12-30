@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use asb_core::connector::{Field, LockWait, queue_inbox_message};
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::platform::{Env, Platform};
 use asb_engine::connector::cli::{MainIo, main};
 use asb_engine::connector::{
@@ -63,10 +63,6 @@ fn three_accounts() -> Value {
         json!({ "work": entry("c", json!({ "app": "chatgpt", "title": "GPT work" })), "default": entry("a", json!({})),
         "home": entry("b", json!({ "app": "other", "title": "Home bot" })) }),
     )
-}
-
-fn lossless(value: &Value) -> Lossless {
-    js::parse_lossless(&js::stringify(value)).unwrap()
 }
 
 fn read_json(file: impl AsRef<Path>) -> Value {
@@ -132,14 +128,14 @@ async fn quiet() {
 }
 
 /// The status and the body, or the text of an error and `sent`.
-type Answer = Result<(u16, Option<Lossless>), (&'static str, bool)>;
+type Answer = Result<(u16, Option<Value>), (&'static str, bool)>;
 
 fn ok(body: Value) -> Answer {
     reply(200, body)
 }
 
 fn reply(status: u16, body: Value) -> Answer {
-    Ok((status, Some(lossless(&body))))
+    Ok((status, Some(body)))
 }
 
 type Gateway = Rc<dyn Fn(&str) -> Answer>;
@@ -203,7 +199,7 @@ impl World {
             now: Rc::new(move || now.get()),
             timers: self.timers.timers(),
             request: Rc::new(move |gateway, route, call| {
-                let body = call.body.map(|body| js::stringify_lossless(&body));
+                let body = call.body.map(|body| js::stringify(&body));
                 asked.borrow_mut().push((gateway.token, route.clone(), call.method, body));
                 let answer = answer.borrow().clone();
                 let reply = answer(&route)
@@ -212,7 +208,7 @@ impl World {
                 Box::pin(async { reply })
             }),
             current: Rc::new(move || {
-                let config = lossless(&config.borrow());
+                let config = config.borrow().clone();
                 Box::pin(async { Some(config) })
             }),
             events,

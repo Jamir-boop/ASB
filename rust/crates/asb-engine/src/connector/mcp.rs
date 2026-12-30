@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use asb_core::connector::{UsageUpdate, client_name, record_use};
 use asb_core::connector_accounts::{ConnectorAccount, account_of};
-use asb_core::js::{self, Lossless, Units};
-use asb_core::machine_group::{object, text, text_of};
+use asb_core::js;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::http::{Reply, Request, RequestUrl, Response, Server, ServerSettings};
@@ -28,7 +28,7 @@ const ORIGINS: &[&str] = &["https://claude.ai", "https://claude.com"];
 const CHECK: &str = "x-asb-connector-check";
 const BODY_LIMIT: usize = 256 * 1024;
 
-pub type CurrentFn = Rc<dyn Fn() -> Pin<Box<dyn Future<Output = Option<Lossless>>>>>;
+pub type CurrentFn = Rc<dyn Fn() -> Pin<Box<dyn Future<Output = Option<Value>>>>>;
 
 type Later = Rc<dyn Fn(f64, Box<dyn FnOnce()>) -> u64>;
 
@@ -177,7 +177,7 @@ async fn handle(state: Rc<State>, request: Request, response: Response) -> Resul
     if let Some(origin) = request.header("origin").filter(|origin| !origin.is_empty())
         && !ORIGINS.contains(&origin.as_str())
     {
-        send_error(response, 403, Lossless::Null, -32600, "This origin may not use the ASB connector.", None);
+        send_error(response, 403, Value::Null, -32600, "This origin may not use the ASB connector.", None);
         return Ok(());
     }
     if request.method != "POST" {
@@ -191,24 +191,23 @@ async fn handle(state: Rc<State>, request: Request, response: Response) -> Resul
     let mut bytes = Vec::new();
     while let Some(chunk) = body.chunk().await {
         let Ok(chunk) = chunk else {
-            send_error(response, 400, Lossless::Null, -32700, "Parse error", None);
+            send_error(response, 400, Value::Null, -32700, "Parse error", None);
             return Ok(());
         };
         if bytes.len() + chunk.len() > BODY_LIMIT {
-            send_error(response, 413, Lossless::Null, -32600, "The request is too large.", None);
+            send_error(response, 413, Value::Null, -32600, "The request is too large.", None);
             return Ok(());
         }
         bytes.extend_from_slice(&chunk);
     }
     drop(body);
     let _work = state.work.begin();
-    let Ok(message) = js::parse_lossless(&String::from_utf8_lossy(&bytes)) else {
-        send_error(response, 400, Lossless::Null, -32700, "Parse error", None);
+    let Ok(message) = js::parse(&String::from_utf8_lossy(&bytes)) else {
+        send_error(response, 400, Value::Null, -32700, "Parse error", None);
         return Ok(());
     };
-    let method = text_of(message.get("method")).filter(|_| text_of(message.get("jsonrpc")).as_deref() == Some("2.0"));
-    let Some(method) = method else {
-        send_error(response, 400, Lossless::Null, -32600, "Send one JSON-RPC request per POST.", None);
+    let Some(method) = message["method"].as_str().filter(|_| message["jsonrpc"] == "2.0") else {
+        send_error(response, 400, Value::Null, -32600, "Send one JSON-RPC request per POST.", None);
         return Ok(());
     };
     // A notification (for example notifications/initialized) needs no work here.
@@ -216,51 +215,44 @@ async fn handle(state: Rc<State>, request: Request, response: Response) -> Resul
         response.send(Reply::new(202).header("cache-control", "no-store"));
         return Ok(());
     };
-    let params = match message.get("params") {
-        Some(value @ (Lossless::Object(_) | Lossless::Array(_))) => value.clone(),
-        _ => object([]),
-    };
-    let requested = params.get("_meta").and_then(|meta| text_of(meta.get(META)));
+    let params = message["params"].clone();
+    let requested = params["_meta"][META].as_str();
     let modern = requested.is_some() || protocol.as_deref().is_some_and(|version| MODERN.contains(&version));
     let mismatch = |response, what: &str| {
-        send_error(response, 400, id.clone(), -32020, format!("Header mismatch: {what}.").as_str(), None);
+        send_error(response, 400, id.clone(), -32020, &format!("Header mismatch: {what}."), None);
         Ok(())
     };
     if modern {
         // 2026-07-28: each request names its version in `_meta`, and the headers mirror the body.
-        let Some(requested) = requested.filter(|requested| protocol.as_ref() == Some(requested)) else {
+        let Some(requested) = requested.filter(|requested| protocol.as_deref() == Some(requested)) else {
             return mismatch(response, "MCP-Protocol-Version does not match the request metadata");
         };
-        if !MODERN.contains(&requested.as_str()) {
-            let supported: Vec<&str> = MODERN.iter().chain(LEGACY).copied().collect();
-            let data = object([("supported", string_list(&supported)), ("requested", text(&requested))]);
+        if !MODERN.contains(&requested) {
+            let supported = [MODERN, LEGACY].concat();
+            let data = json!({ "supported": supported, "requested": requested });
             send_error(response, 400, id, -32022, "Unsupported protocol version", Some(data));
             return Ok(());
         }
-        if mcp_method.as_ref() != Some(&method) {
+        if mcp_method.as_deref() != Some(method) {
             return mismatch(response, "Mcp-Method does not match the request method");
         }
-        if method == "tools/call" && params.get("name") != Some(&text(&decode_name(&mcp_name))) {
+        if method == "tools/call" && params["name"] != decode_name(&mcp_name) {
             return mismatch(response, "Mcp-Name does not match the tool name");
         }
     }
-    let account = account_of(&label, text_of(entry.get("app")).as_deref(), text_of(entry.get("title")).as_deref());
+    let account = account_of(&label, entry["app"].as_str(), entry["title"].as_str());
     if method == "initialize"
         && !modern
         && let Some(usage) = usage
     {
-        let client = params.get("clientInfo").and_then(|info| match info.get("name") {
-            Some(Lossless::String(name)) => client_name(name),
-            _ => None,
-        });
-        usage.hello(&label, client).await;
+        usage.hello(&label, params["clientInfo"]["name"].as_str()).await;
     }
     let call = MethodCall { label, entry, account, params, modern };
-    match call_method(&state, &method, &call).await {
+    match call_method(&state, method, &call).await {
         Ok(value) => send_result(response, &id, modern, value),
         Err(Refusal::Fault) => return Err(response),
         Err(Refusal::Rpc { status, code, message, data }) => {
-            send_error(response, if modern { status } else { 200 }, id, code, message, data);
+            send_error(response, if modern { status } else { 200 }, id, code, &message, data);
         }
     }
     Ok(())
@@ -268,15 +260,15 @@ async fn handle(state: Rc<State>, request: Request, response: Response) -> Resul
 
 struct MethodCall {
     label: String,
-    entry: Lossless,
+    entry: Value,
     account: ConnectorAccount,
-    params: Lossless,
+    params: Value,
     modern: bool,
 }
 
 enum Refusal {
     /// `status` is for the modern version; a legacy client gets 200.
-    Rpc { status: u16, code: i64, message: Units, data: Option<Lossless> },
+    Rpc { status: u16, code: i64, message: String, data: Option<Value> },
     /// A fault of the request: HTTP 500 with an empty body.
     Fault,
 }
@@ -285,43 +277,37 @@ fn refusal(status: u16, code: i64, message: &str) -> Refusal {
     Refusal::Rpc { status, code, message: message.into(), data: None }
 }
 
-async fn call_method(state: &State, method: &str, call: &MethodCall) -> Result<Lossless, Refusal> {
+async fn call_method(state: &State, method: &str, call: &MethodCall) -> Result<Value, Refusal> {
     let MethodCall { label, entry, account, params, modern } = call;
-    let instructions = text(&format!(
+    let instructions = format!(
         "{} This connector is {} (app {}, label {label}).",
         tools::INSTRUCTIONS,
         account.title,
         account.app_name
-    ));
-    let capabilities = object([("tools", object([])), ("events", object([]))]);
-    let server_info = object([
-        ("name", text("asb-connector")),
-        ("title", text("Agent Switch Board")),
-        ("version", text(&state.version)),
-    ]);
-    let cached = [("ttlMs", Lossless::Number(3_600_000.0)), ("cacheScope", text("public"))];
-    let cache = if *modern { &cached[..] } else { &[] };
+    );
+    let capabilities = json!({ "tools": {}, "events": {} });
+    let server_info = json!({ "name": "asb-connector", "title": "Agent Switch Board", "version": state.version });
+    let cached = |mut value: Value| {
+        if *modern {
+            value["ttlMs"] = 3_600_000.into();
+            value["cacheScope"] = "public".into();
+        }
+        value
+    };
     Ok(match method {
         "initialize" if !modern => {
-            let version = text_of(params.get("protocolVersion")).filter(|version| LEGACY.contains(&version.as_str()));
-            object([
-                ("protocolVersion", text(version.as_deref().unwrap_or(LEGACY[0]))),
-                ("capabilities", capabilities),
-                ("serverInfo", server_info),
-                ("instructions", instructions),
-            ])
+            let version = params["protocolVersion"].as_str().filter(|version| LEGACY.contains(version));
+            json!({
+                "protocolVersion": version.unwrap_or(LEGACY[0]), "capabilities": capabilities,
+                "serverInfo": server_info, "instructions": instructions,
+            })
         }
-        "server/discover" if *modern => {
-            let own = [
-                ("supportedVersions", string_list(MODERN)),
-                ("capabilities", capabilities),
-                ("instructions", instructions),
-                ("_meta", object([("io.modelcontextprotocol/serverInfo", server_info)])),
-            ];
-            object([&own, cache].concat())
-        }
-        "ping" => object([]),
-        "events/list" => object([&[("events", Lossless::Array(vec![tools::inbox_event()]))], cache].concat()),
+        "server/discover" if *modern => cached(json!({
+            "supportedVersions": MODERN, "capabilities": capabilities, "instructions": instructions,
+            "_meta": { "io.modelcontextprotocol/serverInfo": server_info },
+        })),
+        "ping" => json!({}),
+        "events/list" => cached(json!({ "events": [tools::inbox_event()] })),
         "events/subscribe" | "events/unsubscribe" => {
             let Some(events) = &state.events else {
                 return Err(refusal(500, -32603, "This connector does not deliver events."));
@@ -338,21 +324,17 @@ async fn call_method(state: &State, method: &str, call: &MethodCall) -> Result<L
                 EventsError::Fault(_) => Refusal::Fault,
             })?
         }
-        "tools/list" => object([&[("tools", tools::tools().clone())], cache].concat()),
+        "tools/list" => cached(json!({ "tools": tools::tools() })),
         "tools/call" => {
-            let name = text_of(params.get("name"));
+            let name = params["name"].as_str();
             let is_tool = |name: &str| {
                 matches!(name, "board" | "send_message" | "open_session" | "message_account" | "inbox" | "ack_inbox")
             };
-            match name.as_deref() {
+            match name {
                 // Clients cache the tool list for 1 hour and may retry a protocol error.
                 Some("duet_sync") => tools::result_of("Unknown tool: duet_sync. ASB no longer has this tool.", true),
                 Some(name) if is_tool(name) => {
-                    let input = match params.get("arguments") {
-                        Some(value @ (Lossless::Object(_) | Lossless::Array(_))) => value.clone(),
-                        _ => object([]),
-                    };
-                    tools::call_tool(name, &input, &tool_env(state, call)).await
+                    tools::call_tool(name, &params["arguments"], &tool_env(state, call)).await
                 }
                 _ => {
                     let message = format!("Unknown tool: {}", name.unwrap_or_default());
@@ -379,46 +361,36 @@ fn tool_env(state: &State, call: &MethodCall) -> ToolEnv {
     }
 }
 
-fn send_json(response: Response, reply: Reply, value: &Lossless) {
+fn send_json(response: Response, reply: Reply, value: &Value) {
     let reply = reply.header("cache-control", "no-store").header("content-type", "application/json");
-    response.send(reply.sized(js::stringify_lossless(value).into_bytes()));
+    response.send(reply.sized(js::stringify(value).into_bytes()));
 }
 
-fn send_result(response: Response, id: &Lossless, modern: bool, value: Lossless) {
-    let mut result = if modern { object([("resultType", text("complete"))]) } else { object([]) };
-    if let (Lossless::Object(result), Lossless::Object(fields)) = (&mut result, value) {
+fn send_result(response: Response, id: &Value, modern: bool, value: Value) {
+    let mut result = if modern { json!({ "resultType": "complete" }) } else { json!({}) };
+    if let (Value::Object(result), Value::Object(fields)) = (&mut result, value) {
         result.extend(fields);
     }
-    send_json(response, Reply::new(200), &object([("jsonrpc", text("2.0")), ("id", id.clone()), ("result", result)]));
+    send_json(response, Reply::new(200), &json!({ "jsonrpc": "2.0", "id": id, "result": result }));
 }
 
-fn send_error(
-    response: Response,
-    status: u16,
-    id: Lossless,
-    code: i64,
-    message: impl Into<Units>,
-    data: Option<Lossless>,
-) {
-    let mut error = vec![("code", Lossless::Number(code as f64)), ("message", Lossless::String(message.into()))];
-    error.extend(data.map(|data| ("data", data)));
+fn send_error(response: Response, status: u16, id: Value, code: i64, message: &str, data: Option<Value>) {
+    let mut error = json!({ "code": code, "message": message });
+    if let Some(data) = data {
+        error["data"] = data;
+    }
     let reply = Reply::new(status);
     let reply = if status == 413 { reply.header("connection", "close") } else { reply };
-    send_json(response, reply, &object([("jsonrpc", text("2.0")), ("id", id), ("error", object(error))]));
-}
-
-fn string_list(items: &[&str]) -> Lossless {
-    Lossless::Array(items.iter().copied().map(text).collect())
+    send_json(response, reply, &json!({ "jsonrpc": "2.0", "id": id, "error": error }));
 }
 
 /// The pairing whose path is this path, by a timing-safe compare with every secret.
-fn entry_of(config: Option<&Lossless>, path: &[u8]) -> Option<(String, Lossless)> {
-    let Lossless::Object(connectors) = connectors_of(config) else { return None };
+fn entry_of(config: Option<&Value>, path: &[u8]) -> Option<(String, Value)> {
     let mut found = None;
-    for (label, entry) in connectors {
+    for (label, entry) in connectors_of(config) {
         let endpoint = format!("/mcp/{}", secret_text(&entry, "secret"));
         if constant_time(path, endpoint.as_bytes()) && found.is_none() {
-            found = Some((label.to_string_lossy(), entry));
+            found = Some((label, entry));
         }
     }
     found
@@ -456,9 +428,8 @@ fn caller_of(request: &Request) -> Option<String> {
     let header = request.header("x-forwarded-for")?;
     // JavaScript `trim` keeps U+0085, so it is a different caller from the address without it.
     let last = js::trim(header.rsplit(',').next().unwrap_or(""));
-    let units = Units::from(last).slice(0, Some(64));
-    let caller = units.to_string_lossy();
-    (!caller.is_empty()).then_some(caller)
+    let caller = js::utf16_slice(last, 0, Some(64));
+    (!caller.is_empty()).then(|| caller.to_owned())
 }
 
 fn decode_name(value: &str) -> String {
@@ -506,9 +477,9 @@ impl Usage {
         }
     }
 
-    async fn hello(&self, label: &str, client: Option<Units>) {
-        if client.is_some() {
-            self.change(label, |update| update.client = client);
+    async fn hello(&self, label: &str, client: Option<&str>) {
+        if let Some(client) = client.and_then(|name| client_name(&name.into())) {
+            self.change(label, |update| update.client = Some(client));
         }
         self.save().await;
     }
@@ -522,11 +493,8 @@ impl Usage {
         if batch.is_empty() {
             return;
         }
-        let paired: Vec<String> = match connectors_of((self.current)().await.as_ref()) {
-            Lossless::Object(connectors) => connectors.keys().map(|label| label.to_string_lossy()).collect(),
-            _ => Vec::new(),
-        };
-        let updates: Vec<_> = batch.into_iter().filter(|(label, _)| paired.contains(label)).collect();
+        let paired = connectors_of((self.current)().await.as_ref());
+        let updates: Vec<_> = batch.into_iter().filter(|(label, _)| paired.contains_key(label)).collect();
         if record_use(&self.options.file, &updates).is_err() {
             (self.options.on_error)();
         }

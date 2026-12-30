@@ -267,7 +267,7 @@ fn the_message_switch_keeps_phone_json_byte_identical_and_its_own_file_and_an_ol
         let hello = f.get("/phone/v1/hello", &token).await;
         assert_eq!(hello.json()["message"], json!(true));
         // The switch is this PC's own: the file and its path are never sent.
-        let status = js::stringify_lossless(&f.gateway.status().await.unwrap().to_json());
+        let status = js::stringify(&f.gateway.status().await.unwrap().to_json());
         assert!(!hello.text().contains("phone-message") && !status.contains("phone-message"));
         // A save without the field keeps it.
         assert!(f.save(json!({})).await.unwrap().message);
@@ -357,7 +357,7 @@ fn device_rights_govern_phone_actions_and_what_hello_gives() {
         let other = f.pair("Unrestricted").await.1;
         let set = async |answer: bool, approve: bool, message: bool| {
             let rights = json!({ "answer": answer, "approve": approve, "message": message });
-            f.gateway.update_device_permissions(&id, rights.into()).await.unwrap();
+            f.gateway.update_device_permissions(&id, rights).await.unwrap();
         };
         let hello = async |token: &str| {
             let value = f.hello(token).await;
