@@ -3,6 +3,7 @@
 //! The HTTP client of `asb_engine` has TLS, limits, and the parser errors of Node.js. This one is only for the engine on `127.0.0.1`: one connection
 //! for each request, and no proxy variable has an effect.
 
+use std::fmt;
 use std::io;
 use std::net::Ipv4Addr;
 use std::sync::LazyLock;
@@ -32,8 +33,17 @@ use crate::platform::{owned_json, parse_json, private_directory, user_id};
 use crate::zod::{self, Field, NumberRule, Schema, TextRule, list_of, number_of, pattern, text_of, units_of};
 
 const MAX_REPLY_BYTES: usize = 1024 * 1024;
-/// The start of the error text for a reply that is not 200. `approval` ends its wait for it.
-pub const HTTP_ERROR: &str = "The ASB engine answered HTTP";
+/// The status of a reply that is not 200. `approval` ends its wait for it.
+#[derive(Debug)]
+pub(crate) struct HttpStatus(u16);
+
+impl fmt::Display for HttpStatus {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "The ASB engine answered HTTP {}", self.0)
+    }
+}
+
+impl std::error::Error for HttpStatus {}
 
 /// The record of a running engine.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,7 +139,7 @@ pub async fn engine_request(runtime: &EngineRuntime, route: &str, request: Engin
         )));
     }
     if status != 200 {
-        return Err(io::Error::other(format!("{HTTP_ERROR} {status}")));
+        return Err(io::Error::other(HttpStatus(status)));
     }
     if bytes.len() > MAX_REPLY_BYTES {
         return Err(io::Error::other("The ASB engine reply is too large"));

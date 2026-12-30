@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use asb_core::js;
-use asb_core::process::{Input, RunError, RunOptions, run_command};
+use asb_core::process::{Input, RunEnd, RunError, RunOptions, run_command};
 use serde_json::Value;
 
 use crate::logic::cards::address::local_base_url;
@@ -29,17 +29,18 @@ fn run(
     let arguments: Vec<&str> = first_arguments.iter().map(String::as_str).chain(arguments.iter().copied()).collect();
     let options =
         RunOptions { input, timeout: Some(timeout), max_buffer: 65536, windows_hide: true, ..RunOptions::default() };
-    let RunError { message, code, exit_code, signal, killed, stdout, stderr } =
-        match run_command(name, &arguments, &options) {
-            Ok(output) => return Ok(output.stdout),
-            Err(error) => error,
-        };
-    if killed {
-        return Err((format!("The {noun} did not answer in {} s.", timeout.as_secs()), String::new()));
-    }
-    if let Some(code) = code {
-        let is_too_large = code == "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
-        return Err((if is_too_large { format!("The {noun} response is too large.") } else { message }, String::new()));
+    let RunError { message, end, exit_code, signal, stdout, stderr } = match run_command(name, &arguments, &options) {
+        Ok(output) => return Ok(output.stdout),
+        Err(error) => error,
+    };
+    let text = match end {
+        RunEnd::Failed => None,
+        RunEnd::TimeLimit => Some(format!("The {noun} did not answer in {} s.", timeout.as_secs())),
+        RunEnd::TooMuchOutput => Some(format!("The {noun} response is too large.")),
+        RunEnd::NotFound | RunEnd::NotStarted => Some(message),
+    };
+    if let Some(text) = text {
+        return Err((text, String::new()));
     }
     let line = py::first_chars(stderr.lines().next().unwrap_or_default().trim(), 300);
     if !line.is_empty() {

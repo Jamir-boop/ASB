@@ -130,7 +130,7 @@ fn a_reader_reuses_a_read_only_in_a_trusted_scan_of_an_unchanged_watched_folder(
     };
 
     // An app that is not there is no error of the board.
-    assert!(as_reader.load(&source, &FileScan::untrusted(), 1000).unwrap_err().is_missing());
+    assert!(as_reader.load(&source, &FileScan::untrusted(), 1000).unwrap_err().is_missing);
 
     std::fs::write(&file, "first").unwrap();
     assert_eq!(title(&FileScan::untrusted()), "first");

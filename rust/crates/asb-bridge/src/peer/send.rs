@@ -12,7 +12,6 @@ use std::time::Duration;
 use asb_core::js::{self, Lossless};
 use asb_core::path::join;
 use asb_core::platform::Platform;
-use asb_core::process::error_code;
 use serde_json::json;
 use tokio::io::AsyncWriteExt as _;
 use tokio::time::{Instant, sleep, timeout_at};
@@ -220,7 +219,7 @@ pub fn peer_key(config_dir: &str, peer: &PeerProcess) -> io::Result<Option<Strin
     });
     let path = join(&[config_dir, "sessions", &key_name(peer.pid, peer.messaging_socket_path)]);
     let key = match owned_json(&path, 4096, Platform::CURRENT) {
-        Err(error) if error_code(&error) == "ENOENT" => {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return if cfg!(windows) {
                 Err(io::Error::other("Claude peer key is missing; list sessions again"))
             } else {

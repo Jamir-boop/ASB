@@ -65,7 +65,7 @@ fn native_sqlite_preserves_the_desktop_name_and_reads_only() {
     assert_eq!((&*loaded.threads[0].title, loaded.threads[0].lifecycle_running), ("Desktop name", Some(false)));
     assert_eq!(before, (fs::read(&path).unwrap(), fs::metadata(&path).unwrap().modified().unwrap()));
     let missing = at(&folder, "missing.sqlite");
-    assert!(StateFiles::default().read_thread_rows(&missing, 5000).unwrap_err().is_missing());
+    assert!(StateFiles::default().read_thread_rows(&missing, 5000).unwrap_err().is_missing);
     assert!(!fs::exists(missing).unwrap());
 }
 
@@ -122,15 +122,15 @@ fn a_source_must_be_a_folder_with_a_database() {
         let source = ReaderSource { cache_scope: data_dir.clone(), data_dir, ..ReaderSource::default() };
         reader.load(&source, &FileScan::untrusted(), now())
     };
-    assert!(load("missing").unwrap_err().is_missing());
+    assert!(load("missing").unwrap_err().is_missing);
     fs::write(at(&folder, "file"), "").unwrap();
     let error = load("file").unwrap_err();
-    assert_eq!((&*error.message, error.code), ("The source path is not a directory.", None));
+    assert_eq!((&*error.message, error.is_missing), ("The source path is not a directory.", false));
     fs::create_dir(at(&folder, "home")).unwrap();
-    assert!(load("home").unwrap_err().is_missing());
+    assert!(load("home").unwrap_err().is_missing);
     // A database that is no database is an error, and not a missing source.
     fs::write(at(&folder, "home/state_3.sqlite"), "not a database, and long enough for a header of SQLite").unwrap();
-    assert!(!load("home").unwrap_err().is_missing());
+    assert!(!load("home").unwrap_err().is_missing);
 }
 
 #[test]

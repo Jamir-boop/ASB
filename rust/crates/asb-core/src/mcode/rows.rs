@@ -22,7 +22,7 @@ use crate::opener::OpenError;
 use crate::path;
 use crate::platform::{Env, Platform, current_env};
 use crate::platform_paths::find_executable;
-use crate::process::{Runner, error_code, pid_alive, run_command};
+use crate::process::{Runner, pid_alive, run_command};
 use crate::reader::{
     FileChange, FileScan, LoadError, Loaded, ProviderState, ProviderStatus, ReaderSource, SourceReader,
 };
@@ -279,7 +279,7 @@ impl<'a> McodeReader<'a> {
         let database = mcode_store_file(data_dir);
         let is_store = match uninterrupted(|| fs::metadata(&database)).with_path("stat", &database) {
             Ok(info) => info.is_file(),
-            Err(error) if error_code(&error) == "ENOENT" => false,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
             Err(error) => return Err(error.into()),
         };
         if !is_store {

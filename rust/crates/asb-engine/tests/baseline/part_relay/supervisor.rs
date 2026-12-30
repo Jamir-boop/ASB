@@ -212,17 +212,11 @@ fn restarts_older_than_10_minutes_do_not_count() {
 }
 
 #[test]
-fn a_relay_that_cannot_start_counts_as_a_crash_and_an_unknown_error_only_ends_the_check() {
+fn a_relay_that_cannot_start_counts_as_a_crash() {
     run(async {
         const CHECK_FAILED: &str = "ASB cannot check the message relay.";
-        // With no free file handle the check fails too, each time.
-        let no_handle = [&[CHECK_FAILED; 6][..], &[RELAY_STOPPED]].concat();
-        for (code, starts, logs) in [
-            (libc::EACCES, 6, vec![RELAY_STOPPED]),
-            (libc::EMFILE, 6, no_handle.clone()),
-            (libc::ENFILE, 6, no_handle),
-            (libc::ENOMEM, 1, vec![CHECK_FAILED]),
-        ] {
+        let logs = [&[CHECK_FAILED; 6][..], &[RELAY_STOPPED]].concat();
+        for code in [libc::EACCES, libc::EMFILE, libc::ENOMEM] {
             let world = World::new(&[B]);
             let count = Rc::new(Cell::new(0));
             let own = count.clone();
@@ -234,7 +228,7 @@ fn a_relay_that_cannot_start_counts_as_a_crash_and_an_unknown_error_only_ends_th
             RelaySupervisor::new(options).start().await;
             until("the log lines", || world.logs().len() == logs.len()).await;
             settle().await;
-            assert_eq!((count.get(), world.logs()), (starts, logs.iter().map(|line| (*line).to_owned()).collect()));
+            assert_eq!((count.get(), world.logs()), (6, logs.iter().map(|line| (*line).to_owned()).collect()));
         }
     });
 }

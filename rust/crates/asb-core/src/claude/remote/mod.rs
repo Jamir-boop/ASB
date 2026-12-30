@@ -261,7 +261,7 @@ impl RemoteReader {
 
     fn scan_or_clear(&self, root: &str, cache: &RemoteCache, now_ms: f64) -> Result<(), LoadError> {
         let result = self.scan(root, cache, now_ms);
-        if result.as_ref().is_err_and(LoadError::is_missing) {
+        if result.as_ref().is_err_and(|error| error.is_missing) {
             let mut state = lock(&cache.state);
             state.keys.clear();
             state.responses.clear();

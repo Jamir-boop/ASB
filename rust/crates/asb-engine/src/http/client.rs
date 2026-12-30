@@ -32,7 +32,8 @@ use super::message::{Headers, Output, header_bytes};
 use super::parser::{Event, Kind, Parser};
 use super::tls::{TlsFault, WebClient, fingerprint};
 
-/// `error.code` and `error.message` of Node.js. ASB's own codes are `timeout`, `too-large`, and `pin-mismatch`.
+/// `error.code` and `error.message` of Node.js. ASB's own codes are `timeout`, `too-large`, `pin-mismatch`, and `cut-off` (an end inside
+/// a body).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClientError {
     pub code: String,
@@ -436,7 +437,7 @@ impl Connection {
 
     /// `socketCloseListener`
     fn stopped(&mut self) -> ClientError {
-        let error = if self.has_head { ClientError::new("ECONNRESET", "aborted") } else { hang_up() };
+        let error = if self.has_head { ClientError::new("cut-off", "aborted") } else { hang_up() };
         self.failure.take().unwrap_or(error)
     }
 }

@@ -25,7 +25,7 @@ use asb_core::folder::read_dir_sorted;
 use asb_core::js::Lossless;
 use asb_core::linux_system::BoardCheck;
 use asb_core::platform::{Env, Platform};
-use asb_core::process::{RunError, RunOutput};
+use asb_core::process::{RunEnd, RunError, RunOutput};
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
@@ -347,7 +347,7 @@ impl Fake {
             root: ROOT,
             program: PROGRAM,
             run: &|program, args, _| {
-                let missing = || RunError { code: Some("ENOENT".to_owned()), ..RunError::default() };
+                let missing = || RunError { end: RunEnd::NotFound, ..RunError::default() };
                 let output = |stdout| Ok(RunOutput { stdout, ..RunOutput::default() });
                 match (program, args) {
                     ("gnome-shell", _) => return output(format!("GNOME Shell {gnome_shell_major}.0")),

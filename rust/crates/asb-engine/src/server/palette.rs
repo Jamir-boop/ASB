@@ -7,7 +7,6 @@ use std::rc::Rc;
 use asb_core::js::{self, Lossless};
 use asb_core::local_http::exact_keys;
 use asb_core::machine_group::has_fields;
-use asb_core::process::error_code;
 use asb_core::runtime_text::read_text;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -74,7 +73,7 @@ impl PaletteStore {
         let palette = match file {
             "" => None,
             _ => match read_text(file) {
-                Err(error) if error_code(&error) == "ENOENT" => None,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
                 text => {
                     let value = text.ok().and_then(|text| js::parse_lossless(&text).ok());
                     let palette = value.and_then(|value| Palette::read(&value).ok().flatten());

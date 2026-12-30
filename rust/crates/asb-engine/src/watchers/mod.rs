@@ -15,7 +15,6 @@ use asb_core::data_cache::{path_signature, stat_signature};
 use asb_core::folder::read_dir_entries;
 use asb_core::path;
 use asb_core::platform::Platform;
-use asb_core::process::error_code;
 use asb_core::reader::{FileChange, LoadError, WatchState};
 use asb_core::runtime_text::{SystemCall as _, uninterrupted};
 use tokio::task::JoinError;
@@ -455,7 +454,7 @@ impl Watchers {
             };
             let Some((target_path, spec)) = next else { break };
             let info = match self.system.stat(&target_path).await {
-                Err(error) if matches!(&*error_code(&error), "ENOENT" | "ENOTDIR") => None,
+                Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => None,
                 info => Some(info?),
             };
             if self.state.borrow().is_closed {
@@ -551,7 +550,7 @@ impl Watchers {
                 Ok(()) if reuse && failed_paths.contains(root) => self.start_epoch(),
                 Ok(()) => {}
                 Err(error) => {
-                    let is_missing = watched.optional && error_code(&error) == "ENOENT";
+                    let is_missing = watched.optional && error.kind() == io::ErrorKind::NotFound;
                     self.state.borrow_mut().failures.set(root, !is_missing);
                 }
             }

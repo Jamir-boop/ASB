@@ -16,7 +16,7 @@ use asb::instance::{
 use asb::instance::{read_quit_marker_with, read_service_runtime_with};
 use asb_core::js::{self, Lossless};
 use asb_core::platform::{Env, Platform};
-use asb_core::process::{RunError, RunOptions, RunOutput, error_code};
+use asb_core::process::{PidState, RunError, RunOptions, RunOutput};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -246,7 +246,8 @@ fn the_engine_files_on_windows() {
         assert_eq!(first.previous, None);
         publish_instance_runtime(&first, &own, None).unwrap();
         assert_eq!(read_service_runtime(&env, Platform::Windows, home), Some(own.clone()));
-        assert_eq!(error_code(&publish_instance_runtime(&first, &own, None).unwrap_err()), "EEXIST");
+        let error = publish_instance_runtime(&first, &own, None).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
         let live = prepare(true).await.unwrap_err();
         assert_eq!(live.to_string(), "The ASB runtime file belongs to a running process.");
         let other = ServiceRuntime { port: 4630, source_token: TOKEN_B.to_owned(), ..own.clone() };
@@ -308,11 +309,11 @@ fn prepare_publish_and_remove_cover_stale_live_eperm_fallback_windows_and_concur
 
         // Publishing again with previous=None fails with EEXIST (concurrent startup protection).
         let err = publish_instance_runtime(&prepared, &rt1, None).unwrap_err();
-        assert_eq!(error_code(&err), "EEXIST");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
 
         // Live PID in fallback folder only blocks if serviceAnswers returns true.
-        let live_pid = |_: u32| None;
-        let hooks = RuntimeHooks { pid_error: Some(&live_pid), ..RuntimeHooks::default() };
+        let live_pid = |_: u32| PidState::Lives;
+        let hooks = RuntimeHooks { pid_state: Some(&live_pid), ..RuntimeHooks::default() };
         let blocked = prepare_instance_runtime(&env_fallback, Platform::Linux, home, Some(|_| async { true }), &hooks)
             .await
             .unwrap_err();
@@ -360,8 +361,8 @@ fn prepare_publish_and_remove_cover_stale_live_eperm_fallback_windows_and_concur
         .unwrap();
         publish_instance_runtime(&prep, &rt1, None).unwrap();
 
-        let eperm_pid = |_: u32| Some("EPERM".to_owned());
-        let hooks_eperm = RuntimeHooks { pid_error: Some(&eperm_pid), ..RuntimeHooks::default() };
+        let eperm_pid = |_: u32| PidState::Denied;
+        let hooks_eperm = RuntimeHooks { pid_state: Some(&eperm_pid), ..RuntimeHooks::default() };
         let ok_stale =
             prepare_instance_runtime(&env_rt, Platform::Linux, home, Some(|_| async { false }), &hooks_eperm)
                 .await
@@ -673,30 +674,29 @@ fn a_saved_process_counts_by_the_answer_of_its_engine_where_its_number_can_belon
         };
         write(&file);
         let is_windows = cfg!(windows);
-        for (code, answer, error, is_asked) in [
-            (None, true, RUNNING, is_windows),
-            (None, false, if is_windows { None } else { RUNNING }, is_windows),
-            (Some("EPERM"), true, RUNNING, true),
-            (Some("EPERM"), false, None, true),
-            (Some("ESRCH"), true, None, false),
-            (Some("EINVAL"), false, Some("kill EINVAL"), false),
+        for (state, answer, error, is_asked) in [
+            (PidState::Lives, true, RUNNING, is_windows),
+            (PidState::Lives, false, if is_windows { None } else { RUNNING }, is_windows),
+            (PidState::Denied, true, RUNNING, true),
+            (PidState::Denied, false, None, true),
+            (PidState::Gone, true, None, false),
         ] {
             let asked = RefCell::new(Vec::new());
             let answers = |runtime: ServiceRuntime| {
                 asked.borrow_mut().push(runtime);
                 std::future::ready(answer)
             };
-            let pid_error = |pid: u32| {
+            let pid_state = |pid: u32| {
                 assert_eq!(pid, 4044);
-                code.map(str::to_owned)
+                state
             };
-            let hooks = RuntimeHooks { pid_error: Some(&pid_error), ..RuntimeHooks::default() };
+            let hooks = RuntimeHooks { pid_state: Some(&pid_state), ..RuntimeHooks::default() };
             let prepared = prepare_instance_runtime(&env, Platform::CURRENT, home, Some(answers), &hooks).await;
             match error {
-                Some(error) => assert_eq!(prepared.unwrap_err().to_string(), error, "{code:?} {answer}"),
-                None => assert_eq!(prepared.unwrap().previous.unwrap(), text.as_bytes(), "{code:?} {answer}"),
+                Some(error) => assert_eq!(prepared.unwrap_err().to_string(), error, "{state:?} {answer}"),
+                None => assert_eq!(prepared.unwrap().previous.unwrap(), text.as_bytes(), "{state:?} {answer}"),
             }
-            assert_eq!(*asked.borrow(), if is_asked { vec![saved.clone()] } else { Vec::new() }, "{code:?} {answer}");
+            assert_eq!(*asked.borrow(), if is_asked { vec![saved.clone()] } else { Vec::new() }, "{state:?} {answer}");
         }
         // A link is no record, also on Windows.
         let other = dir.path().join("other.json");

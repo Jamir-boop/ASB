@@ -41,36 +41,18 @@ pub type WaitForQuestion = Rc<dyn Fn(Lossless, AbortSignal) -> LocalFuture<'stat
 /// Callback used by `AppServer` to wait for an owner decision on a Codex approval request.
 pub type WaitForApproval = Rc<dyn Fn(Lossless, AbortSignal) -> LocalFuture<'static, Option<crate::approval::Decision>>>;
 
-/// Typed error surface for app-server operations (`ThreadUnavailable`, `AppServerDisconnected`, `DeliveryRefused`, coded errors).
+/// Typed error surface for app-server operations (`ThreadUnavailable`, `AppServerDisconnected`, `DeliveryRefused`).
 #[derive(Debug)]
 pub enum AppServerError {
     ThreadUnavailable(String),
     Disconnected(String),
     Refused(DeliveryRefused),
-    Coded { code: String, message: String },
+    /// No app-server answers. The caller tries again, or uses the app in place of the server.
+    NoServer(String),
     Io(io::Error),
 }
 
 impl AppServerError {
-    /// No app-server answers. With this code the caller tries again, or uses the app in place of the server.
-    fn no_server(message: String) -> Self {
-        Self::Coded { code: "ECONNREFUSED".into(), message }
-    }
-
-    pub fn code(&self) -> Option<&str> {
-        match self {
-            Self::Coded { code, .. } => Some(code.as_str()),
-            Self::Io(err) => match err.kind() {
-                io::ErrorKind::NotFound => Some("ENOENT"),
-                io::ErrorKind::ConnectionRefused => Some("ECONNREFUSED"),
-                io::ErrorKind::ConnectionReset => Some("ECONNRESET"),
-                io::ErrorKind::BrokenPipe => Some("EPIPE"),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
     pub fn is_thread_unavailable(&self) -> bool {
         matches!(self, Self::ThreadUnavailable(_))
     }
@@ -84,7 +66,7 @@ impl AppServerError {
             Self::ThreadUnavailable(m) => Self::ThreadUnavailable(m.clone()),
             Self::Disconnected(m) => Self::Disconnected(m.clone()),
             Self::Refused(r) => Self::Refused(r.clone()),
-            Self::Coded { code, message } => Self::Coded { code: code.clone(), message: message.clone() },
+            Self::NoServer(m) => Self::NoServer(m.clone()),
             Self::Io(e) => Self::Io(io::Error::new(e.kind(), e.to_string())),
         }
     }
@@ -107,7 +89,7 @@ impl AppServerError {
 impl fmt::Display for AppServerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::ThreadUnavailable(m) | Self::Disconnected(m) | Self::Coded { message: m, .. } => f.write_str(m),
+            Self::ThreadUnavailable(m) | Self::Disconnected(m) | Self::NoServer(m) => f.write_str(m),
             Self::Refused(r) => r.fmt(f),
             Self::Io(e) => e.fmt(f),
         }
@@ -409,7 +391,7 @@ impl AppServer {
             return unix_ws::connect_and_spawn(self).await;
         }
         // Windows opens no socket and no port.
-        let err = AppServerError::no_server(WINDOWS_APP_SERVER_ERROR.into());
+        let err = AppServerError::NoServer(WINDOWS_APP_SERVER_ERROR.into());
         self.0.disconnect_error.replace(Some(err.clone_lossy()));
         self.0.on_socket_closed();
         Err(err)
@@ -1145,15 +1127,14 @@ mod unix_ws {
                 match ws_res {
                     Ok(Ok(ws)) => ws,
                     Ok(Err(err)) => {
-                        let err = AppServerError::no_server(format!("App-server connection to {path} failed: {err}"));
+                        let err = AppServerError::NoServer(format!("App-server connection to {path} failed: {err}"));
                         server.0.disconnect_error.replace(Some(err.clone_lossy()));
                         server.0.on_socket_closed();
                         return Err(err);
                     }
                     Err(_) => {
-                        // Connect timeout matches `once(socket, 'open', { signal: AbortSignal.timeout(5000) })`:
-                        // ABORT_ERR with no `on_disconnect`.
-                        return Err(AppServerError::Coded { code: ABORTED.code.into(), message: ABORTED.message.into() });
+                        // No `on_disconnect`, and not `reconnectable`.
+                        return Err(io::Error::new(ErrorKind::TimedOut, ABORTED.message).into());
                     }
                 }
             }

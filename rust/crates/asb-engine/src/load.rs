@@ -407,7 +407,7 @@ fn provider_entry(source: &AppSource, result: Option<&Result<Loaded, LoadError>>
     } else if !source.is_builtin() && source.launcher().is_empty() {
         ("error", format!("Select an installed app launcher for {label}."))
     } else if let Some(error) = error {
-        if error.is_missing() { ("missing", String::new()) } else { cannot_read() }
+        if error.is_missing { ("missing", String::new()) } else { cannot_read() }
     } else {
         match state {
             Some(state) if state.status == ProviderStatus::Error => cannot_read(),

@@ -294,7 +294,7 @@ async fn request(port: u16, method: &str, path: &str, headers: &[(&str, &str)], 
 type ExecResult = Result<ExecOutput, ExecError>;
 
 fn no_program(_: &str, _: &[&str], _: u64) -> ExecResult {
-    Err(ExecError { message: "x".into(), code: Some("ENOENT".into()), stdout: String::new(), stderr: String::new() })
+    Err(ExecError { message: "x".into(), is_missing: true, stdout: String::new(), stderr: String::new() })
 }
 
 /// The lines that a command printed.

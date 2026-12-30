@@ -7,8 +7,7 @@ use std::io;
 
 use crate::path::{self, posix, win32};
 use crate::platform::{Env, Platform, env_text};
-use crate::process::error_code;
-use crate::runtime_text::{SystemCall as _, uninterrupted};
+use crate::runtime_text::{SystemCall as _, is_missing_path, uninterrupted};
 
 fn windows_base(env: &Env, name: &str, home: &str, fallback: &str) -> String {
     match env.get(name) {
@@ -112,14 +111,16 @@ fn check_executable(file: &str, platform: Platform, app_alias: bool) -> io::Resu
     let stat = || uninterrupted(|| fs::metadata(file));
     let call = if access.is_err() { "access" } else { "stat" };
     match access.and_then(|()| stat()).map(|info| info.is_file()) {
-        // Not by the kind of the error: it is the same for EPERM, which ends the search, and not ENOENT for a name that Windows does not accept.
-        Err(error) if error_code(&error) == "EACCES" => {
-            // An app execution alias is a link that stat cannot open, but Windows starts it.
+        // Windows number 1920: an app execution alias is a link that stat cannot open, but Windows starts it.
+        Err(error)
+            if error.kind() == io::ErrorKind::PermissionDenied
+                || (cfg!(windows) && error.raw_os_error() == Some(1920)) =>
+        {
             Ok(app_alias
                 && platform.is_windows()
                 && uninterrupted(|| fs::symlink_metadata(file)).is_ok_and(|info| is_link(&info)))
         }
-        Err(error) if matches!(error_code(&error).as_str(), "ENOENT" | "ENOTDIR") => Ok(false),
+        Err(error) if is_missing_path(&error) => Ok(false),
         result => result.with_path(call, file),
     }
 }

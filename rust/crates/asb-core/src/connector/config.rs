@@ -13,7 +13,6 @@ use crate::js::{self, Lossless, NoPrimitive, Units};
 use crate::path::{posix, win32};
 use crate::platform::{Env, Platform};
 use crate::platform_paths::config_dir;
-use crate::process::error_code;
 use crate::runtime_text;
 use crate::safe_file::create_private_dir;
 
@@ -203,7 +202,7 @@ pub fn read_config(env: &Env, platform: Platform, home: &str) -> Result<Option<L
     let file = connector_path(env, platform, home);
     let raw = match runtime_text::read_text(&file) {
         Ok(raw) => raw,
-        Err(error) if error_code(&error) == "ENOENT" => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(failure(format!("Cannot read {file}: {error}"))),
     };
     let value = js::parse_lossless(&raw).map(upgrade_config).unwrap_or(Lossless::Null);

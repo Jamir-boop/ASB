@@ -19,7 +19,7 @@ use crate::opener::OpenError;
 use crate::path;
 use crate::platform::{Env, Platform, env_text};
 use crate::platform_paths::{expand_home, find_executable, records_dir};
-use crate::process::{error_code, pid_alive, process_start, run_command, windows_process_start};
+use crate::process::{pid_alive, process_start, run_command, windows_process_start};
 use crate::reader::{
     FileChange, FileScan, LoadError, Loaded, ProviderState, ProviderStatus, ReaderSource, SourceReader,
 };
@@ -375,7 +375,7 @@ impl PiReader {
     pub fn load_sessions(&self, data_dir: &str, now_ms: i64, max_count: usize) -> Result<Loaded, LoadError> {
         let entries = match read_dir_entries(data_dir) {
             Ok(entries) => entries,
-            Err(error) if error_code(&error) == "ENOENT" => {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let provider = ProviderState {
                     installed: false,
                     status: ProviderStatus::Missing,

@@ -82,7 +82,7 @@ impl ChatQuery {
         match error {
             ChatError::InvalidCursor => true,
             ChatError::Missing(_) => self.before.is_some(),
-            ChatError::Other { .. } => false,
+            ChatError::Other(_) => false,
         }
     }
 }
@@ -231,7 +231,7 @@ impl Inner {
             Ok(Some(row)) => row.row().clone(),
             Ok(None) if query.before.is_some() => return invalid_cursor().into(),
             Ok(None) => return no_chat().into(),
-            Err(error) if query.before.is_some() && error.code.as_deref() == Some("ENOENT") => {
+            Err(error) if query.before.is_some() && error.is_missing => {
                 return invalid_cursor().into();
             }
             Err(_) => return no_chat().into(),

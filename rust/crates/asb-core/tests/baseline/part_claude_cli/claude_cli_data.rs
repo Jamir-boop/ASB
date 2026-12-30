@@ -246,7 +246,7 @@ fn a_trusted_scan_keeps_the_rows_when_the_app_folder_cannot_be_reached_and_a_ful
     set_mode(0o700);
     for (trusted, full) in results {
         assert_eq!(trusted.unwrap(), first);
-        assert_eq!(full.unwrap_err().code.as_deref(), Some("EACCES"));
+        assert!(!full.unwrap_err().is_missing);
     }
     // A change in the sessions folder ends the trust, and so does a source that was away, but not one that was off.
     fs::remove_dir_all(&fixture.source.data_dir).unwrap();

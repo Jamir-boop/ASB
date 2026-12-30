@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use asb_bridge::app_server::{WINDOWS_APP_SERVER_ERROR, loaded_app_server_threads};
+use asb_bridge::app_server::{AppServerError, WINDOWS_APP_SERVER_ERROR, loaded_app_server_threads};
 use asb_bridge::codex::discover_target;
 use asb_bridge::host::Target;
 use asb_core::platform::Platform;
@@ -36,7 +36,7 @@ fn windows_discover_target_and_loaded_threads_never_connect() {
         // 3. Regular file / reparse entry at socket path -> fails with a clear error and code ECONNREFUSED.
         fs::write(&sock_path, b"").unwrap();
         let loaded_err = loaded_app_server_threads(&sock_path, Platform::Windows).await.unwrap_err();
-        assert_eq!(loaded_err.code(), Some("ECONNREFUSED"));
+        assert!(matches!(loaded_err, AppServerError::NoServer(_)));
         assert_eq!(loaded_err.to_string(), WINDOWS_APP_SERVER_ERROR);
 
         // discover_target catches ECONNREFUSED and falls back to desktop.
@@ -499,7 +499,7 @@ mod unix_tests {
                 .connect_host()
                 .await
                 .unwrap_err();
-            assert_eq!(failure.code(), Some("ECONNREFUSED"));
+            assert!(matches!(failure, AppServerError::NoServer(_)));
             assert!(failure.to_string().starts_with("App-server connection to "), "{failure}");
             assert_eq!(
                 discover_target(&root_str, &ipc_path, &thread_id, Platform::CURRENT).await.unwrap(),

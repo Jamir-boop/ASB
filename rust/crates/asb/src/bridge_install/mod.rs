@@ -13,7 +13,7 @@ use asb_core::js::{self, Lossless};
 use asb_core::path;
 use asb_core::platform::{Env, Platform, env_text, home_dir};
 use asb_core::platform_paths::find_executable;
-use asb_core::process::{ErrorForm, Input, RunError, RunOptions, RunOutput, Runner, error_code, run_command};
+use asb_core::process::{ErrorForm, Input, RunError, RunOptions, RunOutput, Runner, run_command};
 use asb_core::program;
 use asb_core::runtime_text::{SystemCall as _, uninterrupted};
 use asb_core::safe_file::contents;
@@ -177,7 +177,7 @@ fn absolute(value: &str) -> io::Result<String> {
 /// `lstat`, or `None` for a missing file.
 fn info(file: &str) -> io::Result<Option<Metadata>> {
     match uninterrupted(|| fs::symlink_metadata(file)).with_path("lstat", file) {
-        Err(error) if error_code(&error) == "ENOENT" => Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         info => info.map(Some),
     }
 }

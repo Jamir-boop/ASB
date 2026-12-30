@@ -20,7 +20,7 @@ use asb_core::package_files::{
 use asb_core::path::posix;
 use asb_core::path::posix::{basename, dirname, join};
 use asb_core::platform::{Env, Platform, env_text};
-use asb_core::process::{RunError, RunOptions, Runner, error_code, random_hex, random_uuid, run_command};
+use asb_core::process::{RunError, RunOptions, Runner, random_hex, random_uuid, run_command};
 use asb_core::program::{log, log_error};
 use asb_core::runtime_text::{SystemCall as _, read_file, read_text, remove_file, remove_known_file, uninterrupted};
 use asb_core::safe_file::{
@@ -684,8 +684,8 @@ impl<'a> Install<'a> {
         if install.has_board {
             checked_icon(install.register_icon(true)?)?;
         }
-        install.replaces_release = install.check_release().or_else(|error| match &*error_code(&error) {
-            "ENOENT" => Ok(false),
+        install.replaces_release = install.check_release().or_else(|error| match error.kind() {
+            io::ErrorKind::NotFound => Ok(false),
             _ => Err(error),
         })?;
         Ok(install)
@@ -735,13 +735,11 @@ impl<'a> Install<'a> {
         let Self { paths, destination, .. } = self;
         let lock = self.lock();
         // Concurrent installs must not replace each other's files.
-        uninterrupted(|| fs::create_dir(&lock)).with_path("mkdir", &lock).map_err(|error| {
-            match &*error_code(&error) {
-                "EEXIST" => failure(format!(
-                    "ASB install is locked. If no install is active, remove this folder and retry: {lock}"
-                )),
-                _ => error,
+        uninterrupted(|| fs::create_dir(&lock)).with_path("mkdir", &lock).map_err(|error| match error.kind() {
+            io::ErrorKind::AlreadyExists => {
+                failure(format!("ASB install is locked. If no install is active, remove this folder and retry: {lock}"))
             }
+            _ => error,
         })?;
         progress.is_locked = true;
         check()?;
@@ -853,7 +851,7 @@ impl<'a> Install<'a> {
         }
         if self.replaces_release
             && let Err(error) = rename(backup, &self.destination)
-            && error_code(&error) != "ENOENT"
+            && error.kind() != io::ErrorKind::NotFound
         {
             return Err(error);
         }
@@ -939,7 +937,7 @@ pub fn uninstall(options: &PackageOptions) -> io::Result<Uninstalled> {
         safe_parents(&join(&[&folder, "package.json"]))?;
         match verify_release(&folder, hashes).and_then(|()| remove_all(&folder)) {
             Ok(()) => removed.push(folder),
-            Err(error) if error_code(&error) == "ENOENT" => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(_) => kept.push(folder),
         }
     }

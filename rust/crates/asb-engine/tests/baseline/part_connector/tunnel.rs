@@ -61,15 +61,15 @@ impl Run {
             assert!(timeout > 0);
             let step = does.get(calls.borrow().len()).copied();
             calls.borrow_mut().push(format!("{file} {}", args.join(" ")));
-            let error = |message: &str, code: Option<&str>| {
+            let error = |message: &str, is_missing| {
                 let (stdout, stderr) = (String::new(), String::new());
-                Err(ExecError { message: message.into(), code: code.map(str::to_owned), stdout, stderr })
+                Err(ExecError { message: message.into(), is_missing, stdout, stderr })
             };
             match step.unwrap_or_else(|| panic!("{file} {args:?} must not run")) {
                 Prints(text) => Ok(ExecOutput { stdout: text.into(), stderr: String::new() }),
                 PrintsError(text) => Ok(ExecOutput { stdout: String::new(), stderr: text.into() }),
-                Fails(message) => error(message, None),
-                IsMissing => error("not found", Some("ENOENT")),
+                Fails(message) => error(message, false),
+                IsMissing => error("not found", true),
             }
         };
         let err = cli.err.clone();

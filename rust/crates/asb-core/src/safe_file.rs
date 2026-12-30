@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::data_cache::mtime_ms;
 use crate::js::{self, Lossless};
 use crate::platform::Platform;
-use crate::process::{error_code, random_hex, random_uuid};
+use crate::process::{random_hex, random_uuid};
 use crate::runtime_text::{self, SystemCall as _, uninterrupted};
 
 const MAX_RECORD: u64 = 16 * 1024;
@@ -486,7 +486,7 @@ pub fn contents(file: &str) -> io::Result<Option<Vec<u8>>> {
         runtime_text::read_file(file)
     })();
     match bytes {
-        Err(error) if error_code(&error) == "ENOENT" => Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         bytes => bytes.map(Some),
     }
 }
@@ -501,7 +501,7 @@ pub fn safe_parents(file: &str) -> io::Result<()> {
                     "ASB will not write through a linked or non-directory path: {folder}"
                 )));
             }
-            Err(error) if error_code(&error) != "ENOENT" => return Err(error),
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
             _ => folder = crate::path::dirname(folder),
         }
     }

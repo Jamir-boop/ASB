@@ -8,7 +8,7 @@ use asb_core::js::{self, Lossless, Units};
 use asb_core::path;
 use asb_core::platform::{Platform, env_text};
 use asb_core::platform_paths::find_executable;
-use asb_core::process::{error_code, pid_error};
+use asb_core::process::{PidState, pid_state};
 use asb_core::safe_file::remove_all;
 use regex::Regex;
 use serde_json::json;
@@ -206,7 +206,7 @@ pub(super) fn text_list(texts: &[Units]) -> Option<Lossless> {
 /// The entries of a folder, and none when it is missing.
 pub(super) fn entries(directory: &str) -> io::Result<Vec<FolderEntry>> {
     match read_dir_entries(directory) {
-        Err(error) if error_code(&error) == "ENOENT" => Ok(Vec::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         entries => entries,
     }
 }
@@ -220,7 +220,7 @@ impl LiveRows {
         let sessions = path::join(&[claude_home, "sessions"]);
         let is_live = |row: &Lossless| match row.get("pid") {
             Some(Lossless::Number(pid)) if pid.fract() == 0.0 && *pid > 0.0 && *pid <= f64::from(i32::MAX) => {
-                pid_error(*pid as u32).is_none_or(|code| code == "EPERM")
+                pid_state(*pid as u32) != PidState::Gone
             }
             _ => false,
         };

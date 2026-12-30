@@ -15,7 +15,6 @@ use asb_bridge::platform::{
 };
 use asb_core::js;
 use asb_core::platform::Platform;
-use asb_core::process::error_code;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -99,7 +98,7 @@ fn the_windows_app_server_socket_check_finds_the_entry_by_name_in_its_private_fo
     let root = temporary("asb-platform-sock-");
     let path = format!("{}/app-server-control.sock", text(root.path()));
     let check = || check_socket_file(&path, Platform::Windows);
-    assert_eq!(error_code(&check().unwrap_err()), "ENOENT");
+    assert_eq!(check().unwrap_err().kind(), std::io::ErrorKind::NotFound);
     make_dir(&path);
     assert_eq!(error_text(check()), "Invalid socket path");
     std::fs::remove_dir(&path).unwrap();

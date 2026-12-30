@@ -16,7 +16,7 @@ use asb_core::path::{self, posix};
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::platform_paths::{cache_dir, config_dir, runtime_dir, state_dir};
 use asb_core::process::{
-    RunError, RunOptions, RunOutput, Runner, ignored_output, pid_error, random_hex, run_command, start_with,
+    PidState, RunError, RunOptions, RunOutput, Runner, ignored_output, pid_state, random_hex, run_command, start_with,
 };
 use asb_core::program;
 use asb_core::resume::detach;
@@ -541,13 +541,13 @@ pub async fn stop_running(runtime: Option<ServiceRuntime>, log: &dyn Fn(&str), f
     }
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
-        match pid_error(runtime.pid).as_deref() {
-            None => sleep(Duration::from_millis(100)).await,
-            Some("ESRCH") => {
+        match pid_state(runtime.pid) {
+            PidState::Lives => sleep(Duration::from_millis(100)).await,
+            PidState::Gone => {
                 log("ASB engine stopped.");
                 return Ok(0);
             }
-            Some(code) => return Err(io::Error::other(format!("kill {code}"))),
+            PidState::Denied => return Err(io::Error::other("kill EPERM")),
         }
     }
     Err(io::Error::other("The ASB engine did not stop in 10 s."))

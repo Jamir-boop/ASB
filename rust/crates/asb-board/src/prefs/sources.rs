@@ -9,7 +9,7 @@ use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
 use asb_core::platform::Platform;
-use asb_core::process::error_code;
+use asb_core::runtime_text::is_missing_path;
 use gtk::accessible::{Property, State};
 use gtk::{gdk, gio, glib, pango};
 use serde_json::{Value, json};
@@ -140,9 +140,7 @@ pub fn start_folder(text: &str, is_folder: bool, home: Option<OsString>) -> Resu
     let folder = PathBuf::from(if folder.is_empty() { ".".into() } else { folder });
     match folder.metadata() {
         Ok(found) => Ok(found.is_dir().then_some(folder)),
-        // The codes for which Python says that there is no such folder, as in `layout_file::exists`
-        Err(error) if matches!(error_code(&error).as_str(), "ENOENT" | "ENOTDIR" | "EBADF" | "ELOOP") => Ok(None),
-        Err(error) if cfg!(windows) && matches!(error.raw_os_error(), Some(21 | 123 | 1921)) => Ok(None),
+        Err(error) if is_missing_path(&error) => Ok(None),
         Err(error) => {
             let class = match error.kind() {
                 ErrorKind::PermissionDenied => "PermissionError",

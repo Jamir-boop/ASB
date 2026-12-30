@@ -18,7 +18,7 @@ use indexmap::IndexMap;
 use crate::js;
 use crate::platform::{Env, Runtime, own_env, runtime};
 use crate::program::for_thread;
-use crate::runtime_text::{self, CodedError, FixedError, SystemError};
+use crate::runtime_text::{self, CodedError, SystemError};
 use crate::text::Utf8Decoder;
 
 /// The stdin of a program.
@@ -87,17 +87,29 @@ pub struct RunOutput {
     pub stderr: String,
 }
 
+/// How a program that did not end well ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RunEnd {
+    /// With an exit code other than 0, or with a signal.
+    #[default]
+    Failed,
+    /// There is no such program or folder.
+    NotFound,
+    NotStarted,
+    /// ASB ended it.
+    TimeLimit,
+    /// ASB ended it, because its output was over the limit.
+    TooMuchOutput,
+}
+
 /// The error that `execFile` gives, with the output until then.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RunError {
     pub message: String,
-    /// The start error, for example `ENOENT`, or `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`. For an exit code, see `exit_code`.
-    pub code: Option<String>,
+    pub end: RunEnd,
     pub exit_code: Option<i32>,
     /// The number of the signal that ended the program: 2 is `SIGINT`, 15 is `SIGTERM`.
     pub signal: Option<i32>,
-    /// ASB ended the program at the time limit.
-    pub killed: bool,
     pub stdout: String,
     pub stderr: String,
 }
@@ -116,7 +128,7 @@ pub type Runner<'a> = &'a (dyn Fn(&str, &[&str], &RunOptions) -> Result<RunOutpu
 /// `execFile(program, args, options)`: runs a program without a shell and waits for its output.
 pub fn run_command(program: &str, args: &[&str], options: &RunOptions) -> Result<RunOutput, RunError> {
     if let Some(message) = refused_value(program, args, options) {
-        return Err(RunError { message, code: Some("ERR_INVALID_ARG_VALUE".into()), ..RunError::default() });
+        return Err(RunError { message, end: RunEnd::NotStarted, ..RunError::default() });
     }
     let lost_status = keeps_no_exit_status();
     let mut child = start_with_pipes(program, args, options).map_err(|error| {
@@ -126,7 +138,8 @@ pub fn run_command(program: &str, args: &[&str], options: &RunOptions) -> Result
             ErrorForm::ExecFileSync => format!("spawnSync {program} {code}"),
             ErrorForm::BunExecFile => runtime_text::bun::spawn_message(&error, program),
         };
-        RunError { message, code: Some(code), ..RunError::default() }
+        let end = if error.kind() == io::ErrorKind::NotFound { RunEnd::NotFound } else { RunEnd::NotStarted };
+        RunError { message, end, ..RunError::default() }
     })?;
     let deadline = options.timeout.filter(|timeout| !timeout.is_zero()).map(|timeout| Instant::now() + timeout);
     let sync = options.errors == ErrorForm::ExecFileSync;
@@ -154,13 +167,13 @@ pub fn run_command(program: &str, args: &[&str], options: &RunOptions) -> Result
                 Err(error) => {
                     child.stdin = open_input.take();
                     leave_running(child);
-                    let code = error_code(&error);
                     let message = match options.errors {
                         ErrorForm::BunExecFile => runtime_text::describe(error, "kill", None, None).to_string(),
                         _ => runtime_text::call_message(&error, "kill"),
                     };
+                    let run_end = end.of_run();
                     let [stdout, stderr] = output.into_texts(&end);
-                    return Err(RunError { message, code: Some(code), stdout, stderr, ..RunError::default() });
+                    return Err(RunError { message, end: run_end, stdout, stderr, ..RunError::default() });
                 }
             }
             child.wait()
@@ -168,25 +181,19 @@ pub fn run_command(program: &str, args: &[&str], options: &RunOptions) -> Result
     };
     let [stdout, stderr] = output.into_texts(&end);
     if lost_status {
-        let FixedError { code, message } = runtime_text::bun::NO_EXIT_STATUS;
-        return Err(RunError {
-            message: message.into(),
-            code: Some(code.into()),
-            stdout,
-            stderr,
-            ..RunError::default()
-        });
+        let message = runtime_text::bun::NO_EXIT_STATUS.message.into();
+        return Err(RunError { message, stdout, stderr, ..RunError::default() });
     }
     let (exit_code, signal) = status.as_ref().map_or((None, None), |status| exit_of(status, killed));
     if sync && killed {
         let code = if matches!(end, End::TooLong(_)) { "ENOBUFS" } else { "ETIMEDOUT" };
         let message = format!("spawnSync {program} {code}");
-        return Err(RunError { message, code: Some(code.into()), exit_code, signal, killed: false, stdout, stderr });
+        return Err(RunError { message, end: end.of_run(), exit_code, signal, stdout, stderr });
     }
     if let End::TooLong(pipe) = end {
         return Err(RunError {
             message: format!("{} maxBuffer length exceeded", ["stdout", "stderr"][pipe]),
-            code: Some("ERR_CHILD_PROCESS_STDIO_MAXBUFFER".into()),
+            end: RunEnd::TooMuchOutput,
             stdout,
             stderr,
             ..RunError::default()
@@ -199,7 +206,8 @@ pub fn run_command(program: &str, args: &[&str], options: &RunOptions) -> Result
     let line: Vec<&str> = [program].iter().chain(args).copied().collect();
     let line_break = if stderr.is_empty() && options.errors != ErrorForm::ExecFile { "" } else { "\n" };
     let message = format!("Command failed: {}{line_break}{stderr}", line.join(" "));
-    Err(RunError { message, code: None, exit_code, signal, killed, stdout, stderr })
+    let end = if killed { RunEnd::TimeLimit } else { RunEnd::Failed };
+    Err(RunError { message, end, exit_code, signal, stdout, stderr })
 }
 
 /// The signal, and the end of the pipes that are still open at a limit. A program that writes after it gets SIGPIPE.
@@ -587,6 +595,12 @@ enum End {
     TimeLimit,
     /// The pipe with this index is over the limit.
     TooLong(usize),
+}
+
+impl End {
+    fn of_run(&self) -> RunEnd {
+        if matches!(self, Self::TooLong(_)) { RunEnd::TooMuchOutput } else { RunEnd::TimeLimit }
+    }
 }
 
 impl Output {
@@ -1073,45 +1087,55 @@ fn windows_error_name(number: i32) -> &'static str {
 
 /// The process exists and this user may signal it: `process.kill(pid, 0)` does not throw.
 pub fn pid_alive(pid: u32) -> bool {
-    pid_error(pid).is_none()
+    pid_state(pid) == PidState::Lives
 }
 
-/// The `error.code` of `process.kill(pid, 0)`: `ESRCH` when there is no such process, `EPERM` when it lives but this user may not signal it,
-/// and `None` when it lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PidState {
+    /// This user may signal it.
+    Lives,
+    /// It lives, but it is not for this user.
+    Denied,
+    Gone,
+}
+
 #[cfg(unix)]
-pub fn pid_error(pid: u32) -> Option<String> {
-    let Ok(number) = i32::try_from(pid) else { return Some("ERR_INVALID_ARG_TYPE".into()) };
+pub fn pid_state(pid: u32) -> PidState {
+    let Ok(number) = i32::try_from(pid) else { return PidState::Gone };
     // PID 0 is the own process group, which can always get a signal.
-    let pid = rustix::process::Pid::from_raw(number)?;
-    rustix::process::test_kill_process(pid).err().map(|error| error_code(&error.into()))
+    let Some(pid) = rustix::process::Pid::from_raw(number) else { return PidState::Lives };
+    match rustix::process::test_kill_process(pid) {
+        Ok(()) => PidState::Lives,
+        Err(rustix::io::Errno::SRCH) => PidState::Gone,
+        Err(_) => PidState::Denied,
+    }
 }
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
-pub fn pid_error(pid: u32) -> Option<String> {
+pub fn pid_state(pid: u32) -> PidState {
     use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, STILL_ACTIVE};
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_TERMINATE,
     };
     if pid == 0 {
-        // The own process, as in libuv.
-        return None;
+        // The own process, as on the other systems.
+        return PidState::Lives;
     }
-    // std has no call for a process that it did not start. The handle is checked, used once, and closed; these are the rights that
-    // Node.js asks for.
-    let alive = unsafe {
+    // std has no call for a process that it did not start. The handle is checked, used once, and closed.
+    let lives = unsafe {
         let handle = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_INFORMATION, 0, pid);
         if handle.is_null() {
             let error = io::Error::last_os_error();
             let ended = error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32);
-            return Some(if ended { "ESRCH".into() } else { error_code(&error) });
+            return if ended { PidState::Gone } else { PidState::Denied };
         }
         let mut code = 0;
-        let alive = GetExitCodeProcess(handle, &mut code) != 0 && code == STILL_ACTIVE as u32;
+        let lives = GetExitCodeProcess(handle, &mut code) != 0 && code == STILL_ACTIVE as u32;
         CloseHandle(handle);
-        alive
+        lives
     };
-    (!alive).then(|| "ESRCH".into())
+    if lives { PidState::Lives } else { PidState::Gone }
 }
 
 /// `process.ppid` at this moment: the parent can end before this process.

@@ -5,7 +5,7 @@
 use std::process::Command;
 use std::time::Duration;
 
-use asb_core::process::{Input, RunError, RunOptions, RunOutput, pid_alive, run_command, start, start_with};
+use asb_core::process::{Input, RunEnd, RunError, RunOptions, RunOutput, pid_alive, run_command, start, start_with};
 
 use crate::support::{at, env};
 
@@ -42,12 +42,16 @@ fn a_program_gives_its_output_or_the_error_of_exec_file() {
     assert_eq!(sh("printf 'a\\377b'", default).unwrap(), output("a\u{fffd}b", ""));
     let error = sh("echo out; echo err >&2; exit 3", default).unwrap_err();
     assert_eq!(error.message, "Command failed: /bin/sh -c echo out; echo err >&2; exit 3\nerr\n");
-    assert_eq!((error.exit_code, error.code, error.killed), (Some(3), None, false));
+    assert_eq!((error.exit_code, error.end), (Some(3), RunEnd::Failed));
     assert_eq!((error.stdout.as_str(), error.stderr.as_str()), ("out\n", "err\n"));
-    for (program, code) in [("/no/such", "ENOENT"), ("/etc/passwd", "EACCES"), ("/tmp", "EACCES")] {
+    for (program, code, end) in [
+        ("/no/such", "ENOENT", RunEnd::NotFound),
+        ("/etc/passwd", "EACCES", RunEnd::NotStarted),
+        ("/tmp", "EACCES", RunEnd::NotStarted),
+    ] {
         let error = run_command(program, &[], &default).unwrap_err();
         assert_eq!(error.message, format!("spawn {program} {code}"));
-        assert_eq!(error.code.as_deref(), Some(code));
+        assert_eq!(error.end, end);
     }
     let only = env(&[("ONLY", "this")]);
     let options = RunOptions { env: Some(&only), ..default };
@@ -59,9 +63,10 @@ fn the_time_limit_ends_a_program_with_sigterm() {
     let options = RunOptions::default();
     let error = sh_at_limit("echo a; exec sleep 60", options).unwrap_err();
     assert_eq!(error.message, "Command failed: /bin/sh -c echo a; exec sleep 60\n");
-    assert_eq!((error.killed, error.exit_code, error.stdout.as_str()), (true, None, "a\n"));
+    assert_eq!((error.end, error.exit_code, error.stdout.as_str()), (RunEnd::TimeLimit, None, "a\n"));
     // Also after the program closed its output.
-    assert!(sh_at_limit("echo a; exec >&- 2>&-; exec sleep 60", options).unwrap_err().killed);
+    let closed = sh_at_limit("echo a; exec >&- 2>&-; exec sleep 60", options).unwrap_err();
+    assert_eq!(closed.end, RunEnd::TimeLimit);
     // A program that ends well on SIGTERM is no error.
     assert_eq!(sh_at_limit("trap 'exit 0' TERM; echo a; sleep LATER & wait", options).unwrap(), output("a\n", ""));
 }
@@ -73,7 +78,7 @@ fn too_much_output_is_an_error_with_the_output_until_the_limit() {
     for (redirect, pipe) in [("", "stdout"), (" >&2", "stderr")] {
         let error = sh(&format!("echo 0123456789{redirect}; exec sleep 5"), options).unwrap_err();
         assert_eq!(error.message, format!("{pipe} maxBuffer length exceeded"));
-        assert_eq!(error.code.as_deref(), Some("ERR_CHILD_PROCESS_STDIO_MAXBUFFER"));
+        assert_eq!(error.end, RunEnd::TooMuchOutput);
         assert_eq!(format!("{}{}", error.stdout, error.stderr), "01234");
     }
 }
@@ -87,7 +92,7 @@ fn a_program_that_writes_after_the_time_limit_fails() {
             (0..tries).find_map(|turn| sh_from_limit(Duration::from_millis(200 << turn), script, options).err());
         let error = error.expect(script);
         // SIGPIPE.
-        assert_eq!((error.killed, error.exit_code, error.signal), (true, None, Some(13)), "{script}");
+        assert_eq!((error.end, error.exit_code, error.signal), (RunEnd::TimeLimit, None, Some(13)), "{script}");
         assert_eq!((error.stdout.as_str(), error.stderr.as_str()), ("a\n", ""), "{script}");
     }
     assert_eq!(sh_at_limit("trap '' TERM; echo a; sleep LATER; exit 0", options).unwrap(), output("a\n", ""));
@@ -151,7 +156,7 @@ fn a_program_gets_its_input_and_its_working_folder() {
     assert!(sh("exec >&- 2>&-; n=$(wc -c); [ $n = 3000000 ]", with(Input::Text(&large))).is_ok());
     // Without an input, the program waits for the open pipe.
     let short = RunOptions { timeout: Some(Duration::from_millis(200)), ..RunOptions::default() };
-    assert!(run_command("cat", &[], &short).unwrap_err().killed);
+    assert_eq!(run_command("cat", &[], &short).unwrap_err().end, RunEnd::TimeLimit);
 
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().canonicalize().unwrap();
@@ -214,7 +219,7 @@ fn a_program_does_not_get_the_ignored_and_blocked_signals_of_asb() {
     crate::support::block_signal(15);
     let default = RunOptions::default();
     let error = sh_at_limit("echo a; exec sleep 60", default).unwrap_err();
-    assert_eq!((error.signal, error.killed), (Some(15), true));
+    assert_eq!((error.signal, error.end), (Some(15), RunEnd::TimeLimit));
     assert_eq!(sh("kill -HUP $$; echo alive", default).unwrap_err().signal, Some(1));
     // Not through a shell, because dash unblocks the signals of its programs.
     let status = run_command("grep", &["-E", "Sig(Blk|Ign)", "/proc/self/status"], &default).unwrap().stdout;

@@ -219,9 +219,10 @@ pub fn with_lock<T>(
     loop {
         match create_lock(&lock) {
             Ok(()) => break,
-            Err(error) if error_code(&error) == "EEXIST" => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             // Windows, while another sender removes the folder. In 1.26.0, the send fails here.
-            Err(error) if cfg!(windows) && error_code(&error) == "EPERM" && (wait.now_ms)() < deadline => {}
+            Err(error)
+                if cfg!(windows) && error.kind() == io::ErrorKind::PermissionDenied && (wait.now_ms)() < deadline => {}
             Err(error) => return Err(error.into()),
         }
         if (wait.now_ms)() >= deadline {
@@ -242,9 +243,9 @@ pub fn with_lock<T>(
                     continue;
                 }
                 Ok(false) => {}
-                Err(error) if error_code(&error) == "ENOENT" => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 // Windows, while another sender removes the folder: Node.js gives ENOENT there.
-                Err(error) if cfg!(windows) && error_code(&error) == "EPERM" => {}
+                Err(error) if cfg!(windows) && error.kind() == io::ErrorKind::PermissionDenied => {}
                 Err(error) => return Err(error.into()),
             }
         }
@@ -298,7 +299,7 @@ fn empty_inbox() -> Lossless {
 fn load(file: &Path, label: &str) -> Result<Loaded, InboxError> {
     let raw = match runtime_text::read_text(file) {
         Ok(raw) => raw,
-        Err(error) if error_code(&error) == "ENOENT" => {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(Loaded { value: empty_inbox(), next_id: 1.0, messages: Vec::new() });
         }
         Err(error) => return Err(error.into()),

@@ -7,7 +7,7 @@ use asb_core::js::{self, Lossless};
 use asb_core::linux_system::VERSION;
 use asb_core::path::resolve_here;
 use asb_core::platform::{Env, Platform};
-use asb_core::process::pid_error;
+use asb_core::process::{PidState, pid_state};
 use asb_core::program;
 use asb_engine::instance::{
     QuitMarker, RequestOptions, ServiceRuntime, find_running_service, read_quit_marker, request_instance,
@@ -54,7 +54,7 @@ pub struct FollowTools<'a> {
     pub marker: &'a dyn Fn() -> Option<QuitMarker>,
     /// The body of `/api/agent/status`, or `None` when the engine gives none.
     pub status: &'a dyn Fn(ServiceRuntime) -> BoxFuture<'a, Option<Lossless>>,
-    pub pid_error: &'a dyn Fn(u32) -> Option<String>,
+    pub pid_state: &'a dyn Fn(u32) -> PidState,
     pub version: &'a str,
     pub root: &'a str,
 }
@@ -64,7 +64,7 @@ pub struct FollowTools<'a> {
 pub async fn follow_engine(old: &OldEngine, tools: FollowTools<'_>) -> FollowState {
     // A stopping engine closes its streams first and saves its state after that: its PID can live on for a second or more.
     let end = Instant::now() + Duration::from_secs(5);
-    while (tools.pid_error)(old.pid).as_deref() != Some("ESRCH") {
+    while (tools.pid_state)(old.pid) != PidState::Gone {
         if Instant::now() >= end {
             return FollowState::Alive;
         }
@@ -137,7 +137,7 @@ pub async fn main(env: &Env, home: &str, platform: Platform, root: &str) -> i32 
     };
     let marker = || read_quit_marker(env, platform, home);
     let tools =
-        FollowTools { find: &find, marker: &marker, status: &status, pid_error: &pid_error, version: VERSION, root };
+        FollowTools { find: &find, marker: &marker, status: &status, pid_state: &pid_state, version: VERSION, root };
     program::write_stdout(&follow_engine(&old, tools).await.line());
     0
 }

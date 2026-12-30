@@ -12,7 +12,7 @@ use serde_json::json;
 use tokio::time::sleep;
 
 use crate::abort::AbortSignal;
-use crate::engine_client::{EngineRequest, EngineRuntime, HTTP_ERROR, engine_request};
+use crate::engine_client::{EngineRequest, EngineRuntime, HttpStatus, engine_request};
 use crate::zod::{self, Field, Schema, TextRule, pattern, text_of};
 
 const POLL: Duration = Duration::from_secs(30);
@@ -83,7 +83,7 @@ async fn wait_for_answer(
 }
 
 fn is_http_error(error: &io::Error) -> bool {
-    error.to_string().starts_with(HTTP_ERROR)
+    error.get_ref().is_some_and(|error| error.is::<HttpStatus>())
 }
 
 /// The decision of the phone user. `retry_delay` is `RETRY_DELAY`.

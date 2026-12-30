@@ -11,8 +11,6 @@ use std::sync::LazyLock;
 use asb_core::js::{Lossless, Units};
 use asb_core::path::join;
 use asb_core::platform::Platform;
-use asb_core::process::error_code;
-use asb_core::runtime_text::ABORTED;
 use indexmap::IndexMap;
 
 pub use crate::codex_ipc::inputs::{Input, Inputs, LatestInput, WithdrawnInput};
@@ -131,20 +129,6 @@ pub struct Delivered {
 pub enum DeliveryError {
     Refused(DeliveryRefused),
     Failed(io::Error),
-}
-
-impl DeliveryError {
-    /// Node.js/Bun-style `error.code` for the underlying failure, if any.
-    pub fn code(&self) -> Option<String> {
-        let Self::Failed(error) = self else {
-            return None;
-        };
-        if error.kind() == io::ErrorKind::TimedOut && error.to_string() == ABORTED.message {
-            return Some(ABORTED.code.to_owned());
-        }
-        let code = error_code(error);
-        (!code.is_empty()).then_some(code)
-    }
 }
 
 impl fmt::Display for DeliveryError {

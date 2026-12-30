@@ -608,7 +608,7 @@ fn a_local_opencode_row_opens_in_a_new_kitty_window_only_with_kitty_and_opencode
     }
     assert!(calls.take().is_empty());
     // The lookup of the programs fails, and kitty does not start.
-    let failed = || LoadError { message: "made-up".into(), code: None };
+    let failed = || LoadError::new("made-up");
     let opener =
         Opener::new(closed_tools(Platform::Linux, &Env::new(), &calls), Box::new(move || ready(Err(failed()))));
     assert_eq!(run(opener.open(&row(&base), OpenRequest::default())), error("made-up"));

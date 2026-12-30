@@ -34,7 +34,6 @@ mod unix {
     use asb_core::js;
     use asb_core::path;
     use asb_core::platform::Platform;
-    use asb_core::process::error_code;
     use asb_core::runtime_text::{SystemCall as _, uninterrupted};
     use asb_core::safe_file::{close_file, contents, open_no_follow, safe_parents};
     use indexmap::IndexMap;
@@ -394,7 +393,7 @@ mod unix {
                 for (name, entry) in &done.copied {
                     let file = path::join(&[target, name]);
                     match self.remove_copy(&file, *entry, &self.original[name].bytes) {
-                        Err(error) if error_code(&error) != "ENOENT" => {
+                        Err(error) if error.kind() != io::ErrorKind::NotFound => {
                             retained.push(format!("Shared registry file kept at {file}."));
                         }
                         _ => {}

@@ -18,7 +18,7 @@ use asb_core::connector_accounts::{
 use asb_core::js::{self, Lossless, Units};
 use asb_core::machine_group::{object, text, text_of};
 use asb_core::platform::{Env, Platform};
-use asb_core::process::{self, RunOptions, run_command};
+use asb_core::process::{self, RunEnd, RunOptions, run_command};
 use asb_core::resume::detach;
 use asb_core::runtime_text;
 use regex::Regex;
@@ -885,7 +885,7 @@ fn config_loader(env: &Env, platform: Platform, home: &str, print_error: Rc<dyn 
             let Loader { env, platform, home, print_error, key, current } = &*loader;
             let file = connector::connector_path(env, *platform, home);
             match runtime_text::uninterrupted(|| std::fs::metadata(&file)) {
-                Err(error) if process::error_code(&error) == "ENOENT" => {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     key.take();
                     current.take();
                 }
@@ -1031,7 +1031,8 @@ fn system_exec(env: &Env) -> impl Fn(&str, &[&str], u64) -> Result<ExecOutput, E
         match run_command(file, args, &options) {
             Ok(output) => Ok(ExecOutput { stdout: output.stdout, stderr: output.stderr }),
             Err(error) => {
-                Err(ExecError { message: error.message, code: error.code, stdout: error.stdout, stderr: error.stderr })
+                let is_missing = error.end == RunEnd::NotFound;
+                Err(ExecError { message: error.message, is_missing, stdout: error.stdout, stderr: error.stderr })
             }
         }
     }
@@ -1043,16 +1044,14 @@ fn exec_detached(file: &str, args: &[&str], timeout_ms: u64, env: &Env) -> Resul
     use std::sync::mpsc;
     static LINK: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"https://login\.tailscale\.com/\S+\s").expect("a constant pattern"));
-    let failed = |message: &str, code: Option<String>, [stdout, stderr]: [String; 2]| ExecError {
+    let failed = |message: &str, is_missing: bool, [stdout, stderr]: [String; 2]| ExecError {
         message: message.into(),
-        code,
+        is_missing,
         stdout,
         stderr,
     };
-    let not_started = |error: io::Error| {
-        let code = process::error_code(&error);
-        failed(&error.to_string(), Some(code), Default::default())
-    };
+    let not_started =
+        |error: io::Error| failed(&error.to_string(), error.kind() == io::ErrorKind::NotFound, Default::default());
     let mut command = Command::new(file);
     command.args(args).env_clear().envs(env);
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -1099,13 +1098,13 @@ fn exec_detached(file: &str, args: &[&str], timeout_ms: u64, env: &Env) -> Resul
     };
     let Some(status) = status else {
         end_program(&mut child);
-        return Err(failed("Tailscale did not answer.", None, Default::default()));
+        return Err(failed("Tailscale did not answer.", false, Default::default()));
     };
     let [stdout, stderr] = texts(&output);
     if status.success() {
         Ok(ExecOutput { stdout, stderr })
     } else {
-        Err(failed("Tailscale failed.", None, [stdout, stderr]))
+        Err(failed("Tailscale failed.", false, [stdout, stderr]))
     }
 }
 

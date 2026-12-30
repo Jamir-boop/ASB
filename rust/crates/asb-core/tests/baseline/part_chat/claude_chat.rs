@@ -615,10 +615,7 @@ fn no_reply_and_no_error_of_the_reader_has_a_made_up_marker_of_the_transcript() 
     assert_hidden(&reply, &["MARK"]);
     append(fixture.file(), &jsonl([broken]));
     let error = read_claude_chat(&fixture.file(), &TOOLS).unwrap_err();
-    assert_eq!(
-        error,
-        ChatError::Other { code: String::new(), message: "Cannot convert object to primitive value".into() }
-    );
+    assert_eq!(error, ChatError::Other("Cannot convert object to primitive value".into()));
     assert!(!format!("{error:?}").contains("MARK"));
 }
 

@@ -214,7 +214,7 @@ fn a_stream_ends_when_either_side_leaves() {
         let mut reply = send(&ports(&server), get("/")).await.unwrap();
         reply.chunk().await.unwrap().unwrap();
         server.close_all_connections();
-        assert_eq!(reply.chunk().await.unwrap_err().code, "ECONNRESET");
+        assert_eq!(reply.chunk().await.unwrap_err().code, "cut-off");
         tokio::time::sleep(MS(50)).await;
         assert_eq!(closed.get(), 2);
     });

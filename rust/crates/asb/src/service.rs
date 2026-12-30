@@ -3,14 +3,14 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::future::Future;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::pin::Pin;
 
 use asb_core::folder::read_dir_sorted;
 use asb_core::js::{self, Lossless};
 use asb_core::path::posix;
 use asb_core::platform::{Env, Platform, env_text};
-use asb_core::process::{RunError, RunOptions, RunOutput, Runner, error_code, run_command};
+use asb_core::process::{RunError, RunOptions, RunOutput, Runner, run_command};
 use asb_core::program::package_root;
 use asb_core::runtime_text::{self, SystemCall as _, uninterrupted};
 use asb_core::safe_file::{contents, create_private_dir, replace, safe_parents};
@@ -144,7 +144,7 @@ fn executable_path(value: &str) -> io::Result<&str> {
 fn is_executable_file(file: &str) -> io::Result<bool> {
     let info = match uninterrupted(|| fs::metadata(file)) {
         Ok(info) => info,
-        Err(error) if matches!(error_code(&error).as_str(), "ENOENT" | "EACCES") => return Ok(false),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => return Ok(false),
         Err(error) => return Err(error).with_path("stat", file),
     };
     #[cfg(unix)]
@@ -154,7 +154,7 @@ fn is_executable_file(file: &str) -> io::Result<bool> {
         }
         match rustix::fs::access(file, rustix::fs::Access::EXEC_OK).map_err(io::Error::from) {
             Ok(()) => Ok(true),
-            Err(error) if matches!(error_code(&error).as_str(), "ENOENT" | "EACCES") => Ok(false),
+            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => Ok(false),
             Err(error) => Err(error).with_path("access", file),
         }
     }

@@ -192,7 +192,7 @@ fn profiles_share_one_registry_through_a_sessions_directory_link() {
         assert_eq!(peers(&linked).unwrap(), std::slice::from_ref(&peer));
         assert_eq!(find_peer_process(&linked, &address, Some(&f.start)).unwrap(), peer);
         let error = join(&f.config_dir, &random_uuid(), own).await.err().unwrap();
-        assert_eq!(error_code(&error), "EEXIST");
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
         let title = |id: &str| js::stringify(&json!({ "id": id, "thread_name": "Shared Title" })) + "\n";
         let index = format!("{home}/session_index.jsonl");
         std::fs::write(&index, title(&f.session)).unwrap();

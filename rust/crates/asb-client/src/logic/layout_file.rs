@@ -8,8 +8,8 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 
 use asb_core::platform::Platform;
-use asb_core::process::{error_code, random_hex};
-use asb_core::runtime_text::SystemError;
+use asb_core::process::random_hex;
+use asb_core::runtime_text::{SystemError, is_missing_path};
 use asb_core::safe_file::TemporaryFile;
 use serde_json::{Map, Value, json};
 
@@ -85,10 +85,7 @@ fn exists(path: &Path) -> Result<bool, LayoutError> {
     }
     match fs::metadata(path) {
         Ok(_) => Ok(true),
-        // The codes for which Python says that there is no such file. On Windows these are also a drive with no disk (21), a bad name (123),
-        // and a link that ends in itself (1921).
-        Err(error) if matches!(error_code(&error).as_str(), "ENOENT" | "ENOTDIR" | "EBADF" | "ELOOP") => Ok(false),
-        Err(error) if cfg!(windows) && matches!(error.raw_os_error(), Some(21 | 123 | 1921)) => Ok(false),
+        Err(error) if is_missing_path(&error) => Ok(false),
         // A name with a NUL
         Err(error) if error.raw_os_error().is_none() => Ok(false),
         Err(error) => Err(LayoutError::of_file(&error, path)),

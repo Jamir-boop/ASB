@@ -417,25 +417,19 @@ fn a_wake_starts_the_pinned_binary_with_a_clean_env_and_the_row_flags_and_ends_a
     });
 }
 
-/// `spawn` of Node.js throws these errors and gives only a few to its `error` event. The caller has another text for them.
 #[test]
-fn a_start_error_that_node_throws_is_no_reply_and_counts_as_no_start() {
+fn a_program_that_does_not_start_is_a_refusal_and_counts_as_no_start() {
     run(async {
         let place = Place::new();
         let service = Service::new(&place, |_| {});
-        let config = service.wake.config().await.unwrap().unwrap();
         let session = place.session();
         // The app still writes the program: ETXTBSY.
         let writer = fs::OpenOptions::new().append(true).open(place.binary()).unwrap();
         for _ in 0..WAKES_PER_HOUR {
-            let failed = service.wake.wake(session.clone(), place.folders(), config.clone()).await.unwrap_err();
-            assert_eq!(failed.kind(), std::io::ErrorKind::ExecutableFileBusy);
+            assert_eq!(service.reply(&place, &session).await, refusal("ASB could not start Claude Code.", None));
             assert!(!service.wake.is_running());
         }
         drop(writer);
-        let config_with_nul = WakeConfig { base_url: "http://127.0.0.1:9/\0".into(), ..config };
-        let failed = service.wake.wake(session.clone(), place.folders(), config_with_nul).await.unwrap_err();
-        assert_eq!(failed.kind(), std::io::ErrorKind::InvalidInput);
         // A program with a `#!` line of a program that is not there: ENOENT.
         let script = fs::read_to_string(place.binary()).unwrap();
         write(&place.binary(), "#!/made-up/shell\n", 0o755);
@@ -752,12 +746,14 @@ fn a_program_that_cannot_start_is_refused_and_one_that_ends_by_itself_writes_no_
         for _ in 0..=WAKES_PER_HOUR {
             assert_eq!(service.reply(&place, &session).await, refusal(text, None));
         }
-        assert!(!service.wake.is_running() && service.log().is_empty());
+        assert!(!service.wake.is_running());
+        let failed = service.log();
+        assert!(failed.iter().all(|line| line.starts_with("did not start: ")), "{failed:?}");
         write(&place.binary(), "#!/bin/sh\nexit 1\n", 0o755);
         for count in 1..=WAKES_PER_HOUR {
             assert_eq!(service.reply(&place, &session).await, ResumeReply::Opened);
             until("the exit", || !service.wake.is_running()).await;
-            assert_eq!(service.log(), vec!["started"; count]);
+            assert_eq!(service.log()[failed.len()..], vec!["started"; count]);
         }
         assert!(matches!(service.reply(&place, &session).await, ResumeReply::Refused { code: Some("limit"), .. }));
     });

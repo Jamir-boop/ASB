@@ -8,7 +8,8 @@ use std::thread;
 use std::time::Duration;
 
 use asb_client::net::request::{Body, Method, Request};
-use asb_core::{process, program};
+use asb_core::process::{self, PidState};
+use asb_core::program;
 use gio::prelude::*;
 use gio::{Cancellable, DBusCallFlags, DBusConnection, DBusMethodInvocation, DBusNodeInfo};
 use glib::translate::ToGlibPtr;
@@ -255,7 +256,7 @@ impl Tray {
     }
 
     fn is_engine_gone(&self) -> bool {
-        u32::try_from(self.settings.engine_pid).is_ok_and(|pid| process::pid_error(pid).as_deref() == Some("ESRCH"))
+        u32::try_from(self.settings.engine_pid).is_ok_and(|pid| process::pid_state(pid) == PidState::Gone)
     }
 
     fn request(&self, method: Method, route: &str, seconds: u64, body: &Value) -> Result<Value, String> {

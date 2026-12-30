@@ -14,7 +14,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use asb_core::agy::screen::AGY_QUIET_REASON;
 use asb_core::js;
 use asb_core::limits::{RECORD_KEEP_MS, RECORD_TOUCH_MS};
-use asb_core::process::error_code;
 use asb_core::row::{Row, key};
 use asb_core::runtime_text::read_text;
 use asb_core::sources::ProviderEntry;
@@ -383,7 +382,7 @@ fn read_saved(file: &str, now_ms: f64) -> Saved {
     let bad = |is_bad| Saved { is_bad, ..Saved::default() };
     let text = match read_text(file) {
         Ok(text) => text,
-        Err(error) => return bad(error_code(&error) != "ENOENT"),
+        Err(error) => return bad(error.kind() != io::ErrorKind::NotFound),
     };
     let Ok(mut value) = js::parse(&text) else { return bad(true) };
     let entries: Vec<(String, Value)> = match value.get_mut("records").map(Value::take) {
@@ -1039,7 +1038,7 @@ impl PendingTracker {
 
 fn keep_bad_file(file: &str) -> io::Result<()> {
     match rename(file, format!("{file}.bad")) {
-        Err(error) if error_code(&error) != "ENOENT" => Err(error),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
 }

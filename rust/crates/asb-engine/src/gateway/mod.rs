@@ -17,7 +17,7 @@ use asb_core::phone_files::{
 };
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::state_dir;
-use asb_core::process::{error_code, run_command};
+use asb_core::process::run_command;
 use asb_core::runtime_text::{SystemCall as _, read_text, uninterrupted};
 use asb_core::safe_file::set_mode;
 use asb_core::uri::encode_component;
@@ -483,7 +483,7 @@ impl Gateway {
         let path = file.clone();
         let text = match blocking(move || read_text(path)).await {
             Ok(text) => text,
-            Err(error) if error_code(&error) == "ENOENT" => {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 self.state_mut().is_loaded = true;
                 self.load_message().await;
                 return Ok(());

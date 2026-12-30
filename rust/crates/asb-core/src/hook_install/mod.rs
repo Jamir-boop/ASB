@@ -21,7 +21,6 @@ use crate::js::{self, Lossless, Units};
 use crate::path;
 use crate::platform::{Env, Platform, env_text, home_dir};
 use crate::platform_paths::{env_path, find_executable_in};
-use crate::process::error_code;
 use crate::runtime_text::{read_text, uninterrupted};
 use crate::safe_file::{WriteTargetError, write_target};
 use crate::sources::{AppSource, AppSourceRegistry, RegistryOptions};
@@ -161,7 +160,7 @@ fn read_target(folder: &str, file_name: &str) -> Result<Target, &'static str> {
     }
     let link = Path::new(folder).join(file_name);
     if let Err(error) = uninterrupted(|| fs::symlink_metadata(&link)) {
-        if error_code(&error) != "ENOENT" {
+        if error.kind() != io::ErrorKind::NotFound {
             return Err(INVALID_SETTINGS);
         }
         let real = real_path(Path::new(folder)).unwrap_or_else(|_| folder.into());
@@ -195,7 +194,7 @@ struct JsonFile {
 /// `None` for a file that ASB does not change: no regular file, too large, no JSON object, or a dangling link.
 fn read_json_file(link: &Path) -> Option<JsonFile> {
     if let Err(error) = uninterrupted(|| fs::symlink_metadata(link)) {
-        return (error_code(&error) == "ENOENT").then(|| JsonFile { file: link.into(), before: None });
+        return (error.kind() == io::ErrorKind::NotFound).then(|| JsonFile { file: link.into(), before: None });
     }
     // A dangling link fails here: no write.
     let file = real_path(link).ok()?;

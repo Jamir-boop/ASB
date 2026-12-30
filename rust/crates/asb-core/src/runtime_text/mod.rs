@@ -116,6 +116,18 @@ pub fn spawn_message(error: &io::Error, program: &str) -> String {
     if is_spawn_event(error) { format!("spawn {program} {code}") } else { format!("spawn {code}") }
 }
 
+/// There is no file at this path. This is also a path through a file, a link that ends in itself, and on Windows a name that is not valid and a drive
+/// with no disk.
+pub fn is_missing_path(error: &io::Error) -> bool {
+    use io::ErrorKind;
+    #[cfg(unix)]
+    let has_number = error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error());
+    #[cfg(not(unix))]
+    let has_number =
+        error.kind() == ErrorKind::InvalidFilename || matches!(error.raw_os_error(), Some(21 | 123 | 161 | 1921));
+    has_number || matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+}
+
 /// The text of a `node:sqlite` error: `sqlite3_errmsg` with none of the additions of rusqlite.
 pub fn sqlite_message(error: &rusqlite::Error) -> String {
     use rusqlite::Error;

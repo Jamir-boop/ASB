@@ -7,7 +7,6 @@ use std::time::Duration;
 use asb_core::js::{self, Lossless};
 use asb_core::path;
 use asb_core::platform::{Env, Platform};
-use asb_core::process::error_code;
 use asb_core::program;
 use asb_core::runtime_text::{self, uninterrupted};
 use asb_core::safe_file::write_new_file;
@@ -118,7 +117,7 @@ async fn export_usage(file: &str, options: &UsageOptions<'_>) -> Result<(), Stri
     // Each error other than ENOENT also gives `<file> exists. Choose a new file name.`.
     let exists_or_other_error = match uninterrupted(|| fs::metadata(file)) {
         Ok(_) => true,
-        Err(error) => error_code(&error) != "ENOENT",
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
     };
     if exists_or_other_error {
         return Err(format!("{file} exists. Choose a new file name."));

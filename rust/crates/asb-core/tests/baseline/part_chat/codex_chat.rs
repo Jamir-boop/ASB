@@ -226,7 +226,7 @@ fn the_256_kib_cap_keeps_30_turns_of_2000_4_byte_characters_and_drops_oldest_tur
 fn a_corrupt_zst_path_and_a_missing_file_are_errors() {
     let fixture = empty();
     fs::write(fixture.zst(), "not-even-read").unwrap();
-    assert!(matches!(read_codex_chat(&fixture.zst(), &PLAIN), Err(ChatError::Other { .. })));
+    assert!(matches!(read_codex_chat(&fixture.zst(), &PLAIN), Err(ChatError::Other(_))));
     let missing = format!("{}.missing", fixture.file);
     assert!(matches!(read_codex_chat(&missing, &PLAIN), Err(ChatError::Missing(_))));
 }
@@ -402,7 +402,7 @@ fn a_zst_line_over_the_4_mib_cap_is_skipped_and_the_rest_is_read() {
 }
 
 fn error(fixture: &Fixture) -> String {
-    let ChatError::Other { message, .. } = read_codex_chat(&fixture.file, &PLAIN).unwrap_err() else { panic!() };
+    let ChatError::Other(message) = read_codex_chat(&fixture.file, &PLAIN).unwrap_err() else { panic!() };
     message
 }
 
@@ -556,7 +556,7 @@ fn a_pipe_and_a_file_with_no_end_give_no_turns_and_no_wait() {
     let fixture = empty();
     for pipe in [&fixture.file, &fixture.zst()] {
         rustix::fs::mkfifoat(rustix::fs::CWD, pipe, rustix::fs::Mode::RWXU).unwrap();
-        assert!(matches!(read_codex_chat(pipe, &PLAIN), Err(ChatError::Other { .. })));
+        assert!(matches!(read_codex_chat(pipe, &PLAIN), Err(ChatError::Other(_))));
     }
     assert_eq!(read_codex_chat("/dev/zero", &PLAIN).unwrap().turns, [] as [Value; 0]);
 }

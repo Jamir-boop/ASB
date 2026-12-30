@@ -55,7 +55,7 @@
     {"name":"version 1.0","steps":["HTTP/1.0 200 OK\r\n\r\nok",{"fin":true}],"result":{"status":200,"etag":"","body":"ok"}},
     {"name":"after 100","steps":["HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"],"result":{"status":200,"etag":"","body":"ok"}},
     {"name":"reset","steps":[{"reset":true}],"result":{"code":"ECONNRESET","message":"read ECONNRESET"}},
-    {"name":"closed in the body","steps":["HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nok",30,{"fin":true}],"result":{"code":"ECONNRESET","message":"aborted"}},
+    {"name":"closed in the body","steps":["HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nok",30,{"fin":true}],"result":{"code":"cut-off","message":"aborted"}},
     {"name":"no http, a letter","steps":["x"],"result":{"code":"HPE_INVALID_CONSTANT","message":"Parse Error: Expected HTTP/, RTSP/ or ICE/"}},
     {"name":"bad chunk","steps":["HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"],"result":{"code":"HPE_INVALID_CHUNK_SIZE","message":"Parse Error: Invalid character in chunk size"}},
     {"name":"HTTP/1.2 200 OK","steps":["HTTP/1.2 200 OK\r\nContent-Length: 2\r\n\r\nok",30,{"fin":true}],"result":{"code":"HPE_INVALID_VERSION","message":"Parse Error: Invalid HTTP version"}},

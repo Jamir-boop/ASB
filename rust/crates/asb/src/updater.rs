@@ -17,7 +17,7 @@ use asb_core::machine_update::write_update_state;
 use asb_core::path::{self, join, posix, win32};
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::find_executable;
-use asb_core::process::{RunOptions, Runner, error_code, ignored_output, run_command, start};
+use asb_core::process::{RunOptions, Runner, ignored_output, run_command, start};
 use asb_core::program;
 use asb_core::resume::detach;
 use asb_core::runtime_text::{read_file, read_text, spawn_message};
@@ -493,10 +493,7 @@ impl Updater<'_> {
         let mut tries = 0;
         loop {
             let removed = remove_all(&self.folder);
-            let is_busy = |error: &io::Error| {
-                matches!(&*error_code(error), "EBUSY" | "EMFILE" | "ENFILE" | "ENOTEMPTY" | "EPERM")
-            };
-            if tries == 5 || !removed.as_ref().is_err_and(is_busy) {
+            if tries == 5 || removed.is_ok() {
                 return removed;
             }
             tries += 1;

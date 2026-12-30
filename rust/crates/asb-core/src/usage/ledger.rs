@@ -18,7 +18,6 @@ use crate::names::valid_name;
 use crate::path;
 use crate::platform::{Env, Platform};
 use crate::platform_paths::config_dir;
-use crate::process::error_code;
 use crate::runtime_text::{read_text, uninterrupted};
 use crate::safe_file::set_mode;
 
@@ -387,7 +386,7 @@ pub fn load_ledger(file: &str, platform: Platform, now_ms: impl Fn() -> i64) -> 
     };
     let text = match read() {
         Ok(Some(text)) => text,
-        Err(error) if error_code(&error) == "ENOENT" => return LoadedLedger::default(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return LoadedLedger::default(),
         _ => return LoadedLedger::unreadable(),
     };
     match js::parse(&text).ok().as_ref().map(decode_ledger) {

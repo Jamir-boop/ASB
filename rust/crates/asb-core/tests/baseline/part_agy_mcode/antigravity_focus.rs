@@ -7,6 +7,7 @@ use asb_core::agy::rows::AgyReader;
 use asb_core::agy::screen::run_kitty;
 use asb_core::kitty_window::default_kitty;
 use asb_core::platform::Platform;
+use asb_core::process::RunEnd;
 use asb_core::safe_file::set_mode;
 use serde_json::json;
 use tempfile::TempDir;
@@ -78,7 +79,7 @@ fn the_kitty_program_gets_the_exact_argv_and_its_text_on_stdin_and_a_failure_or_
         let focus = scope.spawn(|| default_kitty(&args).unwrap_err());
         (run_kitty(&args, None).unwrap_err(), focus.join().unwrap())
     });
-    assert!(focus.killed && text.killed);
+    assert_eq!([focus.end, text.end], [RunEnd::TimeLimit; 2]);
     assert!(
         (Duration::from_millis(2900)..Duration::from_secs(8)).contains(&started.elapsed()),
         "{:?}",

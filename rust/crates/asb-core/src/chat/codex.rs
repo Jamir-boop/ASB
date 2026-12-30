@@ -311,7 +311,7 @@ fn content_text(content: &Value, types: &[&str]) -> String {
 }
 
 fn frame_error(reason: &str) -> ChatError {
-    ChatError::coded("ZSTD_FRAME", format!("The Codex chat of this rollout cannot be read. {reason}"))
+    ChatError::new(format!("The Codex chat of this rollout cannot be read. {reason}"))
 }
 
 /// The header bytes of a compressed log: the magic (4), the frame header descriptor (1), the window descriptor when the single-segment flag is off (1),

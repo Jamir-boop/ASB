@@ -13,7 +13,7 @@ use asb_core::hook_install::HookResult;
 use asb_core::hook_install::agy::DoctorRow;
 use asb_core::js::Lossless;
 use asb_core::platform::{Env, Platform};
-use asb_core::process::{RunError, RunOptions, RunOutput};
+use asb_core::process::{RunEnd, RunError, RunOptions, RunOutput};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -179,7 +179,7 @@ fn answer_of(
         Some(Some(stdout)) => Ok(RunOutput { stdout, ..RunOutput::default() }),
         // The text of a failed program does not count.
         Some(None) => Err(RunError { exit_code: Some(1), stdout: "running\n".to_owned(), ..RunError::default() }),
-        None => Err(RunError { code: Some("ENOENT".to_owned()), ..RunError::default() }),
+        None => Err(RunError { end: RunEnd::NotFound, ..RunError::default() }),
     }
 }
 

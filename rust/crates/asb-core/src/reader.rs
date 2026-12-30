@@ -13,7 +13,6 @@ use regex::Regex;
 use crate::data_cache::StatSignature;
 use crate::path;
 use crate::platform::Platform;
-use crate::process::error_code;
 use crate::runtime_text::sqlite_message;
 use crate::thread::Threads;
 
@@ -76,21 +75,17 @@ pub struct Loaded {
     pub threads: Threads,
 }
 
-/// A load that failed. `ENOENT` shows the source as missing, and every other error as an error.
+/// A load that failed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LoadError {
     pub message: String,
-    /// The error code of Node.js, if the error has one.
-    pub code: Option<String>,
+    /// The source is not there, which is no error for the user.
+    pub is_missing: bool,
 }
 
 impl LoadError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self { message: message.into(), code: None }
-    }
-
-    pub fn is_missing(&self) -> bool {
-        self.code.as_deref() == Some("ENOENT")
+        Self { message: message.into(), is_missing: false }
     }
 }
 
@@ -104,8 +99,7 @@ impl std::error::Error for LoadError {}
 
 impl From<io::Error> for LoadError {
     fn from(error: io::Error) -> Self {
-        let code = Some(error_code(&error)).filter(|code| !code.is_empty());
-        Self { code, message: error.to_string() }
+        Self { is_missing: error.kind() == io::ErrorKind::NotFound, message: error.to_string() }
     }
 }
 

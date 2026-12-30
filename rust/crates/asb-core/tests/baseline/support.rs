@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use asb_core::platform::Env;
-use asb_core::process::{RunError, RunOptions, RunOutput};
+use asb_core::process::{RunEnd, RunError, RunOptions, RunOutput};
 
 pub fn env(values: &[(&str, &str)]) -> Env {
     values.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect()
@@ -157,7 +157,7 @@ impl<F: Fn(&str) -> Option<String>> FakeRun<F> {
         });
         (self.answer)(program)
             .map(|stdout| RunOutput { stdout, stderr: String::new() })
-            .ok_or_else(|| RunError { code: Some("ENOENT".into()), ..RunError::default() })
+            .ok_or_else(|| RunError { end: RunEnd::NotFound, ..RunError::default() })
     }
 }
 

@@ -37,7 +37,7 @@ impl ClaudeSources {
         // CLI).
         match uninterrupted(|| fs::metadata(&source.data_dir)).map_err(LoadError::from) {
             Ok(info) if !info.is_dir() => return Err(LoadError::new("The source path is not a directory.")),
-            Err(error) if !error.is_missing() => return Err(error),
+            Err(error) if !error.is_missing => return Err(error),
             _ => {}
         }
         self.local.mark_folder_checked(source);
@@ -111,7 +111,7 @@ impl ClaudeSources {
             (local, remote)
         });
         // No app folder or no `claude-code-sessions` folder means no desktop sessions (a PC with only Claude Code CLI), not a read error.
-        let has_local_error = local.as_ref().is_err_and(|error| !error.is_missing());
+        let has_local_error = local.as_ref().is_err_and(|error| !error.is_missing);
         let local_threads = local.as_ref().map(|loaded| loaded.threads.as_slice()).unwrap_or_default();
         // A desktop session can also be in the projects folder; it stays a desktop row.
         let desktop_session_ids: HashSet<String> = local_threads

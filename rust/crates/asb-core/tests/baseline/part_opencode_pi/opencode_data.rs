@@ -766,7 +766,7 @@ fn a_locked_or_damaged_database_fails_the_load_and_keeps_nothing() {
     assert_eq!(load(&reader, &folder, now()).threads.len(), 1);
     fs::write(at(&folder, "opencode.db"), "x".repeat(5000)).unwrap();
     let error = reader.load_sessions(dir(&folder), "", now(), 0).unwrap_err();
-    assert!(!error.is_missing());
+    assert!(!error.is_missing);
 }
 
 /// No baseline test: two loads in `Promise.all` of Node.js have no error. The database is in WAL mode, and no program has it open.

@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::fs;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -66,7 +66,11 @@ pub async fn discover_target(
     match attempt {
         Ok(target) => Ok(target),
         Err(err) => {
-            let missing = matches!(err.code(), Some("ENOENT" | "ECONNREFUSED"));
+            let missing = match &err {
+                AppServerError::NoServer(_) => true,
+                AppServerError::Io(error) => matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused),
+                _ => false,
+            };
             if !missing && !err.is_thread_unavailable() {
                 return Err(err.into_io());
             }
@@ -76,7 +80,14 @@ pub async fn discover_target(
 }
 
 fn reconnectable(error: &AppServerError) -> bool {
-    error.is_disconnected() || matches!(error.code(), Some("ENOENT" | "ECONNREFUSED" | "ECONNRESET" | "EPIPE"))
+    use ErrorKind::{BrokenPipe, ConnectionRefused, ConnectionReset, NotFound};
+    match error {
+        AppServerError::Disconnected(_) | AppServerError::NoServer(_) => true,
+        AppServerError::Io(error) => {
+            matches!(error.kind(), NotFound | ConnectionRefused | ConnectionReset | BrokenPipe)
+        }
+        _ => false,
+    }
 }
 
 /// Watches a Codex thread over either Desktop IPC or app-server (with 30 s reconnect backoff 250 ms to 2 s).

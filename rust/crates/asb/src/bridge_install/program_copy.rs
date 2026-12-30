@@ -16,7 +16,6 @@ use asb_core::js;
 use asb_core::machine_update::sha256_hex;
 use asb_core::path;
 use asb_core::platform::{Env, Platform, env_text};
-use asb_core::process::error_code;
 use asb_core::program;
 use asb_core::runtime_text::{read_file, remove_file, uninterrupted};
 use asb_core::safe_file::{contents, create_dir, create_private_dir, mode, owned, set_mode, write_atomic};
@@ -282,7 +281,7 @@ fn read_app_file(file: &str) -> io::Result<Option<Vec<u8>>> {
         Ok(info) if info.is_file() => read_file(file).map(Some),
         // The read of a pipe has no end.
         Ok(_) => Err(io::Error::other(format!("ASB will not use a non-file path: {file}"))),
-        Err(error) if matches!(error_code(&error).as_str(), "ENOENT" | "ENOTDIR") => Ok(None),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
         Err(error) => Err(error),
     }
 }

@@ -31,7 +31,8 @@ pub struct ExecOutput {
 
 pub struct ExecError {
     pub message: String,
-    pub code: Option<String>,
+    /// The program is not there.
+    pub is_missing: bool,
     pub stdout: String,
     pub stderr: String,
 }
@@ -244,7 +245,7 @@ fn tunnel_status(platform: Platform, exec: Exec<'_>, port: u16) -> Result<Lossle
     set(&mut status, "platform", text("linux"));
     let version = match exec("tailscale", &["version"], 3_000) {
         Ok(output) => output.stdout,
-        Err(error) if error.code.as_deref() == Some("ENOENT") => {
+        Err(error) if error.is_missing => {
             set(&mut status, "next", text("install"));
             return Ok(status);
         }

@@ -14,7 +14,7 @@ use crate::focus::{KittyTarget, ProcessIdentity};
 use crate::folder::read_dir_sorted;
 use crate::path;
 use crate::platform::Platform;
-use crate::process::{RunError, drop_old_windows_starts, error_code};
+use crate::process::{RunError, drop_old_windows_starts};
 use crate::reader::{
     FileChange, FileScan, LoadError, Loaded, ProviderState, ProviderStatus, ReaderSource, SourceReader,
 };
@@ -220,7 +220,7 @@ impl<'a> AgyReader<'a> {
         self.checks().retain(|_, check| check.next_at_ms > now_ms);
         let names = match read_dir_sorted(data_dir) {
             Ok(names) => names,
-            Err(error) if error_code(&error) == "ENOENT" => {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let provider =
                     ProviderState { installed: false, status: ProviderStatus::Missing, ..ProviderState::default() };
                 return Ok(Loaded { provider, threads: Vec::new() });

@@ -21,7 +21,7 @@ use crate::js::{self, Lossless, Units};
 use crate::path;
 use crate::platform::{Env, Platform};
 use crate::platform_paths::config_dir;
-use crate::process::{error_code, random_uuid};
+use crate::process::random_uuid;
 use crate::row::{Row, key as row_key};
 use crate::runtime_text::{SystemCall as _, read_text, remove_file, uninterrupted};
 use crate::safe_file::{TemporaryFile, create_private_dir};
@@ -241,7 +241,7 @@ impl AppSourceRegistry {
             // Keep the bytes of a settings file that ASB could not use.
             let bad = format!("{}.bad", self.config_path);
             let renamed = uninterrupted(|| fs::rename(&self.config_path, &bad));
-            if renamed.as_ref().is_err_and(|error| error_code(error) != "ENOENT") {
+            if renamed.as_ref().is_err_and(|error| error.kind() != io::ErrorKind::NotFound) {
                 return renamed.with_paths("rename", &self.config_path, &bad);
             }
         }

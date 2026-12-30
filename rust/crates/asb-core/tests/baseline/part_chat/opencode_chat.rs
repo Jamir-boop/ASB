@@ -89,7 +89,7 @@ impl Store {
 
 fn error(file: &str) -> String {
     match read_open_code_chat(file, SESSION, &PLAIN) {
-        Err(ChatError::Other { message, .. }) => message,
+        Err(ChatError::Other(message)) => message,
         other => panic!("{other:?}"),
     }
 }

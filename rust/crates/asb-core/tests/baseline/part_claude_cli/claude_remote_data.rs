@@ -625,7 +625,7 @@ fn a_folder_that_cannot_be_read_keeps_the_last_replies_and_a_scan_changes_no_fil
     // A change of the mode in one clock tick can keep the folder signature.
     asb_core::safe_file::set_file_time(cache.root(), NOW + 5).unwrap();
     let error = cache.reader.load(cache.app_dir(), Linux, &FileScan::untrusted(), NOW as f64).unwrap_err();
-    assert_eq!(error.code.as_deref(), Some("EACCES"));
+    assert!(!error.is_missing);
     asb_core::safe_file::set_mode(cache.root(), 0o700).unwrap();
     assert_eq!(cache.load(NOW).threads.len(), 1);
     assert_eq!(path_signature(&file).unwrap(), before);

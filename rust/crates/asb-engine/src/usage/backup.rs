@@ -105,12 +105,14 @@ fn is_absolute(platform: Platform, folder: &str) -> bool {
 }
 
 fn reason(error: &io::Error) -> String {
-    match error_code(error).as_str() {
-        "EACCES" | "EPERM" => "no permission".into(),
-        "ENOSPC" => "the disk is full".into(),
-        "EROFS" => "the disk is read-only".into(),
-        "" => "an error".into(),
-        code => format!("error {code}"),
+    match error.kind() {
+        io::ErrorKind::PermissionDenied => "no permission".into(),
+        io::ErrorKind::StorageFull => "the disk is full".into(),
+        io::ErrorKind::ReadOnlyFilesystem => "the disk is read-only".into(),
+        _ => match error_code(error).as_str() {
+            "" => "an error".into(),
+            code => format!("error {code}"),
+        },
     }
 }
 
@@ -411,7 +413,7 @@ impl Inner {
     async fn read_settings(self: Rc<Self>) -> Settings {
         let (file, platform) = (self.options.settings_file.clone(), self.options.platform);
         let read = move || match read_text(&file) {
-            Err(error) if error_code(&error) == "ENOENT" => Some(Settings::default()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Some(Settings::default()),
             text => Settings::from_file(&js::parse(&text.ok()?).ok()?, platform),
         };
         let loaded = blocking(read).await.flatten().unwrap_or_else(|| {

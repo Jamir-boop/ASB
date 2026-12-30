@@ -11,7 +11,6 @@ use asb_core::machine_update::sha256_hex;
 use asb_core::path;
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::platform_paths::find_executable;
-use asb_core::process::error_code;
 use asb_core::safe_file::{contents, remove_all, safe_parents, write_new_file};
 use regex::Regex;
 
@@ -167,7 +166,7 @@ pub(super) fn install_agy(target: Target, root: &str, options: &BridgeOptions) -
     show_config("before", &before, options.print);
     if let Some(old) = &before.bytes {
         match write_new_file(format!("{}.asb-backup", paths.config), old, 0o600) {
-            Err(error) if error_code(&error) != "EEXIST" => return Err(error),
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
             _ => {}
         }
     }

@@ -14,7 +14,6 @@ use crate::js;
 use crate::limits::SESSION_MESSAGE_WINDOW_MS;
 use crate::path;
 use crate::platform::{Env, env_text};
-use crate::process::error_code;
 use crate::reader::{
     FileChange, FileScan, LoadError, Loaded, ProviderState, ProviderStatus, ReaderSource, SourceReader,
 };
@@ -125,7 +124,7 @@ impl OpenCodeReader {
         let database_path = path::join(&[data_dir, "opencode.db"]);
         let main = match uninterrupted(|| fs::metadata(&database_path)) {
             Ok(info) => file_signature(&info),
-            Err(error) if error_code(&error) == "ENOENT" => {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let provider =
                     ProviderState { installed: false, status: ProviderStatus::Missing, ..ProviderState::default() };
                 return Ok(Loaded { provider, threads: Threads::new() });

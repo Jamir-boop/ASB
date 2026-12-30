@@ -21,11 +21,10 @@ use asb_core::js;
 use asb_core::path::{self, SEP};
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::config_dir;
-use asb_core::process::error_code;
 use asb_core::program::write_stderr;
 use asb_core::references::is_uuid;
 use asb_core::resume::{ResumeReply, program_args};
-use asb_core::runtime_text::{SystemCall as _, is_spawn_event, read_text_of, uninterrupted};
+use asb_core::runtime_text::{SystemCall as _, read_text_of, uninterrupted};
 use asb_core::safe_file::{mode, open_no_follow, owned};
 use asb_core::text::{UNICODE_17, Utf8Decoder};
 use regex::Regex;
@@ -83,7 +82,7 @@ fn config_error(message: impl Into<String>) -> WakeConfigError {
 fn read_own_file(folder: &str, name: &str, is_secret: bool) -> Result<Option<String>, WakeConfigError> {
     let handle = match uninterrupted(|| open_no_follow(path::join(&[folder, name]), Platform::Linux)) {
         Ok(handle) => handle,
-        Err(error) if error_code(&error) == "ENOENT" => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(_) => {
             return Err(config_error(format!("ASB cannot read {name}: it must be a regular file, not a symlink.")));
         }
@@ -596,8 +595,11 @@ impl DesktopWake {
             env: child_env(&options.env, &options.home, &place.config_dir, &config.base_url, wake_key),
         };
         let WakeProcess { pid, process } = match (options.start)(&command) {
-            Err(error) if is_spawn_event(&error) => return Ok(refused("ASB could not start Claude Code.")),
-            started => started?,
+            Ok(started) => started,
+            Err(error) => {
+                self.log(key, &format!("did not start: {error}"));
+                return Ok(refused("ASB could not start Claude Code."));
+            }
         };
         drop(command);
         let now = self.now();

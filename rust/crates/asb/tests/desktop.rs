@@ -13,6 +13,7 @@ use asb::service::BoxFuture;
 use asb_core::js::{self, Lossless};
 use asb_core::linux_system::{BoardCheck, BoardVersions};
 use asb_core::platform::{Env, Platform};
+use asb_core::process::PidState;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, oneshot};
 use tokio::time::Instant;
@@ -609,7 +610,7 @@ fn marker_of(token: &str) -> QuitMarker {
 /// The follow mode with fakes: the state, the number of searches, and the time it took. `ends_at` is the time at which the old engine ends.
 fn followed(
     ends_at: Option<u64>,
-    code: &str,
+    state: PidState,
     marker: Option<QuitMarker>,
     next: Option<ServiceRuntime>,
     status: Option<&str>,
@@ -623,16 +624,16 @@ fn followed(
         let status = |_: ServiceRuntime| -> BoxFuture<'_, Option<Lossless>> {
             Box::pin(ready(status.map(|text| js::parse_lossless(text).unwrap())))
         };
-        let pid_error = |pid| {
+        let pid_state = |pid| {
             assert_eq!(pid, 10);
             let has_ended = ends_at.is_some_and(|ms| start.elapsed() >= Duration::from_millis(ms));
-            if has_ended { Some("ESRCH".to_owned()) } else { Some(code.to_owned()).filter(|code| !code.is_empty()) }
+            if has_ended { PidState::Gone } else { state }
         };
         let tools = FollowTools {
             find: &find,
             marker: &|| marker.clone(),
             status: &status,
-            pid_error: &pid_error,
+            pid_state: &pid_state,
             version: "1.10.0",
             root: "/example/asb",
         };
@@ -645,9 +646,9 @@ const OWN_STATUS: Option<&str> = Some(r#"{"appVersion":"1.10.0","rootDir":"/exam
 
 #[test]
 fn follow_mode_says_alive_while_the_old_engine_pid_runs_for_5_s() {
-    for code in ["", "EPERM"] {
+    for state in [PidState::Lives, PidState::Denied] {
         let marker = Some(marker_of(&old_engine().source_token));
-        let (state, finds, lasted) = followed(None, code, marker, Some(new_engine()), OWN_STATUS);
+        let (state, finds, lasted) = followed(None, state, marker, Some(new_engine()), OWN_STATUS);
         assert_eq!((state, finds, lasted), (FollowState::Alive, 0, Duration::from_secs(5)));
     }
 }
@@ -656,7 +657,7 @@ fn follow_mode_says_alive_while_the_old_engine_pid_runs_for_5_s() {
 fn follow_mode_follows_the_new_engine_after_the_old_pid_ends_and_ignores_the_quit_marker_of_another_engine() {
     for ends_at in [0, 300] {
         let marker = Some(marker_of(&new_engine().source_token));
-        let (state, finds, lasted) = followed(Some(ends_at), "", marker, Some(new_engine()), OWN_STATUS);
+        let (state, finds, lasted) = followed(Some(ends_at), PidState::Lives, marker, Some(new_engine()), OWN_STATUS);
         assert_eq!((state, finds, lasted), (FollowState::Moved(new_engine()), 1, Duration::from_millis(ends_at)));
     }
 }
@@ -664,7 +665,7 @@ fn follow_mode_follows_the_new_engine_after_the_old_pid_ends_and_ignores_the_qui
 #[test]
 fn follow_mode_says_quit_for_the_quit_marker_of_an_engine_whose_old_pid_ends_300_ms_after_its_stream() {
     let marker = Some(marker_of(&old_engine().source_token));
-    let (state, finds, _) = followed(Some(300), "", marker, Some(new_engine()), OWN_STATUS);
+    let (state, finds, _) = followed(Some(300), PidState::Lives, marker, Some(new_engine()), OWN_STATUS);
     assert_eq!((state, finds), (FollowState::Quit, 0));
 }
 
@@ -677,7 +678,11 @@ fn follow_mode_says_quit_for_another_version_another_root_no_root_and_a_failed_s
         Some("null"),
         None,
     ] {
-        assert_eq!(followed(Some(0), "", None, Some(new_engine()), status).0, FollowState::Quit, "{status:?}");
+        assert_eq!(
+            followed(Some(0), PidState::Gone, None, Some(new_engine()), status).0,
+            FollowState::Quit,
+            "{status:?}"
+        );
     }
 }
 
@@ -685,7 +690,7 @@ fn follow_mode_says_quit_for_another_version_another_root_no_root_and_a_failed_s
 fn follow_mode_says_quit_after_20_seconds_with_no_engine() {
     // The record of the old engine is no new engine.
     for next in [None, Some(old_engine())] {
-        let (state, finds, lasted) = followed(Some(0), "", None, next, OWN_STATUS);
+        let (state, finds, lasted) = followed(Some(0), PidState::Gone, None, next, OWN_STATUS);
         assert_eq!((state, finds, lasted), (FollowState::Quit, 41, Duration::from_secs(20)));
     }
 }

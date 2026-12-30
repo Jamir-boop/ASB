@@ -17,7 +17,6 @@ use asb_core::machine_group::{object, text};
 use asb_core::path::{join, win32};
 use asb_core::platform::{Env, Platform, current_env, env_text};
 use asb_core::platform_paths::{find_executable, runtime_dir};
-use asb_core::process::error_code;
 use asb_core::program::log_error;
 use hyper::body::Bytes;
 use tokio::sync::Mutex;
@@ -419,16 +418,12 @@ impl RelaySupervisor {
         env.insert("ASB_RELAY_DIR".into(), relay_dir);
         let process = match (options.start)(&RelayCommand { program, args, env }) {
             Ok(process) => process,
-            // Node.js gives these as an `error` event, which counts as an exit, and throws the others.
-            Err(error) if matches!(&*error_code(&error), "EACCES" | "EAGAIN" | "EMFILE" | "ENFILE" | "ENOENT") => {
-                // With no free file handle, Node.js gives the child no `stdin`, so the check fails too.
-                if matches!(&*error_code(&error), "EMFILE" | "ENFILE") {
-                    (options.log)(CHECK_FAILED);
-                }
+            // It counts as an exit.
+            Err(_) => {
+                (options.log)(CHECK_FAILED);
                 self.restart();
                 return Ok(());
             }
-            Err(error) => return Err(error),
         };
         let RelayProcess { input, mut output, exit, signal } = process;
         let id = {

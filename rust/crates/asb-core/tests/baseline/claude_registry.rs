@@ -2,7 +2,7 @@
 
 use std::process::Command;
 
-use asb_core::process::{pid_alive, pid_error, process_start, start};
+use asb_core::process::{PidState, pid_alive, pid_state, process_start, start};
 
 #[test]
 fn the_start_time_is_field_22_of_a_live_process_of_this_user() {
@@ -24,13 +24,13 @@ fn the_start_time_is_field_22_of_a_live_process_of_this_user() {
     assert!(!pid_alive(child.id()));
     assert_eq!(process_start(child.id()), None);
     // `process.kill(pid, 0)` of Node.js: a dead process, and a live one of another user.
-    assert_eq!(pid_error(child.id()).as_deref(), Some("ESRCH"));
-    assert_eq!(pid_error(std::process::id()), None);
-    assert_eq!(pid_error(0), None);
-    assert_eq!(pid_error(1 << 31).as_deref(), Some("ERR_INVALID_ARG_TYPE"));
+    assert_eq!(pid_state(child.id()), PidState::Gone);
+    assert_eq!(pid_state(std::process::id()), PidState::Lives);
+    assert_eq!(pid_state(0), PidState::Lives);
+    assert_eq!(pid_state(1 << 31), PidState::Gone);
     if !rustix::process::getuid().is_root() {
         assert_eq!(process_start(1), None);
         assert!(!pid_alive(1));
-        assert_eq!(pid_error(1).as_deref(), Some("EPERM"));
+        assert_eq!(pid_state(1), PidState::Denied);
     }
 }

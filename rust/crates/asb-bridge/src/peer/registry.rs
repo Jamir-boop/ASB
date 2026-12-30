@@ -8,7 +8,7 @@ use asb_core::claude::registry::is_phone_name;
 use asb_core::js::{self, Lossless, Units};
 use asb_core::path::{basename, join};
 use asb_core::platform::{Env, Platform, env_text, home_dir};
-use asb_core::process::{error_code, pid_error};
+use asb_core::process::{PidState, pid_state};
 use asb_core::runtime_text::{SystemCall as _, read_text, uninterrupted};
 use regex::Regex;
 use serde_json::json;
@@ -128,14 +128,14 @@ pub fn peers(config_dir: &str) -> io::Result<Vec<Peer>> {
     static ROW_FILE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[1-9][0-9]*\.json$"));
     let directory = join(&[config_dir, "sessions"]);
     let files = match listing(&directory) {
-        Err(error) if error_code(&error) == "ENOENT" => return Ok(Vec::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         files => files?,
     };
     let live_peer = |file: String| {
         let row = owned_json(&join(&[&directory, &file]), MAX_ROW_BYTES, Platform::CURRENT).ok()?;
         let mut peer = Peer::from_row(&row)?;
-        // Not `EPERM` either: a session of another user is no peer.
-        if file != format!("{}.json", peer.pid) || pid_error(peer.pid).is_some() {
+        // Not `Denied` either: a session of another user is no peer.
+        if file != format!("{}.json", peer.pid) || pid_state(peer.pid) != PidState::Lives {
             return None;
         }
         check_peer_socket(&peer.messaging_socket_path, Platform::CURRENT).ok()?;

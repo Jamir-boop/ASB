@@ -11,7 +11,7 @@ use asb_bridge::host::{Delivered, Delivery, DeliveryError, Host, Inputs, LatestI
 use asb_bridge::peer::{peers, socket_path};
 use asb_bridge::placeholder::{placeholder_command, spawn_placeholder};
 use asb_core::platform::Platform;
-use asb_core::process::{pid_error, random_uuid};
+use asb_core::process::{PidState, pid_state, random_uuid};
 use rusqlite::Connection;
 
 use crate::support::{env, make_dir, run, temporary, text, until};
@@ -332,7 +332,7 @@ fn bridge_lifecycle_start_close_sessions_and_targets() {
         assert!(peers(&config_dir).unwrap().is_empty());
 
         // EPERM foreign PID test (PID 1 belongs to root on normal Linux systems).
-        if pid_error(1).as_deref() == Some("EPERM") && std::path::Path::new("/proc/1/stat").exists() {
+        if pid_state(1) == PidState::Denied && std::path::Path::new("/proc/1/stat").exists() {
             let third = Bridge::new(&thread_id, &config_dir, &state_dir, &ipc_path, DummyHost::current()).unwrap();
             db.execute("INSERT INTO receiver VALUES (1,1,'a previous process with this PID')", []).unwrap();
             let gen3 = third.begin_session(None).unwrap().unwrap();

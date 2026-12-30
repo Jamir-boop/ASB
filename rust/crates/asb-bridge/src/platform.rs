@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 use asb_core::js::{self, Lossless};
 use asb_core::path::{basename, dirname, is_absolute, join};
 use asb_core::platform::{Env, Platform};
-use asb_core::process::{pid_error, random_hex};
+use asb_core::process::{PidState, pid_state, random_hex};
 use asb_core::runtime_text::{SystemCall as _, bun, read_text_of, uninterrupted};
 use asb_core::safe_file::{open_no_follow, owned};
 use asb_core::{folder, safe_file};
@@ -129,7 +129,7 @@ pub(crate) fn unverified_process() -> io::Error {
 
 /// The process exists, also when this user may not signal it.
 pub(crate) fn process_exists(pid: u32) -> bool {
-    pid_error(pid).is_none_or(|code| code == "EPERM")
+    pid_state(pid) != PidState::Gone
 }
 
 /// The PID of a database row when its process still runs, and not another one with the same number.

@@ -11,7 +11,7 @@ use asb_core::js::{self, Lossless, Units};
 use asb_core::path::{posix, win32};
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::platform_paths::runtime_dir;
-use asb_core::process::{RunOptions, Runner, error_code, pid_error, random_hex};
+use asb_core::process::{PidState, RunOptions, Runner, pid_state, random_hex};
 use asb_core::runtime_text::{self, SystemCall as _, uninterrupted};
 use asb_core::safe_file::{TemporaryFile, close_file, create_dir, create_private_dir, mode, open_no_follow, set_mode};
 use hyper::body::Bytes;
@@ -55,8 +55,8 @@ pub struct PreparedRuntime {
 pub struct RuntimeHooks<'a> {
     /// Expected owner UID on Unix; `None` uses the current process UID (`getuid()`).
     pub own_uid: Option<u32>,
-    /// Override for `pid_error(pid)` (`None` means alive, `Some("ESRCH")` dead, `Some("EPERM")` denied).
-    pub pid_error: Option<&'a (dyn Fn(u32) -> Option<String> + Sync)>,
+    /// Override for `pid_state`.
+    pub pid_state: Option<&'a (dyn Fn(u32) -> PidState + Sync)>,
 }
 
 /// Options for `request_instance`.
@@ -309,7 +309,7 @@ where
     }
     let previous_directory = match uninterrupted(|| fs::symlink_metadata(&directory)) {
         Ok(info) => Some(info),
-        Err(error) if error_code(&error) == "ENOENT" => None,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error).with_path("lstat", &directory),
     };
     if let Some(info) = &previous_directory
@@ -325,7 +325,7 @@ where
                     "ASB kept an invalid service.json. Check its runtime folder permissions.",
                 ));
             }
-            Err(error) if error_code(&error) == "ENOENT" => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error).with_path("lstat", &file),
         }
     }
@@ -334,7 +334,7 @@ where
     }
     let previous = match runtime_contents(&file, platform, hooks.own_uid) {
         Ok(bytes) => Some(bytes),
-        Err(error) if error_code(&error) == "ENOENT" => None,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(_) => return Err(io::Error::other("ASB kept an invalid service.json. Remove it before starting ASB.")),
     };
     if let Some(bytes) = &previous {
@@ -343,15 +343,9 @@ where
             .ok()
             .and_then(|value| valid_runtime(&value))
             .ok_or_else(|| io::Error::other("ASB kept an invalid service.json. Remove it before starting ASB."))?;
-        let pid_check = hooks.pid_error.unwrap_or(&pid_error);
-        let (alive, denied) = match pid_check(saved.pid) {
-            None => (true, false),
-            Some(code) if code == "ESRCH" => (false, false),
-            Some(code) if code == "EPERM" => (true, true),
-            Some(code) => return Err(io::Error::other(format!("kill {code}"))),
-        };
-        if alive {
-            let active = if !win32 && !fallback && !denied {
+        let state = hooks.pid_state.unwrap_or(&pid_state)(saved.pid);
+        if state != PidState::Gone {
+            let active = if !win32 && !fallback && state == PidState::Lives {
                 true
             } else {
                 match answers {
@@ -555,9 +549,7 @@ fn read_error(error: ClientError) -> InstanceError {
     match error.code.as_str() {
         "timeout" => InstanceError::TIMEOUT,
         "too-large" => InstanceError::TOO_LARGE,
-        // The end in the middle of a body, with no error of the socket.
-        "ECONNRESET" if error.message == "aborted" => InstanceError::READ_FAILED,
-        // Node.js gives an error of the socket and damaged HTTP to the request, also after the head.
+        "cut-off" => InstanceError::READ_FAILED,
         _ => InstanceError::CONNECT_FAILED,
     }
 }

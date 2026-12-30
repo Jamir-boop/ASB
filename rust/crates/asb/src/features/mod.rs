@@ -16,7 +16,7 @@ use asb_core::mcode::live::mcode_data_dir;
 use asb_core::path;
 use asb_core::platform::{Env, Platform, env_text, home_dir};
 use asb_core::platform_paths::config_dir;
-use asb_core::process::{Runner, error_code, run_command};
+use asb_core::process::{Runner, run_command};
 use asb_core::program;
 #[cfg(unix)]
 use asb_core::runtime_text::SystemCall as _;
@@ -753,7 +753,7 @@ fn add_panel(state: State, detail: String, context: &FeatureContext) -> io::Resu
     if !places.iter().any(|place| uninterrupted(|| fs::metadata(place)).is_ok()) {
         create_dir(path::dirname(extension), 0o777)?;
         match link(&path::join(&[context.root, "gnome-shell"]), extension) {
-            Err(error) if error_code(&error) != "EEXIST" => return Err(error),
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
             result => is_linked = result.is_ok(),
         }
     }
@@ -775,7 +775,7 @@ fn remembered_off(context: &FeatureContext) -> io::Result<IndexSet<String>> {
     let content = uninterrupted(|| fs::symlink_metadata(file)).and_then(|info| {
         if info.is_file() { read_text(file) } else { Err(io::Error::other("The path is not a file.")) }
     });
-    if content.as_ref().is_err_and(|error| error_code(error) == "ENOENT") {
+    if content.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
         return Ok(IndexSet::new());
     }
     let data =

@@ -249,7 +249,7 @@ fn system_watch() -> crate::watchers::SystemWatch {
 fn read_store(file: &Path) -> io::Result<Lossless> {
     let raw = match runtime_text::read_text(file) {
         Ok(raw) => raw,
-        Err(error) if process::error_code(&error) == "ENOENT" => return Ok(empty_store()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(empty_store()),
         Err(error) => return Err(error),
     };
     // A bad file is an empty store: the account makes its subscription again at its next refresh. Any other read error is not: the caller must
