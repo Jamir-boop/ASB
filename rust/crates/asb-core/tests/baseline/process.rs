@@ -1,4 +1,4 @@
-//! `run_command` against the results of `execFile` of Node.js 24 for the same commands.
+//! `run_command` and `start` with real programs.
 
 #![cfg(unix)]
 
@@ -36,22 +36,25 @@ fn sh_from_limit(mut limit: Duration, script: &str, options: RunOptions) -> Resu
 }
 
 #[test]
-fn a_program_gives_its_output_or_the_error_of_exec_file() {
+fn a_program_gives_its_output_or_an_error_without_its_arguments() {
     let default = RunOptions::default();
     assert_eq!(sh("echo out; echo err >&2", default).unwrap(), output("out\n", "err\n"));
     assert_eq!(sh("printf 'a\\377b'", default).unwrap(), output("a\u{fffd}b", ""));
     let error = sh("echo out; echo err >&2; exit 3", default).unwrap_err();
-    assert_eq!(error.message, "Command failed: /bin/sh -c echo out; echo err >&2; exit 3\nerr\n");
+    assert_eq!(error.message, "/bin/sh failed: err");
     assert_eq!((error.exit_code, error.end), (Some(3), RunEnd::Failed));
     assert_eq!((error.stdout.as_str(), error.stderr.as_str()), ("out\n", "err\n"));
-    for (program, code, end) in [
-        ("/no/such", "ENOENT", RunEnd::NotFound),
-        ("/etc/passwd", "EACCES", RunEnd::NotStarted),
-        ("/tmp", "EACCES", RunEnd::NotStarted),
+    assert_eq!(sh("exit 3", default).unwrap_err().message, "/bin/sh failed: exit code 3");
+    assert_eq!(sh("kill -TERM $$", default).unwrap_err().message, "/bin/sh failed: signal 15");
+    for (program, argument, end) in [
+        ("/no/such", "a secret", RunEnd::NotFound),
+        ("/etc/passwd", "a secret", RunEnd::NotStarted),
+        ("true", "a secret\0", RunEnd::NotStarted),
     ] {
-        let error = run_command(program, &[], &default).unwrap_err();
-        assert_eq!(error.message, format!("spawn {program} {code}"));
-        assert_eq!(error.end, end);
+        let error = run_command(program, &[argument], &default).unwrap_err();
+        assert_eq!(error.end, end, "{program}");
+        assert!(error.message.starts_with(&format!("Cannot start {program}: ")), "{error}");
+        assert!(!error.message.contains("secret"), "{error}");
     }
     let only = env(&[("ONLY", "this")]);
     let options = RunOptions { env: Some(&only), ..default };
@@ -62,84 +65,50 @@ fn a_program_gives_its_output_or_the_error_of_exec_file() {
 fn the_time_limit_ends_a_program_with_sigterm() {
     let options = RunOptions::default();
     let error = sh_at_limit("echo a; exec sleep 60", options).unwrap_err();
-    assert_eq!(error.message, "Command failed: /bin/sh -c echo a; exec sleep 60\n");
+    assert_eq!(error.message, "/bin/sh did not end in time.");
     assert_eq!((error.end, error.exit_code, error.stdout.as_str()), (RunEnd::TimeLimit, None, "a\n"));
     // Also after the program closed its output.
     let closed = sh_at_limit("echo a; exec >&- 2>&-; exec sleep 60", options).unwrap_err();
     assert_eq!(closed.end, RunEnd::TimeLimit);
-    // A program that ends well on SIGTERM is no error.
+}
+
+/// An opener that became a program of another user. With a wait for its end, this would be a success.
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[test]
+fn a_program_that_asb_may_not_end_goes_on_without_a_wait() {
+    let run = || sh_at_limit("echo a; exec sleep 20", RunOptions::default());
+    let error = crate::support::with_refused_call("SIGTERM", rustix::io::Errno::PERM, run).unwrap_err();
+    assert_eq!((error.end, error.stdout.as_str()), (RunEnd::TimeLimit, "a\n"));
+    assert!(error.message.starts_with("Cannot end /bin/sh: "), "{error}");
+}
+
+/// A second send would follow an error, but kitty can have typed the message.
+#[test]
+fn a_program_that_ends_well_after_the_time_limit_is_no_error() {
+    let options = RunOptions::default();
     assert_eq!(sh_at_limit("trap 'exit 0' TERM; echo a; sleep LATER & wait", options).unwrap(), output("a\n", ""));
+    // Its last writes have a reader.
+    let late = "trap 'kill $! 2>/dev/null; echo b; echo c; exit 0' TERM; echo a; sleep 60 >/dev/null 2>&1 & wait";
+    assert_eq!(sh_at_limit(late, options).unwrap(), output("a\nb\nc\n", ""));
 }
 
 #[test]
 fn too_much_output_is_an_error_with_the_output_until_the_limit() {
     let options = RunOptions { max_buffer: 5, ..RunOptions::default() };
     assert_eq!(sh("printf 01234", options).unwrap(), output("01234", ""));
-    for (redirect, pipe) in [("", "stdout"), (" >&2", "stderr")] {
+    for redirect in ["", " >&2"] {
         let error = sh(&format!("echo 0123456789{redirect}; exec sleep 5"), options).unwrap_err();
-        assert_eq!(error.message, format!("{pipe} maxBuffer length exceeded"));
+        assert_eq!(error.message, "/bin/sh gave too much output.");
         assert_eq!(error.end, RunEnd::TooMuchOutput);
         assert_eq!(format!("{}{}", error.stdout, error.stderr), "01234");
     }
 }
 
 #[test]
-fn a_program_that_writes_after_the_time_limit_fails() {
-    let options = RunOptions::default();
-    // The second program does not wait for the signal. On a busy computer it can end before ASB sees the time limit, and then there is no error.
-    for (script, tries) in [(LATE_OUTPUT, 1), ("trap '' TERM; echo a; sleep LATER; echo b; exit 0", 5)] {
-        let error =
-            (0..tries).find_map(|turn| sh_from_limit(Duration::from_millis(200 << turn), script, options).err());
-        let error = error.expect(script);
-        // SIGPIPE.
-        assert_eq!((error.end, error.exit_code, error.signal), (RunEnd::TimeLimit, None, Some(13)), "{script}");
-        assert_eq!((error.stdout.as_str(), error.stderr.as_str()), ("a\n", ""), "{script}");
-    }
-    assert_eq!(sh_at_limit("trap '' TERM; echo a; sleep LATER; exit 0", options).unwrap(), output("a\n", ""));
-}
-
-/// It writes and ends well at SIGTERM. The closed output must stop it.
-const LATE_OUTPUT: &str = "trap 'kill $! 2>/dev/null; echo late; exit 0' TERM; echo a; sleep 60 >/dev/null 2>&1 & wait";
-
-/// Other starts at the same moment: between `fork` and `exec`, a new program has the output that ASB closes at the time limit.
-#[test]
-fn a_start_does_not_keep_the_output_of_another_program_open() {
-    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-    let stop = AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        for _ in 0..2 {
-            scope.spawn(|| {
-                while !stop.load(Relaxed) {
-                    run_command("true", &[], &RunOptions::default()).unwrap();
-                }
-            });
-        }
-        let run = || (0..5).filter(|_| sh_at_limit(LATE_OUTPUT, RunOptions::default()).is_ok()).count();
-        let runs: Vec<_> = (0..16).map(|_| scope.spawn(run)).collect();
-        let late: usize = runs.into_iter().map(|run| run.join().unwrap()).sum();
-        stop.store(true, Relaxed);
-        assert_eq!(late, 0);
-    });
-}
-
-#[test]
-fn the_output_limit_counts_the_bytes_of_the_text_and_cuts_characters() {
+fn a_character_that_the_output_limit_cuts_is_a_replacement_character() {
     let options = RunOptions { max_buffer: 5, ..RunOptions::default() };
-    for (script, stdout) in [
-        ("printf 'éééééé'", "ééééé"),
-        ("printf 'aaaaéé'", "aaaaé"),
-        ("printf '\\377\\377\\377'", "\u{fffd}\u{fffd}\u{fffd}"),
-        ("printf 'aaaa\\303'", "aaaa\u{fffd}"),
-    ] {
-        let error = sh(script, options).unwrap_err();
-        assert_eq!(
-            (error.message.as_str(), error.stdout.as_str()),
-            ("stdout maxBuffer length exceeded", stdout),
-            "{script}"
-        );
-    }
-    assert_eq!(sh("printf 'aéé'", options).unwrap().stdout, "aéé");
-    assert_eq!(sh("printf 'aa\\303'", options).unwrap().stdout, "aa\u{fffd}");
+    assert_eq!(sh("printf 'aaéa'", options).unwrap().stdout, "aaéa");
+    assert_eq!(sh("printf 'aaaaé'", options).unwrap_err().stdout, "aaaa\u{fffd}");
 }
 
 #[test]
@@ -154,9 +123,6 @@ fn a_program_gets_its_input_and_its_working_folder() {
     assert!(run_command("cat", &[], &with(Input::Text(&large))).unwrap().stdout == large);
     assert_eq!(run_command("true", &[], &with(Input::Text(&large))).unwrap(), output("", ""));
     assert!(sh("exec >&- 2>&-; n=$(wc -c); [ $n = 3000000 ]", with(Input::Text(&large))).is_ok());
-    // Without an input, the program waits for the open pipe.
-    let short = RunOptions { timeout: Some(Duration::from_millis(200)), ..RunOptions::default() };
-    assert_eq!(run_command("cat", &[], &short).unwrap_err().end, RunEnd::TimeLimit);
 
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().canonicalize().unwrap();
@@ -165,36 +131,33 @@ fn a_program_gets_its_input_and_its_working_folder() {
     assert_eq!(run_command("pwd", &[], &options).unwrap().stdout, format!("{path}\n"));
     let missing = at(&folder, "missing");
     let error = run_command("pwd", &[], &RunOptions { cwd: Some(&missing), ..limit }).unwrap_err();
-    assert_eq!(error.message, "spawn pwd ENOENT");
+    assert_eq!(error.end, RunEnd::NotFound);
 }
 
-/// A child of the program that waits for the same input does not keep the caller: Node.js closes the input when the program ends.
+/// Text that nothing reads: the call ends before the child of the program that holds the input.
 #[test]
-fn the_input_closes_when_the_program_ends() {
-    check_the_input_closes();
-}
-
-/// Linux before 5.3, and macOS: ASB looks for the end of the program itself.
-#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
-#[test]
-fn the_input_closes_also_on_a_system_without_pidfd() {
-    crate::support::with_refused_call("pidfd_open", rustix::io::Errno::NOSYS, check_the_input_closes);
-}
-
-fn check_the_input_closes() {
-    // With an input that stays open, `cat` would write "closed" only after the limit.
-    let options = RunOptions { timeout: Some(Duration::from_secs(10)), ..RunOptions::default() };
-    let waiting_child = "exec 3<&0; (cat <&3 3<&-; echo closed) & echo parent";
-    let expected = output("parent\nclosed\n", "");
-    assert_eq!(sh(&format!("{waiting_child}; exit 0"), options).unwrap(), expected);
-    let error = sh(&format!("{waiting_child}; exit 3"), options).unwrap_err();
-    assert_eq!((error.exit_code, error.stdout), (Some(3), expected.stdout));
-    // Text that nothing reads: the call ends before the child that holds the input.
+fn a_child_that_holds_the_input_does_not_keep_the_caller() {
     let large = "x".repeat(900_000);
     let options = RunOptions { input: Input::Text(&large), ..RunOptions::default() };
     let pid = sh("exec 3<&0; (exec sleep 10 <&3 3<&- >/dev/null 2>&1) & echo $!; exit 0", options).unwrap().stdout;
     assert!(pid_alive(pid.trim().parse().unwrap()));
     sh(&format!("kill {pid}"), RunOptions::default()).unwrap();
+}
+
+/// ASB can get an open file from its own parent, and it opens files itself.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+#[test]
+fn a_program_has_only_its_three_streams_open() {
+    let name = "process::a_program_has_only_its_three_streams_open";
+    if crate::support::in_own_process(name, &[]).is_none() {
+        return;
+    }
+    // Without FD_CLOEXEC, as a file from a parent. No other thread of this process uses the number.
+    assert_eq!(unsafe { libc::dup2(1, 20) }, 20);
+    let script = "for file in /proc/$$/fd/*; do [ -e \"$file\" ] && echo \"${file##*/}\"; done; exit 0";
+    let files = sh(script, RunOptions::default()).unwrap().stdout;
+    assert_eq!(files, "0\n1\n2\n");
 }
 
 #[test]
@@ -205,7 +168,7 @@ fn an_empty_folder_and_a_time_limit_of_0_are_the_defaults() {
     assert_eq!(result.stdout.trim_end(), own.canonicalize().unwrap().to_str().unwrap());
 }
 
-/// An engine that `nohup` started ignores SIGHUP, and its programs do not. A blocked signal is the same. `runtime_text` has the Bridge.
+/// An engine that `nohup` started ignores SIGHUP, and its programs do not. A blocked signal is the same.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_program_does_not_get_the_ignored_and_blocked_signals_of_asb() {

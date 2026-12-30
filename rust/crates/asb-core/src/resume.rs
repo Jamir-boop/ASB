@@ -14,7 +14,7 @@ use crate::mcode::live::is_mcode_session_id;
 use crate::path::{self, posix, win32};
 use crate::platform::{Env, Platform, current_env};
 use crate::platform_paths;
-use crate::process::{ignored_output, start};
+use crate::process::start;
 use crate::program::for_thread;
 use crate::references::is_uuid;
 use crate::runtime_text::uninterrupted;
@@ -212,7 +212,7 @@ impl ResumeTools<'_> {
 pub fn start_detached(program: &str, args: &[&str], env: &Env) -> io::Result<()> {
     let mut command = Command::new(program);
     command.args(args).env_clear().envs(env);
-    command.stdin(Stdio::null()).stdout(ignored_output()?).stderr(ignored_output()?);
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     detach(&mut command);
     let mut child = start(&mut command)?;
     // Without a wait, the ended program stays as a zombie while ASB runs.

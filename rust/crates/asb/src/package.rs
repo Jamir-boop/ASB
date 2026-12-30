@@ -1064,10 +1064,6 @@ pub fn main(args: &[&str], options: &PackageOptions) -> i32 {
     let inner = error.get_ref();
     let mut signal = inner.and_then(|error| error.downcast_ref::<Cancelled>()).map(|cancelled| cancelled.signal);
     if let Some(error) = inner.and_then(|error| error.downcast_ref::<RunError>()) {
-        // A program that did not start has no output. The message of the others already has it, so it shows two times.
-        if error.exit_code.is_some() || error.signal.is_some() {
-            (options.warn)(js::trim(&error.stderr));
-        }
         signal = error.signal;
     }
     match signal {

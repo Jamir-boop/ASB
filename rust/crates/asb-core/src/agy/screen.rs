@@ -69,7 +69,7 @@ pub fn session_start(pid: u32, platform: Platform) -> Option<String> {
 /// Runs `kitty` with a limit of 3 s and 512 KiB. A text for the terminal goes on stdin: kitty parses escapes such as `\e` in an argument.
 pub fn run_kitty(args: &[&str], input: Option<&str>) -> Result<String, RunError> {
     let options = RunOptions {
-        input: input.map_or(Input::Open, Input::Text),
+        input: input.map_or(Input::Empty, Input::Text),
         timeout: Some(Duration::from_secs(3)),
         max_buffer: 512 * 1024,
         ..RunOptions::default()

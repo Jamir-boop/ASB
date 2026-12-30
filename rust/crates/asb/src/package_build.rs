@@ -10,7 +10,7 @@ use asb_core::machine_update::{PROGRAM_HASHES, PROGRAM_SYSTEMS, program_archive,
 use asb_core::package_files::{RUNTIME_FILES, bridge_program, panel_files, program_names};
 use asb_core::path::posix::{basename, dirname, join};
 use asb_core::platform::{Env, env_text};
-use asb_core::process::{ErrorForm, RunError, RunOptions, RunOutput, Runner};
+use asb_core::process::{RunError, RunOptions, RunOutput, Runner};
 use asb_core::program::{self, Stream};
 use asb_core::runtime_text::{SystemCall as _, read_file, uninterrupted};
 use asb_core::safe_file::{contents, create_dir, mode, remove_all, set_file_time, set_mode, write_file};
@@ -219,9 +219,8 @@ struct Build<'a> {
 }
 
 impl Build<'_> {
-    /// `execFileSync(program, args, { env, stdio: 'pipe' })`
     fn run(&self, program: &str, args: &[&str]) -> Result<RunOutput, RunError> {
-        let options = RunOptions { env: Some(&self.env), errors: ErrorForm::ExecFileSync, ..RunOptions::default() };
+        let options = RunOptions { env: Some(&self.env), ..RunOptions::default() };
         (self.options.run)(program, args, &options)
     }
 

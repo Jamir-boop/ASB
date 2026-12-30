@@ -293,12 +293,12 @@ fn g_variant_string_arrays_parse_quotes_and_escapes_and_reject_malformed_text() 
     }
 }
 
-/// `execFile`: stdin is an open pipe, stderr has the same limit as stdout, and a program that ends well after the time limit is good.
+/// stderr has the same limit as stdout, and a program that ends well after the time limit is good.
 #[test]
-fn the_real_runner_gives_a_settings_program_the_streams_and_limits_of_exec_file() {
+fn the_real_runner_gives_a_settings_program_its_streams_and_limits() {
     let temporary = tempfile::tempdir().unwrap();
     let program = text(temporary.path().join("gsettings"));
-    write_program(&program, "#!/bin/sh\n[ -c /dev/stdin ] && exit 4\neval \"$4\"\necho \"['$1 $2']\"\nexit $3\n");
+    write_program(&program, "#!/bin/sh\neval \"$4\"\necho \"['$1 $2']\"\nexit $3\n");
     let run = |args: &[&str]| {
         let settings = |name: &str, _: &[&str], options: &RunOptions| {
             assert_eq!((name, options.timeout), ("gsettings", Some(Duration::from_secs(5))));
@@ -307,7 +307,7 @@ fn the_real_runner_gives_a_settings_program_the_streams_and_limits_of_exec_file(
         enabled_extensions(&settings)
     };
     let much = run(&["one", "two", "0", "printf '%2000000d' 1 >&2"]).unwrap_err();
-    assert_eq!(much.message, "stderr maxBuffer length exceeded");
+    assert_eq!(much.end, asb_core::process::RunEnd::TooMuchOutput);
     let late = run(&["one", "two", "0", "echo \"['late']\"; trap 'kill $!; exit 0' TERM; sleep 60 & wait"]);
     assert_eq!(late.unwrap(), Some(vec!["late".into()]));
     assert_eq!(run(&["it's", "a b", "0"]).unwrap(), None);

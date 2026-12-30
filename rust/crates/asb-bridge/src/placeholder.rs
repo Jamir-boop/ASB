@@ -3,10 +3,9 @@
 use std::io;
 use std::process::Stdio;
 
-use asb_core::path::{basename, join};
+use asb_core::path::join;
 use asb_core::platform::{Env, Platform};
-use asb_core::process::start_with;
-use asb_core::runtime_text::bun::spawn_message;
+use asb_core::process::{start_text, start_with};
 use tokio::process::{Child, Command};
 
 /// Each of these programs ends at the end of its stdin, so it ends with this process.
@@ -31,10 +30,6 @@ pub fn spawn_placeholder(command: &[String], env: &Env) -> io::Result<Child> {
         use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
         start.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
-    start_with(&mut start, Command::as_std_mut, Command::spawn).map_err(|error| {
-        // The search on PATH found no file: an error with no number of the system.
-        let is_search = error.kind() == io::ErrorKind::NotFound && basename(program) == program;
-        let error = if is_search { io::ErrorKind::NotFound.into() } else { error };
-        io::Error::new(error.kind(), spawn_message(&error, program))
-    })
+    start_with(&mut start, Command::as_std_mut, Command::spawn)
+        .map_err(|error| io::Error::new(error.kind(), start_text(program, &error)))
 }

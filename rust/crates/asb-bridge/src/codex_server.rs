@@ -10,9 +10,8 @@ use std::time::Duration;
 
 use asb_core::js::{self, Lossless, Units};
 use asb_core::platform::{Env, Platform, current_env};
-use asb_core::process::{error_code, start_with};
+use asb_core::process::{start_text, start_with};
 use asb_core::program::log_error;
-use asb_core::runtime_text::bun;
 use indexmap::IndexMap;
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
@@ -55,7 +54,7 @@ pub async fn spawn_session_start(thread_id: &str, cwd: &str, env: &Env) -> io::R
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     let mut child = start_with(&mut cmd, Command::as_std_mut, Command::spawn)
-        .map_err(|err| io::Error::new(err.kind(), bun::spawn_message(&err, &exe.to_string_lossy())))?;
+        .map_err(|err| io::Error::new(err.kind(), start_text(&exe.to_string_lossy(), &err)))?;
     if let Some(mut stdin) = child.stdin.take() {
         let payload = js::stringify(&json!({
             "session_id": thread_id,
@@ -66,9 +65,7 @@ pub async fn spawn_session_start(thread_id: &str, cwd: &str, env: &Env) -> io::R
         let _ = stdin.write_all(payload.as_bytes()).await;
         drop(stdin);
     }
-    let output = child.wait_with_output().await.map_err(|err| {
-        if error_code(&err) == "ECHILD" { io::Error::other(bun::NO_EXIT_STATUS.message) } else { err }
-    })?;
+    let output = child.wait_with_output().await?;
     if output.status.code() != Some(0) {
         let text = String::from_utf8_lossy(&output.stderr);
         let trimmed = js::trim(&text);

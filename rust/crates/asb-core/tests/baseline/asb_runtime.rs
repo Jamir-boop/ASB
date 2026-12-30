@@ -120,6 +120,6 @@ mod with_a_fake_opener {
         let short = OpenerOptions { timeout: Some(Duration::from_millis(50)), activation_token: "" };
         assert_eq!(run(&opener("exec sleep 30"), &short, &[]).unwrap_err(), "/bin/sh failed (SIGTERM).");
         let missing = run_opener("/made-up/opener", &[], &long_limit(), &env(&[])).unwrap_err();
-        assert_eq!(missing.to_string(), "spawn /made-up/opener ENOENT");
+        assert!(missing.to_string().starts_with("Cannot start /made-up/opener: "), "{missing}");
     }
 }

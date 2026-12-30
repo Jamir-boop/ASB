@@ -21,10 +21,10 @@ use asb_core::package_files::{RUNTIME_FILES, executable, own_program_name, safe_
 use asb_core::path::{basename, dirname, join};
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::platform_paths::state_dir;
-use asb_core::process::start_with;
+use asb_core::process::{start_text, start_with};
 use asb_core::program::log_error;
 use asb_core::resume::detach;
-use asb_core::runtime_text::{SystemCall as _, read_file, spawn_message, uninterrupted};
+use asb_core::runtime_text::{SystemCall as _, read_file, uninterrupted};
 use asb_core::safe_file::{create_dir, create_private_dir, remove_all, set_mode, write_atomic};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use indexmap::IndexMap;
@@ -183,7 +183,7 @@ pub fn start_updater(updater: &UpdaterCommand) -> io::Result<LocalFuture<Option<
     command.stdin(Stdio::null()).stdout(output.try_clone()?).stderr(output);
     detach(command.as_std_mut());
     let mut child = start_with(&mut command, Command::as_std_mut, Command::spawn)
-        .map_err(|error| io::Error::new(error.kind(), spawn_message(&error, &updater.program)))?;
+        .map_err(|error| io::Error::new(error.kind(), start_text(&updater.program, &error)))?;
     Ok(Box::pin(async move { child.wait().await.ok().and_then(|status| status.code()) }))
 }
 

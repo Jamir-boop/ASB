@@ -8,9 +8,7 @@ mod system;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 
-pub(crate) use system::{
-    CodedError, MAX_TEXT_LENGTH, buffer_text, describe, read_options, refused_value, text_of, too_long,
-};
+pub(crate) use system::{CodedError, MAX_TEXT_LENGTH, buffer_text, describe, read_options, text_of, too_long};
 pub use system::{
     SystemCall, SystemError, read_file, read_range, read_text, read_text_of, remove_file, remove_file_sync,
     remove_known_file, uninterrupted,
@@ -103,17 +101,6 @@ pub fn lookup_code(error: &io::Error, host: &str) -> String {
         "ENOTFOUND"
     };
     code.into()
-}
-
-/// `spawn` of Node.js gives these start errors to its `error` event. It throws each other one.
-pub fn is_spawn_event(error: &io::Error) -> bool {
-    matches!(error_code(error).as_str(), "EACCES" | "EAGAIN" | "EMFILE" | "ENFILE" | "ENOENT")
-}
-
-/// `spawn made-up ENOENT`: the program did not start. The text of an error that Node.js throws has no program.
-pub fn spawn_message(error: &io::Error, program: &str) -> String {
-    let code = error_code(error);
-    if is_spawn_event(error) { format!("spawn {program} {code}") } else { format!("spawn {code}") }
 }
 
 /// There is no file at this path. This is also a path through a file, a link that ends in itself, and on Windows a name that is not valid and a drive

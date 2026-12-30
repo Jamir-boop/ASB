@@ -384,14 +384,5 @@ mod live {
         assert_eq!((&words[1..3], words[3 + 5]), (&["yes", "[]"][..], words[0]), "{text}");
         let missing = start_detached(&at(&folder, "none"), &[], &vars).unwrap_err();
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
-        // `stdio: 'ignore'`: the program can also read its outputs, and gets the end of the file.
-        let file = at(&folder, "reads");
-        let script = "cat <&1 && cat <&2 && : > \"$0\"";
-        start_detached("/bin/sh", &["-c", script, &file], &vars).unwrap();
-        let is_there = |_| {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            fs::exists(&file).unwrap()
-        };
-        assert!((0..500).any(is_there));
     }
 }

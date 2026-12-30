@@ -13,7 +13,7 @@ use std::time::Duration;
 use asb_core::js::{self, Lossless, Units};
 use asb_core::path::{dirname, join};
 use asb_core::platform::{Env, Platform, current_env, home_dir};
-use asb_core::process::{error_code, pid_alive, start_with};
+use asb_core::process::{error_code, pid_alive, start_text, start_with};
 use asb_core::program::{exit, log_error};
 use asb_core::resume::detach;
 use asb_core::runtime_text::{bun, remove_file};
@@ -623,7 +623,7 @@ async fn launch_receiver(event: &HookEvent, generation: &str, env: &Env) -> io::
     detach(cmd.as_std_mut());
 
     let mut child = start_with(&mut cmd, Command::as_std_mut, Command::spawn)
-        .map_err(|err| io::Error::new(err.kind(), bun::spawn_message(&err, &exe.to_string_lossy())))?;
+        .map_err(|err| io::Error::new(err.kind(), start_text(&exe.to_string_lossy(), &err)))?;
     let child_pid = child.id();
     let mut child_stdin = child.stdin.take().ok_or_else(|| io::Error::other("Missing receiver stdin"))?;
     let child_stdout = child.stdout.take().ok_or_else(|| io::Error::other("Missing receiver stdout"))?;

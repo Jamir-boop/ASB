@@ -62,15 +62,6 @@ pub fn start_window_program() {
     let _ = package_root();
 }
 
-/// Original signal mask inherited from the parent before `set_signals` clears it for this process.
-#[cfg(unix)]
-static INHERITED_SIGNAL_MASK: OnceLock<libc::sigset_t> = OnceLock::new();
-
-#[cfg(unix)]
-pub(crate) fn inherited_signal_mask() -> Option<libc::sigset_t> {
-    INHERITED_SIGNAL_MASK.get().copied()
-}
-
 /// Both runtimes unblock signals that their parent blocked
 /// (Node.js at startup, Bun while waiting in its event loop). Node.js also resets ignored signals.
 #[cfg(unix)]
@@ -84,11 +75,8 @@ fn set_signals(runtime: Runtime) {
     // No used crate has a safe form of these calls. They install no handler, and only this thread runs.
     unsafe {
         let mut none: libc::sigset_t = std::mem::zeroed();
-        let mut old: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut none);
-        if libc::pthread_sigmask(libc::SIG_SETMASK, &none, &mut old) == 0 {
-            let _ = INHERITED_SIGNAL_MASK.set(old);
-        }
+        libc::pthread_sigmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
     }
 }
 

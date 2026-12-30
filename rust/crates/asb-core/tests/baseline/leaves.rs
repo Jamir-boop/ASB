@@ -231,13 +231,13 @@ fn a_windows_path_with_no_drive_has_the_one_of_the_process_folder() {
     }
 }
 
-/// The results of `runOpener` for the same calls: it opens the null device of the outputs for reading too, and a time limit of 0 is none.
+/// A time limit of 0 is none.
 #[cfg(target_os = "linux")]
 #[test]
-fn an_opener_can_read_its_outputs_and_has_no_limit_of_0() {
+fn an_opener_has_the_null_device_and_no_limit_of_0() {
     let env = asb_core::platform::current_env();
     let options = opener::OpenerOptions { timeout: Some(std::time::Duration::ZERO), ..Default::default() };
-    for script in ["cat <&0", "cat <&1", "cat <&2", "echo a >&1; echo b >&2", "sleep 0.3"] {
+    for script in ["cat <&0", "echo a >&1; echo b >&2", "sleep 0.3"] {
         assert_eq!(opener::run_opener("sh", &["-c", script], &options, &env), Ok(()), "{script}");
     }
 }

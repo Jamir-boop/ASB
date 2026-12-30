@@ -34,20 +34,6 @@ pub fn kill_message(code: &str) -> String {
     }
 }
 
-/// The error of a program in a Bridge process whose parent ignores SIGCHLD: the system then keeps no exit status. It comes when the program ends.
-pub const NO_EXIT_STATUS: FixedError = FixedError { code: "ECHILD", message: "ECHILD: unknown error, waitpid" };
-
-/// The text for a program that did not start. `error` has no number of the system when the search on `PATH` found no file, as `run_command`
-/// gives it.
-pub fn spawn_message(error: &io::Error, program: &str) -> String {
-    if error.raw_os_error().is_none() {
-        return format!("Executable not found in $PATH: \"{program}\"");
-    }
-    let (code, path) = (error_code(error), Some(program.to_owned()));
-    let (errno, kind) = (error.raw_os_error(), error.kind());
-    SystemError { code, errno, call: "posix_spawn", path, second_path: None, kind }.to_string()
-}
-
 /// The size of two buffers of Bun: the one for a path on Linux, with a NUL at its end, and the one for the text of a system error.
 pub(super) const BUFFER: usize = 4096;
 

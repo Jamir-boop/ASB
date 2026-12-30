@@ -204,7 +204,7 @@ fn the_updater_is_a_detached_program_with_the_whole_environment_and_its_output_i
         assert!(text.starts_with(&format!("asb-update|{{\"a\":\"ü b\"}}|{}|ü|error\n", engine.display())), "{text}");
         let missing = UpdaterCommand { program: at(&folder, "none"), ..command };
         let error = start_updater(&missing).err().unwrap();
-        assert_eq!(error.to_string(), format!("spawn {} ENOENT", missing.program));
+        assert!(error.to_string().starts_with(&format!("Cannot start {}: ", missing.program)), "{error}");
     });
 }
 
@@ -221,7 +221,7 @@ fn an_updater_that_cannot_start_is_a_failure_with_a_plain_text() {
         let error = update.start(ready(Ok(read_json(&body)))).await.unwrap_err();
         assert_eq!(error.message, units("ASB cannot save or start the new version."));
         let [line] = &updater.logs.take()[..] else { panic!("one line") };
-        assert!(line.starts_with("ASB cannot start its update: spawn "), "{line}");
+        assert!(line.starts_with("ASB cannot start its update: Cannot start "), "{line}");
         assert_eq!(crate::support::names(&updater.directory), ["state.json", "update.log"]);
     });
 }

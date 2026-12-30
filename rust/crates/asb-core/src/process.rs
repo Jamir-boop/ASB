@@ -1,69 +1,44 @@
-//! Other programs and processes: `execFile` of Node.js, the process start times, and PowerShell.
+//! Other programs and processes: the start of each one, `run_command`, the process start times, and PowerShell.
 
 use std::collections::HashMap;
-#[cfg(unix)]
-use std::ffi::OsString;
 use std::fmt;
-use std::fs::File;
 use std::io::{self, Read, Write};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::Builder;
 use std::time::{Duration, Instant};
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
-#[cfg(unix)]
-use indexmap::IndexMap;
 
-use crate::js;
-use crate::platform::{Env, Runtime, own_env, runtime};
+use crate::platform::{Env, own_env};
 use crate::program::for_thread;
-use crate::runtime_text::{self, CodedError, SystemError};
-use crate::text::Utf8Decoder;
+use crate::runtime_text::{CodedError, SystemError, uninterrupted};
 
 /// The stdin of a program.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Input<'a> {
-    /// An open pipe with no data and no end, as `execFile` has it. `execFileSync` closes it at once.
+    /// No data and an end at once.
     #[default]
-    Open,
-    /// No data and an end at once: `stdio: ['ignore', ...]` of `execFileSync`.
     Empty,
-    /// `child.stdin.end(text)`
     Text(&'a str),
 }
 
-/// The options of `execFile` that ASB uses.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RunOptions<'a> {
     /// The complete environment of the program; `None` for the environment of this process (`current_env`).
     pub env: Option<&'a Env>,
-    /// The working folder; `None` for the one of this process, and for `execFile` also an empty text. `execFileSync` starts nothing in an empty one.
+    /// The working folder; `None` or an empty text for the one of this process.
     pub cwd: Option<&'a str>,
     pub input: Input<'a>,
-    /// `stdio: [..., 'ignore']`: stderr is not read, so it has no limit and keeps nothing waiting.
+    /// stderr is not read, so it has no limit and keeps nothing waiting.
     pub ignore_stderr: bool,
-    /// Zero is no limit, as in Node.js.
+    /// `None` or zero is no limit.
     pub timeout: Option<Duration>,
-    /// The largest stdout and the largest stderr, in bytes of the decoded text. For `ErrorForm::ExecFileSync`, the largest sum of the two, in
-    /// bytes of the output.
+    /// The largest stdout and the largest stderr, in bytes.
     pub max_buffer: usize,
     /// Windows: no console window.
     pub windows_hide: bool,
-    pub errors: ErrorForm,
-}
-
-/// The call of the baseline, which decides the texts and codes of a `RunError`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ErrorForm {
-    /// `execFile` of Node.js.
-    #[default]
-    ExecFile,
-    /// `execFileSync` of Node.js: a time limit and too much output have the code of the system, and the time limit is also an error for a
-    /// program that ends well after it. An output over the limit keeps its last chunk.
-    ExecFileSync,
-    /// `execFile` in a Bridge process.
-    BunExecFile,
 }
 
 impl Default for RunOptions<'_> {
@@ -71,12 +46,11 @@ impl Default for RunOptions<'_> {
         Self {
             env: None,
             cwd: None,
-            input: Input::Open,
+            input: Input::Empty,
             ignore_stderr: false,
             timeout: None,
             max_buffer: 1024 * 1024,
             windows_hide: false,
-            errors: ErrorForm::ExecFile,
         }
     }
 }
@@ -102,13 +76,13 @@ pub enum RunEnd {
     TooMuchOutput,
 }
 
-/// The error that `execFile` gives, with the output until then.
+/// The error of `run_command`, with the output until then. The message never has the arguments or the input.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RunError {
     pub message: String,
     pub end: RunEnd,
     pub exit_code: Option<i32>,
-    /// The number of the signal that ended the program: 2 is `SIGINT`, 15 is `SIGTERM`.
+    /// The number of the signal that ended the program: 2 is `SIGINT`, 15 is `SIGTERM`. Windows has none.
     pub signal: Option<i32>,
     pub stdout: String,
     pub stderr: String,
@@ -125,164 +99,105 @@ impl std::error::Error for RunError {}
 /// Runs a program. `run_command` is the real one; tests give their own.
 pub type Runner<'a> = &'a (dyn Fn(&str, &[&str], &RunOptions) -> Result<RunOutput, RunError> + Sync);
 
-/// `execFile(program, args, options)`: runs a program without a shell and waits for its output.
+/// The text for a program that did not start.
+pub fn start_text(program: &str, error: &io::Error) -> String {
+    format!("Cannot start {program}: {error}")
+}
+
+/// Runs a program without a shell and waits for its output.
+///
+/// A program that ends well after the time limit is no error: kitty can have typed a message, and an error would send it a second time.
 pub fn run_command(program: &str, args: &[&str], options: &RunOptions) -> Result<RunOutput, RunError> {
-    if let Some(message) = refused_value(program, args, options) {
-        return Err(RunError { message, end: RunEnd::NotStarted, ..RunError::default() });
-    }
-    let lost_status = keeps_no_exit_status();
-    let mut child = start_with_pipes(program, args, options).map_err(|error| {
-        let code = error_code(&error);
-        let message = match options.errors {
-            ErrorForm::ExecFile => runtime_text::spawn_message(&error, program),
-            ErrorForm::ExecFileSync => format!("spawnSync {program} {code}"),
-            ErrorForm::BunExecFile => runtime_text::bun::spawn_message(&error, program),
-        };
+    let not_started = |error: io::Error| {
         let end = if error.kind() == io::ErrorKind::NotFound { RunEnd::NotFound } else { RunEnd::NotStarted };
-        RunError { message, end, ..RunError::default() }
-    })?;
-    let deadline = options.timeout.filter(|timeout| !timeout.is_zero()).map(|timeout| Instant::now() + timeout);
-    let sync = options.errors == ErrorForm::ExecFileSync;
-    // An open input stays open until the program ends: without `take`, a wait for the program closes it.
-    let (mut open_input, text) = match options.input {
-        Input::Text(text) => (None, Some(text)),
-        Input::Open if sync => (None, Some("")),
-        _ => (child.stdin.take(), None),
+        RunError { message: start_text(program, &error), end, ..RunError::default() }
     };
-    let mut output = Output::new(options.max_buffer, options.errors);
-    let (end, pipes) = exchange(&mut child, &mut open_input, text, &mut output, deadline, lost_status);
-    let mut killed = !matches!(end, End::Closed);
+    let mut child = start_with_pipes(program, args, options).map_err(not_started)?;
+    let deadline = options.timeout.filter(|timeout| !timeout.is_zero()).map(|timeout| Instant::now() + timeout);
+    let chunks = match exchange(&mut child, options.input) {
+        Ok(chunks) => chunks,
+        Err(error) => {
+            let _ = end_process(&mut child);
+            leave_running(child);
+            return Err(not_started(error));
+        }
+    };
+    let mut output = [Vec::new(), Vec::new()];
+    let mut limit = collect(&chunks, &mut output, deadline, options.max_buffer);
     // A program can close its output and go on: the time limit still applies.
     let ended = match deadline {
-        _ if killed => None,
+        _ if limit.is_some() => None,
         Some(deadline) => wait_until(&mut child, deadline).transpose(),
         None => Some(child.wait()),
     };
     let status = match ended {
         Some(status) => status,
         None => {
-            killed = true;
-            match end_and_close(&mut child, pipes, options.errors) {
-                Ok(()) => {}
-                Err(error) => {
-                    child.stdin = open_input.take();
-                    leave_running(child);
-                    let message = match options.errors {
-                        ErrorForm::BunExecFile => runtime_text::describe(error, "kill", None, None).to_string(),
-                        _ => runtime_text::call_message(&error, "kill"),
-                    };
-                    let run_end = end.of_run();
-                    let [stdout, stderr] = output.into_texts(&end);
-                    return Err(RunError { message, end: run_end, stdout, stderr, ..RunError::default() });
-                }
+            let end = *limit.get_or_insert(RunEnd::TimeLimit);
+            // Too much output closes the pipes. The time limit does not: a last write to a closed pipe would end the program with a signal.
+            let late_chunks = (end == RunEnd::TimeLimit).then_some(chunks);
+            if let Err(error) = end_process(&mut child) {
+                leave_running(child);
+                let message = format!("Cannot end {program}: {error}");
+                let [stdout, stderr] = output.map(text_of);
+                return Err(RunError { message, end, stdout, stderr, ..RunError::default() });
             }
-            child.wait()
+            let status = child.wait();
+            if let Some(chunks) = late_chunks {
+                // The pipes are at their end now, unless a child of the program still has them.
+                let end = Instant::now() + Duration::from_millis(100);
+                collect(&chunks, &mut output, Some(end), options.max_buffer);
+            }
+            status
         }
     };
-    let [stdout, stderr] = output.into_texts(&end);
-    if lost_status {
-        let message = runtime_text::bun::NO_EXIT_STATUS.message.into();
-        return Err(RunError { message, stdout, stderr, ..RunError::default() });
-    }
-    let (exit_code, signal) = status.as_ref().map_or((None, None), |status| exit_of(status, killed));
-    if sync && killed {
-        let code = if matches!(end, End::TooLong(_)) { "ENOBUFS" } else { "ETIMEDOUT" };
-        let message = format!("spawnSync {program} {code}");
-        return Err(RunError { message, end: end.of_run(), exit_code, signal, stdout, stderr });
-    }
-    if let End::TooLong(pipe) = end {
-        return Err(RunError {
-            message: format!("{} maxBuffer length exceeded", ["stdout", "stderr"][pipe]),
-            end: RunEnd::TooMuchOutput,
-            stdout,
-            stderr,
-            ..RunError::default()
-        });
-    }
-    // A program that ends well after the time limit is no error, as in Node.js.
-    if exit_code == Some(0) {
+    let [stdout, stderr] = output.map(text_of);
+    let end = limit.unwrap_or_default();
+    let (exit_code, signal) = status.as_ref().map_or((None, None), |status| exit_of(status, limit.is_some()));
+    if exit_code == Some(0) && end != RunEnd::TooMuchOutput {
         return Ok(RunOutput { stdout, stderr });
     }
-    let line: Vec<&str> = [program].iter().chain(args).copied().collect();
-    let line_break = if stderr.is_empty() && options.errors != ErrorForm::ExecFile { "" } else { "\n" };
-    let message = format!("Command failed: {}{line_break}{stderr}", line.join(" "));
-    let end = if killed { RunEnd::TimeLimit } else { RunEnd::Failed };
+    let message = match end {
+        RunEnd::TimeLimit => format!("{program} did not end in time."),
+        RunEnd::TooMuchOutput => format!("{program} gave too much output."),
+        _ => {
+            let reason = match (stderr.trim(), exit_code, signal) {
+                ("", Some(code), _) => format!("exit code {code}"),
+                ("", _, Some(signal)) => format!("signal {signal}"),
+                ("", ..) => status.map_or_else(|error| error.to_string(), |status| status.to_string()),
+                (text, ..) => text.to_owned(),
+            };
+            format!("{program} failed: {reason}")
+        }
+    };
     Err(RunError { message, end, exit_code, signal, stdout, stderr })
 }
 
-/// The signal, and the end of the pipes that are still open at a limit. A program that writes after it gets SIGPIPE.
-fn end_and_close(child: &mut Child, pipes: Vec<File>, errors: ErrorForm) -> io::Result<()> {
-    // Not between the signal and the close, because a start can take longer than the program.
-    let _starts = hold_starts();
-    match errors {
-        ErrorForm::ExecFile => {
-            drop(pipes);
-            end_process(child)
-        }
-        ErrorForm::ExecFileSync => {
-            // The second try, after which `execFileSync` waits for the program in each case.
-            let _ = end_process(child).or_else(|_| child.kill());
-            drop(pipes);
-            Ok(())
-        }
-        ErrorForm::BunExecFile => {
-            end_process(child)?;
-            // Bun waits some 0.1 ms here, and often sends a second signal in this time. Its callers in the Bridge (`kitty`, `ss`, `tmux`) use only
-            // the output of a program that ended well, so nothing shows this.
-            drop(pipes);
-            Ok(())
-        }
-    }
-}
-
-/// The text of the `TypeError` for an empty program name or a NUL, which no system call can take. The checks have the order of Node.js.
-fn refused_value(program: &str, args: &[&str], options: &RunOptions) -> Option<String> {
-    let refused = |name: &str, needs: &str, value: &str| Some(runtime_text::refused_value(name, needs, value));
-    const TEXT: &str = "must be a string without null bytes";
-    let has_nul = |text: &&str| text.contains('\0');
-    if has_nul(&program) {
-        return refused("file", TEXT, program);
-    }
-    if program.is_empty() {
-        return refused("file", "cannot be empty", program);
-    }
-    if let Some(index) = args.iter().position(has_nul) {
-        return refused(&format!("args[{index}]"), TEXT, args[index]);
-    }
-    if let Some(cwd) = options.cwd.filter(has_nul) {
-        let types = if runtime() == Runtime::Bun { "string or Uint8Array" } else { "string, Uint8Array, or URL" };
-        return refused("options.cwd", &format!("must be a {types} without null bytes"), cwd);
-    }
-    options.env.into_iter().flatten().find_map(|(name, value)| {
-        let bad = [name.as_str(), value].into_iter().find(has_nul)?;
-        refused(&format!("options.env['{name}']"), TEXT, bad)
-    })
+fn text_of(bytes: Vec<u8>) -> String {
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn start_with_pipes(program: &str, args: &[&str], options: &RunOptions) -> io::Result<Child> {
-    let env =
-        options.env.map_or_else(own_env, |env| env.iter().map(|(name, value)| (name.into(), value.into())).collect());
     let mut command = Command::new(program);
-    command.args(args).env_clear().envs(&env);
-    if let Some(cwd) = options.cwd.filter(|cwd| !cwd.is_empty() || options.errors == ErrorForm::ExecFileSync) {
+    command.args(args).env_clear();
+    match options.env {
+        Some(env) => command.envs(env),
+        None => command.envs(own_env()),
+    };
+    if let Some(cwd) = options.cwd.filter(|cwd| !cwd.is_empty()) {
         command.current_dir(cwd);
-    }
-    #[cfg(unix)]
-    if options.errors == ErrorForm::BunExecFile {
-        // Bun looks for the file itself.
-        let file = find_program(program, options).ok_or(io::ErrorKind::NotFound)?;
-        run_file(&mut command, &file, program, args, &env)?;
     }
     #[cfg(windows)]
     if options.windows_hide {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    start_with(&mut command, |command| command, |command| spawn_with_pipes(command, options))
+    command.stdin(if options.input == Input::Empty { Stdio::null() } else { Stdio::piped() });
+    command.stdout(Stdio::piped()).stderr(if options.ignore_stderr { Stdio::null() } else { Stdio::piped() });
+    start(&mut command)
 }
 
-/// One start at a time, as in Node.js. A new process has a copy of each open file of ASB until its `exec`: without this lock, it could hold the end
-/// of an output that ASB closes at a time limit, and the program there would write into it with no error.
+/// One start at a time. A new process has a copy of each open file and socket of ASB until its `exec` (`wait_for_starts`).
 static STARTS: Mutex<()> = Mutex::new(());
 
 fn hold_starts() -> MutexGuard<'static, ()> {
@@ -294,13 +209,10 @@ pub fn wait_for_starts() {
     drop(hold_starts());
 }
 
-/// Starts a program: the one place for each start, also of a detached one. It gets the signals and files that Node.js or Bun gives. `run_command` is
-/// for a program with output; `start_with` is for tokio.
+/// Starts a program: the one place for each start, also of a detached one. It gets the usual signals and none of the open files of ASB. `run_command`
+/// is for a program with output; `start_with` is for tokio.
 ///
-/// In a Bridge process whose parent ignores SIGCHLD, each wait for the program gives the error ECHILD when it ends, as in Bun. The text is
-/// `runtime_text::bun::NO_EXIT_STATUS`.
-///
-/// A script without a `#!` line runs with the shell, as in Node.js. This step is in the `execvp` of glibc and not in the one of musl.
+/// A script without a `#!` line runs with the shell. This step is in the `execvp` of glibc and not in the one of musl.
 pub fn start(command: &mut Command) -> io::Result<Child> {
     start_with(command, |command| command, Command::spawn)
 }
@@ -313,178 +225,33 @@ pub fn start_with<C, T>(
 ) -> io::Result<T> {
     prepare_child(as_std(command));
     let _starts = hold_starts();
-    // A Bridge process, or one without `program::start`, can have an ignored SIGCHLD from its parent. Then the system keeps no exit status, and std
-    // panics for a program that does not start.
+    // ASB can have an ignored SIGCHLD from its parent. Then the system keeps no exit status, and std panics for a program that does not start.
     #[cfg(unix)]
-    let ignored = stop_ignoring(libc::SIGCHLD);
-    let started = spawn(command);
-    #[cfg(unix)]
-    if ignored && runtime() == Runtime::Bun {
-        ignore_children();
-    }
-    started
+    stop_ignoring(libc::SIGCHLD);
+    spawn(command)
 }
 
-/// A Bridge process whose parent ignores SIGCHLD.
-#[cfg(unix)]
-fn keeps_no_exit_status() -> bool {
-    // During a start, SIGCHLD is not ignored.
-    runtime() == Runtime::Bun && {
-        let _starts = hold_starts();
-        action_of(libc::SIGCHLD) == Some(libc::SIG_IGN)
-    }
-}
-
-#[cfg(not(unix))]
-fn keeps_no_exit_status() -> bool {
-    false
-}
-
-/// Ignores SIGCHLD again after a start, also for a program that ended before this. A handler that tokio installed at the start stays.
+/// Gives an ignored signal its default action. A handler stays.
 #[cfg(unix)]
 #[allow(unsafe_code)]
-fn ignore_children() {
-    use rustix::process::{WaitOptions, wait};
-    if action_of(libc::SIGCHLD) == Some(libc::SIG_DFL) {
-        // It installs no handler.
-        unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
-        while let Ok(Some(_)) = wait(WaitOptions::NOHANG) {}
-    }
-}
-
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn action_of(signal: libc::c_int) -> Option<libc::sighandler_t> {
-    // No used crate has a safe form of this call. It only writes `action`.
+pub(crate) fn stop_ignoring(signal: libc::c_int) {
+    // No used crate has a safe form of these calls. The first one only writes `action`, and the second one installs no handler.
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
-        (libc::sigaction(signal, std::ptr::null(), &mut action) == 0).then_some(action.sa_sigaction)
-    }
-}
-
-/// Gives an ignored signal its default action, and tells if it was ignored. A handler stays.
-#[cfg(unix)]
-#[allow(unsafe_code)]
-pub(crate) fn stop_ignoring(signal: libc::c_int) -> bool {
-    let ignored = action_of(signal) == Some(libc::SIG_IGN);
-    if ignored {
-        // It installs no handler.
-        unsafe { libc::signal(signal, libc::SIG_DFL) };
-    }
-    ignored
-}
-
-/// The file that Bun finds for a program name. An empty folder in `PATH` does not count.
-#[cfg(unix)]
-fn find_program(program: &str, options: &RunOptions) -> Option<String> {
-    use crate::platform::{Platform, current_env};
-    if program.contains('/') {
-        return Some(program.to_owned());
-    }
-    let env = options.env.cloned().unwrap_or_else(current_env);
-    let search_path = env.get("PATH").map(String::as_str).filter(|path| !path.is_empty()).unwrap_or("/bin:/usr/bin");
-    // Bun does not make the path simple: a script sees `/x/./program` as its own name.
-    let join = |folder: &str, name: &str| format!("{}/{name}", folder.strip_suffix('/').unwrap_or(folder));
-    let folders = search_path.split(crate::path::DELIMITER).filter(|folder| !folder.is_empty());
-    let mut files = folders.filter_map(|folder| {
-        if folder.starts_with('/') {
-            return Some(join(folder, program));
+        if libc::sigaction(signal, std::ptr::null(), &mut action) == 0 && action.sa_sigaction == libc::SIG_IGN {
+            libc::signal(signal, libc::SIG_DFL);
         }
-        // Not `path::current_dir`, which keeps its first answer: this search is no `process.cwd()`.
-        let cwd = match options.cwd {
-            Some(cwd) if cwd.starts_with('/') => cwd.to_owned(),
-            cwd => crate::path::resolve(&crate::path::system_dir().ok()?, cwd.as_slice()),
-        };
-        Some(join(&join(&cwd, folder), program))
-    });
-    files.find(|file| crate::platform_paths::executable_file(file, Platform::CURRENT).unwrap_or(false))
-}
-
-/// The start of `execFile` in Bun, which has no shell for a script without a `#!` line. The program gets `program` as its own name.
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn run_file(
-    command: &mut Command,
-    file: &str,
-    program: &str,
-    args: &[&str],
-    env: &IndexMap<OsString, OsString>,
-) -> io::Result<()> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::process::CommandExt;
-
-    let file = CString::new(file)?;
-    let args = [program].iter().chain(args).map(|arg| CString::new(*arg)).collect::<Result<Vec<_>, _>>()?;
-    let env = env.iter().map(|(name, value)| CString::new([name.as_bytes(), b"=", value.as_bytes()].concat()));
-    let env = env.collect::<Result<Vec<_>, _>>()?;
-    // The lists of `execve`. The addresses stay good, because the closure also owns the texts.
-    let list = |texts: &[CString]| texts.iter().map(|text| text.as_ptr() as usize).chain([0]).collect::<Vec<_>>();
-    let lists = [list(&args), list(&env)];
-    let runtime = runtime();
-    let bun_mask = (runtime == Runtime::Bun).then(crate::program::inherited_signal_mask).flatten();
-    // std has only `execvp`. `execve` is async-signal-safe, and the closure allocates nothing.
-    unsafe {
-        command.pre_exec(move || {
-            let _texts = (&args, &env);
-            prepare_process(runtime, bun_mask);
-            libc::execve(file.as_ptr(), lists[0].as_ptr().cast(), lists[1].as_ptr().cast());
-            Err(io::Error::last_os_error())
-        });
     }
-    Ok(())
-}
-
-/// `stdio: 'pipe'` of Node.js: a socket pair, and a program can see the difference in `/dev/stdout`. The first end is the one of ASB.
-#[cfg(unix)]
-pub fn pipe_of_node() -> io::Result<(std::os::unix::net::UnixStream, Stdio)> {
-    let (own, child) = std::os::unix::net::UnixStream::pair()?;
-    Ok((own, std::os::fd::OwnedFd::from(child).into()))
-}
-
-/// `stdio: 'ignore'` of Node.js for an output: a program can also read the null device there.
-pub fn ignored_output() -> io::Result<Stdio> {
-    #[cfg(unix)]
-    return std::fs::File::options().read(true).write(true).open("/dev/null").map(Stdio::from);
-    #[cfg(not(unix))]
-    Ok(Stdio::null())
-}
-
-/// `spawn` with the three `pipe`s of Node.js.
-#[cfg(unix)]
-fn spawn_with_pipes(command: &mut Command, options: &RunOptions) -> io::Result<Child> {
-    use std::os::fd::OwnedFd;
-
-    let ((stdin, child_stdin), (stdout, child_stdout), (stderr, child_stderr)) =
-        (pipe_of_node()?, pipe_of_node()?, pipe_of_node()?);
-    let (empty_input, no_stderr) = (options.input == Input::Empty, options.ignore_stderr);
-    command.stdin(if empty_input { Stdio::null() } else { child_stdin }).stdout(child_stdout);
-    command.stderr(if no_stderr { ignored_output()? } else { child_stderr });
-    let mut child = command.spawn()?;
-    child.stdin = (!empty_input).then(|| OwnedFd::from(stdin).into());
-    child.stdout = Some(OwnedFd::from(stdout).into());
-    child.stderr = (!no_stderr).then(|| OwnedFd::from(stderr).into());
-    // The end of `command` closes the ends of the program.
-    Ok(child)
-}
-
-#[cfg(not(unix))]
-fn spawn_with_pipes(command: &mut Command, options: &RunOptions) -> io::Result<Child> {
-    let stdin = if options.input == Input::Empty { Stdio::null() } else { Stdio::piped() };
-    let stderr = if options.ignore_stderr { Stdio::null() } else { Stdio::piped() };
-    command.stdin(stdin).stdout(Stdio::piped()).stderr(stderr).spawn()
 }
 
 /// The signals and files of a new program. It also makes std use `execvp`.
 #[cfg(unix)]
 #[allow(unsafe_code)]
 fn prepare_child(command: &mut Command) {
-    let runtime = runtime();
-    let bun_mask = (runtime == Runtime::Bun).then(crate::program::inherited_signal_mask).flatten();
     // `prepare_process` is async-signal-safe.
     unsafe {
-        std::os::unix::process::CommandExt::pre_exec(command, move || {
-            prepare_process(runtime, bun_mask);
+        std::os::unix::process::CommandExt::pre_exec(command, || {
+            prepare_process();
             Ok(())
         });
     }
@@ -496,45 +263,22 @@ fn prepare_child(_command: &mut Command) {}
 /// Runs in the new process between `fork` and `exec`, where only async-signal-safe calls are allowed. It allocates nothing and takes no lock.
 #[cfg(unix)]
 #[allow(unsafe_code)]
-fn prepare_process(runtime: Runtime, bun_mask: Option<libc::sigset_t>) {
+fn prepare_process() {
     // No used crate has a safe form of these calls for this moment.
     unsafe {
-        // A signal that ASB ignores (`nohup`) or blocks would stay so. In Bun, a blocked one does. The numbers of libuv: the ones above belong to the
-        // C library. The call fails for SIGKILL and SIGSTOP.
+        // A signal that ASB ignores (`nohup`) or blocks would stay so. The numbers above 31 belong to the C library. The call fails for SIGKILL and
+        // SIGSTOP.
         for number in 1..32 {
             libc::signal(number, libc::SIG_DFL);
         }
-        if runtime == Runtime::Node {
-            let mut none: libc::sigset_t = std::mem::zeroed();
-            libc::sigemptyset(&mut none);
-            libc::pthread_sigmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
-        } else if let Some(mask) = bun_mask {
-            libc::pthread_sigmask(libc::SIG_SETMASK, &mask, std::ptr::null_mut());
-        }
+        let mut none: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut none);
+        libc::pthread_sigmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
     }
-    // Files that ASB got from its own parent stay with ASB. The loop of libuv ends at the first closed number above 15. Bun gives no file at all.
-    match runtime {
-        Runtime::Node => close_files_at_exec(15),
-        Runtime::Bun => close_each_file_at_exec(),
+    // Files that ASB got from its own parent stay with ASB.
+    if !close_all_at_exec() {
+        close_files_at_exec(15);
     }
-}
-
-/// Runs between `fork` and `exec`, as `prepare_process`.
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn close_each_file_at_exec() {
-    if close_all_at_exec() {
-        return;
-    }
-    // It only writes `limit`.
-    let limit = unsafe {
-        let mut limit: libc::rlimit = std::mem::zeroed();
-        libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit);
-        limit.rlim_cur
-    };
-    // shortcut: a file that ASB inherits with a number above 65,535 stays open on Linux before 5.11 and on macOS; walk to the limit if a parent has so
-    // many files. The limit there can be 1,000 times larger.
-    close_files_at_exec(limit.min(1 << 16) as libc::c_int);
 }
 
 /// The files from 3 to `last`, and the open ones directly after it.
@@ -569,287 +313,75 @@ fn exit_of(status: &ExitStatus, _killed: bool) -> (Option<i32>, Option<i32>) {
     (status.code(), status.signal())
 }
 
-/// Windows has no signals: Node.js gives the one of its own `kill`.
+/// Windows gives a program that ASB ended the exit code 1, which is not its own one.
 #[cfg(not(unix))]
 fn exit_of(status: &ExitStatus, killed: bool) -> (Option<i32>, Option<i32>) {
-    if killed { (None, Some(15)) } else { (status.code(), None) }
+    (status.code().filter(|code| !killed || *code == 0), None)
 }
 
-/// The text of stdout and of stderr.
-struct Output {
-    texts: [String; 2],
-    lengths: [usize; 2],
-    decoders: [Utf8Decoder; 2],
-    limit: usize,
-    /// `execFileSync` counts the bytes and decodes them only at the end.
-    errors: ErrorForm,
-    bytes: [Vec<u8>; 2],
-    /// The chunk that is over the limit. Its copy waits until after the signal, which must reach a program that ends directly after its last write.
-    last: Vec<u8>,
-}
-
-/// Why the read of the output ended.
-enum End {
-    /// The program closed both pipes and took its input.
-    Closed,
-    TimeLimit,
-    /// The pipe with this index is over the limit.
-    TooLong(usize),
-}
-
-impl End {
-    fn of_run(&self) -> RunEnd {
-        if matches!(self, Self::TooLong(_)) { RunEnd::TooMuchOutput } else { RunEnd::TimeLimit }
-    }
-}
-
-impl Output {
-    fn new(limit: usize, errors: ErrorForm) -> Self {
-        Self {
-            texts: Default::default(),
-            lengths: [0; 2],
-            decoders: Default::default(),
-            limit,
-            errors,
-            bytes: Default::default(),
-            last: Vec::new(),
-        }
-    }
-
-    /// The most bytes of the next read of a pipe that gave `length` bytes until now. `execFileSync` fills one buffer after the other, so its last
-    /// chunk over the limit is never longer than the rest of a buffer.
-    fn room(&self) -> fn(usize) -> usize {
-        if self.errors == ErrorForm::ExecFileSync { |length| CHUNK - length % CHUNK } else { |_| CHUNK }
-    }
-
-    /// Adds the first `size` bytes of `buffer`; 0 is the end of the pipe. At an error, `buffer` can be empty.
-    fn add(&mut self, pipe: usize, buffer: &mut Vec<u8>, size: usize) -> Result<(), End> {
-        if self.errors == ErrorForm::ExecFileSync {
-            self.lengths[pipe] += size;
-            if self.lengths.iter().sum::<usize>() > self.limit {
-                buffer.truncate(size);
-                self.last = std::mem::take(buffer);
-                return Err(End::TooLong(pipe));
-            }
-            self.bytes[pipe].extend_from_slice(&buffer[..size]);
-            return Ok(());
-        }
-        let chunk = &buffer[..size];
-        let decoder = &mut self.decoders[pipe];
-        let text = if chunk.is_empty() { decoder.finish() } else { decoder.push(chunk) };
-        let room = self.limit - self.lengths[pipe];
-        self.lengths[pipe] += text.len();
-        if text.len() <= room {
-            self.texts[pipe].push_str(&text);
-            return Ok(());
-        }
-        // As in Node.js: the length is in bytes, and the cut is in UTF-16 units.
-        self.texts[pipe].push_str(&js::utf16_slice(&text, 0, Some(room as isize)));
-        Err(End::TooLong(pipe))
-    }
-
-    fn into_texts(mut self, end: &End) -> [String; 2] {
-        if let End::TooLong(pipe) = end {
-            self.bytes[*pipe].append(&mut self.last);
-        }
-        match self.errors {
-            ErrorForm::ExecFileSync => self.bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
-            _ => self.texts,
-        }
-    }
-}
-
-/// The same size as a read of Node.js.
-const CHUNK: usize = 64 * 1024;
-
-/// How often to look for the end of the program where the system cannot tell it.
-const END_CHECK: Duration = Duration::from_millis(10);
-
-/// Reads both output pipes and writes the input at the same time, so that no full pipe stops the program. When the program ends, its input
-/// closes at once: a child of the program can still wait for it, and keep an output open. With `lost_status`, the end of the program is also the end
-/// of the read. It also gives the pipes that are still open.
-#[cfg(unix)]
-fn exchange(
-    child: &mut Child,
-    open_input: &mut Option<ChildStdin>,
-    input: Option<&str>,
-    output: &mut Output,
-    deadline: Option<Instant>,
-    lost_status: bool,
-) -> (End, Vec<File>) {
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    #[cfg(target_os = "linux")]
-    use rustix::process::Pid;
-    use std::os::fd::OwnedFd;
-
-    let mut pipes = [child.stdout.take().map(OwnedFd::from), child.stderr.take().map(OwnedFd::from)]
-        .map(|pipe| pipe.map(File::from));
-    let mut writer = input.and_then(|text| Some((child.stdin.take()?, text.as_bytes())));
-    if let Some((stdin, _)) = &writer {
-        // A write must not wait: the program can wait for a read of its output.
-        let _ = rustix::io::ioctl_fionbio(stdin, true);
-    }
-    #[cfg(target_os = "linux")]
-    let ended = rustix::process::pidfd_open(Pid::from_child(child), rustix::process::PidfdFlags::empty()).ok();
-    // macOS, and Linux before 5.3.
-    #[cfg(not(target_os = "linux"))]
-    let ended: Option<OwnedFd> = None;
-    let room = output.room();
-    let mut buffer = vec![0; CHUNK];
-    let mut has_ended = false;
-    let end = 'exchange: loop {
-        if pipes.iter().all(Option::is_none) && writer.is_none() {
-            break End::Closed;
-        }
-        let mut left = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
-        if left == Some(Duration::ZERO) {
-            break End::TimeLimit;
-        }
-        let needs_end = lost_status || open_input.is_some() || writer.is_some();
-        if needs_end && ended.is_none() {
-            left = Some(left.map_or(END_CHECK, |left| left.min(END_CHECK)));
-        }
-        let mut waiting = Vec::with_capacity(4);
-        waiting.extend(pipes.iter().flatten().map(|pipe| PollFd::new(pipe, PollFlags::IN)));
-        waiting.extend(writer.iter().map(|(stdin, _)| PollFd::new(stdin, PollFlags::OUT)));
-        waiting.extend(ended.iter().filter(|_| needs_end).map(|ended| PollFd::new(ended, PollFlags::IN)));
-        let left = left.and_then(|left| Timespec::try_from(left).ok());
-        match poll(&mut waiting, left.as_ref()) {
-            Ok(_) | Err(rustix::io::Errno::INTR) => {}
-            Err(_) => break End::Closed,
-        }
-        let mut has_output = false;
-        let mut ready = waiting.iter().map(|pipe| !pipe.revents().is_empty()).collect::<Vec<_>>().into_iter();
-        for (index, place) in pipes.iter_mut().enumerate() {
-            let Some(pipe) = place else { continue };
-            if ready.next() != Some(true) {
-                continue;
-            }
-            has_output = true;
-            let size = match pipe.read(&mut buffer[..room(output.bytes[index].len())]) {
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                result => result.unwrap_or(0),
-            };
-            if let Err(end) = output.add(index, &mut buffer, size) {
-                break 'exchange end;
-            }
-            if size == 0 {
-                *place = None;
-            }
-        }
-        if let Some((stdin, rest)) = &mut writer
-            && ready.next() == Some(true)
-        {
-            match stdin.write(rest) {
-                Ok(size) => *rest = &rest[size..],
-                Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => {}
-                // The program does not read its input to the end.
-                Err(_) => *rest = &[],
-            }
-            if rest.is_empty() {
-                writer = None;
-            }
-        }
-        // The program ended before this `poll`, so there is no later output of it.
-        if lost_status && has_ended && !has_output {
-            break End::Closed;
-        }
-        // An error is also an end: another part of the process took the exit status.
-        if needs_end && !matches!(child.try_wait(), Ok(None)) {
-            has_ended = true;
-            // With `lost_status`, a child of the program must not answer to a closed input before the last read.
-            if !lost_status {
-                *open_input = None;
-                writer = None;
-            }
-        }
-    };
-    if matches!(end, End::Closed) {
-        return (end, Vec::new());
-    }
-    let input = writer.map(|(stdin, _)| File::from(OwnedFd::from(stdin)));
-    (end, pipes.into_iter().flatten().chain(input).collect())
-}
-
-/// Windows cannot wait for several pipes at once, so each one has a thread, which also closes it.
-#[cfg(not(unix))]
-fn exchange(
-    child: &mut Child,
-    open_input: &mut Option<ChildStdin>,
-    input: Option<&str>,
-    output: &mut Output,
-    deadline: Option<Instant>,
-    _lost_status: bool,
-) -> (End, Vec<File>) {
-    use std::sync::mpsc;
-
-    let room = output.room();
-    let (sender, receiver) = mpsc::channel();
-    // Without a thread, the program ends with an error as at its time limit.
-    const NO_THREAD: (End, Vec<File>) = (End::TimeLimit, Vec::new());
+/// Reads both output pipes and writes the input at the same time, so that no full pipe stops the program. Each pipe has a thread, which also closes it.
+/// The result gives the parts of stdout (0) and stderr (1), and its end is the end of both.
+fn exchange(child: &mut Child, input: Input) -> io::Result<Receiver<(usize, Vec<u8>)>> {
+    let (sender, chunks) = channel();
     let pipes: [Option<Box<dyn Read + Send>>; 2] =
         [child.stdout.take().map(|pipe| Box::new(pipe) as _), child.stderr.take().map(|pipe| Box::new(pipe) as _)];
     for (index, pipe) in pipes.into_iter().enumerate() {
-        let sender = sender.clone();
+        let (Some(mut pipe), sender) = (pipe, sender.clone()) else { continue };
         let read = move || {
-            let Some(mut pipe) = pipe else { return };
-            let mut buffer = vec![0; CHUNK];
-            let mut length = 0;
-            loop {
-                let size = pipe.read(&mut buffer[..room(length)]).unwrap_or(0);
-                length += size;
-                if sender.send((index, buffer[..size].to_vec())).is_err() || size == 0 {
+            let mut buffer = vec![0; 64 * 1024];
+            while let Ok(size @ 1..) = uninterrupted(|| pipe.read(&mut buffer)) {
+                if sender.send((index, buffer[..size].to_vec())).is_err() {
                     return;
                 }
             }
         };
-        if Builder::new().spawn(for_thread(read)).is_err() {
-            return NO_THREAD;
-        }
+        Builder::new().spawn(for_thread(read))?;
     }
-    drop(sender);
-    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+    if let Input::Text(text) = input
+        && let Some(mut stdin) = child.stdin.take()
+    {
         let text = text.to_owned();
         // A program that does not read its input to the end is no error.
-        let write = move || drop(stdin.write_all(text.as_bytes()));
-        if Builder::new().spawn(for_thread(write)).is_err() {
-            return NO_THREAD;
-        }
+        Builder::new().spawn(for_thread(move || drop(stdin.write_all(text.as_bytes()))))?;
     }
+    Ok(chunks)
+}
+
+/// Fills `output` until both pipes end (`None`) or until a limit, with at most `largest` bytes of each one.
+fn collect(
+    chunks: &Receiver<(usize, Vec<u8>)>,
+    output: &mut [Vec<u8>; 2],
+    deadline: Option<Instant>,
+    largest: usize,
+) -> Option<RunEnd> {
     loop {
         let left = deadline.map_or(Duration::MAX, |deadline| deadline.saturating_duration_since(Instant::now()));
         if left.is_zero() {
-            return (End::TimeLimit, Vec::new());
+            return Some(RunEnd::TimeLimit);
         }
-        if open_input.is_some() && !matches!(child.try_wait(), Ok(None)) {
-            *open_input = None;
-        }
-        match receiver.recv_timeout(if open_input.is_some() { left.min(END_CHECK) } else { left }) {
-            Ok((index, mut chunk)) => {
-                let size = chunk.len();
-                if let Err(end) = output.add(index, &mut chunk, size) {
-                    return (end, Vec::new());
+        match chunks.recv_timeout(left) {
+            Ok((index, chunk)) => {
+                let bytes = &mut output[index];
+                let room = largest - bytes.len();
+                bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                if chunk.len() > room {
+                    return Some(RunEnd::TooMuchOutput);
                 }
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => return (End::Closed, Vec::new()),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return None,
+            Err(RecvTimeoutError::Timeout) => {}
         }
     }
 }
 
-/// SIGTERM, as `child.kill()` in Node.js. A program that has just ended is no error, also when the system has already removed it (ESRCH: the parent of
-/// a Bridge process ignores SIGCHLD). With EPERM (an opener that became a program of another user), the
-/// runtimes give the error of `kill` at once and do not wait: see `leave_running`.
+/// SIGTERM. A program that has just ended is no error. With EPERM (an opener that became a program of another user), do not wait: see `leave_running`.
 #[cfg(unix)]
 pub(crate) fn end_process(child: &mut Child) -> io::Result<()> {
     // The PID of a program that has ended can belong to another one.
     if !matches!(child.try_wait(), Ok(None)) {
         return Ok(());
     }
-    match rustix::process::kill_process(rustix::process::Pid::from_child(child), rustix::process::Signal::TERM) {
-        Err(rustix::io::Errno::SRCH) => Ok(()),
-        result => Ok(result?),
-    }
+    Ok(rustix::process::kill_process(rustix::process::Pid::from_child(child), rustix::process::Signal::TERM)?)
 }
 
 #[cfg(not(unix))]
@@ -857,20 +389,10 @@ pub(crate) fn end_process(child: &mut Child) -> io::Result<()> {
     child.kill()
 }
 
-/// For a program that ASB may not end: nobody waits for it, and a thread takes its exit status when it ends.
-pub(crate) fn leave_running(child: Child) {
-    let child = Arc::new(Mutex::new(child));
-    let own = child.clone();
-    let wait = move || {
-        let mut child = own.lock().unwrap_or_else(PoisonError::into_inner);
-        let input = child.stdin.take();
-        let _ = child.wait();
-        drop(input);
-    };
-    if Builder::new().spawn(for_thread(wait)).is_err() {
-        // Its input stays open without a thread too, and the system takes the exit status when ASB ends.
-        std::mem::forget(child);
-    }
+/// For a program that ASB may not end: nobody waits for it, and a thread takes its exit status when it ends. Without a thread, the system takes it
+/// when ASB ends.
+pub(crate) fn leave_running(mut child: Child) {
+    let _ = Builder::new().spawn(for_thread(move || child.wait()));
 }
 
 pub(crate) fn wait_until(child: &mut Child, deadline: Instant) -> io::Result<Option<ExitStatus>> {
@@ -899,7 +421,7 @@ pub fn error_code(error: &io::Error) -> String {
     if let Some(number) = error.raw_os_error() {
         #[cfg(unix)]
         return errno_name(number)
-            .or_else(|| bun_errno_name(number).filter(|_| runtime() == Runtime::Bun))
+            .or_else(|| bun_errno_name(number).filter(|_| crate::platform::runtime() == crate::platform::Runtime::Bun))
             // An account or name service module can give each number: -5 is `Unknown system error 5`.
             .map_or_else(|| format!("Unknown system error {}", -i64::from(number)), str::to_owned);
         #[cfg(not(unix))]

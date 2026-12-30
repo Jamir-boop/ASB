@@ -426,6 +426,10 @@ fn a_source_app_stays_alive_after_the_opener_exits() {
     });
 }
 
+fn not_found() -> std::io::Error {
+    std::io::Error::from_raw_os_error(2)
+}
+
 /// `app-sources`: the opener half.
 #[test]
 fn source_spawn_errors_and_missing_launchers_are_the_errors_of_the_open() {
@@ -433,7 +437,7 @@ fn source_spawn_errors_and_missing_launchers_are_the_errors_of_the_open() {
     let program = at(&folder, "codex-personal");
     write(&program, "#!/made-up/missing-interpreter\n", 0o755);
     let open = || open_with(real_start(&at(&folder, "")), None, &row(&codex()), &launcher(&program));
-    assert_eq!(open(), error(&format!("spawn {program} ENOENT")));
+    assert_eq!(open(), error(&format!("Cannot start {program}: {}", not_found())));
     fs::remove_file(&program).unwrap();
     assert!(open().unwrap_err().0.contains("existing executable"));
 }
@@ -613,9 +617,9 @@ fn a_local_opencode_row_opens_in_a_new_kitty_window_only_with_kitty_and_opencode
         Opener::new(closed_tools(Platform::Linux, &Env::new(), &calls), Box::new(move || ready(Err(failed()))));
     assert_eq!(run(opener.open(&row(&base), OpenRequest::default())), error("made-up"));
     let mut tools = closed_tools(Platform::Linux, &Env::new(), &calls);
-    tools.start = Box::new(|_, _, _| Err(std::io::Error::from_raw_os_error(2)));
+    tools.start = Box::new(|_, _, _| Err(not_found()));
     let result = open_with(tools, programs(), &row(&base), &OpenRequest::default());
-    assert_eq!(result, error("spawn /usr/bin/kitty ENOENT"));
+    assert_eq!(result, error(&format!("Cannot start /usr/bin/kitty: {}", not_found())));
 }
 
 /// The tools with the made-up kitty 300 and its process 400 (start 4377321).

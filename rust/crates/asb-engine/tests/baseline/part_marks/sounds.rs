@@ -425,7 +425,7 @@ fn the_player_falls_back_to_paplay_and_reports_one_line_when_no_player_exists() 
         let refused = System::new(Linux, "/sounds/", |_| Some(io::ErrorKind::PermissionDenied));
         refused.play(Sound::Done).await;
         refused.play(Sound::Done).await;
-        assert_eq!(refused.log.take(), ["ASB cannot play a sound with pw-play: spawn pw-play EACCES"]);
+        assert_eq!(refused.log.take(), ["ASB cannot play a sound. Cannot start pw-play: permission denied"]);
     });
 }
 
@@ -545,7 +545,7 @@ fn the_win32_player_reports_windows_powershell_once_when_it_is_missing() {
         refused.play(Sound::Done).await;
         refused.play(Sound::Done).await;
         assert_eq!(refused.count(), 2);
-        assert_eq!(refused.log.take(), ["ASB cannot play a sound with powershell.exe: spawn powershell.exe EACCES"]);
+        assert_eq!(refused.log.take(), ["ASB cannot play a sound. Cannot start powershell.exe: permission denied"]);
     });
 }
 

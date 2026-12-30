@@ -180,12 +180,9 @@ pub(crate) fn print(pid: u32, text: &str) {
     output.write_all(text.as_bytes()).unwrap();
 }
 
-/// What `spawn` of Node.js gives for `['pipe', 'pipe', 'ignore']`: two sockets, and the null device for read and write.
-fn has_files_of_node(pid: u32) -> bool {
-    let link = |file: u8| fs::read_link(format!("/proc/{pid}/fd/{file}")).unwrap().to_str().unwrap().to_owned();
-    let info = fs::read_to_string(format!("/proc/{pid}/fdinfo/2")).unwrap();
-    let flags = info.lines().find_map(|line| line.strip_prefix("flags:")).unwrap().trim();
-    [0, 1].iter().all(|file| link(*file).starts_with("socket:")) && link(2) == "/dev/null" && flags.ends_with('2')
+/// The native input of a message goes only to a program whose stdin is a socket, not a normal pipe.
+fn stdin_is_a_socket(pid: u32) -> bool {
+    fs::read_link(format!("/proc/{pid}/fd/0")).unwrap().to_str().unwrap().starts_with("socket:")
 }
 
 pub(crate) const INIT: &str = "{\"type\":\"system\",\"subtype\":\"init\"}\n";
@@ -375,7 +372,7 @@ fn a_wake_starts_the_pinned_binary_with_a_clean_env_and_the_row_flags_and_ends_a
         assert_eq!(cmdline(pid), wanted);
         let cwd = fs::read_link(format!("/proc/{pid}/cwd")).unwrap();
         assert_eq!(cwd, fs::canonicalize(place.at("work")).unwrap());
-        assert!(has_files_of_node(pid));
+        assert!(stdin_is_a_socket(pid));
         // The environment of the start: only here is the key.
         let environ = String::from_utf8(fs::read(format!("/proc/{pid}/environ")).unwrap()).unwrap();
         let mut variables: Vec<_> = environ.split_terminator('\0').map(|item| item.split_once('=').unwrap()).collect();

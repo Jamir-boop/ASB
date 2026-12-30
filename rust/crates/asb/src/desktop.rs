@@ -15,10 +15,9 @@ use asb_core::linux_system::{
 };
 use asb_core::machine_group::object;
 use asb_core::platform::{Env, Platform, env_text};
-use asb_core::process::{ignored_output, run_command, start_with};
+use asb_core::process::{run_command, start_text, start_with};
 use asb_core::program;
 use asb_core::resume::detach;
-use asb_core::runtime_text::spawn_message;
 use asb_engine::instance::{RequestOptions, ServiceRuntime, find_running_service, request_instance};
 use tokio::process::{Child, Command};
 use tokio::sync::{Notify, oneshot};
@@ -277,7 +276,7 @@ fn open_board_process(program: &str, env: &Env, platform: Platform) -> io::Resul
     let mut command = Command::new(program);
     command.arg("-").env_clear().envs(env).stdin(reader);
     if platform.is_windows() {
-        command.stdout(ignored_output()?).stderr(ignored_output()?);
+        command.stdout(Stdio::null()).stderr(Stdio::null());
         detach(command.as_std_mut());
     } else {
         command.stdout(Stdio::inherit()).stderr(Stdio::inherit());
@@ -379,7 +378,7 @@ pub async fn main(env: &Env, home: &str, platform: Platform, root: &str, program
     let open_board = |folder: Option<&str>| -> Result<Rc<dyn Board>, String> {
         match open_board_process(&board, &with_library_folder(env, folder), platform) {
             Ok(board) => Ok(Rc::new(board)),
-            Err(error) => Err(spawn_message(&error, &board)),
+            Err(error) => Err(start_text(&board, &error)),
         }
     };
     let tools = LauncherTools {

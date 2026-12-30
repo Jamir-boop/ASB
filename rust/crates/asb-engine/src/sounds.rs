@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use asb_core::js;
 use asb_core::platform::{Env, Platform};
-use asb_core::process::{ignored_output, start_with};
+use asb_core::process::{start_text, start_with};
 use asb_core::resume::detach;
 use asb_core::row::{Row, key};
-use asb_core::runtime_text::{call_message, read_text, spawn_message};
+use asb_core::runtime_text::{call_message, read_text};
 use serde_json::Value;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::process::Command;
@@ -238,7 +238,7 @@ pub type StartPlayer = Box<dyn Fn(&str, &[&str], bool) -> io::Result<PlayerProce
 /// on when ASB ends.
 pub fn start_player(program: &str, args: &[&str], has_input: bool, env: &Env) -> io::Result<PlayerProcess> {
     let mut command = Command::new(program);
-    command.args(args).env_clear().envs(env).stdout(ignored_output()?).stderr(ignored_output()?);
+    command.args(args).env_clear().envs(env).stdout(Stdio::null()).stderr(Stdio::null());
     command.stdin(if has_input { Stdio::piped() } else { Stdio::null() });
     if !has_input {
         detach(command.as_std_mut());
@@ -315,7 +315,7 @@ impl Player {
     }
 
     fn report_start(&self, program: &str, error: &io::Error) {
-        self.report(&format!("ASB cannot play a sound with {program}: {}", spawn_message(error, program)));
+        self.report(&format!("ASB cannot play a sound. {}", start_text(program, error)));
     }
 
     /// It falls back to paplay when pw-play is missing, then to aplay, and keeps the one that is there.

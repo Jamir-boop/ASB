@@ -8,8 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::opencode_app::open_code_rune_link;
 use crate::platform::{Env, Platform, env_text};
-use crate::process::{end_process, ignored_output, leave_running, start, wait_until};
-use crate::runtime_text::{call_message, spawn_message};
+use crate::process::{end_process, leave_running, start, start_text, wait_until};
 
 /// An open that failed, with the text for the user.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,20 +101,18 @@ pub fn run_opener(command: &str, args: &[&str], options: &OpenerOptions, env: &E
         use std::os::windows::process::CommandExt;
         process.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let failed = |error: io::Error| OpenError(spawn_message(&error, &scoped.command));
-    process.stdin(Stdio::null()).stdout(ignored_output().map_err(failed)?).stderr(ignored_output().map_err(failed)?);
+    let failed = |error: io::Error| OpenError(start_text(&scoped.command, &error));
+    process.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let child = start(&mut process).map_err(failed)?;
-    let (status, killed) = wait(child, options.timeout).map_err(|(call, error)| match call {
-        "kill" => OpenError(call_message(&error, call)),
-        _ => failed(error),
-    })?;
+    let (status, killed) = wait(child, options.timeout)
+        .map_err(|(call, error)| OpenError(format!("Cannot {call} {}: {error}", scoped.command)))?;
     end_text(status, killed, Platform::CURRENT)
         .map_or(Ok(()), |end| Err(OpenError(format!("{command} failed ({end})."))))
 }
 
-/// Waits for the end. At the time limit the process gets SIGTERM once; the flag tells if it got it. An error has the name of its call.
+/// Waits for the end. At the time limit the process gets SIGTERM once; the flag tells if it got it. An error has the word for its call.
 fn wait(mut child: Child, timeout: Option<Duration>) -> Result<(ExitStatus, bool), (&'static str, io::Error)> {
-    let failed = |error| ("wait", error);
+    let failed = |error| ("wait for", error);
     let Some(timeout) = timeout.filter(|timeout| !timeout.is_zero()) else {
         return Ok((child.wait().map_err(failed)?, false));
     };
@@ -124,7 +121,7 @@ fn wait(mut child: Child, timeout: Option<Duration>) -> Result<(ExitStatus, bool
     }
     if let Err(error) = end_process(&mut child) {
         leave_running(child);
-        return Err(("kill", error));
+        return Err(("end", error));
     }
     Ok((child.wait().map_err(failed)?, true))
 }

@@ -629,7 +629,7 @@ mod commands {
         let no_program = Err("ASB did not get the Node path from its launcher.".to_owned());
         assert_eq!(cli::connector_command(&[], &["list"]), no_program);
         let missing = cli::connector_command(&["/made-up/it's".into()], &["list"]);
-        assert_eq!(missing.unwrap_err(), "spawn /made-up/it's ENOENT");
+        assert!(missing.unwrap_err().starts_with("Cannot start /made-up/it's: "));
         assert_eq!(
             Program::new("kill -TERM $$").connector().unwrap_err(),
             "The connector command ended with code -15."

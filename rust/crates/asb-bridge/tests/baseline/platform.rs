@@ -171,7 +171,7 @@ fn a_placeholder_lives_until_its_stdin_ends() {
         drop(child.stdin.take());
         child.wait().await.unwrap();
         let missing = spawn_placeholder(&["asb-no-such-program".into()], &current_env());
-        assert_eq!(error_text(missing), "Executable not found in $PATH: \"asb-no-such-program\"");
+        assert!(error_text(missing).starts_with("Cannot start asb-no-such-program: "));
     });
 }
 

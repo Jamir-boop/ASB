@@ -894,8 +894,7 @@ fn test_kitty_helper_fast_fail_max_buffer_and_sigterm_on_timeout() {
     fs::set_permissions(&fake_kitty, fs::Permissions::from_mode(0o700)).unwrap();
 
     let path_env = format!("{bin_dir}:{}", std::env::var("PATH").unwrap_or_default());
-    let out =
-        Command::new(&exe).args(["--kitty-test", &term_marker, &fake_kitty]).env("PATH", &path_env).output().unwrap();
+    let out = Command::new(&exe).args(["--kitty-test", &term_marker]).env("PATH", &path_env).output().unwrap();
     assert!(out.status.success(), "kitty-test failed: {}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -1046,25 +1045,20 @@ fn main() {
     }
     #[cfg(unix)]
     if args.get(1).map(String::as_str) == Some("--kitty-test") {
-        let (term_marker, fake_kitty) = (args[2].clone(), args[3].clone());
+        let term_marker = args[2].clone();
         run_local(async move {
             // 1. Over-512 KiB stdout fails immediately via try_join! without waiting for the 5 s sleep or 3 s timeout.
             let t0 = Instant::now();
             let err = asb_bridge::terminal_host::kitty(&["big".into()], None).await.unwrap_err();
-            assert!(err.to_string().contains("maxBuffer"), "unexpected err: {err}");
+            assert_eq!(err.to_string(), "kitty gave too much output.");
             assert!(t0.elapsed() < Duration::from_secs(2), "took too long: {:?}", t0.elapsed());
 
-            // 2. The time limit sends SIGTERM. A program that ends well after it is no error, as in `execFile`.
+            // 2. The time limit sends SIGTERM. A program that ends well after it is no error: it can have typed the text.
             assert_eq!(asb_bridge::terminal_host::kitty(&["slow".into()], None).await.unwrap(), "");
             assert_eq!(fs::read_to_string(&term_marker).unwrap(), "term");
 
             // 3. The program ends well and leaves a child that holds its output for longer than the time limit.
             assert_eq!(asb_bridge::terminal_host::kitty(&["child".into()], None).await.unwrap(), "");
-
-            // 4. Bun starts no script without a `#!` line.
-            fs::write(&fake_kitty, "exit 0\n").unwrap();
-            asb_bridge::terminal_host::kitty(&["any".into()], None).await.unwrap_err();
-            asb_bridge::terminal_host::kitty(&["any".into()], Some("text")).await.unwrap_err();
         });
         finish();
         exit(0);

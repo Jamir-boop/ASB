@@ -259,16 +259,20 @@ pub type StartClaude = Box<dyn Fn(&WakeCommand) -> io::Result<WakeProcess>>;
 /// `spawn` with `stdio: ['pipe', 'pipe', 'ignore']`. The process stays in the group of the engine.
 #[cfg(unix)]
 pub fn start_claude(claude: &WakeCommand) -> io::Result<WakeProcess> {
-    use asb_core::process::{ignored_output, pipe_of_node, start_with};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+    use std::process::Stdio;
+
+    use asb_core::process::start_with;
     use tokio::process::Command;
 
-    // The native input of a message looks at the kind of the stdin.
-    let ((input, child_input), (output, child_output)) = (pipe_of_node()?, pipe_of_node()?);
+    // Not a normal pipe: the native input of a message looks at the kind of the stdin, and it must be a socket.
+    let ((input, child_input), (output, child_output)) = (UnixStream::pair()?, UnixStream::pair()?);
     output.set_nonblocking(true)?;
     let output = tokio::net::UnixStream::from_std(output)?;
     let mut command = Command::new(&claude.program);
     command.args(&claude.args).current_dir(&claude.cwd).env_clear().envs(&claude.env);
-    command.stdin(child_input).stdout(child_output).stderr(ignored_output()?);
+    command.stdin(OwnedFd::from(child_input)).stdout(OwnedFd::from(child_output)).stderr(Stdio::null());
     let mut child = start_with(&mut command, Command::as_std_mut, Command::spawn)?;
     let pid = child.id().ok_or_else(|| io::Error::other("The process has no ID."))?;
     // `Hidden::end` asks for the signal only before the exit is known, so the ID is still the one of this process.

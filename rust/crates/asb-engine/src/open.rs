@@ -24,11 +24,12 @@ use asb_core::path;
 use asb_core::pi::{focus_pi_in_kitty, focus_pi_in_windows_terminal, pi_records_dir};
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::records_dir;
+use asb_core::process::start_text;
 use asb_core::reader::LoadError;
 use asb_core::references::is_uuid;
 use asb_core::resume::start_detached;
 use asb_core::row::{Row, key};
-use asb_core::runtime_text::{spawn_message, uninterrupted};
+use asb_core::runtime_text::uninterrupted;
 use asb_core::sources::validate_source_launcher;
 use asb_core::thread::Thread;
 
@@ -202,7 +203,7 @@ impl OpenTools {
         }
         let args = ["--directory", cwd, &programs.opencode, "--session", id];
         (self.start)(&programs.kitty, &args, &self.env)
-            .map_err(|failed| error(spawn_message(&failed, &programs.kitty)))?;
+            .map_err(|failed| error(start_text(&programs.kitty, &failed)))?;
         Ok(Opened::new("opencode-kitty", None))
     }
 
@@ -257,8 +258,7 @@ impl OpenTools {
             let env = opener_env(token, &self.env, self.platform);
             let scoped = scoped_command(&launcher, &[link], &env, Platform::CURRENT);
             let args: Vec<&str> = scoped.args.iter().map(String::as_str).collect();
-            (self.start)(&scoped.command, &args, &env)
-                .map_err(|failed| error(spawn_message(&failed, &scoped.command)))?;
+            (self.start)(&scoped.command, &args, &env).map_err(|failed| error(start_text(&scoped.command, &failed)))?;
             let raise = self.raise_app(&AppQuery { launcher: &launcher, provider, link_type: "" });
             return Ok(Opened::new(format!("{provider}-source-launcher"), raise));
         }

@@ -534,7 +534,7 @@ echo "fake rpm $3" > "$top/RPMS/$3/asb-{version}-1.$3.rpm"
     }
     write_program(factory.path("programs/rpmbuild"), "#!/bin/sh\n[ \"$1\" = --version ] || { echo no >&2; exit 3; }\n");
     let error = factory.error();
-    assert!(error.starts_with("Command failed: rpmbuild -bb --target x86_64 ") && error.ends_with("\nno\n"), "{error}");
+    assert!(error.contains("rpmbuild failed: no"), "{error}");
 }
 
 /// A made-up dpkg-deb puts -Zzstd before the arguments of the build, as the default of Ubuntu does. A later -Z wins, so the build must ask for xz.

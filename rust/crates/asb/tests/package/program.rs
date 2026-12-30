@@ -314,7 +314,6 @@ fn only_an_install_keeps_the_signals() {
     assert_eq!(package.command(&["--package", "stage", "staged"], "022").status.signal(), Some(15));
 }
 
-/// `tar` has the stderr of the build. The error has the same text, and the command prints it one more time.
 #[test]
 fn a_failed_program_of_the_build_shows_its_errors() {
     let package = Package::new();
@@ -325,13 +324,11 @@ fn a_failed_program_of_the_build_shows_its_errors() {
         stderr(&output)
     };
     fs::remove_file(package.path("programs/tar")).unwrap();
-    assert_eq!(build(), "ASB build failed: spawnSync tar ENOENT\n");
+    assert!(build().starts_with("ASB build failed: Cannot start tar: "));
     write_program(package.path("programs/tar"), failed);
-    let error = build();
-    let start = "it failed\nASB build failed: Command failed: tar --format=gnu --gzip ";
-    assert!(error.starts_with(start) && error.ends_with("\nit failed\n\nit failed\n"), "{error}");
+    assert_eq!(build(), "it failed\nASB build failed: tar failed: it failed\n");
     write_program(package.path("programs/tar"), "#!/bin/sh\nexit 1\n");
-    assert!(build().ends_with(&format!(" asb-{VERSION}\n\n")), "{}", build());
+    assert_eq!(build(), "ASB build failed: tar failed: exit code 1\n");
 }
 
 #[test]

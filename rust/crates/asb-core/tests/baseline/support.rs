@@ -197,7 +197,6 @@ pub fn with_call_result<T: Send>(call: &str, errno: i32, work: impl FnOnce() -> 
         ("fsync", false) => &[82],
         ("unlink", true) => &[87, 263],
         ("unlink", false) => &[35],
-        ("pidfd_open", _) => &[434],
         ("close_range", _) => &[436],
         ("getuid", true) => &[102],
         ("getuid", false) => &[174],

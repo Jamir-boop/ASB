@@ -153,11 +153,11 @@ pub async fn process_start(pid: u32) -> io::Result<String> {
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
-        use asb_core::process::{Input, RunOptions, run_command};
+        use asb_core::process::{RunOptions, run_command};
         let mut env = asb_core::platform::current_env();
         env.extend([("LC_ALL".into(), "C".into()), ("TZ".into(), "UTC".into())]);
         let run = move || {
-            let options = RunOptions { env: Some(&env), input: Input::Empty, ..RunOptions::default() };
+            let options = RunOptions { env: Some(&env), ..RunOptions::default() };
             run_command("ps", &["-o", "lstart=", "-p", &pid.to_string()], &options)
         };
         let output = tokio::task::spawn_blocking(run).await.ok().and_then(Result::ok);
@@ -166,21 +166,20 @@ pub async fn process_start(pid: u32) -> io::Result<String> {
     }
 }
 
-/// `execFile` of the Bridge with its time limit. As there, a program that ends well after its SIGTERM is no error.
+/// `run_command` with a time limit of 3 s.
 pub(crate) async fn exec_file(
     program: String,
     args: Vec<String>,
     input: Option<String>,
     max_buffer: usize,
 ) -> io::Result<String> {
-    use asb_core::process::{ErrorForm, Input, RunOptions, run_command};
+    use asb_core::process::{Input, RunOptions, run_command};
     let run = move || {
         let args: Vec<_> = args.iter().map(String::as_str).collect();
         let options = RunOptions {
-            input: input.as_deref().map_or(Input::Open, Input::Text),
+            input: input.as_deref().map_or(Input::Empty, Input::Text),
             timeout: Some(std::time::Duration::from_secs(3)),
             max_buffer,
-            errors: ErrorForm::BunExecFile,
             ..RunOptions::default()
         };
         run_command(&program, &args, &options).map(|output| output.stdout).map_err(io::Error::other)

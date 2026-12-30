@@ -17,10 +17,10 @@ use asb_core::machine_update::write_update_state;
 use asb_core::path::{self, join, posix, win32};
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::find_executable;
-use asb_core::process::{RunOptions, Runner, ignored_output, run_command, start};
+use asb_core::process::{RunOptions, Runner, run_command, start, start_text};
 use asb_core::program;
 use asb_core::resume::detach;
-use asb_core::runtime_text::{read_file, read_text, spawn_message};
+use asb_core::runtime_text::{read_file, read_text};
 use asb_core::safe_file::{create_dir, remove_all};
 use asb_engine::instance::{RequestOptions, find_running_service, request_instance};
 use asb_engine::update::InstallKind;
@@ -445,7 +445,7 @@ impl Updater<'_> {
         };
         let args: Vec<&str> = command[1..].iter().map(String::as_str).collect();
         if let Err(error) = (self.tools.start)(&command[0], &args) {
-            (self.tools.log)(&spawn_message(&error, &command[0]));
+            (self.tools.log)(&start_text(&command[0], &error));
         }
     }
 
@@ -542,7 +542,7 @@ pub fn run_update(plan: &UpdatePlan, tools: UpdaterTools<'_>) -> io::Result<bool
 fn start_board(program: &str, args: &[&str], env: &Env) -> io::Result<()> {
     let mut command = Command::new(program);
     command.args(args).env_clear().envs(env).stdin(Stdio::null());
-    command.stdout(ignored_output()?).stderr(ignored_output()?);
+    command.stdout(Stdio::null()).stderr(Stdio::null());
     detach(&mut command);
     start(&mut command).map(drop)
 }

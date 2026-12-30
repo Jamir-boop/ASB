@@ -16,11 +16,11 @@ use asb_core::path::{self, posix};
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::platform_paths::{cache_dir, config_dir, runtime_dir, state_dir};
 use asb_core::process::{
-    PidState, RunError, RunOptions, RunOutput, Runner, ignored_output, pid_state, random_hex, run_command, start_with,
+    PidState, RunError, RunOptions, RunOutput, Runner, pid_state, random_hex, run_command, start_text, start_with,
 };
 use asb_core::program;
 use asb_core::resume::detach;
-use asb_core::runtime_text::{SystemCall as _, read_text, spawn_message};
+use asb_core::runtime_text::{SystemCall as _, read_text};
 use asb_core::safe_file::create_private_dir;
 use asb_engine::instance::{
     PreparedRuntime, RequestOptions, RuntimeHooks, ServiceRuntime, find_running_service, prepare_instance_runtime,
@@ -275,17 +275,14 @@ impl Running {
         env.insert("ASB_ENGINE_URL".into(), format!("http://127.0.0.1:{}", self.port));
         env.insert("ASB_SOURCE_TOKEN".into(), self.source_token.clone());
         env.insert("ASB_LAUNCHER".into(), tray_launcher(&self.env, &self.root));
-        let started = ignored_output().and_then(|output| {
-            let mut command = Command::new(&tray);
-            command.env_clear().envs(&env).stdin(Stdio::null()).stdout(output).stderr(Stdio::inherit());
-            start_with(&mut command, Command::as_std_mut, Command::spawn)
-        });
-        let mut child = match started {
+        let mut command = Command::new(&tray);
+        command.env_clear().envs(&env).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit());
+        let mut child = match start_with(&mut command, Command::as_std_mut, Command::spawn) {
             Ok(child) => child,
             Err(error) => {
                 // This line comes after the one of the service.
                 spawn_local(async move {
-                    program::log_error(&format!("ASB cannot start its tray icon: {}", spawn_message(&error, &tray)));
+                    program::log_error(&format!("ASB has no tray icon. {}", start_text(&tray, &error)));
                 });
                 return Ok(());
             }
@@ -404,7 +401,7 @@ pub fn start_detached(start: Detached<'_>) -> io::Result<()> {
     command.args(start.args).env_clear().envs(start.env).stdin(Stdio::null());
     match start.log {
         Some(log) => command.stdout(log.try_clone()?).stderr(log),
-        None => command.stdout(ignored_output()?).stderr(ignored_output()?),
+        None => command.stdout(Stdio::null()).stderr(Stdio::null()),
     };
     detach(command.as_std_mut());
     start_with(&mut command, Command::as_std_mut, Command::spawn).map(drop)

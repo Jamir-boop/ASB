@@ -104,7 +104,7 @@ fn source_spawn_errors_and_missing_launchers_preserve_asb_unread_attention() {
             assert_eq!(reply.0, 500);
             assert!(reply.1["detail"].as_str().unwrap().contains(text), "{}", reply.1);
         };
-        failed(profiles.post(&row, "open").await, "ENOENT");
+        failed(profiles.post(&row, "open").await, "Cannot start");
         assert!(manual() > 0);
         home.remove(&format!("<home>/{LAUNCHER}"));
         failed(profiles.post(&row, "open").await, "existing executable");

@@ -3,12 +3,12 @@
 use std::time::Duration;
 
 use asb_core::js;
-use asb_core::process::{ErrorForm, Input, RunError, RunOptions, Runner};
+use asb_core::process::{Input, RunError, RunOptions, Runner};
 
 pub const PANEL_UUID: &str = "asb@jamir-boop.github.io";
 const LIST: [&str; 2] = ["org.gnome.shell", "enabled-extensions"];
 
-/// `execFileSync` with `stdio: ['ignore', 'pipe', 'ignore']` and 5 s.
+/// 5 s, and no stderr.
 pub(crate) const QUIET: RunOptions = RunOptions {
     env: None,
     cwd: None,
@@ -17,10 +17,9 @@ pub(crate) const QUIET: RunOptions = RunOptions {
     timeout: Some(Duration::from_secs(5)),
     max_buffer: 1024 * 1024,
     windows_hide: false,
-    errors: ErrorForm::ExecFileSync,
 };
 
-/// `execFile` with 5 s, for `asb features` and `asb setup`: it knows no `stdio`.
+/// `QUIET` with stderr, for `asb features` and `asb setup`.
 pub fn exec_file_options() -> RunOptions<'static> {
     RunOptions { timeout: QUIET.timeout, ..RunOptions::default() }
 }

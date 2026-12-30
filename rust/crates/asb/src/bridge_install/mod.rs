@@ -13,7 +13,7 @@ use asb_core::js::{self, Lossless};
 use asb_core::path;
 use asb_core::platform::{Env, Platform, env_text, home_dir};
 use asb_core::platform_paths::find_executable;
-use asb_core::process::{ErrorForm, Input, RunError, RunOptions, RunOutput, Runner, run_command};
+use asb_core::process::{RunError, RunOptions, RunOutput, Runner, run_command};
 use asb_core::program;
 use asb_core::runtime_text::{SystemCall as _, uninterrupted};
 use asb_core::safe_file::contents;
@@ -275,7 +275,6 @@ pub fn command_line(file: &str, args: &[&str], platform: Platform) -> io::Result
     Ok(CommandLine { command: "cmd.exe".into(), args, windows_verbatim_arguments: true })
 }
 
-/// `execFileSync` with `stdio: ['ignore', 'pipe', 'pipe']`.
 fn run_program(
     run: Runner,
     file: &str,
@@ -285,13 +284,7 @@ fn run_program(
 ) -> io::Result<Result<RunOutput, RunError>> {
     let line = command_line(file, args, Platform::CURRENT)?;
     let timeout = Some(std::time::Duration::from_millis(timeout_ms));
-    let options = RunOptions {
-        env: Some(env),
-        input: Input::Empty,
-        timeout,
-        errors: ErrorForm::ExecFileSync,
-        ..RunOptions::default()
-    };
+    let options = RunOptions { env: Some(env), timeout, ..RunOptions::default() };
     if line.windows_verbatim_arguments {
         // `run_command` cannot give cmd.exe a finished line. std makes the same one for a .cmd file: cmd.exe, and each part in quotes.
         return Ok(run(file, args, &options));
