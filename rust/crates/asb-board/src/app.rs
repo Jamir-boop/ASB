@@ -95,7 +95,7 @@ pub struct SwitchboardApplication {
     first_load: RefCell<Option<Launcher>>,
     open_window: Cell<String>,
     windows: RefCell<Vec<(&'static str, Rc<dyn Activity>)>>,
-    heap_trim: Source,
+    pub heap_trim: Source,
 }
 
 impl SwitchboardApplication {
@@ -277,10 +277,6 @@ impl SwitchboardApplication {
         });
         self.heap_trim.stop();
         self.heap_trim.set(glib::timeout_add_seconds_local_once(HEAP_TRIM_SECONDS, run));
-    }
-
-    pub fn has_heap_trim(&self) -> bool {
-        self.heap_trim.is_set()
     }
 }
 

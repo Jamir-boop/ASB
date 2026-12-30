@@ -1,4 +1,4 @@
-//! The application of the board, ported from `SwitchboardApplication` in test/asb_native_test.py and test/asb_native_logic_test.py.
+//! The application of the board.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -260,14 +260,14 @@ pub fn closing_a_window_hides_it_and_the_next_open_shows_it_again() {
     assert!(!window.window.get_visible() && !window.is_closed());
     assert!(Rc::ptr_eq(&window, &program.messages()));
     assert!(program.application().windows().contains(window.window.upcast_ref()));
-    assert!(!window.has_events() && !window.has_poll_timer());
+    assert!(window.events.borrow().is_none() && !window.poll_timer.is_set());
     assert_eq!(thread_of_last_window(), None);
-    assert!(program.has_heap_trim());
+    assert!(program.heap_trim.is_set());
     // The menu opens the same window: live again, one read, and its last data until the reply.
     program.application().activate_action("messages", None);
     wait_until(|| count(REPORT) == 2);
     assert!(Rc::ptr_eq(&window, &program.messages()));
-    assert!(program.is_shown() && window.has_events() && window.has_poll_timer());
+    assert!(program.is_shown() && window.events.borrow().is_some() && window.poll_timer.is_set());
     assert_eq!(window.stack.visible_child_name().as_deref(), Some("data"));
     assert_eq!(thread_of_last_window(), None);
     // The board close destroys a hidden window; no request runs after it.
@@ -409,10 +409,10 @@ pub fn the_heap_is_trimmed_some_time_after_the_last_close() {
         settle(&program.messages().window);
         program.messages().window.close();
         run_idle_work();
-        assert!(program.has_heap_trim());
+        assert!(program.heap_trim.is_set());
     }
     assert_eq!(TRIMS.get(), 0);
     crate::harness::advance_clock(Duration::from_secs(10));
-    wait_until(|| !program.has_heap_trim());
+    wait_until(|| !program.heap_trim.is_set());
     assert_eq!(TRIMS.get(), 1);
 }

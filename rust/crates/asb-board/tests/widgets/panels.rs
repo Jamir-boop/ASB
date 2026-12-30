@@ -1,4 +1,4 @@
-//! The row panel, the actions, the opens, and the toast over time, ported from test/asb_native_test.py and test/asb_native_logic_test.py.
+//! The row panel, the actions, the opens, and the toast over time.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

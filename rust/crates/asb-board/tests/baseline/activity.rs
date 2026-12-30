@@ -1,4 +1,4 @@
-//! `logic/{messages, usage, backup, curve}.rs` and `net/{launcher, events}.rs`, against `test/asb_native_logic_test.py` and the baseline.
+//! `logic/{messages, usage, backup, curve}.rs` and `net/{launcher, events}.rs`.
 
 mod backup;
 mod events;

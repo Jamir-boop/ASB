@@ -1,4 +1,4 @@
-//! Drawing and Pango layout helpers shared by the activity windows (P11, P12, P14).
+//! Drawing and Pango layout helpers shared by the activity windows.
 
 use gtk::prelude::*;
 use gtk::{gdk, graphene, gsk, pango};

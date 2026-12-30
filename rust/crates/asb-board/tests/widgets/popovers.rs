@@ -1,5 +1,4 @@
-//! The popovers with no autohide. Ported from `check_popover_lifetime` and `test_every_dropdown_and_profile_combo_has_no_grab` of
-//! test/asb_native_test.py, with the signals of the controllers in place of a real pointer. The Escape key and
+//! The popovers with no autohide. The tests send the signals of the controllers in place of a real pointer. The Escape key and
 //! held clicks are in `real_input.rs`.
 
 use std::cell::RefCell;

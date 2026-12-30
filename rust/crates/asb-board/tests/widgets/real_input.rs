@@ -1,10 +1,5 @@
 //! Real keys, clicks, and wheel events from `xdotool`, on the popovers with no autohide and on the controls of the board. They run only on `:9` and
-//! `:10`, as in test/asb_native_test.py: `check_popover_lifetime`, `test_main_menu_outside_held_click_opens_card_once`,
-//! `test_click_into_a_just_opened_filters_popover_opens_no_card`, `test_filters_outside_held_click_opens_card_once`,
-//! `test_filters_escape_tab_inactive_and_unmap_close`, and `test_clear_icon_resets_search_and_all_filters_with_one_render`. For the row panel and
-//! the opens: `test_row_panel_real_click_on_the_mute_tag_shows_the_times_and_a_pick_mutes`,
-//! `test_row_panel_outside_held_click_opens_another_card_once`, `test_one_pointer_click_opens_a_matching_card_while_searching`,
-//! `test_real_pointer_click_on_a_corner_button_does_not_open_the_session`, and the keys of the toast.
+//! `:10`.
 
 use std::cell::Cell;
 use std::process::Command;
@@ -501,8 +496,6 @@ pub fn the_right_button_counts_at_its_release() {
     assert_eq!((releases.get(), opened.get()), (1, 0));
 }
 
-// P11 ActivityWindow and RoundTable real-input tests (run by coordinator on :9/:10).
-
 pub fn round_table_tab_and_arrow_keys() {
     use asb_board::activity::table::RoundTable;
     use asb_board::logic::messages::round_table::ProxyKey;
@@ -643,7 +636,7 @@ pub fn activity_window_escape_twice_and_held() {
     let win = ActivityWindow::new(SPEC, start);
     let del = Rc::new(Del { open: Cell::new(true), window: Rc::downgrade(&win) });
     win.set_delegate(Rc::downgrade(&del) as _);
-    // The two windows bind Escape themselves (P13 and P15).
+    // The two windows bind Escape themselves.
     let escape = gtk::EventControllerKey::new();
     let base = Rc::downgrade(&win);
     escape.connect_key_pressed(move |_, key, _, _| {
@@ -1548,7 +1541,7 @@ pub mod usage_input {
     pub fn the_arrow_keys_move_the_cursors_of_the_ring_and_the_chart() {
         let (shown, _pointer) = shown();
         let (ring, chart) = (&shown.page.round, &shown.page.chart);
-        let last = chart.bar_count() - 1;
+        let last = chart.state().bars.len() - 1;
         ring.grab_focus();
         for (key, arc) in [("Right", 0), ("Right", 1), ("alt+Right", 2), ("Left", 1), ("Home", 0), ("Left", 0)] {
             press(key);
@@ -1561,10 +1554,10 @@ pub mod usage_input {
             [("Right", last), ("Left", last - 1), ("alt+Left", last - 2), ("End", last), ("Right", last), ("Home", 0)];
         for (key, bucket) in steps {
             press(key);
-            assert_eq!(chart.hover(), Some(bucket), "{key}");
+            assert_eq!(chart.state().hover, Some(bucket), "{key}");
         }
         press("Escape");
-        assert_eq!(chart.hover(), None);
+        assert_eq!(chart.state().hover, None);
         assert!(shown.base().window.get_visible());
         press("Escape");
         assert!(shown.base().is_closed());

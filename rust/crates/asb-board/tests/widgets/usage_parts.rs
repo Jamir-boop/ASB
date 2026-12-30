@@ -1,4 +1,4 @@
-//! Ported `UsageWindowCheck` widget tests (5955, 5988, 6077 parts), animations-off, freed widgets, and 60x9 chart speed check.
+//! The ring and the chart of the Usage window: data, animations off, freed widgets, and the speed of a chart of 60x9.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -28,6 +28,10 @@ use crate::harness::{accessible_text, draw_frames, node, run_for, settle};
 fn load_sample_replies() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../test/fixtures/activity/usage-sample.json");
     py::json_loads(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+pub fn series_keys(chart: &UsageChart) -> Vec<String> {
+    chart.state().series.iter().map(|series| series.id.clone()).collect()
 }
 
 fn default_palette() -> Rc<asb_board::logic::activity_text::ActivityPalette> {
@@ -150,7 +154,6 @@ fn raise_of(drawing: &gsk::RenderNode) -> f64 {
     own.max(raise_of(&moved.child()))
 }
 
-/// Port of `UsageWindowCheck.test_chart_period_and_metric` (`asb_native_test.py:5955`, P14 widgets in a small test window).
 pub fn chart_period_and_metric() {
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_enable_animations(true);
@@ -187,28 +190,31 @@ pub fn chart_period_and_metric() {
         Some("Usage over time")
     );
     assert_eq!(chart.accessible_role(), gtk::AccessibleRole::Img);
-    assert_eq!(chart.bar_count(), 30);
-    assert_eq!(chart.height(), chart.chart_height() as i32);
-    assert_eq!(chart.chart_height(), chart.bottom() + 6.0 + chart.label_height() + 6.0 * chart.text_scale() + 2.0);
-    assert_eq!(chart.axis(), ["$50", "$100", "$150"]);
-    assert_eq!(chart.series_keys(), ["codex", "claude", "opencode"]);
-    let total_sum = number::sum(chart.sums()).float();
+    assert_eq!(chart.state().bars.len(), 30);
+    assert_eq!(chart.height(), chart.state().height as i32);
+    assert_eq!(
+        chart.state().height,
+        chart.state().bottom + 6.0 + chart.state().label_height + 6.0 * chart.text_scale() + 2.0
+    );
+    assert_eq!(chart.state().axis, ["$50", "$100", "$150"]);
+    assert_eq!(series_keys(&chart), ["codex", "claude", "opencode"]);
+    let total_sum = number::sum(chart.state().sums.iter().copied()).float();
     assert!((total_sum - view30.total.float()).abs() < 0.01);
 
     // Switch to machine split with animation
     let (m_series, m_bars, m_buckets) = build_chart_inputs(r30, &view30, true);
     chart.set_data(m_series, m_bars, m_buckets, Metric::Cost, true);
-    assert_eq!(chart.series_keys(), ["desk", "laptop", "studio"]);
-    assert_eq!(chart.progress(), 0.0);
+    assert_eq!(series_keys(&chart), ["desk", "laptop", "studio"]);
+    assert_eq!(chart.state().progress, 0.0);
     run_for(400);
-    assert_eq!(chart.progress(), 1.0);
+    assert_eq!(chart.state().progress, 1.0);
 
     // 24h cost
     let r24 = &replies["24h"];
     let view24 = usage_view(&UsageReply::read(r24.as_object().unwrap()), &all, Metric::Cost);
     let (s24, b24, bk24) = build_chart_inputs(r24, &view24, true);
     chart.set_data(s24, b24, bk24, Metric::Cost, true);
-    assert_eq!(chart.bar_count(), 24);
+    assert_eq!(chart.state().bars.len(), 24);
 
     // 24h tokens
     let view24t = usage_view(&UsageReply::read(r24.as_object().unwrap()), &all, Metric::Tokens);
@@ -222,7 +228,7 @@ pub fn chart_period_and_metric() {
     );
     assert_eq!(round.center(), ("99.4M".into(), "processed tokens".into()));
     assert_eq!(round.note_text(), "");
-    assert_eq!(chart.axis(), ["2.5M", "5M", "7.5M", "10M"]);
+    assert_eq!(chart.state().axis, ["2.5M", "5M", "7.5M", "10M"]);
 
     // 90d tokens
     let r90 = &replies["90d"];
@@ -237,12 +243,11 @@ pub fn chart_period_and_metric() {
     );
     let val90 = round.center().0;
     assert!(val90.ends_with('M') || val90.ends_with('B'), "unexpected {val90}");
-    assert_eq!(chart.bar_count(), 90);
+    assert_eq!(chart.state().bars.len(), 90);
 
     win.destroy();
 }
 
-/// Port of `UsageWindowCheck.test_a_chip_changes_every_number_and_the_last_stays_on` (`asb_native_test.py:5988`, P14 widgets).
 pub fn a_chip_changes_every_number_and_the_last_stays_on() {
     let replies = load_sample_replies();
     let r30 = &replies["30d"];
@@ -270,7 +275,6 @@ pub fn a_chip_changes_every_number_and_the_last_stays_on() {
     win.destroy();
 }
 
-/// Port of `UsageWindowCheck.test_a_split_switch_changes_only_the_chart` (`asb_native_test.py:6077`, P14 chart widget).
 pub fn a_split_switch_changes_only_the_chart() {
     let replies = load_sample_replies();
     let r30 = &replies["30d"];
@@ -286,10 +290,10 @@ pub fn a_split_switch_changes_only_the_chart() {
     win.present();
     settle(&win);
 
-    assert_eq!(chart.series_keys(), ["codex", "claude", "opencode"]);
+    assert_eq!(series_keys(&chart), ["codex", "claude", "opencode"]);
     let (s_mach, b_mach, bk_mach) = build_chart_inputs(r30, &view, true);
     chart.set_data(s_mach, b_mach, bk_mach, Metric::Cost, true);
-    assert_eq!(chart.series_keys(), ["desk", "laptop", "studio"]);
+    assert_eq!(series_keys(&chart), ["desk", "laptop", "studio"]);
     // The values of a bucket too, and not the sums
     chart.set_hover(Some(29));
     let values: Vec<_> = view.machines.iter().map(|machine| view.bars[29].machines.get(&machine.id)).collect();
@@ -300,13 +304,13 @@ pub fn a_split_switch_changes_only_the_chart() {
     assert!(!spoken(&chart).contains("Codex"));
     let (s_app2, b_app2, bk_app2) = build_chart_inputs(r30, &view, false);
     chart.set_data(s_app2, b_app2, bk_app2, Metric::Cost, true);
-    assert_eq!(chart.series_keys(), ["codex", "claude", "opencode"]);
+    assert_eq!(series_keys(&chart), ["codex", "claude", "opencode"]);
     chart.set_hover(Some(29));
     assert!(spoken(&chart).contains("Codex $") && !spoken(&chart).contains("Desk"));
     win.destroy();
 }
 
-/// Animations off in GNOME: `UsageRound` and `UsageChart` jump to end state immediately (`BUS-134`, `BUS-192`).
+/// Animations off in GNOME: `UsageRound` and `UsageChart` jump to end state immediately.
 pub fn animations_off_jump_to_end() {
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_enable_animations(false);
@@ -334,7 +338,7 @@ pub fn animations_off_jump_to_end() {
     chart.set_data(series.clone(), bars1, buckets.clone(), Metric::Cost, false);
     settle(&win);
     chart.set_data(series, bars2, buckets, Metric::Cost, true);
-    assert_eq!(chart.progress(), 1.0);
+    assert_eq!(chart.state().progress, 1.0);
 
     round.set_arcs(
         vec![RingArc {
@@ -400,29 +404,29 @@ pub fn chart_non_animated_data_during_animation_sets_progress_1() {
 
     chart.set_data(series.clone(), bars1.clone(), buckets_a.clone(), Metric::Cost, false);
     settle(&win);
-    assert_eq!(chart.progress(), 1.0);
+    assert_eq!(chart.state().progress, 1.0);
 
     // Start animation, then immediately send non-animated data with the same buckets.
     chart.set_data(series.clone(), bars2.clone(), buckets_a.clone(), Metric::Cost, true);
-    assert_eq!(chart.progress(), 0.0);
+    assert_eq!(chart.state().progress, 0.0);
     chart.set_data(series.clone(), bars1.clone(), buckets_a.clone(), Metric::Cost, false);
-    assert_eq!(chart.progress(), 1.0);
+    assert_eq!(chart.state().progress, 1.0);
     settle(&win);
-    assert_eq!(chart.progress(), 1.0);
+    assert_eq!(chart.state().progress, 1.0);
     let _ = node(&chart);
     run_for(50);
-    assert_eq!(chart.progress(), 1.0);
+    assert_eq!(chart.state().progress, 1.0);
 
     // Start animation again, then immediately send new buckets (which disables animation even with animate=true).
     chart.set_data(series.clone(), bars2, buckets_a, Metric::Cost, true);
-    assert_eq!(chart.progress(), 0.0);
+    assert_eq!(chart.state().progress, 0.0);
     chart.set_data(series, bars3, buckets_b, Metric::Cost, true);
-    assert_eq!(chart.progress(), 1.0);
+    assert_eq!(chart.state().progress, 1.0);
     settle(&win);
-    assert_eq!(chart.progress(), 1.0);
+    assert_eq!(chart.state().progress, 1.0);
     let _ = node(&chart);
     run_for(50);
-    assert_eq!(chart.progress(), 1.0);
+    assert_eq!(chart.state().progress, 1.0);
 
     win.destroy();
 }
@@ -546,7 +550,7 @@ pub fn a_change_of_a_usage_widget_draws_and_measures_it_again() {
 pub fn a_focus_leave_keeps_the_cursor_of_the_pointer() {
     let pair = Pair::new(800, false);
     let Pair { window, round, chart, other } = &pair;
-    let hovers = || (round.hover(), chart.hover());
+    let hovers = || (round.hover(), chart.state().hover);
     round.grab_focus();
     round.pointer_motion_at(160.0 + 120.0, 160.0);
     assert_eq!(hovers(), (Some(0), None));

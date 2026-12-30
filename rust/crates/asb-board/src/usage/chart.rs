@@ -1,6 +1,6 @@
 //! The time chart widget (`UsageChart`, CSS name `asb-usage-chart`).
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -123,7 +123,6 @@ mod imp {
                     return (0, 0, -1, -1);
                 }
                 let height = self.obj().height_for(for_size);
-                // PyGObject truncates float return values from do_measure to int (BUS-070).
                 let h = height as i32;
                 (h, h, -1, -1)
             })
@@ -380,44 +379,8 @@ impl UsageChart {
         self.imp().state.borrow().height_for(width, &mut self.measurer())
     }
 
-    pub fn bar_count(&self) -> usize {
-        self.imp().state.borrow().bars.len()
-    }
-
-    pub fn series_keys(&self) -> Vec<String> {
-        self.imp().state.borrow().series.iter().map(|s| s.id.clone()).collect()
-    }
-
-    pub fn axis(&self) -> Vec<String> {
-        self.imp().state.borrow().axis.clone()
-    }
-
-    pub fn sums(&self) -> Vec<Number> {
-        self.imp().state.borrow().sums.clone()
-    }
-
-    pub fn progress(&self) -> f64 {
-        self.imp().state.borrow().progress
-    }
-
-    pub fn path_builds(&self) -> usize {
-        self.imp().state.borrow().path_builds
-    }
-
-    pub fn hover(&self) -> Option<usize> {
-        self.imp().state.borrow().hover
-    }
-
-    pub fn chart_height(&self) -> f64 {
-        self.imp().state.borrow().height
-    }
-
-    pub fn bottom(&self) -> f64 {
-        self.imp().state.borrow().bottom
-    }
-
-    pub fn label_height(&self) -> f64 {
-        self.imp().state.borrow().label_height
+    pub fn state(&self) -> Ref<'_, ChartState> {
+        self.imp().state.borrow()
     }
 
     pub fn text_scale(&self) -> f64 {

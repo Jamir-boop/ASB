@@ -44,7 +44,7 @@ pub struct ActivitySpec {
     pub poll_seconds: u32,
 }
 
-/// Application operations called by `ActivityWindow` (`app.rs` in P13 implements this).
+/// Application operations called by `ActivityWindow` (`app.rs` implements this).
 pub trait ActivityApp {
     fn has_open_board(&self) -> bool;
     fn trim_heap_later(&self);
@@ -59,7 +59,7 @@ pub trait EscapeCursor {
     fn clear_hover(&self);
 }
 
-/// Specialization hooks implemented by `MessagesWindow` (P13) and `UsageWindow` (P15).
+/// Specialization hooks implemented by `MessagesWindow` and `UsageWindow`.
 pub trait ActivityWindowImpl {
     /// Renders a fresh reply (`data`) with the previous reply (`None` after a period change).
     fn render(&self, data: &Rc<Row>, previous: Option<&Rc<Row>>);
@@ -184,14 +184,14 @@ pub struct ActivityWindow {
     refresh_queued: Cell<bool>,
     poll_seconds: Cell<u32>,
 
-    events: RefCell<Option<EventStream>>,
-    poll_timer: Source,
+    pub events: RefCell<Option<EventStream>>,
+    pub poll_timer: Source,
     event_timer: Source,
     copy_command_timer: Source,
     inactive_timer: InactiveTimer,
 
     escape_released: Cell<bool>,
-    thread_closed_at_us: Cell<i64>,
+    pub thread_closed_at_us: Cell<i64>,
 
     text_scale: Cell<f64>,
     text_scale_signal: RefCell<Option<glib::SignalHandlerId>>,
@@ -666,14 +666,6 @@ impl ActivityWindow {
         self.closed.get()
     }
 
-    pub fn has_events(&self) -> bool {
-        self.events.borrow().is_some()
-    }
-
-    pub fn has_poll_timer(&self) -> bool {
-        self.poll_timer.is_set()
-    }
-
     pub fn text_scale(&self) -> f64 {
         self.text_scale.get()
     }
@@ -700,14 +692,6 @@ impl ActivityWindow {
 
     pub fn set_thread_closed_now(&self) {
         self.thread_closed_at_us.set(glib::monotonic_time());
-    }
-
-    pub fn set_thread_closed_at_us(&self, us: i64) {
-        self.thread_closed_at_us.set(us);
-    }
-
-    pub fn thread_closed_at_us(&self) -> i64 {
-        self.thread_closed_at_us.get()
     }
 
     pub fn status_compact(&self) -> bool {

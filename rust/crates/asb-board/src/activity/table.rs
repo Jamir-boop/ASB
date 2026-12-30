@@ -33,7 +33,7 @@ use crate::ui::helpers::c_text;
 /// Callback run once a seat move finishes (or immediately when no move animates).
 pub type AfterMove = Box<dyn FnOnce()>;
 
-/// Host interface that `MessagesWindow` (P13) implements for `RoundTable`.
+/// Host interface that `MessagesWindow` implements for `RoundTable`.
 pub trait TableHost {
     fn palette(&self) -> Rc<ActivityPalette>;
     fn text_scale(&self) -> f64;
@@ -360,7 +360,6 @@ mod table_imp {
         pub(super) thread_memo: RefCell<Option<ThreadCountsMemo>>,
         pub(super) crossings_memo: RefCell<Option<CrossingsMemo>>,
         pub tick_id: RefCell<Option<gtk::TickCallbackId>>,
-        pub test_clock_us: Cell<Option<i64>>,
         pub reports_next_size: Cell<bool>,
     }
 
@@ -375,7 +374,6 @@ mod table_imp {
                 thread_memo: RefCell::new(None),
                 crossings_memo: RefCell::new(None),
                 tick_id: RefCell::new(None),
-                test_clock_us: Cell::new(None),
                 reports_next_size: Cell::new(false),
             }
         }
@@ -515,23 +513,6 @@ impl RoundTable {
         self.imp().host.borrow().as_ref().and_then(Weak::upgrade)
     }
 
-    fn now_us(&self) -> i64 {
-        self.imp().test_clock_us.get().unwrap_or_else(glib::monotonic_time)
-    }
-
-    /// Sets a fixed monotonic clock in microseconds for deterministic motion scenes, or `None` for real time.
-    pub fn set_test_clock(&self, now_us: Option<i64>) {
-        self.imp().test_clock_us.set(now_us);
-    }
-
-    /// Detaches any scheduled GTK frame-clock tick without clearing active move or flights (for deterministic fixed-clock scene tests).
-    pub fn detach_tick_for_test(&self) {
-        let tick = self.imp().tick_id.take();
-        if let Some(tick) = tick {
-            tick.remove();
-        }
-    }
-
     /// Returns a chord's sampled points (for tests that click or hover a chord midpoint).
     pub fn chord_midpoint(&self, key: &PairKey) -> Option<(f64, f64)> {
         let state = self.imp().state.borrow();
@@ -625,7 +606,7 @@ impl RoundTable {
     pub fn state(&self) -> HighlightState {
         let thread = self.host().and_then(|h| h.thread());
         let state = self.imp().state.borrow();
-        highlight_state(&state.hover, thread.as_ref(), &state.flights, self.now_us())
+        highlight_state(&state.hover, thread.as_ref(), &state.flights, glib::monotonic_time())
     }
 
     pub fn labels_snapshot(&self) -> Vec<(String, Option<SeatLabel>)> {
@@ -640,14 +621,6 @@ impl RoundTable {
 
     pub fn has_tick_callback(&self) -> bool {
         self.imp().tick_id.borrow().is_some()
-    }
-
-    pub fn flights_len(&self) -> usize {
-        self.imp().state.borrow().flights.len()
-    }
-
-    pub fn rings_len(&self) -> usize {
-        self.imp().state.borrow().rings.len()
     }
 
     pub(crate) fn host_text_scale(&self) -> f64 {
@@ -717,7 +690,7 @@ impl RoundTable {
             }
         };
         if moving && let Some(prev) = previous {
-            let start_us = self.now_us();
+            let start_us = glib::monotonic_time();
             self.imp().state.borrow_mut().active_move =
                 Some(ActiveMove { start_us, previous: prev, after: all_after, rebuilt: false, is_ending: false });
             self.ensure_tick();
@@ -1373,8 +1346,8 @@ impl RoundTable {
     }
 
     /// One step of the seat move, the flights, and the arrival rings. False when nothing moves any more.
-    pub fn step_motion(&self) -> bool {
-        let now = self.now_us();
+    fn step_motion(&self) -> bool {
+        let now = glib::monotonic_time();
         let started = self.imp().state.borrow().active_move.as_ref().map(|active| active.start_us);
         if let Some(start_us) = started {
             let elapsed = (now - start_us) as f64 / 1000.0;
@@ -1426,7 +1399,7 @@ impl RoundTable {
         if !animations_enabled(self) || !self.is_mapped() {
             return;
         }
-        let now = self.now_us();
+        let now = glib::monotonic_time();
         {
             let mut state = self.imp().state.borrow_mut();
             let TableState { flights, send_until, chord_keys, .. } = &mut *state;
@@ -1447,7 +1420,7 @@ impl RoundTable {
         let text_scale = host.text_scale();
         let thread = host.thread();
         let lit_counts = self.thread_counts_cached();
-        let now_us = self.now_us();
+        let now_us = glib::monotonic_time();
 
         let state = self.imp().state.borrow();
         let (Some(geometry), Some(view)) = (&state.geometry, &state.view) else {

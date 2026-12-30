@@ -1,7 +1,4 @@
-//! The card logic, ported from test/asb_native_logic_test.py: `MessageChecks`, `PetChecks` (its `parse_pets` part), `FirstCardTimingChecks`,
-//! and the parts of `BridgeHelperChecks`, `DataChecks`, `NativeLogicChecks`, `NativeIOAuditChecks`, `UsageBackupChecks`, and
-//! `BoardWindowsLogicChecks` that call these functions with no window. The parts of a test that need a window are in the tests of that window,
-//! and `find_malloc_trim` is `asb_core::memory_trim`.
+//! The card logic. The tests that need a window are in `widgets/`.
 
 mod oracle;
 
@@ -131,7 +128,7 @@ fn custom() -> ThemeColors {
     ThemeColors { background, text, accent, muted, divider }
 }
 
-/// The made-up dashboard of asb_native_test.py
+/// A made-up dashboard
 fn fixture() -> [Row; 5] {
     [
         row! {
@@ -1577,7 +1574,6 @@ fn pi_and_mcode_name_icon_order_and_query() {
     );
 }
 
-/// D-33: the baseline takes such a text as `pi:`, and then no draw of the board works.
 #[test]
 fn a_prefix_with_a_turkish_i_is_plain_text() {
     for name in ["pı", "Pı", "pİ", "Pİ"] {
@@ -2024,8 +2020,7 @@ fn window_sizes_read_and_write_next_to_the_layout() {
     assert_eq!(read(), [("messages", size(968, 760, true))]);
 }
 
-/// D-38: the baseline does not catch the `RecursionError` of these files, and the port handles each one as a file that is not valid.
-/// No baseline test: Python names the path only in the error of the open. The memory of a process opens and has nothing at its start.
+/// The memory of a process opens and has nothing at its start.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_read_that_fails_after_the_open_has_an_error_without_the_path() {
@@ -2077,7 +2072,6 @@ fn the_board_plays_windows_sounds() {
     assert_eq!(played, [file("opencode_staplebops_02.wav"), nope.clone(), nope]);
 }
 
-/// No baseline test: 1.26.0 did not change PATH for the board.
 #[test]
 fn the_programs_of_the_windows_board_get_the_path_without_the_library_folder() {
     const FOLDER: &str = "C:\\msys64\\ucrt64\\bin";

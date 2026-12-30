@@ -1178,7 +1178,7 @@ impl ActivityWindowImpl for UsageWindow {
 
 impl EscapeCursor for UsageChart {
     fn has_hover(&self) -> bool {
-        self.hover().is_some()
+        self.state().hover.is_some()
     }
 
     fn is_mapped(&self) -> bool {

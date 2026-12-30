@@ -1,6 +1,4 @@
-//! The chat pane over real requests to the made-up engine, ported from test/asb_native_test.py: `test_remote_chat_jump_and_tools`,
-//! `test_remote_chat_requests`, `test_chat_opens_only_for_remote_cards`, `test_chat_draft_and_failure`, `test_chat_older_and_pin`,
-//! `test_chat_markdown`, and `test_remote_chat`. The cases of `answer_outcome` are in tests/baseline/text/oracle.rs.
+//! The chat pane over real requests to the made-up engine. The cases of `answer_outcome` are in tests/baseline/text/oracle.rs.
 
 use std::rc::Rc;
 

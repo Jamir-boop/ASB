@@ -1,5 +1,4 @@
-//! The controls of the board over time, ported from the tests of the toolbar, the filters, the zoom, the order hold, and the keys in
-//! test/asb_native_test.py and test/asb_native_logic_test.py.
+//! The controls of the board over time: the toolbar, the filters, the zoom, the order hold, and the keys.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

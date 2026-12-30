@@ -389,7 +389,7 @@ pub fn repr_text(text: &str) -> String {
 }
 
 /// The text of `Path.read_text(encoding="utf-8")` for the bytes of a file, or the text of the `UnicodeDecodeError`. The port also uses it
-/// where Python reads the charset of the locale or the ANSI code page of Windows (D-31): ASB writes only ASCII into these files.
+/// where Python reads the charset of the locale or the ANSI code page of Windows: ASB writes only ASCII into these files.
 pub fn read_text(bytes: &[u8]) -> Result<String, String> {
     let text = std::str::from_utf8(bytes).map_err(|error| utf8_error(bytes, 0, error))?;
     Ok(universal_newlines(text.into()))
@@ -845,11 +845,6 @@ impl JsonReader<'_> {
 /// `json.dumps(value)`, and what `json.dump(value, stream)` writes.
 pub fn json_dumps(value: &Value) -> String {
     JsonWriter { out: String::new(), comma: ", ", colon: ": ", lossless: false }.text_of(value)
-}
-
-/// `json.dumps(value, separators=(",", ":"))`
-pub fn json_dumps_compact(value: &Value) -> String {
-    JsonWriter { out: String::new(), comma: ",", colon: ":", lossless: false }.text_of(value)
 }
 
 /// `json.dumps(value)` for a value of [`json_loads_lossless`], also with own changes.

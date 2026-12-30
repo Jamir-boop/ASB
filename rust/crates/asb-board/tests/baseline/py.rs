@@ -2,7 +2,7 @@
 
 use asb_board::logic::py;
 
-/// A value below 1,000 others is `null`, and the text around it stays (D-03).
+/// A value below 1,000 others is `null`, and the text around it stays.
 #[test]
 fn json_loads_of_a_deep_value() {
     let nested = |count: usize| "[".repeat(count) + &"]".repeat(count);

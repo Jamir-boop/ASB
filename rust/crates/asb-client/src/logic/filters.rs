@@ -24,7 +24,7 @@ const PREFIXES: [(&str, &str); 8] = [
 
 /// The search text to compare, and the app of a prefix such as `cx:`.
 ///
-/// `pı:x` or `pİ:x` (a Turkish i) is a text with no prefix (D-33): the pattern of the baseline takes it as `pi:`, and its table of the apps
+/// `pı:x` or `pİ:x` (a Turkish i) is a text with no prefix: the pattern of the baseline takes it as `pi:`, and its table of the apps
 /// then raises a `KeyError`, so no draw of the board works.
 pub fn provider_query(query: &str) -> (String, Option<&'static str>) {
     let (name, rest) = query.split_once(':').unwrap_or(("", query));

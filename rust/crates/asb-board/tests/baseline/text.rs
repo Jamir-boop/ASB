@@ -1,4 +1,4 @@
-//! The texts and rules of the board, from the baseline tests of `test/asb_native_logic_test.py`.
+//! The texts and rules of the board.
 
 #[cfg(unix)]
 mod local_time;

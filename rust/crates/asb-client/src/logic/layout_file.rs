@@ -29,7 +29,7 @@ pub const WINDOW_SIZES_FILE: &str = "activity-windows.json";
 /// The error of a file of the board, with the text that Python has for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LayoutError {
-    /// The content is not valid, or the values of a save are not (`ValueError`). This is also JSON that is nested too deep (D-38): the baseline
+    /// The content is not valid, or the values of a save are not (`ValueError`). This is also JSON that is nested too deep: the baseline
     /// does not catch its `RecursionError`.
     Invalid(String),
     /// The system cannot read or write the file (`OSError`).
@@ -59,7 +59,7 @@ impl fmt::Display for LayoutError {
 impl std::error::Error for LayoutError {}
 
 /// `repr(str(path))`: a byte that is not UTF-8 is a lone surrogate in Python, for example `\udcff`.
-// shortcut: a lone surrogate in a Windows path shows as U+FFFD, and a path in a Linux locale that is not UTF-8 shows as UTF-8 (D-53).
+// shortcut: a lone surrogate in a Windows path shows as U+FFFD, and a path in a Linux locale that is not UTF-8 shows as UTF-8.
 fn path_repr(path: &Path) -> String {
     if cfg!(windows) {
         return py::repr_text(&path.to_string_lossy());
@@ -153,7 +153,7 @@ pub(super) fn equals(value: &Value, wanted: usize) -> bool {
     number(value) == Some(wanted as f64)
 }
 
-/// The ASB config folder (configDir in src/platform-paths.mjs); on Linux a relative XDG_CONFIG_HOME stays as it is.
+/// The ASB config folder; on Linux a relative XDG_CONFIG_HOME stays as it is.
 ///
 /// Give it `std::env::var_os`, and as `home` the value of `HOME`, also an empty one; only without `HOME` the folder of the account. Not
 /// `std::env::home_dir`, which takes an empty `HOME` for a missing one. `current_env` and `home_dir` of `asb_core` change a folder name that is not UTF-8.

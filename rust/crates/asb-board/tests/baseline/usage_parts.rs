@@ -114,7 +114,6 @@ fn the_cursor_of_the_ring_follows_the_keys_and_the_pointer() {
     assert_eq!(ring.hover, None);
 }
 
-/// Port of `UsageLogicChecks.test_month_bucket_labels_and_tooltip_titles_are_english` (chart `full_label` half, `asb_native_logic_test.py:1049`).
 #[test]
 #[cfg(unix)]
 fn month_bucket_labels_and_tooltip_titles_are_english() {
@@ -137,7 +136,6 @@ fn month_bucket_labels_and_tooltip_titles_are_english() {
     });
 }
 
-/// Port of `UsageLogicChecks.test_week_labels_titles_and_a_partial_first_bucket` (chart `full_label` half, `asb_native_logic_test.py:1063`).
 #[test]
 #[cfg(unix)]
 fn week_labels_titles_and_a_partial_first_bucket() {
@@ -168,7 +166,7 @@ fn week_labels_titles_and_a_partial_first_bucket() {
     });
 }
 
-/// Direct checks for `UsageRowLayout` inventory numbers (BUS-094, BUS-095, BUS-097, BUS-098, BUS-099) and `UsageChart` step boundaries (BUS-175).
+/// The widths of a row at each step, and the chart label steps
 #[test]
 fn inventory_boundary_checks() {
     let base = RowWidthsInput {

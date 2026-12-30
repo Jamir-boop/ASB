@@ -1,5 +1,4 @@
-//! Widget tests, ported baseline table checks (`asb_native_test.py:6543, 6578, 6650, 6689, 6736`),
-//! 24-seat speed benchmark, and freed-widget tests for `RoundTable`.
+//! Widget tests, 24-seat speed benchmark, and freed-widget tests for `RoundTable`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -33,7 +32,6 @@ fn setup_table(reply_row: &Row, w: i32, h: i32) -> (Rc<SceneTableHost>, RoundTab
     (host, table)
 }
 
-/// Port of `MessagesWindowCheck.test_a_pair_thread_and_escape` table part (`asb_native_test.py:6543`).
 pub fn pair_thread_and_empty_click_close() {
     let reply = make_rich_reply(false);
     let (host, table) = setup_table(&reply, 680, 620);
@@ -60,7 +58,6 @@ pub fn pair_thread_and_empty_click_close() {
     run_idle_work();
 }
 
-/// Port of `MessagesWindowCheck.test_show_session_opens_and_seats_the_session` table part (`asb_native_test.py:6578`).
 pub fn reseating_updates_proxies_and_animates_move_callbacks() {
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_enable_animations(true);
@@ -74,11 +71,9 @@ pub fn reseating_updates_proxies_and_animates_move_callbacks() {
 
     let after_ran = Rc::new(Cell::new(0));
     let ran_clone = after_ran.clone();
-    table.set_test_clock(Some(50_000_000));
     let parsed2 = MessagesReply::read(&reply2);
     let view2 = Rc::new(messages_view(&parsed2, &[], MESSAGE_SEATS));
     table.update(view2, true, vec![Box::new(move || ran_clone.set(ran_clone.get() + 1))], false);
-    table.detach_tick_for_test();
 
     // New seat proxy exists and evicted seat proxy is removed.
     assert!(table.proxy(&ProxyKey::Pin("s12".into())).is_some());
@@ -86,21 +81,8 @@ pub fn reseating_updates_proxies_and_animates_move_callbacks() {
     assert!(table.has_active_move());
     assert_eq!(after_ran.get(), 0);
 
-    // Before 300ms: still moving, callback not yet run.
-    table.set_test_clock(Some(50_000_000 + 200_000));
-    assert!(table.step_motion());
-    assert_eq!(after_ran.get(), 0);
-
-    // At 300ms: callback runs once; move still fading in until 500ms.
-    table.set_test_clock(Some(50_000_000 + 300_000));
-    assert!(table.step_motion());
+    wait_until(|| !table.has_active_move());
     assert_eq!(after_ran.get(), 1);
-    assert!(table.has_active_move());
-
-    // At 500ms: move finishes.
-    table.set_test_clock(Some(50_000_000 + 500_000));
-    assert!(!table.step_motion());
-    assert!(!table.has_active_move());
 
     // Focusing the newly seated pin works.
     let pin = table.proxy(&ProxyKey::Pin("s12".into())).unwrap();
@@ -112,7 +94,6 @@ pub fn reseating_updates_proxies_and_animates_move_callbacks() {
     run_idle_work();
 }
 
-/// Port of `MessagesWindowCheck.test_the_window_opens_on_the_totals_and_reads_no_thread_before_a_click` table part (`asb_native_test.py:6650`).
 pub fn focus_hover_and_update_open_no_thread() {
     let reply = make_rich_reply(false);
     let (host, table) = setup_table(&reply, 680, 620);
@@ -140,8 +121,7 @@ pub fn focus_hover_and_update_open_no_thread() {
     run_idle_work();
 }
 
-/// Port of `MessagesWindowCheck.test_each_opener_shows_the_thread_and_escape_or_back_shows_the_totals` table part (`asb_native_test.py:6689`)
-/// plus keyboard navigation (arrow keys, Home/End/Down/Up, one Tab stop).
+/// The arrow keys, Home, End, Down, Up, and one Tab stop too
 pub fn every_opener_and_keyboard_step_works() {
     let reply = make_rich_reply(false);
     let (host, table) = setup_table(&reply, 680, 620);
@@ -201,7 +181,6 @@ pub fn every_opener_and_keyboard_step_works() {
     run_idle_work();
 }
 
-/// Port of `MessagesWindowCheck.test_an_empty_period_shows_the_machines_and_a_way_to_a_longer_period` table part (`asb_native_test.py:6736`).
 pub fn empty_period_shows_machines_and_thin_band() {
     let reply = make_empty_reply();
     let (host, table) = setup_table(&reply, 640, 600);

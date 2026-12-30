@@ -1,4 +1,4 @@
-//! What the board and the tray change in their own process before their first thread (`scripts/asb-board.py`, and Python itself).
+//! What the board and the tray change in their own process before their first thread.
 
 use std::ffi::{CStr, OsStr, OsString};
 

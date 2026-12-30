@@ -1,4 +1,4 @@
-//! The board as a program, ported from `BoardProcessCheck` in test/asb_native_test.py. It gets its own home and no session bus.
+//! The board as a program. It gets its own home and no session bus.
 
 use std::fs;
 use std::io::{Read, Write};

@@ -3009,7 +3009,7 @@ pub fn only_the_shown_page_of_preferences_is_active() {
     assert_eq!(profiles.dialog().unwrap().name, name);
 }
 
-/// As in test/preferences-check.py: the smallest width of each section is not larger than the smallest window, and nothing scrolls to the side.
+/// The smallest width of each section is not larger than the smallest window, and nothing scrolls to the side.
 pub fn each_section_of_preferences_fits_the_smallest_window() {
     let _settings = Settings::new();
     let (_board, preferences) = board_with_preferences();

@@ -1,4 +1,4 @@
-//! Widget and fake-engine tests for `ActivityWindow` (`asb_native_test.py:6209-6361` + P11 window rules).
+//! Widget and fake-engine tests for `ActivityWindow`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -164,7 +164,6 @@ fn row_of(value: Value) -> Row {
     value.as_object().unwrap().clone()
 }
 
-/// Port of `ActivityWindowCheck.test_window_title_periods_and_loading_page` (`asb_native_test.py:6209`).
 pub fn window_title_periods_and_loading_page() {
     let dir = TempDir::new().unwrap();
     let routes: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -198,7 +197,6 @@ pub fn window_title_periods_and_loading_page() {
     run_idle_work();
 }
 
-/// Port of `ActivityWindowCheck.test_http_304_keeps_data_skips_render_and_advances_clock` (`asb_native_test.py:6223`).
 pub fn http_304_keeps_data_skips_render_and_advances_clock() {
     let dir = TempDir::new().unwrap();
     let engine = Engine::new();
@@ -223,7 +221,6 @@ pub fn http_304_keeps_data_skips_render_and_advances_clock() {
     win.finish();
 }
 
-/// Port of `ActivityWindowCheck.test_http_period_change_never_reuses_another_period_tag` (`asb_native_test.py:6244`).
 pub fn http_period_change_never_reuses_another_period_tag() {
     let dir = TempDir::new().unwrap();
     let engine = Engine::new();
@@ -252,7 +249,6 @@ pub fn http_period_change_never_reuses_another_period_tag() {
     win.finish();
 }
 
-/// Port of `ActivityWindowCheck.test_errors_before_and_after_data` (`asb_native_test.py:6260`).
 pub fn errors_before_and_after_data() {
     let dir = TempDir::new().unwrap();
     let answers: Rc<RefCell<VecDeque<Result<Row, String>>>> = Rc::new(RefCell::new(VecDeque::from([
@@ -314,7 +310,6 @@ pub fn errors_before_and_after_data() {
     win.finish();
 }
 
-/// Port of `ActivityWindowCheck.test_period_change_reads_the_new_period` (`asb_native_test.py:6303`).
 pub fn period_change_reads_the_new_period() {
     let dir = TempDir::new().unwrap();
     let routes: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -358,7 +353,6 @@ pub fn period_change_reads_the_new_period() {
     win.finish();
 }
 
-/// Port of `ActivityWindowCheck.test_live_refresh_runs_only_while_mapped` (`asb_native_test.py:6322`).
 pub fn live_refresh_runs_only_while_mapped() {
     let dir = TempDir::new().unwrap();
     let engine1 = Engine::new();
@@ -369,12 +363,14 @@ pub fn live_refresh_runs_only_while_mapped() {
     engine2.say("/api/activity/messages", &json!({"n": 2}));
 
     let (win, _del) = make_probe(&dir, TestApp::new(false), &engine1.base, None, None);
-    assert!(!win.has_events());
-    assert!(!win.has_poll_timer());
+    assert!(win.events.borrow().is_none());
+    assert!(!win.poll_timer.is_set());
     assert_eq!(engine1.count("/api/activity/messages"), 0);
 
     win.window.present();
-    wait_until(|| win.has_events() && win.has_poll_timer() && engine1.count("/api/activity/messages") >= 1);
+    wait_until(|| {
+        win.events.borrow().is_some() && win.poll_timer.is_set() && engine1.count("/api/activity/messages") >= 1
+    });
     wait_until(|| engine1.open_streams() >= 1);
 
     // Reconnect while mapped switches stream and refreshes on engine2.
@@ -384,21 +380,22 @@ pub fn live_refresh_runs_only_while_mapped() {
     // Hide stops stream and poll timer.
     win.window.set_visible(false);
     wait_until(|| !win.window.is_mapped());
-    assert!(!win.has_events());
-    assert!(!win.has_poll_timer());
+    assert!(win.events.borrow().is_none());
+    assert!(!win.poll_timer.is_set());
 
     // Show again restarts stream and poll timer.
     win.window.present();
-    wait_until(|| win.has_events() && win.has_poll_timer() && engine2.count("/api/activity/messages") >= 2);
+    wait_until(|| {
+        win.events.borrow().is_some() && win.poll_timer.is_set() && engine2.count("/api/activity/messages") >= 2
+    });
 
     win.window.close();
     run_idle_work();
     assert!(win.is_closed());
-    assert!(!win.has_events());
-    assert!(!win.has_poll_timer());
+    assert!(win.events.borrow().is_none());
+    assert!(!win.poll_timer.is_set());
 }
 
-/// Port of `ActivityWindowCheck.test_control_w_closes_and_forgets_the_window` (`asb_native_test.py:6353`).
 pub fn control_w_closes_and_forgets_the_window() {
     let dir = TempDir::new().unwrap();
     let app = TestApp::new(false);
@@ -615,7 +612,8 @@ pub fn escape_steps_scroll_edge_and_realize_hook() {
 
     // Fresh press >=400 ms after thread_closed_at closes.
     win.escape_key_released(gdk::Key::Escape);
-    win.set_thread_closed_at_us(win.thread_closed_at_us() - 400_000);
+    let closed_at_us = &win.thread_closed_at_us;
+    closed_at_us.set(closed_at_us.get() - 400_000);
     assert!(win.escape_pressed());
     run_idle_work();
     assert!(win.is_closed());

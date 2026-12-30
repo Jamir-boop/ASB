@@ -1,5 +1,4 @@
-//! The parts of the widgets that need no display, ported from test/asb_native_test.py (`SnapshotWatchCheck`, and the markup of
-//! `test_chat_markdown`) and test/asb_native_logic_test.py (`WindowsIconChecks`).
+//! The parts of the widgets that need no display.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};

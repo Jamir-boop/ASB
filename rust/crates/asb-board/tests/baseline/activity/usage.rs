@@ -30,7 +30,6 @@ fn near(a: f64, b: f64, delta: f64) {
     assert!((a - b).abs() <= delta, "{a} is not {b}");
 }
 
-/// `format_cost` of the part P02
 fn dollars(cost: f64) -> String {
     format!("${}", py::group_thousands(&format!("{cost:.2}")))
 }

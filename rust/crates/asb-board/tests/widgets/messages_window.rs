@@ -1,4 +1,4 @@
-//! The Messages window over time, ported from `MessagesWindowCheck` of test/asb_native_test.py, and with a made-up engine.
+//! The Messages window over time, with a made-up engine.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -632,7 +632,8 @@ pub fn escape_on_the_dashboard_closes_the_window() {
     assert!(!window.base().is_closed());
     // A new press (a key release came after the last one) 400 ms or more after the Escape that closed the thread.
     window.base().escape_key_released(gdk::Key::Escape);
-    window.base().set_thread_closed_at_us(window.base().thread_closed_at_us() - 400_000);
+    let closed_at_us = &window.base().thread_closed_at_us;
+    closed_at_us.set(closed_at_us.get() - 400_000);
     assert!(window.escape());
     run_idle_work();
     assert!(window.base().is_closed() || !window.base().window.get_visible());
@@ -930,12 +931,12 @@ pub fn a_hidden_window_closes_its_thread_and_reads_again_at_its_next_show() {
     wait_until(|| !window.page.blocks().is_empty());
     window.base().window.close();
     assert!(!window.base().window.get_visible() && !window.base().is_closed());
-    assert!(window.thread().is_none() && !window.base().has_events() && !window.base().has_poll_timer());
+    assert!(window.thread().is_none() && window.base().events.borrow().is_none() && !window.base().poll_timer.is_set());
     assert!(!window.table.has_tick_callback() && !window.is_watching_layout());
     let count = live.count(REPORT);
     window.base().window.present();
     wait_until(|| live.count(REPORT) == count + 1);
-    assert!(window.base().has_events() && window.base().has_poll_timer());
+    assert!(window.base().events.borrow().is_some() && window.base().poll_timer.is_set());
     // Another engine: the window reads it, and its thread.
     let other = Engine::new();
     other.say(REPORT, &live.sample.reply("/api/activity/messages?period=24h"));

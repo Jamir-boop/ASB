@@ -1,4 +1,4 @@
-//! The start of the ASB board. Its order is the one of `scripts/asb-board.py` and of `main` in `scripts/asb-native.py`.
+//! The start of the ASB board.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::process::ExitCode;

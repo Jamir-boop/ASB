@@ -77,7 +77,7 @@ pub fn path_without_library_folder<'a>(path: &'a str, folder: &str) -> Option<&'
     (is_folder && !folder.is_empty()).then_some(rest)
 }
 
-/// The values of SOUND_FILES in src/asb-sounds.mjs: on Windows the service engine sends each sound for the board to play.
+/// The sounds of the engine: on Windows the service engine sends each sound for the board to play.
 pub const BOARD_SOUND_FILES: [&str; 4] =
     ["opencode_staplebops_01.wav", "opencode_staplebops_02.wav", "opencode_nope_03.wav", "opencode_staplebops_04.wav"];
 

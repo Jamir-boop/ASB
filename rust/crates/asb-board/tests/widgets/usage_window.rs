@@ -1,4 +1,4 @@
-//! The Usage window over time, ported from `UsageWindowCheck` of test/asb_native_test.py, and with a made-up engine.
+//! The Usage window over time, with a made-up engine.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -24,6 +24,7 @@ use crate::engine::Engine;
 use crate::harness::{NoBoard, advance_clock, draw_frames, map_of, run_for, run_idle_work, settle, wait_until};
 use crate::messages_window::{OpenBoard, Settings, labels, memory_kb, spoken, tree};
 use crate::popovers::{activate, leave};
+use crate::usage_parts::series_keys;
 
 pub const REPORT: &str = "/api/activity/usage";
 
@@ -216,18 +217,18 @@ pub fn the_usage_toolbar_has_its_controls() {
 pub fn the_chart_follows_the_period_and_the_metric() {
     let window = Shown::new();
     let (page, chart) = (&window.page, &window.page.chart);
-    let shown = || (chart.bar_count(), page.chart_title.label().to_string());
+    let shown = || (chart.state().bars.len(), page.chart_title.label().to_string());
     assert_eq!(shown(), (30, "Daily cost".into()));
-    assert_eq!(f64::from(chart.height()), chart.chart_height());
-    assert_eq!(chart.axis(), ["$50", "$100", "$150"]);
-    assert_eq!(chart.series_keys(), ["codex", "claude", "opencode"]);
+    assert_eq!(f64::from(chart.height()), chart.state().height);
+    assert_eq!(chart.state().axis, ["$50", "$100", "$150"]);
+    assert_eq!(series_keys(chart), ["codex", "claude", "opencode"]);
     let total = window.sample.view("30d", &ALL, Metric::Cost).total.float();
-    assert!((number::sum(chart.sums()).float() - total).abs() < 0.01);
+    assert!((number::sum(chart.state().sums.iter().copied()).float() - total).abs() < 0.01);
     page.splits[1].set_active(true);
-    assert_eq!(chart.series_keys(), ALL);
-    assert_eq!(chart.progress(), 0.0);
+    assert_eq!(series_keys(chart), ALL);
+    assert_eq!(chart.state().progress, 0.0);
     run_for(400);
-    assert_eq!(chart.progress(), 1.0);
+    assert_eq!(chart.state().progress, 1.0);
     window.base().set_period("24h").unwrap();
     assert_eq!(window.routes().last().unwrap(), "/api/activity/usage?period=24h");
     assert_eq!(shown(), (24, "Hourly cost".into()));
@@ -236,7 +237,7 @@ pub fn the_chart_follows_the_period_and_the_metric() {
     assert_eq!(shown().1, "Hourly tokens");
     assert_eq!(page.round.center(), ("99.4M".into(), "processed tokens".into()));
     assert_eq!(page.round.note_text(), "");
-    assert_eq!(chart.axis(), ["2.5M", "5M", "7.5M", "10M"]);
+    assert_eq!(chart.state().axis, ["2.5M", "5M", "7.5M", "10M"]);
     window.base().set_period("90d").unwrap();
     assert_eq!(shown(), (90, "Daily tokens".into()));
     assert!(page.round.center().0.ends_with(['M', 'B']));
@@ -290,7 +291,7 @@ pub fn one_escape_closes_the_usage_window_after_a_reopen() {
     window.page.chart.set_hover(Some(3));
     for left in [Some(0), None] {
         window.base().escape_pressed();
-        assert_eq!((window.page.chart.hover(), window.page.round.hover()), (None, left));
+        assert_eq!((window.page.chart.state().hover, window.page.round.hover()), (None, left));
     }
     assert!(window.base().window.get_visible());
 }
@@ -307,10 +308,10 @@ pub fn a_split_switch_keeps_the_other_widgets() {
     };
     let before = widgets();
     page.splits[1].set_active(true);
-    assert_eq!(page.chart.series_keys(), ALL);
+    assert_eq!(series_keys(&page.chart), ALL);
     assert_eq!(widgets(), before);
     page.splits[0].set_active(true);
-    assert_eq!(page.chart.series_keys(), ["codex", "claude", "opencode"]);
+    assert_eq!(series_keys(&page.chart), ["codex", "claude", "opencode"]);
     assert_eq!(widgets(), before);
 }
 
@@ -452,13 +453,13 @@ pub fn a_refresh_that_removes_the_focused_widget_is_quiet() {
         let widget: &gtk::Widget = if is_ring { page.round.upcast_ref() } else { page.chart.upcast_ref() };
         assert!(widget.grab_focus());
         let is_used = if is_ring { page.round.key_press(NavKey::Right) } else { page.chart.key_press(NavKey::Right) };
-        assert!(is_used && page.round.hover().or(page.chart.hover()).is_some());
+        assert!(is_used && page.round.hover().or(page.chart.state().hover).is_some());
         change(|reply| reply["records"] = json!([]));
         assert!(!widget.is_mapped() && !widget.has_focus());
         sample.data.borrow_mut()["30d"]["records"] = records;
         window.base().refresh();
         window.rest();
-        assert_eq!((page.round.hover(), page.chart.hover()), (None, None));
+        assert_eq!((page.round.hover(), page.chart.state().hover), (None, None));
     }
 }
 
@@ -591,7 +592,7 @@ pub fn a_new_period_during_a_read_drops_the_old_reply() {
     wait_until(|| live.page() == "data");
     assert_eq!(live.count(), 3);
     assert!(live.engine.routes().last().unwrap().ends_with("period=7d"));
-    assert_eq!(live.window.page.chart.series_keys(), ALL);
+    assert_eq!(series_keys(&live.window.page.chart), ALL);
     assert_eq!(live.window.page.round.center().1, "processed tokens");
 }
 
@@ -635,13 +636,13 @@ pub fn a_hidden_usage_window_reads_again_at_its_next_show() {
     let total = live.total();
     base.window.close();
     assert!(!base.window.get_visible() && !base.is_closed());
-    assert!(!base.has_events() && !base.has_poll_timer());
+    assert!(base.events.borrow().is_none() && !base.poll_timer.is_set());
     base.window.present();
     wait_until(|| live.count() == 2);
     run_for(100);
     // The filter stays.
     assert_eq!(live.total(), total);
-    assert!(base.has_events() && base.has_poll_timer());
+    assert!(base.events.borrow().is_some() && base.poll_timer.is_set());
     // Another engine
     let other = Engine::new();
     other.say(REPORT, &Value::Object(live.sample.reply("7d")));

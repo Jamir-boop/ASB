@@ -1,4 +1,4 @@
-//! Parts P11 to P13 write this.
+//! The activity windows: their base, and the Messages window.
 
 pub mod center;
 pub mod layouts;

@@ -1,4 +1,4 @@
-//! The cards and their columns over time, ported from the tests of the cards in test/asb_native_test.py and test/asb_native_logic_test.py.
+//! The cards and their columns over time.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;

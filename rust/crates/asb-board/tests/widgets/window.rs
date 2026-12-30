@@ -1,5 +1,4 @@
-//! What the board window does over time, ported from the tests of `SwitchboardWindow` in test/asb_native_test.py and
-//! test/asb_native_logic_test.py. The engine is `engine.rs`.
+//! What the board window does over time. The engine is `engine.rs`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -150,7 +149,7 @@ pub fn texts(widget: &gtk::Widget) -> Vec<String> {
 /// The time of the made-up sessions in ms
 pub const NOW: i64 = 1_790_000_000_000;
 
-/// The sessions of `board_rows` in test/asb_native_test.py: six work, and 14 wait for the user.
+/// Six sessions work, and 14 wait for the user.
 pub fn sessions(count: i64) -> Vec<Value> {
     let session = |index: i64| {
         let (is_working, is_pending) = (index < 6, (6..20).contains(&index));
