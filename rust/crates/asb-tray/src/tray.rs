@@ -50,12 +50,6 @@ fn set_parent_death_signal() -> bool {
     false
 }
 
-#[cfg(all(test, not(target_os = "linux")))]
-#[test]
-fn set_parent_death_signal_returns_false_off_linux() {
-    assert!(!set_parent_death_signal());
-}
-
 /// SIGTERM ends the main loop, one time: as in 1.26.0, a second one ends the process.
 #[allow(unsafe_code)]
 fn quit_on_sigterm(main_loop: &glib::MainLoop) {

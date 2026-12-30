@@ -12,20 +12,11 @@ use crate::js::{self, Lossless};
 use crate::text::Utf8Decoder;
 
 /// `sendJson(response, statusCode, body)`. Node.js sends such a body with `Transfer-Encoding: chunked` and no `Content-Length`.
-/// `send_json_lossless` is for a body with text of another program that must keep a lone surrogate.
 pub fn send_json(status_code: u16, body: &Value) -> Response<Vec<u8>> {
-    send_json_text(status_code, js::stringify(body))
-}
-
-pub fn send_json_lossless(status_code: u16, body: &Lossless) -> Response<Vec<u8>> {
-    send_json_text(status_code, js::stringify_lossless(body))
-}
-
-fn send_json_text(status_code: u16, text: String) -> Response<Vec<u8>> {
     Response::builder()
         .status(status_code)
         .header(CONTENT_TYPE, "application/json; charset=utf-8")
-        .body(text.into_bytes())
+        .body(js::stringify(body).into_bytes())
         .expect("a fixed header and a status code of the engine")
 }
 

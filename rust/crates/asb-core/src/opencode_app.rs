@@ -41,11 +41,6 @@ pub fn open_code_rune_link(scheme: &str, id: &str) -> Option<String> {
     valid.then(|| format!("{scheme}://session?id={}", encode_component(id)))
 }
 
-/// True only for the canonical link of this ID on an OpenCode app scheme, so a changed link cannot pass.
-pub fn is_open_code_rune_link(link: &str, id: &str) -> bool {
-    link.split_once("://").is_some_and(|(scheme, _)| open_code_rune_link(scheme, id).as_deref() == Some(link))
-}
-
 /// `$XDG_DATA_HOME/applications`, then each folder of `$XDG_DATA_DIRS` + `/applications`. Relative values are ignored, as the spec says.
 pub fn application_folders(env: &Env, home: &str) -> Vec<String> {
     xdg_folders(

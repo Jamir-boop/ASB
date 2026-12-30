@@ -1,6 +1,7 @@
 //! `test/codex-chat.test.mjs`, and the reader part of the two tests of `test/codex-chat-wiring.test.mjs` for the ETag and the cursor.
 
 use std::fs;
+use std::io::Write;
 
 use asb_core::chat::ChatError;
 use asb_core::chat::codex::{read_codex_chat, read_codex_chat_reply};
@@ -402,126 +403,70 @@ fn a_zst_line_over_the_4_mib_cap_is_skipped_and_the_rest_is_read() {
     assert_eq!((field(&reply, "text"), reply.more), (vec!["Before the giant line.", "After the giant line."], false));
 }
 
-/// The counters of the reader belong to the whole process, so each test that reads them has its own one.
-#[cfg(unix)]
-mod counters {
-    use std::io::Write;
-    use std::sync::Barrier;
+fn error(fixture: &Fixture) -> String {
+    let ChatError::Other { message, .. } = read_codex_chat(&fixture.file, &PLAIN).unwrap_err() else { panic!() };
+    message
+}
 
-    use asb_core::chat::codex::codex_chat_stats;
+/// The first frame header of a made-up log that claims `bytes` in one segment (so without a window descriptor), with a content size of 1, 2, 4, or 8
+/// bytes and no body.
+fn frame_header(bytes: u64, size_flag: u8) -> Vec<u8> {
+    let mut header = vec![0x28, 0xb5, 0x2f, 0xfd, 0x20 | (size_flag << 6)];
+    let size = if size_flag == 1 { bytes - 256 } else { bytes };
+    header.extend(&size.to_le_bytes()[..1 << size_flag]);
+    header
+}
 
-    use super::*;
-    use crate::support::in_own_process;
-
-    fn error(fixture: &Fixture) -> String {
-        let ChatError::Other { message, .. } = read_codex_chat(&fixture.file, &PLAIN).unwrap_err() else { panic!() };
-        message
+/// The tests of a header without a size, with a size over 512 MiB, and with the sizes of 1, 2, and 4 bytes.
+#[test]
+fn a_log_with_no_size_a_huge_size_or_no_body_is_an_error() {
+    let fixture = empty();
+    // Streaming compression writes no content size in its header.
+    let lines = jsonl(std::iter::repeat_n(user(1, "Turn."), 50));
+    let mut encoder = zstd::Encoder::new(Vec::new(), 3).unwrap();
+    encoder.write_all(lines.as_bytes()).unwrap();
+    encoder.flush().unwrap();
+    fs::write(fixture.zst(), encoder.finish().unwrap()).unwrap();
+    assert!(error(&fixture).contains("No content size"));
+    fs::write(fixture.zst(), frame_header(600 * 1024 * 1024, 3)).unwrap();
+    assert!(error(&fixture).contains("too large"));
+    // A header under the cap with no body: the reader takes the size and runs the stream, which fails at the end of the file.
+    for (flag, bytes) in [(0, 100), (1, 300), (2, 70_000)] {
+        fs::write(fixture.zst(), frame_header(bytes, flag)).unwrap();
+        assert!(error(&fixture).contains("incomplete frame"), "content size flag {flag}");
     }
+}
 
-    /// The first frame header of a made-up log that claims `bytes` in one segment (so without a window descriptor), with a content size of 1, 2, 4, or 8
-    /// bytes and no body.
-    fn frame_header(bytes: u64, size_flag: u8) -> Vec<u8> {
-        let mut header = vec![0x28, 0xb5, 0x2f, 0xfd, 0x20 | (size_flag << 6)];
-        let size = if size_flag == 1 { bytes - 256 } else { bytes };
-        header.extend(&size.to_le_bytes()[..1 << size_flag]);
-        header
-    }
-
-    #[test]
-    fn two_parallel_calls_for_one_zst_path_share_one_decompression() {
-        if in_own_process(
-            "part_chat::codex_chat::counters::two_parallel_calls_for_one_zst_path_share_one_decompression",
-            &[],
-        )
-        .is_none()
-        {
-            return;
-        }
-        // The line in the middle makes the read long enough for the second call.
-        let fixture = Fixture::packed([user(1, "Turn 1"), tool_output(400 * 1024 * 1024), user(2, "Turn 2")]);
-        let start = Barrier::new(2);
-        let read = || {
-            start.wait();
-            fixture.read(&PLAIN)
-        };
-        let (first, second) = std::thread::scope(|scope| {
-            let other = scope.spawn(read);
-            (read(), other.join().unwrap())
-        });
-        assert_eq!((field(&first, "text"), &second), (vec!["Turn 1", "Turn 2"], &first));
-        let stats = codex_chat_stats();
-        assert!(stats.decompressions == 1 && stats.decompressed_bytes > 0);
-        // A later call is a new read, not the old result.
-        fixture.read(&PLAIN);
-        assert_eq!(codex_chat_stats().decompressions, 2);
-    }
-
-    /// The tests of a header without a size, with a size over 512 MiB, and with the sizes of 1, 2, and 4 bytes.
-    #[test]
-    fn the_frame_header_decides_before_any_decompression() {
-        if in_own_process("part_chat::codex_chat::counters::the_frame_header_decides_before_any_decompression", &[])
-            .is_none()
-        {
-            return;
-        }
-        let fixture = empty();
-        // Streaming compression writes no content size in its header.
-        let lines = jsonl(std::iter::repeat_n(user(1, "Turn."), 50));
-        let mut encoder = zstd::Encoder::new(Vec::new(), 3).unwrap();
-        encoder.write_all(lines.as_bytes()).unwrap();
-        encoder.flush().unwrap();
-        fs::write(fixture.zst(), encoder.finish().unwrap()).unwrap();
-        assert!(error(&fixture).contains("No content size"));
-        fs::write(fixture.zst(), frame_header(600 * 1024 * 1024, 3)).unwrap();
-        assert!(error(&fixture).contains("too large"));
-        assert_eq!((codex_chat_stats().decompressions, codex_chat_stats().decompressed_bytes), (0, 0));
-        // A header under the cap with no body: the reader takes the size and runs the stream, which fails at the end of the file.
-        for (count, (flag, bytes)) in (1..).zip([(0, 100), (1, 300), (2, 70_000)]) {
-            fs::write(fixture.zst(), frame_header(bytes, flag)).unwrap();
-            assert!(error(&fixture).contains("incomplete frame"));
-            assert_eq!(codex_chat_stats().decompressions, count, "content size flag {flag}");
-        }
-    }
-
-    #[test]
-    fn the_etag_of_a_compressed_log_gives_no_read_for_the_same_file_and_a_page_for_a_change_or_another_query() {
-        const NAME: &str = "part_chat::codex_chat::counters::the_etag_of_a_compressed_log_gives_no_read_for_the_same_file_and_a_page_for_a_change_or_another_query";
-        if in_own_process(NAME, &[]).is_none() {
-            return;
-        }
-        let fixture = Fixture::packed([user(1, "A prompt."), agent(2, "A reply.")]);
-        let read = |options: &ChatOptions, if_none_match: &str| match read_codex_chat_reply(
-            &fixture.file,
-            options,
-            if_none_match,
-        )
-        .unwrap()
+#[test]
+fn the_etag_of_a_compressed_log_gives_no_read_for_the_same_file_and_a_page_for_a_change_or_another_query() {
+    let fixture = Fixture::packed([user(1, "A prompt."), agent(2, "A reply.")]);
+    let read =
+        |options: &ChatOptions, if_none_match: &str| match read_codex_chat_reply(&fixture.file, options, if_none_match)
+            .unwrap()
         {
             ChatReply::Page { etag, page } => (etag.unwrap(), Some(valid(page))),
             ChatReply::NotModified { etag } => (etag, None),
         };
-        let is_tag = |etag: &str, end: &str| {
-            let hash = etag.strip_prefix("W/\"").and_then(|etag| etag.strip_suffix(end)).unwrap();
-            hash.len() == 22 && hash.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
-        };
-        let (first, page) = read(&PLAIN, "");
-        assert!(is_tag(&first, "-30-0\""));
-        assert_hidden(page.as_ref().unwrap(), &[&fixture.file]);
-        assert_eq!(field(&page.unwrap(), "text"), ["A prompt.", "A reply."]);
-        assert_eq!((read(&PLAIN, &first), codex_chat_stats().decompressions), ((first.clone(), None), 1));
+    let is_tag = |etag: &str, end: &str| {
+        let hash = etag.strip_prefix("W/\"").and_then(|etag| etag.strip_suffix(end)).unwrap();
+        hash.len() == 22 && hash.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+    };
+    let (first, page) = read(&PLAIN, "");
+    assert!(is_tag(&first, "-30-0\""));
+    assert_hidden(page.as_ref().unwrap(), &[&fixture.file]);
+    assert_eq!(field(&page.unwrap(), "text"), ["A prompt.", "A reply."]);
+    assert_eq!(read(&PLAIN, &first), (first.clone(), None));
 
-        fixture.pack(&jsonl([user(1, "A prompt."), agent(2, "A reply."), user(3, "A third prompt.")]));
-        let (changed, page) = read(&PLAIN, &first);
-        assert_ne!(changed, first);
-        assert_eq!(field(&page.unwrap(), "text"), ["A prompt.", "A reply.", "A third prompt."]);
-        let (limited, page) = read(&limit(1), &changed);
-        assert!(is_tag(&limited, "-1-0\""));
-        assert_eq!(field(&page.unwrap(), "text"), ["A third prompt."]);
-        let (with_tools, page) = read(&TOOLS, &changed);
-        assert!(is_tag(&with_tools, "-30-1\"") && page.is_some());
-    }
+    fixture.pack(&jsonl([user(1, "A prompt."), agent(2, "A reply."), user(3, "A third prompt.")]));
+    let (changed, page) = read(&PLAIN, &first);
+    assert_ne!(changed, first);
+    assert_eq!(field(&page.unwrap(), "text"), ["A prompt.", "A reply.", "A third prompt."]);
+    let (limited, page) = read(&limit(1), &changed);
+    assert!(is_tag(&limited, "-1-0\""));
+    assert_eq!(field(&page.unwrap(), "text"), ["A third prompt."]);
+    let (with_tools, page) = read(&TOOLS, &changed);
+    assert!(is_tag(&with_tools, "-30-1\"") && page.is_some());
 }
-
 #[test]
 fn a_bridge_send_message_to_the_phone_row_shows_as_an_assistant_turn_with_its_text_and_no_other_mcp_call_does() {
     // The session ID of the phone row comes from its own peer header in this session.

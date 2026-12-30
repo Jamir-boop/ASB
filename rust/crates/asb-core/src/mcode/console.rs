@@ -328,11 +328,6 @@ pub fn mcode_approval_decision_input(
     helper_input(record, mcode_approval_expect(tool, item, always), keys)
 }
 
-/// Backwards-compatible wrapper (`allow: true` maps to `AllowAlways`, `false` to `Deny`).
-pub fn mcode_approval_input(record: &AgyRecord, tool: &Units, item: Option<&DisplayItem>, allow: bool) -> Lossless {
-    mcode_approval_decision_input(record, tool, item, if allow { Decision::AllowAlways } else { Decision::Deny })
-}
-
 /// What the helper says of its run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HelperOutcome {

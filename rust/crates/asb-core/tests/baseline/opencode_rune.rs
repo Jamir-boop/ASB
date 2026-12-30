@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
 
 use asb_core::opencode_app::{
     RUNE_SCHEMES, cached_open_code_rune_handler, find_open_code_rune_handler, invalidate_open_code_rune,
-    is_open_code_rune_link, open_code_rune_link, open_code_rune_sessions,
+    open_code_rune_link, open_code_rune_sessions,
 };
 use asb_core::opener::{OpenError, OpenerOptions, open_thread_in_codex, open_thread_in_rune};
 use asb_core::platform::Platform::{self, Linux, MacOs, Windows};
@@ -299,26 +299,6 @@ fn a_link_needs_an_opencode_app_scheme_1_to_256_utf_8_bytes_no_control_character
     }
     for scheme in ["opencodex", "opencode-rune-x", "opencode-x", "rune", "", "OPENCODE-RUNE", "OPENCODE"] {
         assert_eq!(link(scheme, "ses_a"), None, "{scheme}");
-    }
-    // Only the canonical link of this ID passes.
-    assert!(is_open_code_rune_link("opencode-rune://session?id=ses_a", "ses_a"));
-    assert!(is_open_code_rune_link("opencode://session?id=ses_x", "ses_x"));
-    for (link, id) in [
-        ("opencode-rune://session?id=ses_b", "ses_a"),
-        ("opencode-rune://session?id=ses_a", "ses_b"),
-        ("opencode-rune://session?id=ses%5Fa", "ses_a"),
-        ("opencode-rune://session/id=ses_a", "ses_a"),
-        ("https://session?id=ses_a", "ses_a"),
-        ("opencode-rune://session?id=ses_a&x=1", "ses_a"),
-        ("", ""),
-        ("opencodex://session?id=ses_x", "ses_x"),
-        ("opencode-rune-x://session?id=ses_x", "ses_x"),
-        ("opencode://session?id=ses_y", "ses_x"),
-        ("opencode://session?id=ses_x&x=1", "ses_x"),
-        ("opencode:session?id=ses_x", "ses_x"),
-        ("OPENCODE://session?id=ses_x", "ses_x"),
-    ] {
-        assert!(!is_open_code_rune_link(link, id), "{link}");
     }
 }
 

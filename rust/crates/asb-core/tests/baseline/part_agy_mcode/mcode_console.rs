@@ -12,7 +12,7 @@ use asb_core::agy::request::{AnswerItem, Approval, Decision, DisplayItem, KeyOut
 use asb_core::js::{Lossless, Units};
 use asb_core::mcode::console::{
     HELPER_TIMEOUT, HelperOutcome, answer_mcode_in_console, approve_mcode_in_console, mcode_answer_input,
-    mcode_approval_expect, mcode_approval_input, mcode_ask_expect, mcode_console_text, mcode_message_input,
+    mcode_approval_decision_input, mcode_approval_expect, mcode_ask_expect, mcode_console_text, mcode_message_input,
     mcode_prompt_expect, mcode_save_rule_expect, mcode_typed_expect, run_console_helper,
 };
 use asb_core::mcode::kitty::{AskView, mcode_approval_view, mcode_ask_view};
@@ -185,7 +185,9 @@ fn the_approval_rows_match_where_the_kitty_rules_see_the_list_of_that_tool_and_t
     assert!(!helper_match(&save, &shown(&save_rule_panel("Write"))));
     assert!(!helper_match(&save, &shown(&approval_panel("Bash", &ROWS))));
     // The end of the run without the confirm step: no panel that takes a decision key.
-    let input = mcode_approval_input(&record(), &Units::from("bash"), Some(&command("ls -la")), true).to_value();
+    let input =
+        mcode_approval_decision_input(&record(), &Units::from("bash"), Some(&command("ls -la")), Decision::AllowAlways)
+            .to_value();
     let done = Lossless::from(input["keys"][1]["done"].clone());
     assert!(helper_match(&done, &screen_of(None)));
     assert!(helper_match(&done, &shown(&applying_panel())));

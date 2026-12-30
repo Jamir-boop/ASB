@@ -129,16 +129,6 @@ impl Units {
         self.is_empty() || Self::from(text).0.windows(self.len()).any(|units| units == self.0)
     }
 
-    /// `text.startsWith(this)`
-    pub fn is_start_of(&self, text: &str) -> bool {
-        Self::from(text).0.starts_with(&self.0)
-    }
-
-    /// `text.endsWith(this)`
-    pub fn is_end_of(&self, text: &str) -> bool {
-        Self::from(text).0.ends_with(&self.0)
-    }
-
     /// `text.isWellFormed()`
     pub fn is_well_formed(&self) -> bool {
         char::decode_utf16(self.0.iter().copied()).all(|char| char.is_ok())

@@ -269,20 +269,6 @@
 ["opencode-rune-dev",[115,101,115,95,97],"opencode-rune-dev://session?id=ses_a"],
 ["",[55296],""]
 ],
-"isRuneLink":[
-["opencode-rune://sessaon?id=ses_a","ses_a",false],
-["openc:de-rune://session?id=ses_a","ses_a",false],
-["opencode-rune:g/session?id=ses_a","ses_a",false],
-["opencode-rune0//session?id=ses_a","ses_a",false],
-["opencode-rune://session?ig=ses_a","ses_a",false],
-["opencode-rune://ession?id=ses_a","ses_a",false],
-["opencode-rune://session?id=ses_a","ses_a",true],
-["opencode-rune://session?d=ses_a","ses_a",false],
-["opencode://session?id=ses%5Fa","ses_a",false],
-["","",false],
-["opencode://session?id=","",false],
-["opencode://session?id=a%20b","a b",true]
-],
 "applicationFolders":[
 [{"XDG_DATA_HOME":".","XDG_DATA_DIRS":"/b/c","XDG_CONFIG_HOME":"/b/c"},[["/b/c/applications"],["/b/c","/etc/xdg","/b/c/applications"]]],
 [{"XDG_DATA_HOME":"","XDG_DATA_DIRS":":.:","XDG_CONFIG_HOME":"relative","XDG_CONFIG_DIRS":":/b/c"},[["/home/u/.local/share/applications"],["/b/c","/home/u/.local/share/applications"]]],

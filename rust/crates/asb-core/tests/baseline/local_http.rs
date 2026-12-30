@@ -80,7 +80,7 @@ fn a_json_body_counts_utf_16_units_and_joins_split_characters() {
     assert!(matches!(body(100, &[b"{"]), Err(BodyError::Syntax(_))));
 }
 
-/// A reply and a body with text of another program: the bytes and values are from `sendJson` and `readJsonBody`.
+/// A reply and a body with text of another program: the values are from `readJsonBody`.
 #[test]
 fn the_lossless_forms_keep_a_lone_surrogate() {
     let text = r#"{"a":"\ude00\ud83d","\ud83d":1,"\ud83e":2}"#;
@@ -90,12 +90,7 @@ fn the_lossless_forms_keep_a_lone_surrogate() {
         body.finish_lossless()
     };
     let value = finish(&[text.as_bytes()]).unwrap();
-    let response = send_json_lossless(200, &value);
-    assert_eq!(
-        (response.status().as_u16(), &response.headers()["content-type"]),
-        (200, &send_json(200, &json!(1)).headers()["content-type"])
-    );
-    assert_eq!(String::from_utf8(response.into_body()).unwrap(), text);
+    assert_eq!(js::stringify_lossless(&value), text);
     // The text that a message sends on, and the one that ASB compares with a screen.
     let Lossless::String(units) = finish(&[br#"{"text":"a\ud800b"}"#]).unwrap().get("text").unwrap().clone() else {
         panic!("a text")

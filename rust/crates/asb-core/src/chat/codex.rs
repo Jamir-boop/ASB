@@ -2,7 +2,6 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use regex::Regex;
@@ -52,23 +51,6 @@ pub fn read_codex_chat_reply(
     match etag {
         Some(etag) if etag == if_none_match => Ok(ChatReply::NotModified { etag }),
         etag => Ok(ChatReply::Page { etag, page: rollout_page(&file, &stat, options)? }),
-    }
-}
-
-/// The work of the chat reader of compressed logs since the start (`getCodexChatStats`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CodexChatStats {
-    pub decompressions: u64,
-    pub decompressed_bytes: u64,
-}
-
-static DECOMPRESSIONS: AtomicU64 = AtomicU64::new(0);
-static DECOMPRESSED_BYTES: AtomicU64 = AtomicU64::new(0);
-
-pub fn codex_chat_stats() -> CodexChatStats {
-    CodexChatStats {
-        decompressions: DECOMPRESSIONS.load(Ordering::Relaxed),
-        decompressed_bytes: DECOMPRESSED_BYTES.load(Ordering::Relaxed),
     }
 }
 
@@ -391,12 +373,10 @@ fn read_packed_turns(file: &str, frame_size: u64) -> Result<PackedTurns, ChatErr
     if frame_size > MAX_DECOMPRESSED_BYTES {
         return Err(frame_error("The log is too large."));
     }
-    DECOMPRESSIONS.fetch_add(1, Ordering::Relaxed);
     let mut parser = Parser::new(|position| position_tag(&js::number(position as f64)));
     read_compressed_lines(open_file(file)?, MAX_STREAM_LINE_BYTES, |line, number| {
         Ok::<_, ChatError>(parser.line(line, number)?)
     })?;
-    DECOMPRESSED_BYTES.fetch_add(frame_size, Ordering::Relaxed);
     let (turns, dropped) = parser.finish();
     Ok(PackedTurns { turns, dropped, is_pageable: frame_size <= MAX_PACKED_HISTORY_BYTES })
 }

@@ -6,7 +6,7 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use asb_core::chat::ChatError;
-use asb_core::chat::opencode::{ReadLimits, open_code_deliver_outcome, read_open_code_chat, read_with_limits};
+use asb_core::chat::opencode::{ReadLimits, read_open_code_chat, read_with_limits};
 use asb_core::chat::page::{ChatOptions, ChatPage};
 use asb_core::js;
 use rusqlite::{Connection, params};
@@ -197,15 +197,6 @@ fn a_message_with_an_infinite_id_or_none_shows_only_its_own_parts() {
     // No part has the ID null for SQL.
     let wanted = ["9e999", "-9e999", "5", "'5'"].map(|id| format!("assistant: Part of {id}."));
     assert_eq!(roles(&store.read(&PLAIN)), wanted);
-}
-
-#[test]
-fn the_deliver_result_of_a_send_is_unknown_never_submitted_and_a_not_sent_result_is_kept() {
-    for outcome in [json!({ "outcome": "submitted" }), json!({ "outcome": "unknown" }), Value::Null] {
-        assert_eq!(open_code_deliver_outcome(outcome), json!({ "outcome": "unknown" }));
-    }
-    let refused = json!({ "outcome": "not-sent", "reason": "rate-limited" });
-    assert_eq!(open_code_deliver_outcome(refused.clone()), refused);
 }
 
 fn peer_frame(input_id: &str, from: &str, session: &str, body: &str) -> Value {

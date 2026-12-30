@@ -192,7 +192,6 @@ fn links_openers_and_desktop_entries_have_the_results_of_the_baseline() {
         let id = String::from_utf16(&units).ok();
         id.and_then(|id| opencode_app::open_code_rune_link(str(&arguments[0]), &id)).unwrap_or_default().into()
     });
-    each("isRuneLink", |arguments| opencode_app::is_open_code_rune_link(str(&arguments[0]), str(&arguments[1])).into());
     // The table has the results of Linux; Windows comes later.
     #[cfg(unix)]
     each("applicationFolders", |arguments| {

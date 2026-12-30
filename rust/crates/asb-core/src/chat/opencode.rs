@@ -9,7 +9,7 @@ use std::time::Duration;
 use regex::Regex;
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, params_from_iter};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::ChatError;
 use super::page::{
@@ -374,10 +374,4 @@ fn peer_turn(text: &str, at_ms: f64, phone_sessions: &mut HashSet<String>) -> Op
     }
     let body = &text[found[0].len()..];
     (!js::trim(body).is_empty()).then(|| RawTurn::peer(name, body, at_ms))
-}
-
-/// The deliver result of a send to an OpenCode session: the frame lands as a synthetic message, and a Phone receipt is dropped by design, so the write
-/// proves no receipt: `unknown`, never `submitted`. A not-sent result stays as it is.
-pub fn open_code_deliver_outcome(outcome: Value) -> Value {
-    if outcome["outcome"] == "not-sent" { outcome } else { json!({ "outcome": "unknown" }) }
 }
