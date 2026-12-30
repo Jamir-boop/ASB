@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use asb_bridge::abort::AbortController;
-use asb_bridge::approval::{Decision, MAX_SHOWN, shown, wait_for_answers, wait_for_decision, wait_for_question, whole};
+use asb_bridge::approval::{Decision, shown, wait_for_answers, wait_for_decision, wait_for_question};
 use asb_bridge::engine_client::{EngineRuntime, engine_runtime};
 use asb_core::js::{Lossless, Units};
 use asb_core::platform::Platform;
@@ -54,17 +54,12 @@ fn hidden_is_the_same_character_class_as_scripts_asb_agent_mjs() {
 }
 
 #[test]
-fn whole_and_shown_keep_the_asb_agent_rules_no_hidden_character_no_cut() {
-    let is_whole = |text: &str| whole(&Units::from(text).into(), MAX_SHOWN);
+fn a_shown_text_has_no_hidden_character_and_is_cut_to_its_limit() {
     for mark in ['\u{202e}', '\u{200b}', '\u{85}'] {
         let text = format!("touch a{mark}.txt");
-        assert!(!is_whole(&text));
-        assert_eq!(shown(&(&*text).into(), MAX_SHOWN), "touch a.txt".into());
+        assert_eq!(shown(&(&*text).into(), 100), "touch a.txt".into());
     }
-    assert!(is_whole(&"a".repeat(4000)));
-    assert!(!is_whole(&"a".repeat(4001)));
-    assert!(is_whole("line one\n\tline two"));
-    assert!(!whole(&Lossless::Number(5.0), MAX_SHOWN));
+    assert_eq!(shown(&"line one\n\tline two".into(), 100), "line one\n\tline two".into());
     assert_eq!(shown(&"a".repeat(10).as_str().into(), 5), "aaaa…".into());
 }
 

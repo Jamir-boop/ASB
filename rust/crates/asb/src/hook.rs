@@ -10,6 +10,7 @@ use asb_core::focus::read_proc;
 use asb_core::js::{self, Lossless, Units};
 use asb_core::platform::{Env, Platform};
 use asb_core::process::{Runner, parent_pid, pid_alive, random_uuid, run_command};
+pub(crate) use asb_core::requests::MAX_DISPLAY_TEXT as MAX_SHOWN;
 use asb_core::requests::is_hidden;
 use asb_core::safe_file::TemporaryFile;
 use asb_engine::instance::{RequestOptions, read_service_runtime, request_instance};
@@ -96,8 +97,14 @@ pub(crate) fn is_hidden_unit(unit: u16) -> bool {
     char::from_u32(unit.into()).is_some_and(is_hidden)
 }
 
-/// The largest text of an item that the phone shows, in UTF-16 units.
-pub(crate) const MAX_SHOWN: usize = 4_000;
+pub(crate) fn cut(text: Units, max: usize) -> Units {
+    if text.len() > max { text.slice(0, Some(max as isize - 1)).between("", "…") } else { text }
+}
+
+/// A display text that the phone may see in part: the hidden characters removed, then cut to its limit.
+pub(crate) fn shown(text: &Units, max: usize) -> Units {
+    cut(text.as_slice().iter().copied().filter(|unit| !is_hidden_unit(*unit)).collect::<Vec<_>>().into(), max)
+}
 
 /// `{ label, text, mono }`
 pub(crate) fn item(label: &str, text: Units, is_mono: bool) -> Lossless {

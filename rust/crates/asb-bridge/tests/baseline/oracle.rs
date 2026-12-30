@@ -249,9 +249,9 @@ fn oracle_desktop_inputs() {
 #[test]
 fn oracle_tools_and_texts() {
     each("briefs", 1, |row| vec![json_text(value(&row[0]).map(tools::brief))]);
-    each("shown", 2, |row| {
+    each("shown", 1, |row| {
         let (text, max) = (units(&row[0]).unwrap(), row[1].as_u64().unwrap() as usize);
-        vec![json_text(Some(approval::shown(&text, max).into())), approval::whole(&text.into(), max).into()]
+        vec![json_text(Some(approval::shown(&text, max).into()))]
     });
     each("lowerCase", 1, |row| vec![json_text(units(&row[0]).map(|text| text.to_lower_case().into()))]);
     each("labels", 1, |row| vec![tools::agent_label(row[0].as_str()).into()]);

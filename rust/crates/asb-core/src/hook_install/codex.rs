@@ -9,7 +9,7 @@ use crate::sources::AppSource;
 pub const HOOK: PermissionRequestHook = PermissionRequestHook {
     file_name: "hooks.json",
     matcher: ".*",
-    timeout: 120,
+    timeout: 45,
     suffix: " agent codex-wait",
     questions_matcher: None,
     has_powershell: false,

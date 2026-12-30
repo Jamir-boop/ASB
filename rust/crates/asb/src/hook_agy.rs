@@ -28,7 +28,7 @@ use asb_core::safe_file::{create_private_dir, open_no_follow};
 
 use crate::hook::{
     MAX_INPUT, MAX_SHOWN, RecordTools, Reply, end_after, is_small_file, is_text, is_truthy, item, object, object_of,
-    open_request, read_input, text_in, text_of, write_record,
+    open_request, read_input, shown, text_in, text_of, write_record,
 };
 
 const MAX_TITLE_INPUT: usize = 64 * 1024;
@@ -226,26 +226,15 @@ fn question_body(hook: &Lossless) -> Option<Lossless> {
 /// Never the content of a file or of an edit.
 fn approval_body(hook: &Lossless, tool: &str) -> Option<Lossless> {
     let args = hook.get("toolCall")?.get("args")?;
-    let shown = |key| {
+    let argument = |key| {
         let Lossless::String(text) = args.get(key)? else { return None };
-        let clean: Units = text
-            .as_slice()
-            .iter()
-            .copied()
-            .filter(|unit| !crate::hook::is_hidden_unit(*unit))
-            .collect::<Vec<_>>()
-            .into();
-        let clean = if clean.len() > MAX_SHOWN {
-            clean.slice(0, Some(MAX_SHOWN as isize - 1)).between("", "…")
-        } else {
-            clean
-        };
+        let clean = shown(text, MAX_SHOWN);
         (!clean.is_empty()).then_some(clean)
     };
     let (title, mut display) = match tool {
-        "run_command" => ("Allow a shell command?", vec![item("Command", shown("CommandLine")?, true)]),
-        "write_file" => ("Allow a new file?", vec![item("File", shown("Path")?, true)]),
-        "edit_file" => ("Allow a file edit?", vec![item("File", shown("Path")?, true)]),
+        "run_command" => ("Allow a shell command?", vec![item("Command", argument("CommandLine")?, true)]),
+        "write_file" => ("Allow a new file?", vec![item("File", argument("Path")?, true)]),
+        "edit_file" => ("Allow a file edit?", vec![item("File", argument("Path")?, true)]),
         _ => return None,
     };
     if tool == "write_file" {

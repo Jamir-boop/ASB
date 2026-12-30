@@ -7,9 +7,7 @@ import { engineRequest, type EngineRuntime } from './engine';
 export const HIDDEN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
 const cut = (value: string, max: number) => value.length > max ? `${value.slice(0, max - 1)}…` : value;
 // A display text that the phone may see in part: the hidden characters removed, then cut to its limit.
-export const shown = (value: unknown, max = 4_000) => cut(String(value).replace(new RegExp(HIDDEN, 'g'), ''), max);
-// A text that the phone user allows: shown whole and unchanged, or not at all.
-export const whole = (value: unknown, max = 4_000): value is string => typeof value === 'string' && value.length <= max && !HIDDEN.test(value);
+export const shown = (value: unknown, max = 16_000) => cut(String(value).replace(new RegExp(HIDDEN, 'g'), ''), max);
 
 export type ApprovalItem = { label: string; text: string; mono: boolean };
 export type Approval = { kind: 'tool'; title: string; display: ApprovalItem[]; note: true; allowLabel?: string; allowAlwaysLabel?: string };

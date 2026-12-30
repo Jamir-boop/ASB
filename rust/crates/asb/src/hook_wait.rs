@@ -12,16 +12,15 @@ use asb_core::program;
 use asb_engine::instance::{InstanceReply, RequestOptions, read_service_runtime, request_instance};
 
 use crate::hook::{
-    MAX_INPUT, MAX_SHOWN, Reply, end_after, is_hidden_unit, is_text, item, object, object_of, read_input, text_in,
-    text_of,
+    MAX_INPUT, MAX_SHOWN, Reply, cut, end_after, is_hidden_unit, is_text, item, object, object_of, read_input, shown,
+    text_in, text_of,
 };
 
 /// The Codex app shows its own approval after this time.
-const CODEX_LIMIT: Duration = Duration::from_secs(120);
+const CODEX_LIMIT: Duration = Duration::from_secs(30);
 const POLL_LIMIT: Duration = Duration::from_secs(30);
 const OPEN_LIMIT: Duration = Duration::from_secs(2);
 const MAX_REPLY: usize = 1024 * 1024;
-const MAX_PLAN: usize = 16_000;
 /// The largest number of input names that the phone shows.
 const MAX_NAMES: usize = 20;
 
@@ -38,16 +37,6 @@ impl Provider {
             Self::Codex => "codex",
         }
     }
-}
-
-/// `value.length > max ? value.slice(0, max - 1) + '…' : value`
-fn cut(text: Units, max: usize) -> Units {
-    if text.len() > max { text.slice(0, Some(max as isize - 1)).between("", "…") } else { text }
-}
-
-/// A display text that the phone may see in part: the hidden characters removed, then cut to its limit.
-fn shown(text: &Units, max: usize) -> Units {
-    cut(text.as_slice().iter().copied().filter(|unit| !is_hidden_unit(*unit)).collect::<Vec<_>>().into(), max)
 }
 
 fn units(text: &str) -> Units {
@@ -92,7 +81,7 @@ pub fn claude_approval(hook: &Lossless) -> Option<Lossless> {
             return None;
         }
         let plan = field("plan")
-            .and_then(|value| if let Lossless::String(text) = value { Some(shown(text, MAX_PLAN)) } else { None })
+            .and_then(|value| if let Lossless::String(text) = value { Some(shown(text, MAX_SHOWN)) } else { None })
             .filter(|plan| !plan.is_empty())?;
         let after = units("Bypass permissions mode, if this session allows it");
         return Some(object([

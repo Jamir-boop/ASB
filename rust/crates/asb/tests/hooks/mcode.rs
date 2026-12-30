@@ -254,7 +254,7 @@ fn a_permission_request_sends_the_tool_name_and_its_command_or_file_and_never_a_
     for (tool, input, detail) in [
         ("bash", json!({ "command": "rm\u{202e} x" }), Some(shown("Command", "rm x"))),
         ("bash", json!({ "command": "" }), None),
-        ("write", json!({ "path": "x".repeat(4001) }), Some(shown("File", &format!("{}…", "x".repeat(3999))))),
+        ("write", json!({ "path": "x".repeat(16_001) }), Some(shown("File", &format!("{}…", "x".repeat(15_999))))),
     ] {
         let display: Vec<_> = [shown("Tool", tool)].into_iter().chain(detail).collect();
         let approval = json!({ "kind": "tool", "title": format!("Allow {tool}?"), "display": display, "note": false,

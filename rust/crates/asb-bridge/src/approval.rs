@@ -15,8 +15,6 @@ use crate::abort::AbortSignal;
 use crate::engine_client::{EngineRequest, EngineRuntime, HTTP_ERROR, engine_request};
 use crate::zod::{self, Field, Schema, TextRule, pattern, text_of};
 
-/// The limit of `shown` and `whole` when the caller has no own one.
-pub const MAX_SHOWN: usize = 4000;
 const POLL: Duration = Duration::from_secs(30);
 /// So many polls in a row with no engine end the wait.
 const GONE_POLLS: usize = 3;
@@ -28,11 +26,6 @@ pub fn shown(value: &Units, max: usize) -> Units {
     let is_shown = |unit: &u16| !char::from_u32(u32::from(*unit)).is_some_and(is_hidden);
     let text = Units::from(value.as_slice().iter().copied().filter(is_shown).collect::<Vec<u16>>());
     if text.len() > max { text.slice(0, Some(max as isize - 1)).between("", "…") } else { text }
-}
-
-/// A text that the phone user allows: it is shown whole and with no change, or not at all.
-pub fn whole(value: &Lossless, max: usize) -> bool {
-    matches!(value, Lossless::String(text) if text.len() <= max && !text.to_string_lossy().contains(is_hidden))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

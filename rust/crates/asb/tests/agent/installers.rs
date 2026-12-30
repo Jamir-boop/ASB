@@ -344,12 +344,12 @@ fn codex_status_install_and_remove_on_an_explicit_home() {
     };
     assert_eq!(run("status"), json!({ "dir": folder, "state": "not installed" }));
     assert_eq!(run("install"), json!({ "dir": folder, "result": "installed" }));
-    let saved = requests(&entry(".*", &format!("{LAUNCHER} agent codex-wait"), 120));
+    let saved = requests(&entry(".*", &format!("{LAUNCHER} agent codex-wait"), 45));
     assert_eq!(home.read("codex-one/hooks.json"), format!("{}\n", serde_json::to_string_pretty(&saved).unwrap()));
     assert_eq!(run("status"), json!({ "dir": folder, "state": "installed" }));
     assert_eq!(run("remove"), json!({ "dir": folder, "result": "removed" }));
     assert_eq!(run("remove"), json!({ "dir": folder, "result": "not installed" }));
-    home.profile("codex-one", "hooks.json", &requests(&entry(".*", "'/opt/old asb' agent codex-wait", 120)));
+    home.profile("codex-one", "hooks.json", &requests(&entry(".*", "'/opt/old asb' agent codex-wait", 45)));
     let mut env = home.env.clone();
     env.shift_remove("ASB_INSTALLED_LAUNCHER");
     let any_launcher = home.run_in(&env, &["codex-hook", "status", "--codex-home", &folder]);
@@ -411,7 +411,7 @@ fn the_codex_targets_are_the_enabled_homes_of_the_asb_sources() {
         source("codex-off", "codex", false),
         source("claude-desktop-code", "claude-desktop-code", true),
     ];
-    let hooks = requests(&entry(".*", &format!("{LAUNCHER} agent codex-wait"), 120));
+    let hooks = requests(&entry(".*", &format!("{LAUNCHER} agent codex-wait"), 45));
     home.profile("codex", "hooks.json", &hooks);
     home.profile("config/asb", "sources.json", &json!({ "version": 1, "sources": sources }));
     let targets = json!({ "targets": [{ "dir": home.path("codex"), "state": "installed" }, { "dir": home.path("codex-two"), "state": "not installed" }] });

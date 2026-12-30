@@ -1142,7 +1142,7 @@ test('the shell card shows the tool input command and its folder, and handles no
   expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt', workdir: 'sub' }), FOLDER, false)?.display[1]!.text).toBe('sub');
   expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt', workdir: 5 }), FOLDER, false)?.display[1]!.text).toBe(FOLDER);
   // Long commands are truncated instead of dropped.
-  expect(opencodeApproval(askData({ resources: ['a'] }), shellPart({ command: 'a'.repeat(4_001) }), FOLDER, false)?.display[0]?.text.length).toBe(4_000);
+  expect(opencodeApproval(askData({ resources: ['a'] }), shellPart({ command: 'a'.repeat(16_001) }), FOLDER, false)?.display[0]?.text.length).toBe(16_000);
   // Non-shell actions like webfetch get a card instead of being silently dropped.
   expect(opencodeApproval(askData({ action: 'webfetch', resources: ['https://example.com'] }), null, FOLDER, false)).toEqual({
     kind: 'tool', title: 'Allow webfetch?', display: [{ label: 'Target', text: 'https://example.com', mono: true }], note: true, allowAlwaysLabel: 'Always allow',

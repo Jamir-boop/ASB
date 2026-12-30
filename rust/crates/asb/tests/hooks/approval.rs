@@ -50,8 +50,8 @@ fn a_command_is_shown_whole_or_not_at_all_and_a_description_can_be_cut() {
     }
     assert_eq!(display("WebSearch", json!({ "query": "a\u{2066}b\u{2069}" })), json!([plain("Query", "ab")]));
     assert_eq!(text(&display("WebSearch", json!({ "query": "q".repeat(700) })), 0).chars().count(), 500);
-    assert_eq!(text(&display("Bash", json!({ "command": "x".repeat(4000) })), 0).len(), 4000);
-    assert_eq!(text(&display("Bash", json!({ "command": "x".repeat(4001) })), 0), format!("{}…", "x".repeat(3999)));
+    assert_eq!(text(&display("Bash", json!({ "command": "x".repeat(16_000) })), 0).len(), 16_000);
+    assert_eq!(text(&display("Bash", json!({ "command": "x".repeat(16_001) })), 0), format!("{}…", "x".repeat(15_999)));
     assert_eq!(text(&display("Bash", json!({ "command": "echo \u{1b}[31mred" })), 0), "echo [31mred");
     assert_eq!(text(&display("Bash", json!({ "command": "two\nlines\tok" })), 0), "two\nlines\tok");
     for input in [json!({ "command": "" }), json!({ "command": "\u{1b}\u{202e}" }), json!({})] {
@@ -85,8 +85,8 @@ fn a_file_or_web_tool_shows_its_target_and_never_its_content() {
     for (tool, input, expected) in [
         (
             "Write",
-            json!({ "file_path": format!("/work/{}", "p".repeat(4000)) }),
-            format!("/work/{}…", "p".repeat(3993)),
+            json!({ "file_path": format!("/work/{}", "p".repeat(16_000)) }),
+            format!("/work/{}…", "p".repeat(15_993)),
         ),
         ("Edit", json!({ "file_path": "/work/a\u{7}.txt" }), "/work/a.txt".to_owned()),
         ("NotebookEdit", json!({ "notebook_path": "/work/\u{1b}n.ipynb" }), "/work/n.ipynb".to_owned()),
@@ -170,7 +170,7 @@ fn permission_suggestions_add_allow_always_label() {
 #[test]
 fn the_engine_takes_each_approval_of_the_client() {
     for (tool, input) in [
-        ("Bash", json!({ "command": "x".repeat(4000), "description": "d".repeat(600) })),
+        ("Bash", json!({ "command": "x".repeat(16_000), "description": "d".repeat(600) })),
         ("Write", json!({ "file_path": "/work/a.txt", "content": "text" })),
         ("Edit", json!({ "file_path": "/work/a.txt", "old_string": "a", "new_string": "" })),
         ("WebFetch", json!({ "url": "https://example.com/x" })),

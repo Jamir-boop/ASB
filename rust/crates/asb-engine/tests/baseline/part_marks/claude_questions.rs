@@ -360,7 +360,7 @@ fn the_store_checks_an_approval() {
                 approval(json!({ "kind": "plan", "note": false, "display": [] })),
                 approval(json!({ "title": "t".repeat(300) })),
                 display(vec![line("L", x(1000), false); 8]),
-                display(vec![line(&"l".repeat(40), x(4000), true)]),
+                display(vec![line(&"l".repeat(40), x(16_000), true); 2]),
                 display(vec![line("L", "a\tb\nc".to_owned(), true)]),
             ],
         );
@@ -374,10 +374,10 @@ fn the_store_checks_an_approval() {
             approval(json!({ "extra": 1 })),
             json!("x"),
             display(vec![line("L", String::new(), false); 9]),
-            display(vec![line("L", x(3000), false); 3]),
+            display(vec![line("L", x(11_000), false); 3]),
             display(vec![line(&"l".repeat(41), String::new(), true)]),
             display(vec![line("", String::new(), true)]),
-            display(vec![line("L", x(4001), true)]),
+            display(vec![line("L", x(16_001), true)]),
             display(vec![line("L", "a\u{1b}".to_owned(), true)]),
             display(vec![line("L\t", String::new(), true)]),
             display(vec![json!({ "label": "L", "text": "", "mono": 1 })]),
@@ -523,38 +523,38 @@ fn the_socket_rule_closes_a_request_whose_client_left_and_keeps_one_that_polls_a
 }
 
 #[test]
-fn codex_expires_in_115_s_on_answer_poll_and_list_reads_without_waiting_for_a_sweep() {
+fn codex_expires_in_28_s_on_answer_poll_and_list_reads_without_waiting_for_a_sweep() {
     run(async {
-        assert_eq!(CODEX_FIRST_MS, 115_000);
+        assert_eq!(CODEX_FIRST_MS, 28_000);
         // The clock runs apart from the timers, so a read comes before the timer.
         let clock = TestClock::at(NOW);
         let store = Phone(RequestStore::new(clock.clock(), SOCKET_GRACE));
         let wait = |ms: i64| clock.set(clock.now() + ms);
         let answered = store.hold("codex", "s");
-        wait(114_900);
+        wait(27_900);
         assert!(store.answer(&answered, decide(Decision::Allow)));
         assert_eq!(store.state(&answered).await, Some("answered"));
         // No list read or sweep before the late answer, poll, or list read.
         let late = store.hold("codex", "s");
-        wait(115_100);
+        wait(28_100);
         assert!(!store.answer(&late, decide(Decision::Allow)));
         assert_eq!(store.state(&late).await, Some("closed"));
         let polled = store.hold("codex", "s");
-        wait(115_100);
+        wait(28_100);
         assert_eq!(store.state(&polled).await, Some("closed"));
         let listed = store.hold("codex", "s");
-        wait(115_100);
+        wait(28_100);
         assert!(store.open_requests().is_empty());
         assert_eq!(store.state(&listed).await, Some("closed"));
         // The timer ends a held wait.
         let store = Phone::new();
         let id = store.hold("codex", "s");
-        sleep_ms(114_900).await;
+        sleep_ms(27_900).await;
         let held = store.wait(&id, 25_000, pending()).unwrap();
         sleep_ms(101).await;
         assert_eq!(held.await, WaitReply::Closed);
         let other = store.hold("opencode", "s");
-        sleep_ms(115_100).await;
+        sleep_ms(28_100).await;
         assert!(store.answer(&other, decide(Decision::Allow)));
     });
 }
@@ -595,7 +595,7 @@ fn codex_alone_sends_one_change_per_open_answer_and_close() {
                     store.close(&id);
                     store.close(&id);
                 }
-                "deadline" => sleep_ms(115_100).await,
+                "deadline" => sleep_ms(28_100).await,
                 _ => {
                     assert_eq!(store.wait(&id, 25_000, ready(())).unwrap().await, WaitReply::Open);
                     sleep_ms(5_001).await;
@@ -691,42 +691,20 @@ fn a_question_wait_neither_keeps_nor_closes_an_approval_of_its_session() {
 }
 
 #[test]
-fn the_store_takes_one_plan_text_of_up_to_16_000_characters_in_a_plan_request_and_keeps_the_tool_limits() {
+fn a_plan_or_a_tool_has_texts_of_up_to_16_000_characters_and_32_000_together() {
     run(async {
         let store = Phone::new();
-        let plan = |length: usize, more: Vec<Value>| {
-            let display = [vec![line("Plan", "p".repeat(length), false)], more].concat();
-            approval(json!({ "kind": "plan", "title": "Approve this plan?", "display": display }))
-        };
-        let tool = |lines: Vec<Value>| approval(json!({ "display": lines }));
         let text = |length: usize, label: &str| line(label, "x".repeat(length), false);
-        // 16,500 together; the other texts keep 4,000 each, and only one Plan text is long.
-        takes(
-            &store,
-            vec![
-                plan(16_000, vec![text(100, "After")]),
-                plan(16_000, vec![text(500, "L")]),
-                tool(vec![text(4_000, "Plan")]),
-                tool(vec![text(4_000, "A"), text(4_000, "B")]),
-            ],
-        );
-        let control = json!({ "kind": "plan", "display": [line("Plan", "p\u{1b}".to_owned(), false)] });
-        let bad = [
-            plan(16_001, vec![]),
-            plan(16_000, vec![text(501, "L")]),
-            plan(12_000, vec![text(4_001, "L")]),
-            plan(8_000, vec![text(8_000, "Plan")]),
-            approval(control),
-            tool(vec![text(4_001, "Plan")]),
-            tool(vec![text(4_000, "A"), text(4_000, "B"), text(1, "C")]),
-        ];
-        for approval in bad {
-            refuses(&store, approval);
-        }
-        // An item that is no object is refused.
-        for item in [json!(null), json!("Plan"), json!(["Plan"]), json!(1)] {
-            refuses(&store, approval(json!({ "kind": "plan", "display": [item] })));
-            refuses(&store, plan(1, vec![item]));
+        let of = |kind: &str, display: Vec<Value>| approval(json!({ "kind": kind, "display": display }));
+        for kind in ["plan", "tool"] {
+            takes(&store, vec![of(kind, vec![text(16_000, "Plan"), text(16_000, "After")])]);
+            refuses(&store, of(kind, vec![text(16_001, "Plan")]));
+            refuses(&store, of(kind, vec![text(16_000, "Plan"), text(16_000, "After"), text(1, "L")]));
+            refuses(&store, of(kind, vec![line("Plan", "p\u{1b}".to_owned(), false)]));
+            // An item that is no object is refused.
+            for item in [json!(null), json!("Plan"), json!(["Plan"]), json!(1)] {
+                refuses(&store, of(kind, vec![text(1, "Plan"), item]));
+            }
         }
     });
 }

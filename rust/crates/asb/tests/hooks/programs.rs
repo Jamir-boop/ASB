@@ -258,7 +258,7 @@ fn codex_accepts_non_bash_tools_and_sanitizes_long_or_hidden_inputs() {
         "session_id": "codex-test-thread",
         "tool_name": "Bash",
         "cwd": false,
-        "tool_input": { "command": format!("safe\u{202e}{}", "x".repeat(4000)) }
+        "tool_input": { "command": format!("safe\u{202e}{}", "x".repeat(16_000)) }
     });
     let home = Home::answered(json!({ "state": "answered", "decision": "deny" }));
     assert_eq!(home.output("codex-wait", &long_bash), deny("Denied."));
@@ -268,7 +268,7 @@ fn codex_accepts_non_bash_tools_and_sanitizes_long_or_hidden_inputs() {
         "approval": {
             "kind": "tool",
             "title": "Allow a shell command?",
-            "display": [{ "label": "Command", "text": format!("safe{}…", "x".repeat(3995)), "mono": true }],
+            "display": [{ "label": "Command", "text": format!("safe{}…", "x".repeat(15_995)), "mono": true }],
             "note": true
         }
     });

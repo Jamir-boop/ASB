@@ -81,11 +81,11 @@ fn documents_the_optional_codex_hook_trust_and_the_phone_first_limits() {
         "Trust all and continue",
         "Continue without trusting",
         "`PermissionRequest`",
-        "`^Bash$`",
+        "The hook runs for each Codex request for approval.",
         "If you allow the command on the phone, Codex skips the reviewer.",
         "Running hook",
         "The time with the screen off is not proven.",
-        "A command over 4,000 characters gets no card.",
+        "The card shows up to 16,000 characters of a command",
         "alerts again for a new request",
         "up to 30 s late, or not at all",
     ] {

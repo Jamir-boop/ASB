@@ -941,7 +941,7 @@ impl AppServer {
         let display_item = |label: &str, value: &Units, mono: bool| {
             let mut m = IndexMap::new();
             m.insert("label".into(), Units::from(label).into());
-            m.insert("text".into(), crate::approval::shown(value, crate::approval::MAX_SHOWN).into());
+            m.insert("text".into(), crate::approval::shown(value, asb_core::requests::MAX_DISPLAY_TEXT).into());
             m.insert("mono".into(), Lossless::Bool(mono));
             Lossless::Object(m)
         };

@@ -11,12 +11,14 @@ use crate::js::{Lossless, Units};
 /// The longest held wait of a client.
 pub const MAX_WAIT_MS: i64 = 25_000;
 /// The Codex app shows its own approval after this time.
-pub const CODEX_FIRST_MS: i64 = 115_000;
+pub const CODEX_FIRST_MS: i64 = 28_000;
 pub const PROVIDERS: [&str; 5] = ["claude", "codex", "opencode", "antigravity", "mcode"];
 /// The 409 text of an answer to a request that a newer request of its session and kind replaced.
 pub const REPLACED_ERROR: &str = "Replaced by a newer request.";
 
-const PLAN: &str = "Plan";
+/// The largest text of one display item, in UTF-16 units. The phone app has the same two limits.
+pub const MAX_DISPLAY_TEXT: usize = 16_000;
+const MAX_DISPLAY: usize = 32_000;
 
 /// `HIDDEN` of `scripts/asb-agent.mjs` and `bridge/src/approval.ts`: the controls but a tab and a newline, and the invisible and direction marks
 /// that can make a command look like another one.
@@ -267,20 +269,16 @@ pub fn checked_approval(approval: &Lossless) -> Option<PhoneApproval> {
         _ => return None,
     };
     let list = items(approval.get("display")?).filter(|display| display.len() <= 8)?;
-    let plan = Units::from(PLAN);
     let mut display: Vec<PhoneDisplay> = Vec::with_capacity(list.len());
     for item in list {
         if !has_keys(item, &["label", "mono", "text"], &[]) {
             return None;
         }
         let label = checked_text(item.get("label"), 1, 40, Lines::One)?;
-        // A plan record has one long `Plan` text.
-        let is_long = kind == ApprovalKind::Plan && label == plan && !display.iter().any(|other| other.label == plan);
-        let text = checked_text(item.get("text"), 0, if is_long { 16_000 } else { 4_000 }, Lines::Many)?;
+        let text = checked_text(item.get("text"), 0, MAX_DISPLAY_TEXT, Lines::Many)?;
         display.push(PhoneDisplay { label, text, mono: flag(item.get("mono")?)? });
     }
-    let max = if kind == ApprovalKind::Plan { 16_500 } else { 8_000 };
-    if display.iter().map(|item| item.text.len()).sum::<usize>() > max {
+    if display.iter().map(|item| item.text.len()).sum::<usize>() > MAX_DISPLAY {
         return None;
     }
     Some(PhoneApproval {

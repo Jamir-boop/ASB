@@ -22,7 +22,7 @@ use asb_core::safe_file::{create_private_dir, read_record};
 
 use crate::hook::{
     MAX_INPUT, MAX_SHOWN, RecordTools, Reply, is_text, is_truthy, item, object, object_of, open_request, read_input,
-    text_in, text_of, write_record,
+    shown, text_in, text_of, write_record,
 };
 
 const NEUTRAL: &str = "{}";
@@ -170,18 +170,7 @@ pub fn mcode_approval_body(hook: &Lossless) -> Option<Lossless> {
     if let Some((label, Lossless::String(value))) =
         detail.or_else(|| Some(("File", text("path").or_else(|| text("file_path"))?)))
     {
-        let clean: Units = value
-            .as_slice()
-            .iter()
-            .copied()
-            .filter(|unit| !crate::hook::is_hidden_unit(*unit))
-            .collect::<Vec<_>>()
-            .into();
-        let clean = if clean.len() > MAX_SHOWN {
-            clean.slice(0, Some(MAX_SHOWN as isize - 1)).between("", "…")
-        } else {
-            clean
-        };
+        let clean = shown(value, MAX_SHOWN);
         if !clean.is_empty() {
             display.push(item(label, clean, true));
         }

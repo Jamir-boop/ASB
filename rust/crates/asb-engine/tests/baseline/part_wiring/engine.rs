@@ -324,7 +324,7 @@ fn the_phone_status_lists_the_enabled_codex_homes_and_not_the_disabled_ones() {
         let settings = json!({ "version": 1, "sources": sources });
         home.put("<home>/.config/asb/sources.json", &settings.to_string(), NOW, 0o600);
         let launcher = "/opt/asb-test/bin/asb";
-        let hook = json!({ "type": "command", "command": format!("{launcher} agent codex-wait"), "timeout": 120 });
+        let hook = json!({ "type": "command", "command": format!("{launcher} agent codex-wait"), "timeout": 45 });
         let hooks = json!({ "hooks": { "PermissionRequest": [{ "matcher": ".*", "hooks": [hook] }] } });
         home.put("<home>/codex/hooks.json", &hooks.to_string(), NOW, 0o600);
         let whole = Whole::new("desk", home, |options| {
