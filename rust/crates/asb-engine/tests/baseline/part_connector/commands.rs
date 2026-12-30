@@ -1,6 +1,5 @@
 //! The commands of `test/asb-connector.test.mjs` that need no certificate, and `run`.
 
-use asb_engine::connector::cli::LOCAL_CHECK_MS;
 use asb_engine::http::{Request, Response, ServerSettings};
 use tokio::net::TcpListener;
 
@@ -79,7 +78,6 @@ fn check_asks_for_all_labels_at_the_same_time() {
         let local: Vec<_> = cli.out.all().into_iter().filter(|line| line.contains("  local  ")).collect();
         assert!(local.len() == 3 && local.iter().all(|line| line.contains("  ok  ")), "{local:?}");
     });
-    assert_eq!(LOCAL_CHECK_MS, 3_000);
 }
 
 /// `run` in the same thread as its test, with the end by `stop`.

@@ -51,8 +51,6 @@ pub const FILE_IN_FLIGHT: &str = "A file is being sent.";
 pub const FOLDER_FULL: &str = "The phone files folder is full.";
 pub const FILE_MISSING: &str = "A file is missing. Attach it again.";
 
-pub const ALLOWED_EXTENSIONS: [&str; 13] =
-    ["png", "jpg", "jpeg", "webp", "gif", "heic", "pdf", "txt", "md", "json", "csv", "log", "zip"];
 const SENT_MARKER: &str = ".sent";
 
 /// `^[0-9a-f]{32}$`
@@ -113,8 +111,8 @@ fn is_windows_reserved(name: &str) -> bool {
 }
 
 /// Safe file name: base name only, control and Windows forbidden characters removed, no leading dot, trailing dots/spaces stripped, at
-/// most 100 code points before extension, Windows reserved base names refused, lowercase extension in `ALLOWED_EXTENSIONS` else
-/// `file.bin`, empty/refused base -> `file.<ext>`.
+/// most 100 code points before extension, Windows reserved base names refused, lowercase extension of 1 to 16 ASCII
+/// letters or digits else `file.bin`, empty/refused base -> `file.<ext>`.
 pub fn safe_file_name(raw: &str) -> String {
     let bad = |char: char| {
         char.is_control()

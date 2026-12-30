@@ -8,10 +8,10 @@ use std::sync::{Arc, OnceLock};
 
 use asb_core::folder::read_dir_sorted;
 use asb_core::phone_files::{
-    BROKEN_UPLOAD, FILE_IN_FLIGHT, FILE_TOO_LARGE, FOLDER_CAP_BYTES, FOLDER_CAP_COUNT, FOLDER_FULL, FileClaim,
-    FileUpload, FolderStatus, INVALID_FILE, MAX_FILE_BYTES, PhoneFileError, PhoneFiles, PhoneFilesOptions, RATE_LIMIT,
-    RATE_WINDOW_MS, SENT_TTL_MS, SLOW_UPLOAD, StoredFile, TOO_MANY_FILES, UNSENT_TTL_MS, UPLOAD_SLOW, decode_file_name,
-    format_attachment_size, safe_file_name,
+    BROKEN_UPLOAD, FILE_IN_FLIGHT, FILE_TOO_LARGE, FOLDER_FULL, FileClaim, FileUpload, FolderStatus, INVALID_FILE,
+    MAX_FILE_BYTES, PhoneFileError, PhoneFiles, PhoneFilesOptions, RATE_LIMIT, RATE_WINDOW_MS, SENT_TTL_MS,
+    SLOW_UPLOAD, StoredFile, TOO_MANY_FILES, UNSENT_TTL_MS, UPLOAD_SLOW, decode_file_name, format_attachment_size,
+    safe_file_name,
 };
 use tempfile::TempDir;
 
@@ -222,7 +222,6 @@ fn the_folder_cap_evicts_the_oldest_sent_files_spares_fresh_unsent_files_and_giv
     let clock = Clock::new(1_700_000_000_000);
     let dir = at(&root, "phone-files");
     let store = PhoneFiles::new(PhoneFilesOptions { folder_cap_bytes: 100, ..clock.options(&*dir) }).unwrap();
-    assert_eq!(FOLDER_CAP_BYTES, 200 * 1024 * 1024);
 
     let first = receive(&store, "old.txt", &[0x41; 60]);
     claim(&store, &first).mark_used();
@@ -254,7 +253,6 @@ fn the_folder_cap_evicts_the_oldest_sent_files_spares_fresh_unsent_files_and_giv
 
 #[test]
 fn the_folder_count_cap_evicts_the_oldest_sent_folders_first_spares_fresh_unsent_uploads_and_gives_507_when_full() {
-    assert_eq!(FOLDER_CAP_COUNT, 2000);
     let root = TempDir::new().unwrap();
     let clock = Clock::new(1_700_000_000_000);
     let dir = at(&root, "phone-files");

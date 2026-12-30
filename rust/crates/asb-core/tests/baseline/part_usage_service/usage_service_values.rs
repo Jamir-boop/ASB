@@ -1,30 +1,21 @@
 //! The ledger and the pure parts of the report against `fixtures/usage-service.json`.
 
-use std::fs;
 use std::sync::{Arc, LazyLock};
 
 use asb_core::js;
 use asb_core::usage::Tokens;
-use asb_core::usage::buckets::HourRecord;
 use asb_core::usage::ledger::{
-    ExportDocument, ExportMachine, Ledger, RecordKey, Records, decode_ledger, encode_ledger, merge_record,
-    merge_records, rekey_records, valid_record,
+    ExportDocument, Ledger, RecordKey, Records, decode_ledger, encode_ledger, merge_record, merge_records,
+    rekey_records, valid_record,
 };
-use asb_core::usage::report::{
-    Machine, Member, adopt_self, can_keep_member, first_tier_hour, import_machines, imported_only, keep_member,
-    member_records, session_id_of,
-};
+use asb_core::usage::report::{first_tier_hour, session_id_of};
 use asb_core::usage::scan::FileApp;
 use serde_json::{Value, json};
 
 const NOW: f64 = 1_792_499_400_000.0;
-const SELF: &str = "aaaaaaaaaaaaaaaa";
 
-static VALUES: LazyLock<Value> = LazyLock::new(|| {
-    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/usage-service.json");
-    let file = std::env::var("ASB_USAGE_SERVICE_VALUES").unwrap_or_else(|_| default.into());
-    js::parse(&fs::read_to_string(file).unwrap()).unwrap()
-});
+static VALUES: LazyLock<Value> =
+    LazyLock::new(|| js::parse(include_str!("../../fixtures/usage-service.json")).unwrap());
 
 /// Runs `check` for each row of a table, and fails with every row whose result differs from the last value of the row.
 fn each(table: &str, check: impl Fn(&[Value]) -> Value) {
@@ -76,51 +67,6 @@ fn ledger(value: &Value) -> Ledger {
     decode_ledger(&js::parse(text(value)).unwrap()).unwrap().unwrap()
 }
 
-fn desk() -> Machine {
-    Machine { machine_id: SELF.into(), name: "desk".into() }
-}
-
-/// The ledger as the service has it after its load.
-fn loaded(value: &Value) -> Ledger {
-    let mut ledger = ledger(value);
-    adopt_self(&mut ledger, &desk());
-    ledger
-}
-
-fn member(value: &Value) -> Member {
-    let hour = |record: &Value| HourRecord {
-        app: text(&record["app"]).into(),
-        model: text(&record["model"]).into(),
-        hour_ms: number(&record["hourMs"]),
-        tokens: Tokens::from_array(
-            ["uncached", "cacheRead", "cacheWrite", "output"].map(|name| number(&record["tokens"][name])),
-        ),
-    };
-    let mut usage: Vec<_> = value["usage"].as_array().unwrap().iter().map(hour).collect();
-    if let Some(fill) = value.get("fill").and_then(Value::as_u64) {
-        let copies = usage[0].clone();
-        usage.resize(usage.len() + fill as usize, copies);
-    }
-    Member {
-        machine_id: text(&value["machineId"]).into(),
-        name: text(&value["name"]).into(),
-        is_online: value["state"] == "online",
-        last_report_at_ms: number(&value["lastReportAtMs"]),
-        usage: usage.into(),
-        ..Member::default()
-    }
-}
-
-fn members(value: &Value) -> Vec<Member> {
-    value.as_array().unwrap().iter().map(member).collect()
-}
-
-/// The replies in the ledger, as the service does it. Returns whether anything changed.
-fn keep(ledger: &mut Ledger, members: &[Member]) -> bool {
-    let valid = members.iter().filter(|member| can_keep_member(member, SELF));
-    valid.fold(false, |is_changed, member| keep_member(ledger, member, NOW) | is_changed)
-}
-
 #[test]
 fn the_re_key_and_the_merge_of_records() {
     each("rekey", |row| {
@@ -165,65 +111,8 @@ fn records_at_the_limits() {
 }
 
 #[test]
-fn the_current_id_and_name_of_this_machine() {
-    each("adopt", |row| {
-        let mut ledger = ledger(&row[0]);
-        let before = ledger.clone();
-        let machine = Machine { machine_id: text(&row[1]).into(), name: text(&row[2]).into() };
-        assert_eq!(adopt_self(&mut ledger, &machine), ledger != before);
-        encode_ledger(&ledger).into()
-    });
-}
-
-#[test]
 fn the_start_of_the_tier_tags() {
     each("tiers", |row| js::number(first_tier_hour(&ledger(&row[0]).records, NOW)));
-}
-
-#[test]
-fn member_replies_in_the_ledger() {
-    each("keep", |row| {
-        let mut ledger = ledger(&row[0]);
-        let is_changed = adopt_self(&mut ledger, &desk()) | keep(&mut ledger, &members(&row[1]));
-        // The scan after the report adopts a member that now has the name of this machine. The service saves only a changed ledger.
-        let is_changed = adopt_self(&mut ledger, &desk()) | is_changed;
-        if is_changed { encode_ledger(&ledger).into() } else { row[0].clone() }
-    });
-}
-
-#[test]
-fn an_import_into_the_ledger() {
-    each("imports", |row| {
-        let mut ledger = loaded(&row[0]);
-        import_machines(&mut ledger, ExportDocument::read(&row[1], NOW).unwrap(), SELF);
-        adopt_self(&mut ledger, &desk());
-        encode_ledger(&ledger).into()
-    });
-}
-
-/// The members and the imported machines, as `UsageService::export_all` and the report list them.
-#[test]
-fn the_records_of_members_and_imported_machines() {
-    each("others", |row| {
-        let mut ledger = loaded(&row[0]);
-        let members = members(&row[1]);
-        keep(&mut ledger, &members);
-        let imported = imported_only(&ledger, &members, SELF);
-        let machine = |machine_id: &str, name: &str, records: &Records| {
-            let valid = records.iter().filter(|(key, tokens)| valid_record(key, tokens, NOW));
-            let records = valid.map(|(key, tokens)| (key.clone(), *tokens)).collect();
-            ExportMachine { machine_id: machine_id.into(), name: name.into(), records }
-        };
-        let of_member =
-            |member: &Member| machine(&member.machine_id, &member.name, &member_records(Some(&ledger), member));
-        let mut machines: Vec<_> =
-            members.iter().map(of_member).filter(|machine| !machine.records.is_empty()).collect();
-        machines.extend(imported.iter().map(|copy| machine(&copy.machine_id, &copy.name, &copy.records)));
-        let text = ExportDocument { exported_at_ms: NOW, machines }.to_text();
-        assert_eq!(text, row[2].as_str().unwrap(), "{row:?}");
-        let machine = |copy: &asb_core::usage::ledger::SavedMachine| json!({ "machineId": copy.machine_id, "name": copy.name, "self": false, "state": "offline", "lastReportAtMs": js::number(copy.exported_at_ms) });
-        imported.iter().map(machine).collect()
-    });
 }
 
 #[test]

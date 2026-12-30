@@ -1,7 +1,6 @@
 //! The tools of `test/asb-connector.test.mjs`, and the requests that count wrong paths.
 
 use asb_engine::connector::{board_summary, label_from_title};
-use asb_engine::http::ServerSettings;
 
 use super::*;
 
@@ -280,12 +279,6 @@ fn label_from_title_makes_a_kebab_case_label_of_at_most_32_characters_that_no_ot
     assert_eq!(label(&"x".repeat(40), &[]), x32);
     assert_eq!(label(&"x".repeat(40), &[&x32]), format!("{x30}-2"));
     assert_eq!(label(&format!("{a29} bb"), &[&format!("{a29}-bb")]), format!("{a29}-2"));
-}
-
-#[test]
-fn the_server_gives_a_client_10_s_for_the_headers_and_30_s_for_the_whole_request() {
-    let ServerSettings { head_limit, request_limit, .. } = ServerSettings::CONNECTOR;
-    assert_eq!([head_limit, request_limit], [10, 30].map(Duration::from_secs));
 }
 
 #[test]

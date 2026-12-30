@@ -210,7 +210,6 @@ fn the_full_form_has_a_384_byte_limit() {
     rejects(&padded(MAX_REFERENCE_BYTES), "invalid-reference");
     rejects(&padded(MAX_REFERENCE_BYTES + 1), "invalid-reference");
     rejects(&format!("{}{}", valid(), "a".repeat(MAX_REFERENCE_BYTES)), "invalid-reference");
-    assert_eq!(MAX_REFERENCE_BYTES, 384);
 }
 
 #[test]

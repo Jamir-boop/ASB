@@ -13,11 +13,7 @@ use tempfile::TempDir;
 
 use crate::support::{at, env};
 
-static VALUES: LazyLock<Value> = LazyLock::new(|| {
-    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/machine-group.json");
-    let file = std::env::var("ASB_MACHINE_GROUP").unwrap_or_else(|_| default.into());
-    js::parse(&fs::read_to_string(file).unwrap()).unwrap()
-});
+static VALUES: LazyLock<Value> = LazyLock::new(|| js::parse(include_str!("../fixtures/machine-group.json")).unwrap());
 
 /// Compares each case of a table, and fails with the first different ones.
 fn each(table: &str, check: impl Fn(&[Value]) -> Vec<(String, String)>) {

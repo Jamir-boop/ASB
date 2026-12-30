@@ -10,11 +10,7 @@ use asb_core::runtime_text::{self as runtime, FixedError, SystemCall, SystemErro
 use asb_core::{js, sqlite};
 use serde_json::Value;
 
-static TABLES: LazyLock<Value> = LazyLock::new(|| {
-    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/runtime-text.json");
-    let file = std::env::var("ASB_RUNTIME_TEXT").unwrap_or_else(|_| default.into());
-    js::parse(&std::fs::read_to_string(file).unwrap()).unwrap()
-});
+static TABLES: LazyLock<Value> = LazyLock::new(|| js::parse(include_str!("../fixtures/runtime-text.json")).unwrap());
 
 fn rows(table: &str) -> &'static [Value] {
     let rows = TABLES[table].as_array().unwrap();

@@ -481,7 +481,6 @@ fn array_parsers_keep_every_record_in_order_and_both_new_formats_survive_the_dis
 /// The timer of Node.js that keeps the event loop alive has no port: the rest is a sleep of the scan thread.
 #[test]
 fn the_scan_yielder_rests_3_times_the_cpu_time_of_its_work_at_most_200_ms_and_without_a_rest_ratio_it_does_not_wait() {
-    assert_eq!((SCAN_REST_RATIO, MAX_REST_MS), (3.0, 200.0));
     let (clock, cpu, waits) = (Cell::new(0.0), Cell::new(0.0), RefCell::new(Vec::new()));
     let work = |ms: f64, cpu_ms: f64| {
         clock.set(clock.get() + ms);

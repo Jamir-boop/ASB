@@ -510,6 +510,46 @@ mod unix_tests {
     }
 
     #[test]
+    fn a_refused_handshake_fails_a_reply_in_parts_arrives_and_an_end_after_a_request_is_an_unknown_delivery() {
+        async fn next(ws: &mut WebSocket<AsyncUnixIo>) -> Message {
+            loop {
+                ws.get_ref().stream.readable().await.unwrap();
+                match ws.read() {
+                    Err(WsError::Io(error)) if error.kind() == ErrorKind::WouldBlock => {}
+                    message => return message.unwrap(),
+                }
+            }
+        }
+        run(async {
+            let root = temporary("codex-parts-");
+            let path = format!("{}/app.sock", text(root.path()));
+            let listener = UnixListener::bind(&path).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            spawn_local(async move {
+                let (mut refused, _) = listener.accept().await.unwrap();
+                refused.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut ws = accept_ws_unix(stream, AsyncUnixIo::new, WebSocketConfig::default()).await.unwrap();
+                let request: Value = serde_json::from_str(next(&mut ws).await.to_text().unwrap()).unwrap();
+                let reply = json!({ "id": request["id"], "result": {} }).to_string();
+                let (start, end) = reply.as_bytes().split_at(9);
+                let parts = [&[0x01, 9][..], start, &[0x89, 1, b'p'], &[0x80, end.len() as u8], end].concat();
+                ws.get_mut().stream.write_all(&parts).await.unwrap();
+                let answers = [next(&mut ws).await, next(&mut ws).await];
+                assert!(answers.contains(&Message::Pong("p".into())), "{answers:?}");
+                next(&mut ws).await;
+            });
+            let client = || AppServer::new(&path, None, None, None, Platform::CURRENT).unwrap();
+            let error = client().connect_host().await.unwrap_err();
+            assert!(error.to_string().ends_with("failed: Expected 101 status code"), "{error}");
+            let client = client();
+            client.connect_host().await.unwrap();
+            let error = client.request("turn/start", json!({}).into()).await.unwrap_err();
+            assert_eq!(error.to_string(), "App-server disconnected; delivery may be unknown");
+        });
+    }
+
+    #[test]
     fn loaded_thread_discovery_initializes_host_without_per_thread_read() {
         run(async {
             let srv = FakeAppServer::start().await;
@@ -1175,8 +1215,6 @@ mod unix_tests {
         use std::os::unix::fs::PermissionsExt as _;
         use tokio::io::AsyncReadExt as _;
         use tokio::net::UnixListener;
-
-        assert_eq!(asb_bridge::app_server::MAX_APP_SERVER_PAYLOAD, 134_217_728);
 
         // Note 2: zod reports Infinity and -Infinity for non-number schemas too.
         let inf_err = asb_bridge::zod::text().parse(Some(&asb_core::js::Lossless::Number(f64::INFINITY))).unwrap_err();

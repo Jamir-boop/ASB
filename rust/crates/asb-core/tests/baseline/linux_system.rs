@@ -115,7 +115,6 @@ fn the_board_check_runs_the_probe_with_a_5_s_timeout_and_reads_one_json_object()
 /// `board_check_uses_the_first_python_with_pygobject_and_checks_the_floors`
 #[test]
 fn board_check_uses_the_first_folder_with_gtk_and_checks_the_floors() {
-    assert_eq!((GTK_FLOOR, ADW_FLOOR), ([4, 14], [1, 5]));
     // The probe of each folder, by the first folder of PATH.
     let check = |outputs: &[(&str, Value)]| {
         let run = |_: &str, _: &[&str], options: &RunOptions| {

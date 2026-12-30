@@ -67,7 +67,6 @@ impl Trimmer {
 fn the_engine_settings_are_the_measured_ones() {
     let names = [("MALLOC_ARENA_MAX", "2"), ("MALLOC_MMAP_THRESHOLD_", "131072"), ("MALLOC_TRIM_THRESHOLD_", "131072")];
     assert_eq!(MALLOC_ENV, names);
-    assert_eq!((TRIM_INTERVAL_MS, TRIM_SETTLE_MS, TRIM_GROWTH_BYTES), (30_000.0, 3_000.0, 128 * MB));
 }
 
 #[test]

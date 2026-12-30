@@ -1,4 +1,4 @@
-//! Step 3 tests and byte-for-byte recorded oracle for the stdio MCP server (`asb_bridge::mcp`).
+//! Step 3 tests for the stdio MCP server (`asb_bridge::mcp`).
 
 use std::cell::{Cell, RefCell};
 use std::io;
@@ -89,169 +89,6 @@ fn build_codex_tools(
     build_real_codex_tools(config_dir, test_env, bound_bridge, open_bridge, start_receiver)
 }
 
-fn decode_base64(input: &str) -> Vec<u8> {
-    let val = |b: u8| -> Option<u8> {
-        match b {
-            b'A'..=b'Z' => Some(b - b'A'),
-            b'a'..=b'z' => Some(b - b'a' + 26),
-            b'0'..=b'9' => Some(b - b'0' + 52),
-            b'+' => Some(62),
-            b'/' => Some(63),
-            _ => None,
-        }
-    };
-    let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
-    for chunk in bytes.chunks(4) {
-        let a = val(chunk[0]).unwrap();
-        let b = val(chunk[1]).unwrap();
-        out.push((a << 2) | (b >> 4));
-        if chunk.len() > 2 && chunk[2] != b'=' {
-            let c = val(chunk[2]).unwrap();
-            out.push((b << 4) | (c >> 2));
-            if chunk.len() > 3 && chunk[3] != b'=' {
-                let d = val(chunk[3]).unwrap();
-                out.push((c << 6) | d);
-            }
-        }
-    }
-    out
-}
-
-#[test]
-fn oracle_recorded_mcp_exchanges_match_byte_for_byte() {
-    run(async {
-        let fixture: Value =
-            serde_json::from_str(include_str!("../fixtures/bridge-mcp.json")).expect("parse bridge-mcp.json");
-        let thread_a = fixture["threadA"].as_str().unwrap();
-        let peer_a = fixture["peerA"].as_str().unwrap();
-        let sessions = fixture["sessions"].as_array().unwrap();
-
-        for session in sessions {
-            let name = session["name"].as_str().unwrap();
-            let root = temporary(&format!("asb-mcp-replay-{name}-"));
-            let root_str = text(root.path());
-            let config_dir = format!("{root_str}/.claude");
-            let state_dir = format!("{root_str}/.codex/plugin-state/asb-bridge");
-            let ipc_path = format!("{root_str}/unavailable.sock");
-            make_dir(&format!("{config_dir}/sessions"));
-            make_dir(&state_dir);
-
-            let test_env = env(&[
-                ("HOME", &root_str),
-                ("CODEX_HOME", &format!("{root_str}/.codex")),
-                ("CLAUDE_CONFIG_DIR", &config_dir),
-                ("XDG_STATE_HOME", &format!("{root_str}/xdg-state")),
-                ("XDG_RUNTIME_DIR", &format!("{root_str}/xdg-run")),
-            ]);
-
-            // The second session needs these rows.
-            if name == "elicitation_and_framing" {
-                let seed_bridge = Bridge::with_env(
-                    thread_a,
-                    &config_dir,
-                    &state_dir,
-                    &ipc_path,
-                    McpDummyHost::new(),
-                    test_env.clone(),
-                )
-                .unwrap();
-                seed_bridge.close().await.unwrap();
-                let db = Connection::open(format!("{state_dir}/{thread_a}.sqlite")).unwrap();
-                for i in 0..6i64 {
-                    db.execute(
-                        "INSERT INTO messages (id,peer_id,direction,text,status,created_at) VALUES (?,?,'out','t','unknown',?)",
-                        params![format!("m-{i}"), peer_a, i],
-                    )
-                    .unwrap();
-                }
-                db.execute(
-                    "INSERT INTO messages (id,peer_id,direction,text,status,created_at) VALUES ('h-1',?,'in','secret','held',100)",
-                    [peer_a],
-                )
-                .unwrap();
-            }
-
-            let bound = Rc::new(RefCell::new(None));
-            let tools = build_codex_tools(
-                config_dir.clone(),
-                state_dir.clone(),
-                ipc_path.clone(),
-                test_env,
-                McpDummyHost::new(),
-                Rc::clone(&bound),
-            );
-            // The recorded version, so that a new Bridge version needs no new recording.
-            let config = ServerConfig { version: "0.15.8".into(), ..ServerConfig::default() };
-            let server = Rc::new(McpServer::new(config, tools));
-
-            let (mut client_to_srv, srv_reader) = duplex(64 * 1024);
-            let (srv_writer, client_from_srv) = duplex(64 * 1024);
-            let srv_handle = spawn_local({
-                let server = Rc::clone(&server);
-                async move { server.run(srv_reader, srv_writer).await }
-            });
-            let mut lines = BufReader::new(client_from_srv).lines();
-
-            for step in session["steps"].as_array().unwrap() {
-                let label = step["label"].as_str().unwrap();
-                if let Some(writes) = step.get("writes").and_then(Value::as_array) {
-                    for chunk in writes {
-                        client_to_srv.write_all(chunk.as_str().unwrap().as_bytes()).await.unwrap();
-                        client_to_srv.flush().await.unwrap();
-                        pause(10).await;
-                    }
-                } else if let Some(b64) = step.get("sendBase64").and_then(Value::as_str) {
-                    client_to_srv.write_all(&decode_base64(b64)).await.unwrap();
-                    client_to_srv.flush().await.unwrap();
-                } else if let Some(rep) = step.get("sendRepeat") {
-                    let prefix = rep["prefix"].as_str().unwrap();
-                    let fill = rep["fill"].as_str().unwrap();
-                    let count = rep["count"].as_u64().unwrap() as usize;
-                    let suffix = rep["suffix"].as_str().unwrap();
-                    let mut payload = String::with_capacity(prefix.len() + fill.len() * count + suffix.len());
-                    payload.push_str(prefix);
-                    for _ in 0..count {
-                        payload.push_str(fill);
-                    }
-                    payload.push_str(suffix);
-                    client_to_srv.write_all(payload.as_bytes()).await.unwrap();
-                    client_to_srv.flush().await.unwrap();
-                } else {
-                    let send = step["send"].as_str().unwrap();
-                    client_to_srv.write_all(send.as_bytes()).await.unwrap();
-                    client_to_srv.flush().await.unwrap();
-                }
-
-                let expected: Vec<&str> =
-                    step["expectLines"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
-                let mut got = Vec::new();
-                for _ in 0..expected.len() {
-                    let line = tokio::time::timeout(Duration::from_secs(2), lines.next_line())
-                        .await
-                        .unwrap_or_else(|_| panic!("{name}/{label}: timed out waiting for stdout line"))
-                        .unwrap()
-                        .unwrap_or_else(|| panic!("{name}/{label}: stdout closed early"));
-                    got.push(line);
-                }
-                if expected.is_empty() {
-                    let stray = tokio::time::timeout(Duration::from_millis(40), lines.next_line()).await;
-                    assert!(stray.is_err(), "{name}/{label}: unexpected output line: {stray:?}");
-                }
-                assert_eq!(got, expected, "byte mismatch in {name}/{label}");
-            }
-
-            // Some sessions end with an open dialog, and the end of stdin would wait for its 60 s.
-            server.close();
-            assert_eq!(srv_handle.await.unwrap().unwrap(), CloseReason::Closed);
-            let maybe = bound.borrow_mut().take();
-            if let Some(b) = maybe {
-                b.close().await.unwrap();
-            }
-        }
-    });
-}
-
 /// Only `protocolVersion` and `capabilities.elicitation` have a use here. A client with an odd form of another field still gets its tools.
 #[test]
 fn mcp_initialize_needs_only_a_protocol_version_and_reads_no_form_support_from_an_odd_capability() {
@@ -311,6 +148,49 @@ fn mcp_initialize_needs_only_a_protocol_version_and_reads_no_form_support_from_a
         let (reply, seen) = ask(Some(params.clone()));
         assert_eq!((&reply["result"]["protocolVersion"], seen), (&json!("2025-06-18"), has_form), "{params}");
     }
+}
+
+#[test]
+fn mcp_joins_cut_lines_refuses_odd_calls_and_keeps_the_policy_after_a_declined_or_bad_answer() {
+    run(async {
+        let root = temporary("asb-mcp-odd-");
+        let root = text(root.path());
+        let bound = Rc::new(RefCell::new(None));
+        let (env, host) = (env(&[("HOME", &root)]), McpDummyHost::new());
+        let tools = build_codex_tools(root.clone(), root.clone(), format!("{root}/x.sock"), env, host, bound.clone());
+        let server = Rc::new(McpServer::new(ServerConfig::default(), tools));
+        let (mut client, input) = duplex(16 * 1024);
+        let (output, replies) = duplex(16 * 1024);
+        let ended = spawn_local(async move { server.run(input, output).await });
+        let mut lines = BufReader::new(replies).lines();
+        let policy = r#""method":"tools/call","params":{"name":"inbox","arguments":{"view":"policy"},"_meta":{"threadId":"11111111-2222-4333-8444-555555555555"}}"#;
+        let first = r#""id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01","capabilities":{}}"#;
+        let form = first.replace("{}", r#"{"elicitation":{"form":{}}}"#);
+        for (sent, wanted) in [
+            (first, r#""protocolVersion":"2025-11-25""#),
+            (&format!(r#""id":2,{policy}"#), "Client does not support form elicitation."),
+            (r#""id":3,"method":"resources/list""#, r#"{"code":-32601,"message":"Method not found"}"#),
+            (r#""id":4,"method":"tools/call","params":{"name":"nope","arguments":{}}"#, "Tool nope not found"),
+            (&form, r#""protocolVersion":"2025-11-25""#),
+            (&format!(r#""id":5,{policy}"#), "elicitation/create"),
+            (r#""id":0,"result":{"action":"decline"}"#, r#"\"action\":\"decline\""#),
+            (&format!(r#""id":6,{policy}"#), "elicitation/create"),
+            (r#""id":1,"result":{"action":"accept","content":{"policy":"zz"}}"#, r#""isError":true"#),
+        ] {
+            let line = format!("no JSON\n{{\"jsonrpc\":\"2.0\",{sent}}}\n");
+            for part in line.as_bytes().chunks(50) {
+                client.write_all(part).await.unwrap();
+                pause(1).await;
+            }
+            let reply = lines.next_line().await.unwrap().unwrap();
+            assert!(reply.contains(wanted), "{sent}\n{reply}");
+        }
+        let bridge = bound.borrow_mut().take().unwrap();
+        assert_eq!(bridge.policy().unwrap(), Policy::Default);
+        drop(client);
+        assert_eq!(ended.await.unwrap().unwrap(), CloseReason::Eof);
+        bridge.close().await.unwrap();
+    });
 }
 
 #[test]

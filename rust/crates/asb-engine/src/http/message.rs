@@ -316,11 +316,6 @@ impl Reply {
         self
     }
 
-    /// `setHeader` before the route: a header that the reply has already stays.
-    pub fn default_header(self, name: &'static str, value: &str) -> Self {
-        if self.headers.iter().any(|(key, _)| key == name) { self } else { self.header(name, value) }
-    }
-
     pub fn chunked(self, body: impl Into<Vec<u8>>) -> Self {
         Self { body: Content::Chunked(body.into()), ..self }
     }

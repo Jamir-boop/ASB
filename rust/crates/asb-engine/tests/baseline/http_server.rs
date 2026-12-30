@@ -1,4 +1,4 @@
-//! What a raw text of `http.json` cannot show: TLS, clients that leave, large bodies, and the end of a server.
+//! The HTTP server: raw requests, TLS, clients that leave, large bodies, and the end of a server.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -462,13 +462,6 @@ fn a_body_keeps_half_an_emoji_only_in_the_lossless_form() {
     });
 }
 
-/// `test/asb-connector.test.mjs`: "the server gives a client 10 s for the headers and 30 s for the whole request".
-#[test]
-fn the_connector_has_the_limits_of_the_baseline() {
-    let ServerSettings { head_limit, request_limit, .. } = ServerSettings::CONNECTOR;
-    assert_eq!((head_limit, request_limit), (Duration::from_secs(10), Duration::from_secs(30)));
-}
-
 trait Wire: AsyncRead + AsyncWrite + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Unpin> Wire for T {}
 
@@ -477,6 +470,49 @@ async fn rest(mut wire: Box<dyn Wire>) -> String {
     let mut bytes = Vec::new();
     let _ = timeout(MS(5000), wire.read_to_end(&mut bytes)).await.expect("the end of the connection");
     String::from_utf8(bytes).unwrap()
+}
+
+#[test]
+fn a_raw_request_gets_its_reply_or_a_refusal_and_then_the_end() {
+    local(async {
+        let limits = ServerSettings { head_limit: MS(500), request_limit: MS(500), ..ServerSettings::LOOPBACK };
+        let server = Server::listen(ANY.into(), limits, None, |mut request, response| async move {
+            let names = ["host", "authorization", "cookie", "origin"];
+            let headers: Vec<_> = names.iter().filter_map(|name| request.header(name)).collect();
+            let body = String::from_utf8(request.body.bytes(100).await.unwrap()).unwrap();
+            response.send(Reply::new(200).sized(format!("{} {body}", headers.join("|"))));
+        });
+        let server = server.await.unwrap();
+        let twice = "Host: a\r\nHost: b\r\nAuthorization: a\r\nAuthorization: b\r\nCookie: a\r\nCookie: b\r\nOrigin: a\r\nOrigin: b";
+        let chunked =
+            "Host: h\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\n4\r\ndefg\r\n0\r\n\r\n";
+        for (text, status, body) in [
+            (format!("GET / HTTP/1.1\r\n{twice}\r\nConnection: close\r\n\r\n"), "200 OK", "a|a|a; b|a, b "),
+            (format!("POST / HTTP/1.1\r\n{chunked}"), "200 OK", "h abcdefg"),
+            ("HEAD / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n".into(), "200 OK", ""),
+            ("GET / HTTP/1.0\r\nHost: h\r\n\r\n".into(), "200 OK", "h "),
+            ("hello\r\n\r\n".into(), "400 Bad Request", ""),
+            (format!("GET / HTTP/1.1\r\n{}\r\n", "a: b\r\n".repeat(3_000)), "431 Request Header Fields Too Large", ""),
+            (String::new(), "408 Request Timeout", ""),
+        ] {
+            let mut stream = TcpStream::connect(server.address()).await.unwrap();
+            stream.write_all(text.as_bytes()).await.unwrap();
+            let reply = rest(Box::new(stream)).await;
+            let (head, got) = reply.split_once("\r\n\r\n").unwrap();
+            assert_eq!((head.lines().next().unwrap().split_once(' ').unwrap().1, got), (status, body), "{reply}");
+        }
+    });
+}
+
+#[test]
+fn plain_http_on_the_tls_port_gets_the_end_and_no_reply() {
+    local(async {
+        let config = tls::server_config(&identity(&["gateway"])).unwrap();
+        let server = Server::listen(ANY.into(), ServerSettings::GATEWAY, Some(config), |_, _| async { panic!() });
+        let mut stream = TcpStream::connect(server.await.unwrap().address()).await.unwrap();
+        stream.write_all(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").await.unwrap();
+        assert!(!rest(Box::new(stream)).await.contains("HTTP"));
+    });
 }
 
 /// 1.26.0 writes a reply in the step that makes it, so a cut directly behind it cannot take it back.

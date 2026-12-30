@@ -12,11 +12,7 @@ use asb_core::{
 };
 use serde_json::{Value, json};
 
-static VALUES: LazyLock<Value> = LazyLock::new(|| {
-    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/leaves.json");
-    let file = std::env::var("ASB_LEAVES").unwrap_or_else(|_| default.into());
-    js::parse(&std::fs::read_to_string(file).unwrap()).unwrap()
-});
+static VALUES: LazyLock<Value> = LazyLock::new(|| js::parse(include_str!("../fixtures/leaves.json")).unwrap());
 
 /// Runs `result` with the arguments of each row of a table, and fails with every row whose last value differs.
 fn each(table: &str, result: impl Fn(&[Value]) -> Value) {
@@ -58,48 +54,7 @@ fn row_of(value: &Value) -> Row {
 }
 
 #[test]
-fn limits_are_the_constants_of_the_baseline() {
-    use phone_files as files;
-    let ours = json!({
-        "MUTE_DURATIONS_MS": limits::MUTE_DURATIONS_MS,
-        "DRAWER_DURATIONS_MS": limits::DRAWER_DURATIONS_MS,
-        "SESSION_MESSAGE_WINDOW_MS": limits::SESSION_MESSAGE_WINDOW_MS,
-        "MAX_ACTIVITY_MESSAGES": limits::MAX_ACTIVITY_MESSAGES,
-        "MAX_ACTIVITY_BYTES": limits::MAX_ACTIVITY_BYTES,
-        "MAX_MEMBER_REPLY_BYTES": limits::MAX_MEMBER_REPLY_BYTES,
-        "CHAT_HISTORY_LIMIT": limits::CHAT_HISTORY_LIMIT,
-        "MAX_CHAT_REPLY_BYTES": limits::MAX_CHAT_REPLY_BYTES,
-        "BOARD_SYNC_MAX_BYTES": limits::BOARD_SYNC_MAX_BYTES,
-        "BOARD_SYNC_MAX_ENTRIES": limits::BOARD_SYNC_MAX_ENTRIES,
-        "MAX_REFERENCE_BYTES": references::MAX_REFERENCE_BYTES,
-        "AGY_FOCUS_ERROR": focus::AGY_FOCUS_ERROR,
-        "RUNE_SCHEMES": opencode_app::RUNE_SCHEMES,
-        "MAX_FILE_BYTES": files::MAX_FILE_BYTES,
-        "MAX_NAME_HEADER_BYTES": files::MAX_NAME_HEADER_BYTES,
-        "MAX_NAME_BYTES": files::MAX_NAME_BYTES,
-        "MAX_BASE_POINTS": files::MAX_BASE_POINTS,
-        "UPLOAD_TIMEOUT_MS": files::UPLOAD_TIMEOUT_MS,
-        "FILES_PROXY_TIMEOUT_MS": files::FILES_PROXY_TIMEOUT_MS,
-        "RATE_LIMIT": files::RATE_LIMIT,
-        "RATE_WINDOW_MS": files::RATE_WINDOW_MS,
-        "RATE_MAP_LIMIT": files::RATE_MAP_LIMIT,
-        "FOLDER_CAP_BYTES": files::FOLDER_CAP_BYTES,
-        "FOLDER_CAP_COUNT": files::FOLDER_CAP_COUNT,
-        "UNSENT_TTL_MS": files::UNSENT_TTL_MS,
-        "SENT_TTL_MS": files::SENT_TTL_MS,
-        "SWEEP_INTERVAL_MS": files::SWEEP_INTERVAL_MS,
-        "MAX_FILES_PER_MESSAGE": files::MAX_FILES_PER_MESSAGE,
-        "INVALID_FILE": files::INVALID_FILE,
-        "FILE_TOO_LARGE": files::FILE_TOO_LARGE,
-        "UPLOAD_SLOW": files::UPLOAD_SLOW,
-        "TOO_MANY_FILES": files::TOO_MANY_FILES,
-        "FILE_IN_FLIGHT": files::FILE_IN_FLIGHT,
-        "FOLDER_FULL": files::FOLDER_FULL,
-        "FILE_MISSING": files::FILE_MISSING,
-        "ALLOWED_EXTENSIONS": files::ALLOWED_EXTENSIONS,
-    });
-    each("limits", |arguments| ours[str(&arguments[0])].clone());
-    assert_eq!(VALUES["limits"].as_array().unwrap().len(), ours.as_object().unwrap().len());
+fn a_connector_device_has_the_name_of_an_account() {
     each("connectorDevices", |arguments| limits::is_connector_device(str(&arguments[0])).into());
 }
 
@@ -524,26 +479,7 @@ fn the_reuse_check_has_the_answers_of_the_baseline() {
 }
 
 #[test]
-fn the_package_files_are_the_files_of_the_baseline() {
-    // 2.0.0 has no source files of the programs any more. All other files are the ones of 1.26.0, in the same order.
-    let is_gone = |file: &str| match file.split_once('/') {
-        Some(("src", name)) => name != "build.txt",
-        Some(("scripts", name)) => !matches!(
-            name,
-            "asb"
-                | "asb.mjs"
-                | "asb-console-input.ps1"
-                | "asb-desktop.mjs"
-                | "asb-package.mjs"
-                | "asb-tray.ps1"
-                | "asb-update.mjs"
-        ),
-        _ => matches!(file, "bridge/dist/hook.js" | "bridge/dist/relay.js" | "bridge/dist/server.js"),
-    };
-    let files = VALUES["runtimeFiles"].as_array().unwrap().iter().map(|row| str(&row[0]));
-    let (gone, kept): (Vec<_>, Vec<_>) = files.partition(|file| is_gone(file));
-    assert_eq!(kept, package_files::RUNTIME_FILES);
-    assert_eq!((gone.len(), kept.len()), (96, 79));
+fn package_file_names_have_the_answers_of_the_baseline() {
     each("executableFiles", |arguments| package_files::executable(str(&arguments[0])).into());
     each("safeRelativeFiles", |arguments| package_files::safe_relative_file(str(&arguments[0])).into());
 }

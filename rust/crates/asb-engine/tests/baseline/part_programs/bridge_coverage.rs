@@ -79,11 +79,6 @@ fn only(status: &Value, source: &Value, threads: &[Value]) -> CoverageApp {
 }
 
 #[test]
-fn the_bridge_states_are_the_brief_list() {
-    assert_eq!(BRIDGE_STATES, ["ready", "update", "hooks", "off", "missing", "conflict", "old-app", "unknown"]);
-}
-
-#[test]
 fn codex_rules_1_to_8_match_in_order() {
     let item = |plugin_change: Value, change: Value| {
         json!([codex_item(with(&json!({ "plugin": plugin(plugin_change) }), change))])

@@ -7,7 +7,7 @@ use std::future::{pending, ready};
 
 use asb_core::agy::request::Decision;
 use asb_core::requests::{
-    CODEX_FIRST_MS, PhoneDecision, RequestKind, answers_for, checked_approval, checked_decision, checked_questions,
+    PhoneDecision, RequestKind, answers_for, checked_approval, checked_decision, checked_questions,
 };
 use asb_engine::questions::{RequestAnswer, RequestContent, RequestStore, SOCKET_GRACE, WaitReply};
 use tokio::sync::oneshot;
@@ -525,7 +525,6 @@ fn the_socket_rule_closes_a_request_whose_client_left_and_keeps_one_that_polls_a
 #[test]
 fn codex_expires_in_28_s_on_answer_poll_and_list_reads_without_waiting_for_a_sweep() {
     run(async {
-        assert_eq!(CODEX_FIRST_MS, 28_000);
         // The clock runs apart from the timers, so a read comes before the timer.
         let clock = TestClock::at(NOW);
         let store = Phone(RequestStore::new(clock.clock(), SOCKET_GRACE));

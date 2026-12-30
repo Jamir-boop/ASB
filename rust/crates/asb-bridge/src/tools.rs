@@ -33,15 +33,6 @@ pub static SEND_MESSAGE_INPUT: LazyLock<Schema> = LazyLock::new(|| {
     ])
 });
 
-/// The tool texts of an app plugin, by the name of the tool; `app` is the app whose turn an answer enters.
-pub fn plugin_tool_descriptions(app: &str) -> [(&'static str, String); 3] {
-    [
-        ("list_sessions", "List agents here and on other machines of the group (remote: true). Send by reference if an entry has one, else by sessionId. Names, folders, and IDs can repeat: a sessionId goes to the local agent first. Status is idle or busy now only. agent is claude, codex, or opencode. nameContains: part of name.".into()),
-        ("send_message", format!("Send text to one agent. Its answer enters the current {app} turn, or starts one if the session is idle. Batch what you say into one message: a rapid burst to one agent is refused. Give sessionId (UUID from list_sessions) or reference (asb:<m>/<h> or asb:1/... as given: exactly that session, on any machine of the group). notify_when_idle alone sends nothing and asks for one idle notice (only for a session on this machine).")),
-        ("status", "Show receiver and recent outcomes. It starts at the first turn; no tool restarts it. Check unknown outcomes before resending.".into()),
-    ]
-}
-
 /// The app of a registry row.
 pub fn agent_label(entrypoint: Option<&str>) -> &'static str {
     match entrypoint {

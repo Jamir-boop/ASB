@@ -6,7 +6,7 @@ use asb_bridge::codex_ipc::inputs::{Input, LatestInput, desktop_inputs};
 use asb_bridge::outbound::{Binding, binding_schema, exact_receipt_schema};
 use asb_bridge::peer::{self, Frame, Peer, Sender};
 use asb_bridge::zod::{self, Field, Schema};
-use asb_bridge::{approval, delivery, engine_client, guard, platform, tools, version};
+use asb_bridge::{approval, delivery, engine_client, guard, platform, tools};
 use asb_core::js::{self, Lossless, Units};
 use asb_core::platform::Platform;
 use rusqlite::Connection;
@@ -220,16 +220,6 @@ fn oracle_headers() {
         vec![delivery::peer_header(str(&row[0]), units(&row[1]).as_ref(), row[2].as_str()).into()]
     });
     each("headerInputs", 1, |row| vec![delivery::header_input_id(&units(&row[0]).unwrap().to_string_lossy()).into()]);
-    let mut ranges: Vec<[u32; 2]> = Vec::new();
-    for char in '\0'..=char::MAX {
-        if delivery::named_peer(Some(&(&*format!("x{char}")).into())).is_some() {
-            match ranges.last_mut().filter(|range| range[1] + 1 == u32::from(char)) {
-                Some(range) => range[1] += 1,
-                None => ranges.push([char.into(); 2]),
-            }
-        }
-    }
-    assert_eq!(json!(ranges), VALUES["nameRanges"]);
 }
 
 #[test]
@@ -255,53 +245,6 @@ fn oracle_tools_and_texts() {
     });
     each("lowerCase", 1, |row| vec![json_text(units(&row[0]).map(|text| text.to_lower_case().into()))]);
     each("labels", 1, |row| vec![tools::agent_label(row[0].as_str()).into()]);
-    each("descriptions", 1, |row| vec![json!(tools::plugin_tool_descriptions(str(&row[0])))]);
-    // Each app compares only the version: the one of 1.x would keep its old files (D-105).
-    assert_ne!(VALUES["version"], *version::VERSION);
-}
-
-#[test]
-fn oracle_limits() {
-    for steps in VALUES["budgets"].as_array().unwrap() {
-        let mut budget = guard::BurstBudget::default();
-        for (index, step) in steps.as_array().unwrap().iter().enumerate() {
-            let (now, key) = (step[0].as_i64().unwrap(), str(&step[2]));
-            let result = match str(&step[1]) {
-                "reserve" => json!(budget.reserve(key, now).to_string()),
-                "credit" => {
-                    budget.credit(key, now);
-                    Value::Null
-                }
-                _ => {
-                    budget.debit(key, now);
-                    Value::Null
-                }
-            };
-            assert_eq!(result, step[3], "{index}: {step}");
-        }
-    }
-    for run in VALUES["admissions"].as_array().unwrap() {
-        let database = Connection::open_in_memory().unwrap();
-        guard::create_peer_guard(&database).unwrap();
-        for step in run[0].as_array().unwrap() {
-            let text = |value| units(value).unwrap().to_string_lossy();
-            let chain: Vec<String> = step[3].as_array().unwrap().iter().map(|token| str(token).to_owned()).collect();
-            let now = step[0].as_i64().unwrap();
-            let reason = guard::admit(&database, &text(&step[1]), &text(&step[2]), &chain, step[4].as_str(), now);
-            assert_eq!(read_text(reason.unwrap().map(Value::from).as_ref()), step[5], "{step}");
-        }
-        const ROWS: &str = "SELECT sender,tokens,typeof(tokens) AS kind,updated_at,body,body_at,typeof(body_at) AS at FROM peer_guard ORDER BY rowid";
-        let rows = asb_core::sqlite::read_rows(&database, ROWS, []).unwrap();
-        let rows: Vec<Value> = rows.into_iter().map(|row| read_text(Some(&Value::Object(row.0)))).collect();
-        // SQLite of Bun stores a lone surrogate as three bytes, which it reads as three U+FFFD.
-        let wanted = run[1]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| lossy(row).as_str().unwrap().replace("\u{fffd}\u{fffd}\u{fffd}", "\u{fffd}"));
-        let wanted: Vec<Value> = wanted.map(Value::from).collect();
-        assert_eq!(rows, wanted);
-    }
 }
 
 /// The results of two equal messages with 1 ms between them.

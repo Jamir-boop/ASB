@@ -34,7 +34,5 @@ mod terminal_host;
 mod terminal_mcp;
 mod tools;
 #[cfg(unix)]
-mod transport_cases;
-#[cfg(unix)]
 mod trust;
 mod waits;

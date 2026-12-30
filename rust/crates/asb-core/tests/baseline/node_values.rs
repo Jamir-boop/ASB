@@ -14,11 +14,7 @@ use serde_json::{Value, json};
 
 use crate::support::in_own_process;
 
-pub static VALUES: LazyLock<Value> = LazyLock::new(|| {
-    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/node-values.json");
-    let file = std::env::var("ASB_NODE_VALUES").unwrap_or_else(|_| default.into());
-    js::parse(&std::fs::read_to_string(file).unwrap()).unwrap()
-});
+pub static VALUES: LazyLock<Value> = LazyLock::new(|| js::parse(include_str!("../fixtures/node-values.json")).unwrap());
 static ZONE: LazyLock<TimeZone> = LazyLock::new(|| TimeZone::get(str(&VALUES["zone"][0][0])).unwrap());
 
 /// Runs `check` for each row of a table, and fails with every row whose result differs.

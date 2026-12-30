@@ -23,6 +23,9 @@ fn the_native_30_message_bucket_refills_one_token_in_two_seconds_and_keeps_peers
     assert_eq!(ask("a", "refilled", start + 32_000), None);
     budget.credit("a", start + 32_000);
     assert!(budget.reserve("a", start + 32_000));
+    assert!((0..29).all(|_| budget.reserve("c", start)));
+    budget.debit("c", start);
+    assert!(!budget.reserve("c", start));
     let token = "a".repeat(24);
     let chain = |length| vec![token.clone(); length];
     let now = start + 32_000;
