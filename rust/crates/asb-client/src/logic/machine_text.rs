@@ -219,7 +219,7 @@ pub struct JoinLink {
 /// `None` when the text is no join link. The engine checks the rest of the link.
 pub fn join_link_summary(text: &str) -> Option<JoinLink> {
     let mut values = HashMap::new();
-    for part in py::strip(text).strip_prefix("asb://join?")?.split('&') {
+    for part in text.trim().strip_prefix("asb://join?")?.split('&') {
         let (key, value) = part.split_once('=').filter(|(_, value)| !value.contains('='))?;
         if values.insert(key, percent_decoded(value)).is_some() {
             return None;

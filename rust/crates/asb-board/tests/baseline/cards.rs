@@ -1620,7 +1620,7 @@ fn a_prefix_with_a_turkish_i_is_plain_text() {
                 row("other", "pi", "x".into()),
             ];
             for query in [text.clone(), format!(" \t{text}\n")] {
-                assert_eq!(provider_query(&query), (py::casefold(&text), None), "{query:?}");
+                assert_eq!(provider_query(&query), (text.to_lowercase(), None), "{query:?}");
                 assert_eq!(sorted(&threads(&rows), search(&query)), "codex pi", "{query:?}");
                 // The app filter stays.
                 assert_eq!(sorted(&threads(&rows), of_app("codex", search(&query))), "codex", "{query:?}");
@@ -2058,14 +2058,14 @@ fn window_sizes_read_and_write_next_to_the_layout() {
 /// The memory of a process opens and has nothing at its start.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_read_that_fails_after_the_open_has_an_error_without_the_path() {
+fn a_file_that_the_system_cannot_read_has_an_error_with_its_path() {
     let texts = |path: &str| {
         let path = Path::new(path);
         let errors = [read_theme(path).err(), read_layout(path).err(), load_pets(path).err()];
         errors.map(|error| error.unwrap().to_string())
     };
-    assert_eq!(texts("/proc/self/mem"), ["[Errno 5] Input/output error"; 3]);
-    assert_eq!(texts("/proc/self"), ["[Errno 21] Is a directory: '/proc/self'"; 3]);
+    assert_eq!(texts("/proc/self/mem"), ["Input/output error: /proc/self/mem"; 3]);
+    assert_eq!(texts("/proc/self"), ["Is a directory: /proc/self"; 3]);
 }
 
 #[test]

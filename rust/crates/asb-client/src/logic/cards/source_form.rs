@@ -79,7 +79,7 @@ pub fn source_form_body(
     if !SOURCE_PROVIDERS.contains(&provider) && !is_fixed {
         return Err("Choose an app and its Enabled setting.".into());
     }
-    let name = py::strip(form.name);
+    let name = form.name.trim();
     if name.is_empty() || py::char_len(form.name) > 80 || has_control_character(form.name) {
         return Err("Name must have 1–80 characters with no control characters.".into());
     }
@@ -96,7 +96,7 @@ pub fn source_form_body(
         if has_control_character(value) {
             return Err(format!("{title} must have no control characters."));
         }
-        let path = expand_user(py::strip(value), platform, &home_of);
+        let path = expand_user(value.trim(), platform, &home_of);
         let is_absolute = is_absolute(&path, platform);
         match path {
             _ if is_absolute => Ok(Some(path)),

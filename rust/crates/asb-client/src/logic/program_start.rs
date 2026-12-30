@@ -4,8 +4,6 @@ use std::ffi::{CStr, OsStr, OsString};
 
 use asb_core::platform::Platform;
 
-use super::py;
-
 /// The variables for the renderer of GTK: Cairo on Windows for a faster start, and on X11 for less memory and faster repaint. On Wayland with the NVIDIA
 /// driver Vulkan, because GL goes through NVIDIA's egl-wayland, which shows a resized surface stretched for a frame, so tooltips look warped (GTK issue
 /// 5832). Other Wayland setups keep the default of GTK. Settings of the user and Windows DirectComposition requests stay.
@@ -27,7 +25,7 @@ pub fn renderer_variables(
         return &[];
     }
     let backend = text("GDK_BACKEND");
-    let backend = py::strip(backend.split(',').next().unwrap_or_default());
+    let backend = backend.split(',').next().unwrap_or_default().trim();
     let has_wayland = is_set("WAYLAND_DISPLAY");
     if backend == "x11" || (matches!(backend, "" | "*") && !has_wayland && is_set("DISPLAY")) {
         &[("GSK_RENDERER", "cairo"), ("GDK_DISABLE", "gl,vulkan")]

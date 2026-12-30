@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, File};
-use std::io::{self, ErrorKind, Read as _, Write};
+use std::fs;
+use std::io::{self, ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 
 use asb_core::platform::Platform;
@@ -26,12 +26,12 @@ pub const THEME_FILE: &str = "theme.json";
 pub const LAYOUT_FILE: &str = "layout.json";
 pub const WINDOW_SIZES_FILE: &str = "activity-windows.json";
 
-/// The error of a file of the board, with the text that Python has for it.
+/// The error of a file of the board
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LayoutError {
-    /// The content is not valid, or the values of a save are not (`ValueError`).
+    /// The content is not valid, or the values of a save are not.
     Invalid(String),
-    /// The system cannot read or write the file (`OSError`).
+    /// The system cannot read or write the file.
     System(String),
 }
 
@@ -42,9 +42,8 @@ impl From<String> for LayoutError {
 }
 
 impl LayoutError {
-    /// `str(error)` of an `OSError` with the path in its text.
     pub fn of_file(error: &io::Error, path: &Path) -> Self {
-        Self::System(format!("{}: {}", system_text(error), path_repr(path)))
+        Self::System(format!("{}: {}", system_text(error), path.display()))
     }
 }
 
@@ -57,64 +56,22 @@ impl fmt::Display for LayoutError {
 
 impl std::error::Error for LayoutError {}
 
-/// `repr(str(path))`: a byte that is not UTF-8 is a lone surrogate in Python, for example `\udcff`.
-// shortcut: a lone surrogate in a Windows path shows as U+FFFD, and a path in a Linux locale that is not UTF-8 shows as UTF-8.
-fn path_repr(path: &Path) -> String {
-    if cfg!(windows) {
-        return py::repr_text(&path.to_string_lossy());
-    }
-    // Each U+FFFD of the text, and what stands for it in the result
-    let (mut text, mut marks) = (String::new(), Vec::new());
-    for chunk in path.as_os_str().as_encoded_bytes().utf8_chunks() {
-        text.push_str(chunk.valid());
-        marks.extend(chunk.valid().matches('\u{fffd}').map(str::to_owned));
-        for byte in chunk.invalid() {
-            text.push('\u{fffd}');
-            marks.push(format!("\\udc{byte:02x}"));
-        }
-    }
-    let mut marks = marks.into_iter();
-    let shown = |char| if char == '\u{fffd}' { marks.next().unwrap_or_default() } else { String::from(char) };
-    py::repr_text(&text).chars().map(shown).collect()
-}
-
 /// The number of the system, also of an error of `asb_core`, which has the text of Node.js.
 pub(super) fn system_number(error: &io::Error) -> Option<i32> {
     let inner = error.get_ref().and_then(|inner| inner.downcast_ref::<SystemError>());
     error.raw_os_error().or_else(|| inner?.errno)
 }
 
-/// `[Errno 13] Permission denied`, with the words of the C library. They are in the language of the user only after `gtk::init` or another
-/// `setlocale`.
-fn system_text(error: &io::Error) -> String {
+/// `Permission denied`: the words of the system, without its number.
+pub(crate) fn system_text(error: &io::Error) -> String {
     let Some(number) = system_number(error) else { return error.to_string() };
-    format!("[{} {number}] {}", if cfg!(windows) { "WinError" } else { "Errno" }, py::locale::strerror(number))
+    let text = io::Error::from_raw_os_error(number).to_string();
+    // Windows ends its texts with a point.
+    text.split(" (os error ").next().unwrap_or_default().trim_end_matches('.').into()
 }
 
-/// The error of an open. On Windows, Python opens a file through the C library, which has its own numbers and words.
-fn open_error(error: &io::Error, path: &Path) -> LayoutError {
-    LayoutError::System(format!("{}: {}", file_text(error), path_repr(path)))
-}
-
-fn file_text(error: &io::Error) -> String {
-    match system_number(error) {
-        Some(2 | 3) if cfg!(windows) => "[Errno 2] No such file or directory".into(),
-        Some(5 | 19..=36) if cfg!(windows) => "[Errno 13] Permission denied".into(),
-        Some(_) if cfg!(windows) => "[Errno 22] Invalid argument".into(),
-        _ => system_text(error),
-    }
-}
-
-/// The bytes of a file. An open or a read that fails has the text of Python: the path is only in the error of the open, which Python refuses for a
-/// folder.
 pub(super) fn read_file(path: &Path) -> Result<Vec<u8>, LayoutError> {
-    let mut file = File::open(path).map_err(|error| open_error(&error, path))?;
-    let mut bytes = Vec::new();
-    match file.read_to_end(&mut bytes) {
-        Ok(_) => Ok(bytes),
-        Err(error) if error.kind() == ErrorKind::IsADirectory => Err(open_error(&error, path)),
-        Err(error) => Err(LayoutError::System(file_text(&error))),
-    }
+    fs::read(path).map_err(|error| LayoutError::of_file(&error, path))
 }
 
 fn read_json(path: &Path) -> Result<Value, LayoutError> {
@@ -258,20 +215,6 @@ pub fn read_theme(path: &Path) -> Result<Option<ThemeColors>, LayoutError> {
     validate_theme(value.get("colors").unwrap_or(&Value::Null)).map(Some).map_err(LayoutError::Invalid)
 }
 
-/// `os.path.abspath(folder)`
-fn absolute_folder(folder: &Path) -> io::Result<PathBuf> {
-    let folder = std::path::absolute(folder)?;
-    let mut result = PathBuf::new();
-    for part in folder.components() {
-        if part == Component::ParentDir {
-            result.pop();
-        } else {
-            result.push(part);
-        }
-    }
-    Ok(with_two_slashes_of(&folder, result))
-}
-
 /// Saves the value in one step, or deletes the file when there is no value. An empty path does
 /// nothing.
 pub fn write_config(path: &Path, value: Option<&Value>) -> Result<(), LayoutError> {
@@ -286,21 +229,10 @@ pub fn write_config(path: &Path, value: Option<&Value>) -> Result<(), LayoutErro
     };
     let folder = path.parent().filter(|folder| !folder.as_os_str().is_empty()).unwrap_or(Path::new("."));
     make_folder(folder, true)?;
-    // Python makes the temporary file in the absolute folder, so an error of a relative path also names that folder.
-    let folder = absolute_folder(folder).map_err(|error| LayoutError::System(system_text(&error)))?;
     let name = folder.join(format!(".asb-{}", random_hex(4)));
-    let mut is_open = false;
-    let temporary = TemporaryFile::create(&name, 0o600, |file| {
-        is_open = true;
-        file.write_all(value.to_string().as_bytes())
-    });
-    let temporary = temporary.map_err(|error| {
-        // An error of the write has no path in Python.
-        if is_open { LayoutError::System(system_text(&error)) } else { open_error(&error, &name) }
-    })?;
-    temporary.rename_to(path).map_err(|error| {
-        LayoutError::System(format!("{}: {} -> {}", system_text(&error), path_repr(&name), path_repr(path)))
-    })
+    TemporaryFile::create(&name, 0o600, |file| file.write_all(value.to_string().as_bytes()))
+        .and_then(|temporary| temporary.rename_to(path))
+        .map_err(|error| LayoutError::of_file(&error, path))
 }
 
 /// `folder.mkdir(parents=True, exist_ok=True, mode=0o700)`: only the last folder is private, and one that is there keeps its mode.

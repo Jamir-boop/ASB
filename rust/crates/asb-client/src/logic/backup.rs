@@ -11,7 +11,7 @@ use asb_core::safe_file::TemporaryFile;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::layout_file::system_number;
+use super::layout_file::system_text;
 use super::py;
 use super::py::time::{local_day, local_time, next_midnight_ms};
 
@@ -164,17 +164,6 @@ pub fn usage_export_name(now_ms: f64) -> String {
 /// `os.path.basename(path)`: empty for a path with a separator at its end
 fn file_name(path: &Path) -> String {
     path.to_string_lossy().rsplit(std::path::is_separator).next().unwrap_or_default().into()
-}
-
-/// `error.strerror or "an error"`
-fn system_text(error: &io::Error) -> String {
-    let Some(number) = system_number(error) else { return "an error".into() };
-    // Python shows the texts of the C library when it cannot open a file on Windows.
-    match io::Error::from_raw_os_error(number).kind() {
-        io::ErrorKind::NotFound if cfg!(windows) => "No such file or directory".into(),
-        io::ErrorKind::PermissionDenied if cfg!(windows) => "Permission denied".into(),
-        _ => py::locale::strerror(number),
-    }
 }
 
 /// Saves the usage export of the engine to the path. An error is the text for the user. `request` sends the route and gives the bytes of the reply,

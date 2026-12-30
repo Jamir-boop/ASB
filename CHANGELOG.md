@@ -28,6 +28,7 @@ ASB has its own release series.
 - Changed: Preferences on Windows shows the QR code for a phone or a machine.
 - Removed: the way back to ASB 1.26.0, the update from ASB 1.x inside the updater, and the search for Node.js in the launcher (`ASB_NODE`).
 - Removed: the QR code line of `asb doctor`.
+- Changed: the board shows shorter texts for errors of the system, and its search compares lower case letters: `ß` no longer finds `ss`.
 
 **Android app:**
 

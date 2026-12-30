@@ -42,10 +42,6 @@ pub enum Block {
     Table { headers: Vec<String>, alignments: Vec<Alignment>, rows: Vec<Vec<String>> },
 }
 
-fn trim_start(text: &str) -> &str {
-    text.trim_start_matches(py::is_space)
-}
-
 /// The blocks of a turn; text that is no other block is a paragraph. The time is linear. `quote_depth` is 0 for the text of a turn.
 pub fn md_blocks(text: &str, quote_depth: usize) -> Vec<Block> {
     fn flush(out: &mut Vec<Block>, paragraph: &mut Vec<&str>) {
@@ -60,18 +56,18 @@ pub fn md_blocks(text: &str, quote_depth: usize) -> Vec<Block> {
     let mut at = 0;
     while at < lines.len() {
         let line = lines[at];
-        let trimmed = py::strip(line);
-        if let Some(fence) = Fence::open(trim_start(line)) {
+        let trimmed = line.trim();
+        if let Some(fence) = Fence::open(line.trim_start()) {
             flush(&mut out, &mut paragraph);
             let rest = &lines[at + 1..];
             // An unclosed fence runs to the end of the turn, as a turn cut by the PC does.
-            let length = rest.iter().position(|line| fence.closes(trim_start(line))).unwrap_or(rest.len());
+            let length = rest.iter().position(|line| fence.closes(line.trim_start())).unwrap_or(rest.len());
             out.push(Block::Code { info: fence.info.into(), code: rest[..length].join("\n") });
             at += length + 2;
         } else if trimmed.is_empty() {
             flush(&mut out, &mut paragraph);
             at += 1;
-        } else if let Some((level, text)) = atx_heading(trim_start(line)) {
+        } else if let Some((level, text)) = atx_heading(line.trim_start()) {
             flush(&mut out, &mut paragraph);
             out.push(Block::Heading { level, text: text.into() });
             at += 1;
@@ -81,7 +77,7 @@ pub fn md_blocks(text: &str, quote_depth: usize) -> Vec<Block> {
             at += 1;
         } else if trimmed.starts_with('>') {
             flush(&mut out, &mut paragraph);
-            let quoted = lines[at..].iter().map_while(|line| trim_start(line).strip_prefix('>'));
+            let quoted = lines[at..].iter().map_while(|line| line.trim_start().strip_prefix('>'));
             let inner: Vec<&str> = quoted.map(|rest| rest.strip_prefix(' ').unwrap_or(rest)).collect();
             at += inner.len();
             let inner = inner.join("\n");
@@ -129,12 +125,12 @@ impl<'a> Fence<'a> {
         let char = line.chars().next().filter(|char| matches!(char, '`' | '~'))?;
         let rest = line.trim_start_matches(char);
         let length = line.len() - rest.len();
-        (length >= 3).then(|| Self { char, length, info: py::strip(rest) })
+        (length >= 3).then(|| Self { char, length, info: rest.trim() })
     }
 
     fn closes(&self, line: &str) -> bool {
         let rest = line.trim_start_matches(self.char);
-        line.len() - rest.len() >= self.length && py::strip(rest).is_empty()
+        line.len() - rest.len() >= self.length && rest.trim().is_empty()
     }
 }
 
@@ -145,11 +141,11 @@ fn atx_heading(line: &str) -> Option<(usize, &str)> {
     if !(1..=6).contains(&level) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
         return None;
     }
-    let text = py::strip(rest);
+    let text = rest.trim();
     // A closing run of # is no content when a space comes before it.
     let content = text.trim_end_matches('#');
     let is_closed = content.is_empty() || content.ends_with(' ');
-    Some((level, if is_closed { content.trim_end_matches(py::is_space) } else { text }))
+    Some((level, if is_closed { content.trim_end() } else { text }))
 }
 
 fn is_thematic_break(line: &str) -> bool {
@@ -173,7 +169,7 @@ fn has_unescaped_pipe(line: &str) -> bool {
 }
 
 fn table_cells(line: &str) -> Vec<String> {
-    let text = py::strip(line);
+    let text = line.trim();
     let text = text.strip_prefix('|').unwrap_or(text);
     let mut cells = Vec::new();
     if text.is_empty() {
@@ -193,7 +189,7 @@ fn table_cells(line: &str) -> Vec<String> {
                 chars.next();
             }
             ('|', next) => {
-                cells.push(py::strip(&cell).into());
+                cells.push(cell.trim().into());
                 if next.is_none() {
                     return cells;
                 }
@@ -202,7 +198,7 @@ fn table_cells(line: &str) -> Vec<String> {
             _ => cell.push(char),
         }
     }
-    cells.push(py::strip(&cell).into());
+    cells.push(cell.trim().into());
     cells
 }
 
@@ -229,7 +225,7 @@ fn table_header(line: &str, separator: &str) -> Option<(Vec<String>, Vec<Alignme
 }
 
 fn is_table_body_line(line: &str) -> bool {
-    let text = py::strip(line);
+    let text = line.trim();
     !text.is_empty()
         && !text.starts_with('>')
         && atx_heading(text).is_none()
@@ -240,7 +236,7 @@ fn is_table_body_line(line: &str) -> bool {
 
 /// A list line; 2 or more spaces of indent are one level, at most 4 levels (0 to 3).
 fn list_entry(line: &str) -> Option<ListItem> {
-    let text = trim_start(line);
+    let text = line.trim_start();
     let indent = py::char_len(&line[..line.len() - text.len()]);
     let first = text.chars().next()?;
     let marker_length = if matches!(first, '-' | '*' | '+') {
@@ -257,10 +253,10 @@ fn list_entry(line: &str) -> Option<ListItem> {
     if !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
         return None;
     }
-    let rest = trim_start(rest);
+    let rest = rest.trim_start();
     let task = [("[ ]", false), ("[x]", true), ("[X]", true)].into_iter().find_map(|(mark, is_done)| {
         let after = rest.strip_prefix(mark)?;
-        (after.is_empty() || after.starts_with([' ', '\t'])).then(|| (is_done, trim_start(after)))
+        (after.is_empty() || after.starts_with([' ', '\t'])).then(|| (is_done, after.trim_start()))
     });
     Some(ListItem {
         depth: (indent / 2).min(3),
@@ -426,7 +422,7 @@ fn inline_of(text: &[char], depth: usize) -> Inline {
             if let Some((close, end)) = closers.link(at + 1) {
                 out.push_inner(&text[at + 1..close], depth);
                 let destination: String = text[close + 2..end].iter().collect();
-                let href = py::split(&destination).next().unwrap_or("").to_owned();
+                let href = destination.split_whitespace().next().unwrap_or("").to_owned();
                 out.push_span(offset, &[Style::Link], Some(href));
                 at = end + 1;
             } else {
@@ -476,10 +472,10 @@ fn inline_of(text: &[char], depth: usize) -> Inline {
     out
 }
 
-/// `char.isalnum() or char == "_"`
+/// A letter, a digit, or `_`
 fn is_word(char: char) -> bool {
     static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A[\p{L}\p{N}_]\z").expect("a valid pattern"));
-    WORD.is_match(char.encode_utf8(&mut [0; 4])) && py::is_printable(char)
+    WORD.is_match(char.encode_utf8(&mut [0; 4]))
 }
 
 /// `<scheme:...>` with a letter first in the scheme and no space or bracket in the body.
@@ -487,10 +483,7 @@ fn is_autolink(body: &str) -> bool {
     static SCHEME: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\A\p{L}[\p{L}\p{N}+.-]*\z").expect("a valid pattern"));
     let Some((scheme, rest)) = body.split_once(':') else { return false };
-    !rest.is_empty()
-        && !body.contains([' ', '<', '>'])
-        && SCHEME.is_match(scheme)
-        && scheme.chars().all(py::is_printable)
+    !rest.is_empty() && !body.contains([' ', '<', '>']) && SCHEME.is_match(scheme)
 }
 
 /// The destination of a link that the board opens on a click: only http and https.

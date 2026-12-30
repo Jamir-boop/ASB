@@ -15,7 +15,6 @@ use super::state::Source;
 use super::window::SwitchboardWindow;
 use crate::logic::cards::motion::{number_key, number_key_rows};
 use crate::logic::cards::{MORE_ID, NUMBER_HOLD_MS};
-use crate::logic::py;
 use crate::logic::row::{Row, RowRead};
 use crate::logic::zoom::{DEFAULT_ZOOM, zoom_step};
 use crate::ui::columns::SessionColumn;
@@ -539,7 +538,7 @@ impl SwitchboardWindow {
         if is_text || matches!(key, gdk::Key::space | gdk::Key::Return | gdk::Key::KP_Enter) {
             return false;
         }
-        let Some(typed) = key.to_unicode().filter(|typed| py::is_printable(*typed)) else { return false };
+        let Some(typed) = key.to_unicode().filter(|typed| !typed.is_control()) else { return false };
         self.open_search();
         let search = &self.widgets().search;
         search.set_text(&format!("{}{typed}", search.text()));

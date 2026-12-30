@@ -252,7 +252,7 @@ pub fn decision_body(approval: &Row, decision: Decision, note: &str) -> Value {
     body.insert("requestId".into(), approval.text("requestId").into());
     body.insert("decision".into(), word.into());
     let note = clean_other(note);
-    if decision == Decision::Deny && !py::strip(&note).is_empty() {
+    if decision == Decision::Deny && !note.trim().is_empty() {
         body.insert("note".into(), note.into());
     }
     body.into()

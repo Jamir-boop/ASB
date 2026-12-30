@@ -2,8 +2,6 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-#[cfg(unix)]
-use std::ffi::CString;
 use std::path::MAIN_SEPARATOR;
 use std::sync::LazyLock;
 
@@ -38,7 +36,7 @@ pub(super) fn list<'a>(row: &'a Row, key: &str) -> &'a [Value] {
     row.get(key).and_then(Value::as_array).map_or(&[], Vec::as_slice)
 }
 
-/// `f"{row[key]}"`; a missing key is empty.
+/// The value as a text; a missing key is empty.
 pub(super) fn shown<'a>(row: &'a Row, key: &str) -> Cow<'a, str> {
     row.get(key).map_or("".into(), py::str_of)
 }
@@ -149,24 +147,11 @@ pub fn phone_status_text(status: &Row) -> String {
 pub const CLAUDE_HOOK_STATES: [&str; 6] =
     ["installed", "installed (questions only)", "not installed", "other launcher", "invalid settings", "not found"];
 
-/// `os.path.expanduser("~")` for the lines of the hooks. Python reads the variable in the encoding of the locale, and the engine gives UTF-8. A home
-/// that is no text in this encoding has another text there than each folder of the engine: here it is a NUL, which no folder has.
-#[cfg(unix)]
+/// The home folder for the lines of the hooks and for `~` in a path
 pub fn home_folder() -> String {
-    use std::os::unix::ffi::OsStrExt;
-    let home = std::env::var_os("HOME").or_else(|| platform::home_dir().ok().map(Into::into));
-    let home = home.unwrap_or_else(|| "~".into());
-    let home = CString::new(home.as_bytes())
-        .ok()
-        .and_then(|home| py::locale::locale_text(&home))
-        .unwrap_or_else(|| "\0".into());
+    let Ok(home) = platform::home_dir() else { return "~".into() };
     let home = home.trim_end_matches('/');
     if home.is_empty() { "/".into() } else { home.into() }
-}
-
-#[cfg(not(unix))]
-pub fn home_folder() -> String {
-    platform::home_dir().unwrap_or_else(|_| "~".into())
 }
 
 fn hook_folder_form(folder: &str, home: &str) -> String {

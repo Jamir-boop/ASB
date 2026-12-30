@@ -719,11 +719,11 @@ pub fn each_save_keeps_the_other_options_and_a_reset_keeps_all_but_the_width() {
     window.change_copy_kind("name");
     assert_eq!(window.state().layout.borrow().copy_kind, "absolute");
     let error = window.pages().layout_error.label();
-    assert!(error.starts_with("[Errno 21] Is a directory"), "{error}");
+    assert!(error.starts_with("Is a directory"), "{error}");
     assert_eq!(window.widgets().notice.label(), error);
     window.pages().card_limit_setting.set_selected(4);
     assert_eq!((window.state().layout.borrow().card_limit, window.pages().card_limit_setting.selected()), (100, 1));
-    assert!(window.pages().card_limit_error.label().starts_with("[Errno 21]"));
+    assert!(window.pages().card_limit_error.label().starts_with("Is a directory"));
     std::fs::remove_dir(&path).unwrap();
     window.change_copy_kind("name");
     assert_eq!((read().copy_kind, window.pages().layout_error.label().as_str()), ("name", ""));

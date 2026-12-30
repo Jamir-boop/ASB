@@ -41,7 +41,7 @@ fn run(
         let is_too_large = code == "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
         return Err((if is_too_large { format!("The {noun} response is too large.") } else { message }, String::new()));
     }
-    let line = py::first_chars(py::strip(stderr.lines().next().unwrap_or_default()), 300);
+    let line = py::first_chars(stderr.lines().next().unwrap_or_default().trim(), 300);
     if !line.is_empty() {
         return Err((line.into(), stdout));
     }

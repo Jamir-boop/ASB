@@ -29,6 +29,7 @@ use tokio::time::{Instant, Sleep};
 pub use hyper::Method;
 
 use crate::logic::chat_rules::{CHAT_FAILED, CHAT_NONE, MESSAGE_FAILED, ROUTE_NOT_AVAILABLE};
+use crate::logic::layout_file;
 use crate::logic::machine_text::is_machine_name;
 use crate::logic::py;
 use crate::logic::row::{Row, RowRead};
@@ -295,9 +296,8 @@ pub fn os_error_text(error: &io::Error) -> String {
 /// `error.strerror or str(error)` of the `OSError`
 pub fn system_text(error: &io::Error) -> String {
     match error.raw_os_error() {
-        Some(code) => py::locale::strerror(code),
         None if error.kind() == io::ErrorKind::TimedOut => "timed out".into(),
-        None => error.to_string(),
+        _ => layout_file::system_text(error),
     }
 }
 
@@ -645,10 +645,7 @@ async fn fetch(
 fn reason_of(reply: &Response<Incoming>) -> String {
     let own = reply.extensions().get::<ReasonPhrase>();
     let latin1 = |reason: &ReasonPhrase| reason.as_bytes().iter().map(|byte| char::from(*byte)).collect::<String>();
-    own.map_or_else(
-        || reply.status().canonical_reason().unwrap_or_default().into(),
-        |own| py::strip(&latin1(own)).into(),
-    )
+    own.map_or_else(|| reply.status().canonical_reason().unwrap_or_default().into(), |own| latin1(own).trim().into())
 }
 
 /// The address of a redirect that `urllib` follows. The engine sends none.

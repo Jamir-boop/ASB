@@ -689,7 +689,7 @@ impl RemoteChat {
         parts.placeholder.set_visible(count == 0 && !self.has_preedit.get());
         set_accessible_label(&parts.entry, &composer.entry_label);
         parts.entry.set_sensitive(composer.is_enabled);
-        let tooltip = if py::strip(&draft).is_empty() { "Write a message first" } else { "Send" };
+        let tooltip = if draft.trim().is_empty() { "Write a message first" } else { "Send" };
         parts.send_button.set_tooltip_text(Some(tooltip));
         parts.send_button.set_sensitive(composer.can_send);
         parts.retry_button.set_sensitive(composer.is_enabled);
@@ -737,7 +737,7 @@ impl RemoteChat {
     /// Sends the draft.
     pub fn send(&self) {
         let text = self.draft();
-        if self.has_preedit.get() || !self.parts.send_button.get_sensitive() || py::strip(&text).is_empty() {
+        if self.has_preedit.get() || !self.parts.send_button.get_sensitive() || text.trim().is_empty() {
             return;
         }
         let item = {

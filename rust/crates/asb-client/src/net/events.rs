@@ -251,9 +251,9 @@ impl<F: Fn(BoardEvent) + Send + 'static> Reader<F> {
             return self.take_event(&std::mem::take(event));
         }
         if let Some(name) = line.strip_prefix("event:") {
-            event.name = py::strip(name).into();
+            event.name = name.trim().into();
         } else if let Some(data) = line.strip_prefix("data:") {
-            event.data.push(data.trim_start_matches(py::is_space).into());
+            event.data.push(data.trim_start().into());
             if event.data.iter().map(|data| py::char_len(data)).sum::<usize>() > EVENT_LIMIT {
                 return None;
             }

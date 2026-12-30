@@ -28,9 +28,10 @@ const PREFIXES: [(&str, &str); 8] = [
 /// then raises a `KeyError`, so no draw of the board works.
 pub fn provider_query(query: &str) -> (String, Option<&'static str>) {
     let (name, rest) = query.split_once(':').unwrap_or(("", query));
-    let name = py::strip(name);
+    let name = name.trim();
     let app = PREFIXES.iter().find(|(prefix, _)| name.eq_ignore_ascii_case(prefix)).map(|(_, app)| *app);
-    (py::casefold(py::strip(if app.is_some() { rest } else { query })), app)
+    let words = if app.is_some() { rest } else { query };
+    (words.trim().to_lowercase(), app)
 }
 
 /// App order in the Filters popover and in profile chips: Codex, Claude, OpenCode, Pi, MiniMax Code. Each other app comes after them.
@@ -44,7 +45,7 @@ pub fn profile_key(machine: &str, source_id: &str) -> String {
     format!("{machine}|{source_id}")
 }
 
-/// `str(row.get(key) or "")`
+/// The value as a text; empty for a missing or empty one.
 fn text_or_empty(row: &Row, key: &str) -> String {
     row.get(key).filter(|value| py::truthy(value)).map_or("".into(), py::str_of).into_owned()
 }
@@ -110,7 +111,7 @@ pub fn filter_profiles(dashboard: &Row) -> Vec<MachineProfiles> {
     let mut seen = HashSet::new();
     let mut local = Vec::new();
     for entry in objects(dashboard.get("providers")).filter(|entry| entry.truthy("provider")) {
-        if !seen.insert(entry.get("id").map_or("None".into(), py::str_of).into_owned()) {
+        if !seen.insert(entry.get("id").map_or("".into(), py::str_of).into_owned()) {
             continue;
         }
         let profile = Profile {
@@ -192,7 +193,7 @@ pub fn filtered_rows<'a>(dashboard: &'a Row, filter: &BoardFilter) -> Vec<&'a Ro
         query.is_empty() || {
             let texts = ["title", "projectName", "cwd", "providerLabel", "sourceLabel"]
                 .map(|key| row.get(key).map_or("".into(), py::str_of));
-            py::casefold(&texts.join("\n")).contains(&query)
+            texts.join("\n").to_lowercase().contains(&query)
         }
     };
     let mut ids = HashSet::new();

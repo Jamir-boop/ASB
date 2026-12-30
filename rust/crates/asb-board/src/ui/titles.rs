@@ -206,8 +206,8 @@ impl CardTitle {
         first.set_text(c_text(&text));
         let end = first.line_readonly(0).map_or(0, |line| line.length() as usize);
         let (start, rest) = text.split_at_checked(end).unwrap_or((&text, ""));
-        let rest = rest.trim_start_matches(py::is_space);
-        first.set_text(c_text(start.trim_end_matches(py::is_space)));
+        let rest = rest.trim_start();
+        first.set_text(c_text(start.trim_end()));
         first.set_ellipsize(pango::EllipsizeMode::End);
         first.set_height(-1);
         let second = self.create_pango_layout(Some(c_text(rest)));
@@ -243,7 +243,7 @@ impl CardTitle {
         }
         let mut shown = None;
         for (end, _) in text.match_indices(' ') {
-            let start = text[..end].trim_end_matches(py::is_space);
+            let start = text[..end].trim_end();
             if start.is_empty() {
                 continue;
             }

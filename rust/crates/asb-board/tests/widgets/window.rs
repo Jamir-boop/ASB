@@ -827,7 +827,7 @@ pub fn invalid_theme_and_write_or_reset_failure_keep_saved_and_applied_colors() 
         choose(["#121212", valid[1], valid[2], valid[3], valid[4]]);
         set_mode(0o500);
         window.apply_theme();
-        assert!(is_kept() && error().0 && error().1.starts_with("[Errno 13] "), "{:?}", error());
+        assert!(is_kept() && error().0 && error().1.starts_with("Permission denied: "), "{:?}", error());
         window.reset_theme();
         assert_eq!(error(), (true, "Cannot reset the ASB theme. Check its config folder.".into()));
         assert_eq!(pages.theme_mode.selected(), 1);

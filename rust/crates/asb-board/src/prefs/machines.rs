@@ -511,7 +511,7 @@ impl MachinesEditor {
         self.invite_cancel.set_sensitive(ready);
         self.join_cancel.set_sensitive(ready);
         let name = self.join_name.text();
-        let name = py::strip(&name);
+        let name = name.trim();
         let can_submit = ready && self.summary.borrow().is_some() && self.same.is_active() && is_machine_name(name);
         self.join_button.set_sensitive(can_submit);
         self.retry.set_sensitive(!busy);
@@ -927,7 +927,7 @@ impl MachinesEditor {
             )));
         }
         self.compare.set_visible(summary.is_some());
-        self.not_link.set_visible(summary.is_none() && !py::strip(&text).is_empty());
+        self.not_link.set_visible(summary.is_none() && !text.trim().is_empty());
         self.update_controls();
     }
 
@@ -938,8 +938,8 @@ impl MachinesEditor {
         let Some(inviter) = self.summary.borrow().as_ref().map(|summary| summary.name.clone()) else {
             return;
         };
-        let link = py::strip(&self.join_link.text()).to_owned();
-        let name = py::strip(&self.join_name.text()).to_owned();
+        let link = self.join_link.text().trim().to_owned();
+        let name = self.join_name.text().trim().to_owned();
         self.request_group_post("/api/group/join", json!({ "link": link, "name": name }), move |editor, _| {
             editor.close_join();
             editor.request_group_read(false, format!("Joined the group of {inviter}."));

@@ -242,8 +242,8 @@ fn a_dashboard_event_reads_the_list_for_each_reason_but_two() {
         ("{}", BoardEvent::Dashboard),
         (r#"{"reason":5}"#, BoardEvent::Dashboard),
         (r#"{"reason":"connector-inbox"}"#, BoardEvent::Inbox),
-        // Each white space of Python before the data goes.
-        ("\t\u{1c}\u{a0}\u{3000} {\"reason\":\"connector-inbox\"}", BoardEvent::Inbox),
+        // White space before the data goes.
+        ("\t\u{a0}\u{3000} {\"reason\":\"connector-inbox\"}", BoardEvent::Inbox),
         // The first event does nothing: only the one after it counts.
         ("{\"reason\":\"connected\"}\n\nevent:dashboard\ndata:{\"reason\":\"connector-inbox\"}", BoardEvent::Inbox),
         ("[]\n\nevent:dashboard\ndata:{\"reason\":\"connector-inbox\"}", BoardEvent::Inbox),

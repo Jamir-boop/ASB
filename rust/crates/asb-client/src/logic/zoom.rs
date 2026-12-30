@@ -51,16 +51,15 @@ fn pattern(text: &str) -> Regex {
 static COMMENT: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?s)/\*.*?\*/"));
 static RULE: LazyLock<Regex> = LazyLock::new(|| pattern(r"([^{}]+)\{([^{}]*)\}"));
 static SIZE: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"(^|[^\p{L}\p{N}_])(font-size|min-height|min-width|line-height):[\s\x1c-\x1f]*([0-9]+(?:\.[0-9]+)?)px")
+    pattern(r"(^|[^\p{L}\p{N}_])(font-size|min-height|min-width|line-height):\s*([0-9]+(?:\.[0-9]+)?)px")
 });
-static SCOPE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"\.asb-column-flow(?:\.[\p{L}\p{N}_-]+|:not\([^()]*\))*[\s\x1c-\x1f]"));
+static SCOPE: LazyLock<Regex> = LazyLock::new(|| pattern(r"\.asb-column-flow(?:\.[\p{L}\p{N}_-]+|:not\([^()]*\))*\s"));
 static FIXED_PART: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
         r"\.asb-(?:toolbar(?:-button)?|filter-(?:pill|row|head|footer|only)|chip-(?:dot|scroll)|drawer-(?:dot|glyph|handle))(?:[^\p{L}\p{N}_-]|$)",
     )
 });
-static TOOLTIP: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[^\s\x1c-\x1f>+~]*\.asb-tooltip(?:[^\p{L}\p{N}_-]|$)"));
+static TOOLTIP: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[^\s>+~]*\.asb-tooltip(?:[^\p{L}\p{N}_-]|$)"));
 
 /// Scale board and tooltip sizes, but keep Preferences and all other sizes unchanged.
 pub fn zoom_css(css: &str, zoom: i32) -> String {
@@ -102,12 +101,12 @@ fn split_selectors(selectors: &str) -> Vec<&str> {
             '(' => depth += 1,
             ')' => depth -= 1,
             ',' if depth == 0 => {
-                parts.push(py::strip(&selectors[start..index]));
+                parts.push(selectors[start..index].trim());
                 start = index + 1;
             }
             _ => {}
         }
     }
-    parts.push(py::strip(&selectors[start..]));
+    parts.push(selectors[start..].trim());
     parts
 }

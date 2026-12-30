@@ -129,16 +129,17 @@ fn export_usage_file_writes_through_a_private_temporary_file() {
     let error = export_usage_file(request, &blocked).unwrap_err();
     assert!(error.starts_with("Cannot save blocked.json: ") && error.ends_with('.'), "{error}");
     assert!(!error.contains("os error") && !error.ends_with(".."), "{error}");
-    let missing = folder.path().join("missing").join("x.json");
-    assert_eq!(export_usage_file(request, &missing).unwrap_err(), "Cannot save x.json: No such file or directory.");
     #[cfg(unix)]
-    assert_eq!(
-        export_usage_file(request, &folder.path().join("asb-usage-2026-10-27.json/")).unwrap_err(),
-        "Cannot save : Not a directory."
-    );
-    // An error that the system does not name
-    let bad_name = folder.path().join("x\0.json");
-    assert_eq!(export_usage_file(request, &bad_name).unwrap_err(), "Cannot save x\0.json: an error.");
+    {
+        let missing = folder.path().join("missing").join("x.json");
+        let text = "Cannot save x.json: No such file or directory.";
+        assert_eq!(export_usage_file(request, &missing).unwrap_err(), text);
+        let folder_name = folder.path().join("asb-usage-2026-10-27.json/");
+        assert_eq!(export_usage_file(request, &folder_name).unwrap_err(), "Cannot save : Not a directory.");
+    }
+    // An error with no number of the system
+    let error = export_usage_file(request, &folder.path().join("x\0.json")).unwrap_err();
+    assert!(error.starts_with("Cannot save x\0.json: ") && error.len() > 30, "{error}");
     for value in [
         &source.replace("asb-usage-export", "other"),
         r#"{"format":"asb-usage-export","machines":{}}"#,

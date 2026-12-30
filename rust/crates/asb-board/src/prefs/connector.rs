@@ -215,7 +215,7 @@ fn make_button(text: &str, name: &str, icon: Option<&str>) -> gtk::Button {
 }
 
 fn stripped_text(entry: &adw::EntryRow) -> String {
-    py::strip(&entry.text()).into()
+    entry.text().trim().into()
 }
 
 fn is_title(title: &str) -> bool {

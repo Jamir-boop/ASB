@@ -123,7 +123,7 @@ fn expand_user(text: &str, home: Option<OsString>) -> OsString {
 /// The folder where the file chooser starts: the folder of the entry, or the folder of its file. `None` when it does not exist, and the line of an
 /// error that the baseline does not catch. `home` is the value of `HOME`, also an empty one.
 pub fn start_folder(text: &str, is_folder: bool, home: Option<OsString>) -> Result<Option<PathBuf>, String> {
-    let text = py::strip(text);
+    let text = text.trim();
     let path = expand_user(if text.is_empty() { "~" } else { text }, home);
     let bytes = path.as_encoded_bytes();
     if text.is_empty() && bytes.starts_with(b"~") {

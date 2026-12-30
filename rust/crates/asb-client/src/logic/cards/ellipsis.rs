@@ -15,7 +15,7 @@ pub fn card_title(title: &str) -> String {
     } else if py::char_len(&text) <= CARD_TITLE_CHARS {
         text
     } else {
-        format!("{}…", py::first_chars(&text, CARD_TITLE_CHARS - 1).trim_end_matches(py::is_space))
+        format!("{}…", py::first_chars(&text, CARD_TITLE_CHARS - 1).trim_end())
     }
 }
 
@@ -59,5 +59,5 @@ pub fn ellipsis_cut(text: &str, width: f64, mut measure: impl FnMut(&str) -> f64
         }
     }
     let end = places.get(low).copied().unwrap_or(0);
-    format!("{}…", text[..end].trim_end_matches(py::is_space))
+    format!("{}…", text[..end].trim_end())
 }

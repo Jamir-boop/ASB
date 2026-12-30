@@ -8,7 +8,6 @@ use gtk::{glib, pango};
 
 use super::callback::{guard, when_idle};
 use super::helpers::c_text;
-use crate::logic::py;
 
 glib::wrapper! {
     /// A wrapped label. When its text does not fit on one line, each sentence starts a line, if the label line limit allows it.
@@ -143,8 +142,8 @@ impl SentenceLabel {
             begin = end + 1;
             let [.., (above, length), (last, _)] = sentence[..] else { continue };
             let part = |from: usize, to: usize| text.get(from..to).unwrap_or_default();
-            let words = part(*above, above + length).trim_end_matches(py::is_space);
-            if py::strip(part(*last, end)).contains(' ') || words.split(' ').count() < 3 {
+            let words = part(*above, above + length).trim_end();
+            if part(*last, end).trim().contains(' ') || words.split(' ').count() < 3 {
                 continue;
             }
             let start = above + words.rfind(' ').unwrap_or(0) + 1;

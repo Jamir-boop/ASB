@@ -67,7 +67,7 @@ pub fn question_answers(question: &Row, selected: &[Vec<String>], other: &[Strin
     let items = question.get("questions").and_then(Value::as_array)?;
     let answer = |((item, labels), text): ((&Value, &Vec<String>), &String)| {
         let allows_other = item.get("allowOther").is_none_or(py::truthy);
-        let text = Some(clean_other(text)).filter(|text| allows_other && !py::strip(text).is_empty());
+        let text = Some(clean_other(text)).filter(|text| allows_other && !text.trim().is_empty());
         let count = labels.len() + usize::from(text.is_some());
         let is_valid = if item.get("multiSelect").is_some_and(py::truthy) { count >= 1 } else { count == 1 };
         is_valid.then(|| match text {
