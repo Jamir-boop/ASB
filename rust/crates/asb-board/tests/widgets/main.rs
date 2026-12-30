@@ -247,7 +247,7 @@ fn main() -> ExitCode {
         messages_window::a_hidden_window_closes_its_thread_and_reads_again_at_its_next_show,
         messages_window::the_blocks_in_view_stand_still_while_the_list_grows,
         messages_window::fifty_opens_and_closes_keep_no_memory,
-        messages_window::a_thread_of_600_messages_opens_at_once,
+        messages_window::a_long_thread_opens_at_once_and_loads_completely,
         application::show_activity_keeps_one_window_per_kind,
         application::signal_shutdown_closes_all_windows,
         application::a_messages_window_with_an_error_stops_no_theme_or_zoom,
