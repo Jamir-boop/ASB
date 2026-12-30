@@ -1,23 +1,29 @@
-//! `http.request` and `https.request`: which failure came before the request went out, time limits, and kept connections of members.
+//! The HTTP client: which failure came before the request went out, time limits, and kept connections of members.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
+use std::error::Error;
 use std::fmt;
-use std::future::Future;
+use std::future::{Future, poll_fn};
 use std::io::{self, Read};
 use std::net::{IpAddr, SocketAddr};
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Waker};
 use std::time::Duration;
 
 use asb_core::js::{self, Lossless};
 use asb_core::process;
 use asb_core::uri::decode_component;
 use flate2::bufread::{DeflateDecoder, GzDecoder, ZlibDecoder};
-use hyper::body::Bytes;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf, ReadHalf, WriteHalf};
+use http_body_util::{BodyExt, Full};
+use hyper::body::{Bytes, Incoming};
+use hyper::client::conn::http1::{SendRequest, handshake};
+use hyper::header::HeaderMap;
+use hyper::{Request, Uri};
+use hyper_util::rt::TokioIo;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpSocket, TcpStream, lookup_host};
 use tokio::time::Instant;
 use tokio_rustls::TlsConnector;
@@ -26,12 +32,11 @@ use tokio_rustls::rustls::pki_types::ServerName;
 use url::Url;
 
 use super::flag::Flag;
-use super::message::{Headers, Output, header_bytes};
-use super::parser::{Event, Kind, Parser};
+use super::message::{header_text, header_value};
 use super::tls::{TlsFault, WebClient, fingerprint};
 
-/// `code` is a `process::error_code`, a code of TLS or of the parser, or one of ASB: `timeout`, `too-large`, `pin-mismatch`, `no-address`, and
-/// `cut-off` (an end inside a body).
+/// `code` is a `process::error_code`, a code of TLS, or one of ASB: `timeout`, `too-large`, `pin-mismatch`, `no-address`, `bad-http` (a reply that
+/// is no good HTTP), and `cut-off` (an end inside a body).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClientError {
     pub code: String,
@@ -50,8 +55,27 @@ impl ClientError {
         Self::new(code, code)
     }
 
-    fn system(call: &str, error: &io::Error) -> Self {
-        Self::new(&process::error_code(error), format!("{call}: {error}"))
+    fn system(error: &io::Error) -> Self {
+        Self::new(&process::error_code(error), format!("The connection failed: {error}"))
+    }
+
+    /// `closed` is the error when the server only closed the connection.
+    fn of_hyper(error: &hyper::Error, closed: Self) -> Self {
+        let causes = std::iter::successors(error.source(), |&cause| cause.source());
+        let cause = causes.filter_map(|cause| cause.downcast_ref::<io::Error>()).next();
+        // An alert that comes after the handshake, for example for a client with no certificate.
+        if let Some(fault) = cause.and_then(TlsFault::of) {
+            return Self::new(&fault.late_code(), fault.message);
+        }
+        match cause {
+            Some(cause) if cause.raw_os_error().is_some() => Self::system(cause),
+            // hyper has these kinds for a bad chunk.
+            Some(cause) if matches!(cause.kind(), io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput) => {
+                Self::new("bad-http", format!("The reply is no good HTTP: {cause}"))
+            }
+            _ if error.is_parse() => Self::new("bad-http", format!("The reply is no good HTTP: {error}")),
+            _ => closed,
+        }
     }
 }
 
@@ -124,17 +148,15 @@ impl Target {
     }
 }
 
-/// The time limits of one request. Each one gives an error with the code `timeout`.
+/// The time limits of one request. Each one gives an error with the code `timeout`. A reply that its caller does not read has no limit: a caller that
+/// passes the body on to a slow reader needs its own timer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Limits {
     /// From the start to the end of the reply.
     pub total: Option<Duration>,
     /// From the start until the request goes out.
     pub handoff: Option<Duration>,
-    /// `request.setTimeout`: with no byte in either direction. It starts when the TCP connection is open.
-    ///
-    /// It ends only a step that runs: the request, or `chunk`. Nothing ends a reply that its caller does not read, and Node.js closes that connection
-    /// too. So a caller that passes the body on to a slow reader needs its own timer.
+    /// For each step on its own: the connection, the request until the head of the reply, and each part of the body.
     pub idle: Option<Duration>,
 }
 
@@ -152,146 +174,67 @@ pub struct Call {
 struct Clock {
     limits: Limits,
     started: Instant,
-    /// The last byte in either direction; `None` before the connection is open.
-    activity: Rc<Cell<Option<Instant>>>,
-    handed_off: Cell<bool>,
+    handed_off: bool,
+    /// Ends the request from another place.
+    cut: Rc<Flag>,
 }
 
 impl Clock {
     fn new(limits: Limits) -> Self {
-        Self { limits, started: Instant::now(), activity: Rc::default(), handed_off: Cell::new(false) }
+        Self { limits, started: Instant::now(), handed_off: false, cut: Rc::default() }
     }
 
-    fn deadline(&self) -> Option<Instant> {
-        let Limits { total, handoff, idle } = self.limits;
-        let handoff = handoff.filter(|_| !self.handed_off.get());
-        let from_start = [total, handoff].into_iter().flatten().map(|limit| self.started + limit);
-        from_start.chain(self.activity.get().zip(idle).map(|(at, limit)| at + limit)).min()
-    }
-
-    /// Runs one step of the request until a time limit.
+    /// Runs one step of the request until the nearest time limit.
     async fn run<T>(&self, step: impl Future<Output = Result<T, ClientError>>) -> Result<T, ClientError> {
-        let mut step = pin!(step);
-        let result = loop {
-            let deadline = self.deadline();
-            let expired = async {
-                match deadline {
-                    // An idle limit can start while the step runs.
-                    None if self.limits.idle.is_some() => tokio::time::sleep(Duration::from_millis(100)).await,
-                    None => std::future::pending().await,
-                    Some(at) => tokio::time::sleep_until(at).await,
+        let Limits { total, handoff, idle } = self.limits;
+        let handoff = handoff.filter(|_| !self.handed_off);
+        let from_start = [total, handoff].into_iter().flatten().map(|limit| self.started + limit);
+        let limit = from_start.chain(idle.map(|limit| Instant::now() + limit)).min();
+        let limited = async {
+            match limit {
+                Some(at) => {
+                    tokio::time::timeout_at(at, step).await.unwrap_or_else(|_| Err(ClientError::own("timeout")))
                 }
-            };
-            tokio::select! {
-                biased;
-                result = &mut step => break result,
-                () = expired => if self.deadline().is_some_and(|at| at <= Instant::now()) {
-                    break Err(ClientError::own("timeout"));
-                }
+                None => step.await,
             }
         };
-        result.map_err(|error| ClientError { handed_off: self.handed_off.get(), ..error })
+        let result = tokio::select! {
+            biased;
+            () = self.cut.wait() => Err(hang_up()),
+            result = limited => result,
+        };
+        result.map_err(|error| ClientError { handed_off: self.handed_off, ..error })
     }
 }
 
-trait Stream: AsyncRead + AsyncWrite + Unpin {}
-impl<S: AsyncRead + AsyncWrite + Unpin> Stream for S {}
-
-/// The connection of a TLS client, which looks at the first bytes of the server.
-struct FirstBytes {
-    stream: TcpStream,
-    seen: Vec<u8>,
-}
-
-impl AsyncRead for FirstBytes {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-        buffer: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        const SIZE: usize = 7;
-        let start = buffer.filled().len();
-        let result = Pin::new(&mut self.stream).poll_read(context, buffer);
-        if self.seen.len() < SIZE {
-            self.seen.extend(&buffer.filled()[start..]);
-            // An alert record with the warning "no renegotiation".
-            if matches!(self.seen[..], [21, 3, _, 0, 2, 1, 100, ..]) {
-                return Poll::Ready(Err(io::Error::other(TlsFault::NO_RENEGOTIATION)));
-            }
-        }
-        result
-    }
-}
-
-impl AsyncWrite for FirstBytes {
-    fn poll_write(mut self: Pin<&mut Self>, context: &mut Context<'_>, bytes: &[u8]) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.stream).poll_write(context, bytes)
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.stream).poll_flush(context)
-    }
-
-    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.stream).poll_shutdown(context)
-    }
-}
-
-/// A part of a reply.
-#[derive(Debug)]
-enum Part {
-    Head { status: u16, headers: Headers },
-    Body(Bytes),
-    End,
-}
-
-/// An open connection with the state of one request. It closes when this value goes away.
+/// An open connection. It closes when this value goes away.
 struct Connection {
-    reader: ReadHalf<Box<dyn Stream>>,
-    writer: WriteHalf<Box<dyn Stream>>,
-    out: Output,
-    parser: Parser,
-    /// What came and is not taken yet.
-    parts: VecDeque<Part>,
-    /// `req.res`: the head of the final reply came.
-    has_head: bool,
-    is_complete: bool,
-    /// The reply lets the connection stay.
-    stays: bool,
-    failure: Option<ClientError>,
-    activity: Rc<Cell<Option<Instant>>>,
-    /// `socket.destroy()` from another place.
-    cut: Rc<Flag>,
+    requests: SendRequest<Full<Bytes>>,
+    /// The work of hyper on this connection, which runs only in `drive`; `None` after its end.
+    work: Option<Pin<Box<dyn Future<Output = ()>>>>,
 }
-
-/// What a reply can have before its end.
-const MAX_HEAD: usize = 16 * 1024;
-/// Node.js drops the headers after these.
-const MAX_HEADERS: usize = 1000;
 
 impl Connection {
-    async fn open(target: &Target, activity: &Rc<Cell<Option<Instant>>>) -> Result<Self, ClientError> {
+    async fn open(target: &Target) -> Result<Self, ClientError> {
         let Ok(port) = u16::try_from(target.port) else {
             let message = format!("Port should be >= 0 and < 65536. Received type number ({}).", target.port);
             return Err(ClientError::new("ERR_SOCKET_BAD_PORT", message));
         };
         let stream = connect(&target.host, port).await?;
-        activity.set(Some(Instant::now()));
         let _ = stream.set_nodelay(true);
         let config = match &target.security {
-            Security::Plain => return Ok(Self::start(Box::new(stream), activity)),
+            Security::Plain => return Self::start(stream).await,
             Security::Pinned { config, .. } => config.clone(),
             Security::Web(web) => web.config.clone(),
         };
         let refused = |TlsFault { code, message }| ClientError::new(code, message);
         // rustls refuses some names that Node.js takes, for example `a-.test`.
         let name = ServerName::try_from(target.host.clone()).map_err(|_| refused(TlsFault::OTHER))?;
-        let stream = FirstBytes { stream, seen: Vec::new() };
         let stream =
             TlsConnector::from(config).connect(name.clone(), stream).await.map_err(|error| {
                 match TlsFault::of(&error) {
                     Some(fault) => refused(fault),
-                    None if error.raw_os_error().is_some() => ClientError::system("read", &error),
+                    None if error.raw_os_error().is_some() => ClientError::system(&error),
                     None => ClientError::new(
                         "ECONNRESET",
                         "Client network socket disconnected before secure TLS connection was established",
@@ -308,136 +251,36 @@ impl Connection {
             }
             Security::Web(web) => web.check(certificates, &name).map_err(refused)?,
         }
-        Ok(Self::start(Box::new(stream), activity))
+        Self::start(stream).await
     }
 
-    fn start(stream: Box<dyn Stream>, activity: &Rc<Cell<Option<Instant>>>) -> Self {
-        let (reader, writer) = tokio::io::split(stream);
-        Self {
-            reader,
-            writer,
-            out: Output::default(),
-            parser: Parser::new(Kind::Reply, MAX_HEAD, MAX_HEADERS),
-            parts: VecDeque::new(),
-            has_head: false,
-            is_complete: false,
-            stays: false,
-            failure: None,
-            activity: activity.clone(),
-            cut: Rc::default(),
-        }
-    }
-
-    /// Makes a kept connection ready for its next request.
-    fn reset(&mut self, activity: &Rc<Cell<Option<Instant>>>) {
-        self.activity = activity.clone();
-        (self.has_head, self.is_complete, self.stays) = (false, false, false);
+    /// Sends nothing.
+    async fn start(stream: impl AsyncRead + AsyncWrite + Unpin + 'static) -> Result<Self, ClientError> {
+        let (requests, connection) =
+            handshake(TokioIo::new(stream)).await.map_err(|error| ClientError::of_hyper(&error, hang_up()))?;
+        // The request or the body has the error too.
+        let work = Box::pin(async { drop(connection.await) });
+        Ok(Self { requests, work: Some(work) })
     }
 
     /// `false` when the server closed a free connection or sent something on it.
     fn is_open(&mut self) -> bool {
-        let mut context = Context::from_waker(Waker::noop());
-        !self.cut.is_set() && pin!(self.reader.read(&mut [0])).poll(&mut context).is_pending()
+        let _ = pin!(drive(&mut self.work, std::future::pending::<()>())).poll(&mut Context::from_waker(Waker::noop()));
+        self.requests.is_ready()
     }
+}
 
-    /// The next part of the reply. It also sends what is left of the request.
-    async fn part(&mut self, is_head_request: bool) -> Result<Part, ClientError> {
-        if let Some(part) = self.parts.pop_front() {
-            return Ok(part);
+/// Waits for `step` while hyper works on the connection. With no task for hyper, the connection closes at once with its value, and a command needs no
+/// `LocalSet` for a request.
+async fn drive<T>(work: &mut Option<Pin<Box<dyn Future<Output = ()>>>>, step: impl Future<Output = T>) -> T {
+    let mut step = pin!(step);
+    poll_fn(|context| {
+        if work.as_mut().is_some_and(|work| work.as_mut().poll(context).is_ready()) {
+            *work = None;
         }
-        let mut buffer = vec![0; 16 * 1024];
-        loop {
-            let has_output = self.out.needs_flush;
-            let count = tokio::select! {
-                biased;
-                () = self.cut.wait() => return Err(self.stopped()),
-                count = self.reader.read(&mut buffer) => count,
-                result = self.out.write_to(&mut self.writer), if has_output => {
-                    match result {
-                        Ok(()) => self.activity.set(Some(Instant::now())),
-                        // The server can have sent its reply before it closed the connection.
-                        Err(error) => {
-                            self.out = Output::default();
-                            self.failure = Some(ClientError::system("write", &error));
-                        }
-                    }
-                    continue;
-                }
-            };
-            match count {
-                Ok(count @ 1..) => {
-                    self.activity.set(Some(Instant::now()));
-                    self.received(&buffer[..count], is_head_request).await?;
-                }
-                // A server that closes TLS with no notice: Node.js takes it as the end.
-                Ok(0) => self.ended()?,
-                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => self.ended()?,
-                Err(error) => {
-                    // An alert that comes after the handshake, for example for a client with no certificate.
-                    if let Some(fault) = TlsFault::of(&error) {
-                        return Err(ClientError::new(&fault.late_code(), fault.message));
-                    }
-                    return Err(self.failure.take().unwrap_or_else(|| ClientError::system("read", &error)));
-                }
-            }
-            if let Some(part) = self.parts.pop_front() {
-                return Ok(part);
-            }
-        }
-    }
-
-    /// `socketOnData`: an error comes before the parts of the same packet.
-    async fn received(&mut self, input: &[u8], is_head_request: bool) -> Result<(), ClientError> {
-        let mut at = 0;
-        loop {
-            let event = self
-                .parser
-                .next(input, &mut at)
-                .map_err(|error| ClientError::new(error.code, format!("Parse Error: {}", error.reason)))?;
-            match event {
-                None => return Ok(()),
-                // A second reply, which Node.js drops.
-                Some(_) if self.is_complete => self.stays = false,
-                Some(Event::Begin | Event::Turn) => {}
-                Some(Event::Head(head)) => {
-                    let is_final = head.status == 101 || !matches!(head.status, 100..=199);
-                    self.parser.no_body = is_head_request || !is_final;
-                    // Node.js closes the connection and says nothing: only a time limit ends the request.
-                    if head.status == 101 && head.upgrade {
-                        let _ = self.writer.shutdown().await;
-                        return std::future::pending().await;
-                    }
-                    if is_final {
-                        (self.has_head, self.stays) = (true, head.keep_alive);
-                        self.parts.push_back(Part::Head { status: head.status, headers: Headers(head.headers) });
-                    }
-                }
-                Some(Event::Body(part)) => self.parts.push_back(Part::Body(Bytes::copy_from_slice(&input[part]))),
-                Some(Event::End) if !self.has_head => {}
-                Some(Event::End) => {
-                    self.is_complete = true;
-                    self.parts.push_back(Part::End);
-                }
-            }
-        }
-    }
-
-    /// `socketOnEnd`
-    fn ended(&mut self) -> Result<(), ClientError> {
-        self.stays = false;
-        if self.has_head && matches!(self.parser.finish(), Ok(Some(Event::End))) {
-            self.is_complete = true;
-            self.parts.push_back(Part::End);
-            return Ok(());
-        }
-        Err(self.stopped())
-    }
-
-    /// `socketCloseListener`
-    fn stopped(&mut self) -> ClientError {
-        let error = if self.has_head { ClientError::new("cut-off", "aborted") } else { hang_up() };
-        self.failure.take().unwrap_or(error)
-    }
+        step.as_mut().poll(context)
+    })
+    .await
 }
 
 fn hang_up() -> ClientError {
@@ -490,7 +333,8 @@ fn in_turn(found: Vec<SocketAddr>) -> Vec<SocketAddr> {
 /// The head of a reply; its body comes in parts. The connection closes when this value goes away, also in the middle of the body.
 pub struct IncomingReply {
     pub status: u16,
-    headers: Headers,
+    headers: HeaderMap,
+    body: Incoming,
     connection: Connection,
     clock: Clock,
 }
@@ -502,25 +346,33 @@ impl fmt::Debug for IncomingReply {
 }
 
 impl IncomingReply {
-    /// `reply.headers[name]`
+    /// All values of this header in one text.
     pub fn header(&self, name: &str) -> Option<String> {
-        self.headers.get(name)
+        header_text(&self.headers, name)
     }
 
     /// The next part of the body, or `None` at its end.
     pub async fn chunk(&mut self) -> Result<Option<Bytes>, ClientError> {
-        let Self { connection, clock, .. } = self;
-        if connection.is_complete && connection.parts.is_empty() {
-            return Ok(None);
-        }
-        clock
-            .run(async {
-                Ok(match connection.part(false).await? {
-                    Part::Body(bytes) => Some(bytes),
-                    Part::Head { .. } | Part::End => None,
-                })
-            })
-            .await
+        let Self { body, connection, clock, .. } = self;
+        let part = async {
+            while let Some(frame) = body.frame().await {
+                let frame =
+                    frame.map_err(|error| ClientError::of_hyper(&error, ClientError::new("cut-off", "aborted")))?;
+                // The lines after a chunked body are no part of it.
+                if let Ok(part) = frame.into_data() {
+                    return Ok(Some(part));
+                }
+            }
+            Ok(None)
+        };
+        clock.run(drive(&mut connection.work, part)).await
+    }
+
+    /// Waits until the connection takes another request, after the complete body. `false` when it does not, for example when the server closes it.
+    async fn frees_connection(&mut self) -> bool {
+        let Connection { requests, work } = &mut self.connection;
+        let ready = async { requests.ready().await.map_err(|error| ClientError::of_hyper(&error, hang_up())) };
+        self.clock.run(drive(work, ready)).await.is_ok()
     }
 
     /// The whole body; more than `limit` bytes give the error `too-large`.
@@ -548,62 +400,48 @@ impl IncomingReply {
     }
 }
 
-/// Sends one request on a new connection (`agent: false`), and gives the head of the reply. It needs a `LocalSet`.
+/// Sends one request on a new connection, and gives the head of the reply.
 pub async fn send(target: &Target, call: Call) -> Result<IncomingReply, ClientError> {
     let request = request(target, &call, false)?;
     let clock = Clock::new(call.limits);
-    let connection = clock.run(Connection::open(target, &clock.activity)).await?;
-    exchange(connection, request, call.method == "HEAD", clock).await
+    let connection = clock.run(Connection::open(target)).await?;
+    exchange(connection, request, clock).await
 }
 
 async fn exchange(
     mut connection: Connection,
-    request: Vec<Bytes>,
-    is_head_request: bool,
-    clock: Clock,
+    request: Request<Full<Bytes>>,
+    mut clock: Clock,
 ) -> Result<IncomingReply, ClientError> {
-    clock.handed_off.set(true);
-    request.into_iter().for_each(|part| connection.out.push(part));
-    let result = clock.run(async {
-        match connection.part(is_head_request).await? {
-            Part::Head { status, headers } => Ok((status, headers)),
-            // The head always comes first.
-            Part::Body(_) | Part::End => Err(hang_up()),
-        }
-    });
-    let (status, headers) = result.await?;
-    Ok(IncomingReply { status, headers, connection, clock })
+    // From here on, no error proves that the server did not get the request, also not one that hyper calls canceled.
+    clock.handed_off = true;
+    let reply = connection.requests.send_request(request);
+    let reply = async { reply.await.map_err(|error| ClientError::of_hyper(&error, hang_up())) };
+    let (head, body) = clock.run(drive(&mut connection.work, reply)).await?.into_parts();
+    Ok(IncomingReply { status: head.status.as_u16(), headers: head.headers, body, connection, clock })
 }
 
-/// The bytes of a request. Its errors come before the connection, as in Node.js.
-fn request(target: &Target, call: &Call, keep: bool) -> Result<Vec<Bytes>, ClientError> {
-    let path: Option<Vec<u8>> =
-        call.path.chars().map(|letter| u8::try_from(letter).ok().filter(|byte| *byte > b' ')).collect();
-    let path =
-        path.ok_or_else(|| ClientError::new("ERR_UNESCAPED_CHARACTERS", "Request path contains unescaped characters"))?;
+/// The complete request. Its errors come before the connection.
+fn request(target: &Target, call: &Call, keep: bool) -> Result<Request<Full<Bytes>>, ClientError> {
+    let path: Uri = call
+        .path
+        .parse()
+        .map_err(|_| ClientError::new("ERR_UNESCAPED_CHARACTERS", "Request path contains unescaped characters"))?;
     let body = call.body.clone().unwrap_or_default();
-    let mut lines: Vec<(&str, String)> = Vec::new();
-    lines.extend(call.headers.iter().map(|(name, value)| (*name, value.clone())));
-    let mut add = |name: &'static str, value: String| {
-        if !call.headers.iter().any(|(given, _)| given.eq_ignore_ascii_case(name)) {
-            lines.push((name, value));
-        }
-    };
-    // An error text shows this name.
-    add("Host", target.name());
-    add("connection", if keep { "keep-alive" } else { "close" }.into());
+    // An error text shows the name of the host line.
+    let mut own = vec![("Host", target.name()), ("connection", if keep { "keep-alive" } else { "close" }.into())];
     if !body.is_empty() || !matches!(call.method, "GET" | "HEAD" | "DELETE" | "OPTIONS" | "TRACE") {
-        add("content-length", body.len().to_string());
+        own.push(("content-length", body.len().to_string()));
     }
-    let mut head = [call.method.as_bytes(), b" ", &path, b" HTTP/1.1\r\n"].concat();
-    for (name, value) in lines {
-        let value = header_bytes(&value).ok_or_else(|| {
+    own.retain(|(name, _)| !call.headers.iter().any(|(given, _)| given.eq_ignore_ascii_case(name)));
+    let mut request = Request::builder().method(call.method).uri(path);
+    for (name, value) in call.headers.iter().chain(&own) {
+        let value = header_value(value).ok_or_else(|| {
             ClientError::new("ERR_INVALID_CHAR", format!("Invalid character in header content [\"{name}\"]"))
         })?;
-        head.extend([name.as_bytes(), b": ", &value, b"\r\n"].concat());
+        request = request.header(*name, value);
     }
-    head.extend(b"\r\n");
-    Ok(vec![head.into(), body])
+    request.body(Full::new(body)).map_err(|error| ClientError::new("", error.to_string()))
 }
 
 /// An address of a member.
@@ -633,7 +471,7 @@ pub struct KeptConnections(Rc<Pool>);
 #[derive(Default)]
 struct Pool {
     free: RefCell<HashMap<PoolKey, Vec<(u64, Connection)>>>,
-    /// The connections with a request, by pin.
+    /// The requests that run, by pin.
     busy: RefCell<Vec<(String, Rc<Flag>)>>,
     last_id: Cell<u64>,
 }
@@ -655,13 +493,12 @@ impl KeptConnections {
 
     fn mark_busy(&self, key: &PoolKey, cut: &Rc<Flag>) {
         let mut busy = self.0.busy.borrow_mut();
-        // The others went away with an error.
+        // The requests of the others ended.
         busy.retain(|(_, cut)| Rc::strong_count(cut) > 1);
         busy.push((key.pin.clone(), cut.clone()));
     }
 
     fn give_back(&self, key: PoolKey, mut connection: Connection) {
-        self.0.busy.borrow_mut().retain(|(_, cut)| !Rc::ptr_eq(cut, &connection.cut));
         let id = self.0.last_id.get() + 1;
         let mut free = self.0.free.borrow_mut();
         let list = free.entry(key.clone()).or_default();
@@ -799,36 +636,24 @@ async fn attempt(
     let clock = Clock::new(limits);
     let used = pool.and_then(|pool| pool.take(&key));
     let reused = used.is_some();
-    let cut = used.as_ref().map_or_else(Rc::default, |connection| connection.cut.clone());
     if let Some(pool) = pool {
-        pool.mark_busy(&key, &cut);
+        // `close` also ends a connection that is not open yet, so no request goes to a member that left.
+        pool.mark_busy(&key, &clock.cut);
     }
     let connection = match used {
-        Some(mut connection) => {
-            connection.reset(&clock.activity);
-            connection
-        }
-        None => {
-            // `close` also ends a connection that is not open yet, so no request goes to a member that left.
-            let open = async {
-                tokio::select! {
-                    biased;
-                    () = cut.wait() => Err(hang_up()),
-                    connection = Connection::open(&target, &clock.activity) => connection,
-                }
-            };
-            let connection = clock.run(open).await.map_err(|error| (error, false))?;
-            Connection { cut, ..connection }
-        }
+        Some(connection) => connection,
+        None => clock.run(Connection::open(&target)).await.map_err(|error| (error, false))?,
     };
-    let mut reply = exchange(connection, request, false, clock).await.map_err(|error| {
+    let mut reply = exchange(connection, request, clock).await.map_err(|error| {
         let stale = reused && error.code != "timeout";
         (error, stale)
     })?;
     let sent = |error| (ClientError { handed_off: true, ..error }, false);
     let mut data = reply.bytes(call.max_bytes).await.map_err(sent)?;
     let (status, etag, encoding) = (reply.status, reply.header("etag"), reply.header("content-encoding"));
-    if let Some(pool) = pool.filter(|_| reply.connection.stays && !reply.connection.out.needs_flush) {
+    if let Some(pool) = pool
+        && reply.frees_connection().await
+    {
         pool.give_back(key, reply.connection);
     }
     if encoding.as_deref() == Some("gzip") {

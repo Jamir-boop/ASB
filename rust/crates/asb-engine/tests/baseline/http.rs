@@ -207,7 +207,7 @@ async fn result(target: &Target, call: Call) -> Value {
 
 #[cfg(unix)]
 #[test]
-fn the_client_has_the_results_and_the_errors_of_node() {
+fn the_client_has_the_result_or_the_error_of_each_reply() {
     local(async {
         // The text of an error of the system is not here.
         let coded = |result: Value| result.get("code").map_or(result.clone(), |code| json!({ "code": code }));
@@ -269,7 +269,7 @@ fn sorted(text: &str) -> Value {
 }
 
 #[test]
-fn a_path_and_a_header_go_out_or_give_the_error_of_node_with_no_connection() {
+fn a_path_and_a_header_go_out_or_give_an_error_with_no_connection() {
     local(async {
         let mut results = Vec::new();
         for row in rows("requests") {

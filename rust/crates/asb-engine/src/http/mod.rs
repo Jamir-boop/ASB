@@ -9,9 +9,6 @@ mod der;
 mod flag;
 mod message;
 mod name_constraints;
-// The next change of the client removes it.
-#[allow(dead_code)]
-mod parser;
 mod server;
 mod target;
 pub mod tls;

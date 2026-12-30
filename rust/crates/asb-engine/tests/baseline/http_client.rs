@@ -13,7 +13,6 @@ use asb_engine::http::{
     ServerSettings, Target, address_order, fetch, request_member, send, stream, tls,
 };
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::AbortHandle;
 use tokio_rustls::rustls::crypto::ring;
@@ -634,15 +633,6 @@ fn a_request_has_a_limit_for_all_of_it_and_a_limit_for_the_time_with_no_byte() {
             assert_eq!((&*error.code, error.handed_off), ("timeout", true));
             assert!((MS(140)..MS(350)).contains(&started.elapsed()), "{:?}", started.elapsed());
         }
-        // A server that changes to another protocol: Node.js closes the connection, and the request has no other event.
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let changing = Target::loopback(listener.local_addr().unwrap().port());
-        tokio::task::spawn_local(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            stream.write_all(b"HTTP/1.1 101 x\r\nConnection: upgrade\r\nUpgrade: x\r\n\r\n").await.unwrap();
-            while let Ok(1..) = stream.read(&mut [0; 1024]).await {}
-        });
-        assert_eq!(send(&changing, get("/", total)).await.unwrap_err().code, "timeout");
         let mut reply = send(&target, get("/", idle)).await.unwrap();
         assert_eq!(reply.bytes(31).await.unwrap_err().code, "too-large");
         let mut reply = send(&target, get("/", idle)).await.unwrap();

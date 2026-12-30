@@ -122,7 +122,6 @@ async fn once(
         port: gateway.port,
         security: Security::Pinned { config: config.clone(), fingerprint: gateway.fingerprint.clone() },
     };
-    // `setTimeout` starts once the TCP connection is open, so it does not cover the connect (the baseline does not either).
     let limits = Limits { idle: Some(Duration::from_millis(call.timeout_ms)), ..Limits::default() };
     let request = Call { method: call.method, path: route.to_owned(), headers, body: body.map(Into::into), limits };
     let mut reply = send(&target, request).await.map_err(explain)?;

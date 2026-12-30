@@ -518,7 +518,7 @@ fn request_instance_headers_five_error_texts_find_running_service_and_api() {
         assert_eq!(reply.body.get("ok"), Some(&Lossless::Bool(true)));
         let raw_req = server.await.unwrap();
         assert!(raw_req.contains(&format!("origin: http://127.0.0.1:{port}\r\n")), "{raw_req}");
-        assert!(raw_req.contains(&format!("X-ASB-Source-Token: {TOKEN_A}\r\n")), "{raw_req}");
+        assert!(raw_req.contains(&format!("x-asb-source-token: {TOKEN_A}\r\n")), "{raw_req}");
         assert!(raw_req.contains("x-custom: yes\r\n"), "{raw_req}");
         assert!(raw_req.contains("connection: close\r\n"), "{raw_req}");
         assert!(!raw_req.contains("evil.invalid"), "{raw_req}");
@@ -782,7 +782,7 @@ fn only_the_own_answer_of_a_service_engine_finds_it() {
                 let length = socket.read(&mut request).await.unwrap();
                 let request = String::from_utf8_lossy(&request[..length]);
                 assert!(request.starts_with("GET /api/service HTTP/1.1\r\n"), "{request}");
-                assert!(request.contains(&format!("X-ASB-Source-Token: {TOKEN_A}\r\n")), "{request}");
+                assert!(request.contains(&format!("x-asb-source-token: {TOKEN_A}\r\n")), "{request}");
                 if status != 0 {
                     let head = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n", body.len());
                     socket.write_all(format!("{head}{body}").as_bytes()).await.unwrap();

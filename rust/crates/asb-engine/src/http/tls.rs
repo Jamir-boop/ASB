@@ -359,8 +359,6 @@ pub struct TlsFault {
 
 impl TlsFault {
     pub(super) const OTHER: Self = Self::of_protocol("EPROTO");
-    /// The answer of a server that a warning alert 100 gives; OpenSSL ends the handshake there, and the crate goes on.
-    pub(super) const NO_RENEGOTIATION: Self = Self::of_protocol("no renegotiation");
 
     const fn of_protocol(message: &'static str) -> Self {
         Self { code: "EPROTO", message }

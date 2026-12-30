@@ -97,7 +97,7 @@ impl MockEngine {
                 }
                 let end = header_end.unwrap_or(raw.len());
                 let head = String::from_utf8_lossy(&raw[..end]);
-                assert!(head.contains(&format!("\r\nX-ASB-Source-Token: {TOKEN}\r\n")), "{head}");
+                assert!(head.contains(&format!("\r\nx-asb-source-token: {TOKEN}\r\n")), "{head}");
                 let first_line = head.split("\r\n").next().unwrap_or("");
                 let route = first_line.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
                 let req_body = String::from_utf8_lossy(&raw[end..raw.len().min(end + content_len)]).into_owned();

@@ -1,7 +1,5 @@
 //! A request and the reply to it, as a handler sees them.
 
-use std::collections::VecDeque;
-use std::io::{self, IoSlice};
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -13,7 +11,6 @@ use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{HeaderMap, HeaderName, HeaderValue};
 use hyper::{Response as HttpResponse, StatusCode};
 use serde_json::Value;
-use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 
 use super::flag::Flag;
@@ -48,52 +45,14 @@ pub(super) fn header_text(headers: &HeaderMap, name: &str) -> Option<String> {
     headers.get_all(name).iter().map(|value| latin1(value.as_bytes())).reduce(|all, value| all + ", " + &value)
 }
 
-/// The headers of a message, with names in lower case.
-#[derive(Debug, Default)]
-pub(super) struct Headers(pub Vec<(String, Vec<u8>)>);
-
-impl Headers {
-    /// The text of a header as Node.js gives it: Latin-1, and one text for a header that is there more than one time.
-    pub fn get(&self, name: &str) -> Option<String> {
-        // The headers with one value: the first one counts.
-        const FIRST: [&str; 18] = [
-            "age",
-            "authorization",
-            "content-length",
-            "content-type",
-            "etag",
-            "expires",
-            "from",
-            "host",
-            "if-modified-since",
-            "if-unmodified-since",
-            "last-modified",
-            "location",
-            "max-forwards",
-            "proxy-authorization",
-            "referer",
-            "retry-after",
-            "server",
-            "user-agent",
-        ];
-        let mut values = self.0.iter().filter(|(key, _)| key == name).map(|(_, value)| latin1(value));
-        if FIRST.contains(&name) {
-            return values.next();
-        }
-        let separator = if name == "cookie" { "; " } else { ", " };
-        values.reduce(|joined, value| joined + separator + &value)
-    }
-}
-
 pub(super) fn latin1(bytes: &[u8]) -> String {
     bytes.iter().copied().map(char::from).collect()
 }
 
-/// The bytes of a header text, one for each character. `None` for a text that Node.js refuses (`checkInvalidHeaderChar`).
-pub(super) fn header_bytes(text: &str) -> Option<Vec<u8>> {
-    text.chars()
-        .map(|letter| u8::try_from(letter).ok().filter(|byte| *byte == b'\t' || (*byte >= b' ' && *byte != 0x7f)))
-        .collect()
+/// The bytes of a header text, one for each character; `None` for a text that no header can have.
+pub(super) fn header_value(text: &str) -> Option<HeaderValue> {
+    let bytes: Option<Vec<u8>> = text.chars().map(|letter| u8::try_from(letter).ok()).collect();
+    HeaderValue::from_bytes(&bytes?).ok()
 }
 
 /// The connection ended before the body was complete. No reply gets to the client any more.
@@ -261,8 +220,8 @@ impl Reply {
 
     /// Sets a header. The name is in lower case.
     pub fn header(mut self, name: &'static str, value: &str) -> Self {
-        let value = header_bytes(value).and_then(|bytes| HeaderValue::from_bytes(&bytes).ok());
-        self.0.headers_mut().insert(HeaderName::from_static(name), value.expect("a header text of ASB"));
+        let value = header_value(value).expect("a header text of ASB");
+        self.0.headers_mut().insert(HeaderName::from_static(name), value);
         self
     }
 
@@ -317,50 +276,6 @@ impl Body for ReplyBody {
 impl Drop for ReplyBody {
     fn drop(&mut self) {
         self.shared.unflushed.set(Some(self.done.clone()));
-    }
-}
-
-/// The bytes on their way to the socket.
-#[derive(Default)]
-pub(super) struct Output {
-    pub parts: VecDeque<Bytes>,
-    pub size: usize,
-    /// A TLS stream can keep bytes after a write.
-    pub needs_flush: bool,
-}
-
-impl Output {
-    pub fn push(&mut self, part: Bytes) {
-        if !part.is_empty() {
-            self.size += part.len();
-            self.needs_flush = true;
-            self.parts.push_back(part);
-        }
-    }
-
-    /// Writes all of it. It can stop at each `await` and go on in another call.
-    pub async fn write_to(&mut self, stream: &mut (impl AsyncWrite + Unpin)) -> io::Result<()> {
-        while !self.parts.is_empty() {
-            let slices: Vec<IoSlice<'_>> = self.parts.iter().take(16).map(|part| IoSlice::new(part)).collect();
-            let mut count = stream.write_vectored(&slices).await?;
-            if count == 0 {
-                return Err(io::ErrorKind::WriteZero.into());
-            }
-            self.size -= count;
-            while let Some(first) = self.parts.front_mut().filter(|_| count > 0) {
-                let size = first.len().min(count);
-                let _ = first.split_to(size);
-                count -= size;
-                if first.is_empty() {
-                    self.parts.pop_front();
-                }
-            }
-        }
-        if self.needs_flush {
-            stream.flush().await?;
-            self.needs_flush = false;
-        }
-        Ok(())
     }
 }
 
