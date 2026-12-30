@@ -20,7 +20,7 @@ use crate::js::{self, Lossless, NoPrimitive};
 use crate::limits::{CHAT_HISTORY_LIMIT, MAX_CHAT_REPLY_BYTES, MESSAGE_TEXT_LIMIT};
 use crate::message_text::cut_text;
 use crate::path;
-use crate::phone_files::{Attachment, MAX_FILES_PER_MESSAGE, MAX_NAME_BYTES, apply_phone_attachments};
+use crate::phone_files::{Attachment, apply_phone_attachments};
 use crate::platform::Platform;
 use crate::runtime_text::{SystemCall as _, read_range, uninterrupted};
 use crate::safe_file::owned;
@@ -32,7 +32,6 @@ const MAX_RUN: usize = 12;
 pub(super) const MAX_TOOL_NAME: usize = 64;
 pub(super) const MAX_TOOL_LABEL: usize = 120;
 const MAX_CURSOR_LENGTH: usize = 128;
-const MAX_THREAD_ID_LENGTH: usize = 512;
 const TAIL_BYTES: u64 = 8 * 1024 * 1024;
 /// The reply without turns: `{"api":1,"threadId":<512 characters>,"turns":[],"more":false,"older":<128 characters>}`. It has room for the longest
 /// cursor and the route envelope.
@@ -626,119 +625,9 @@ pub(super) fn own_jsonl_file(file: &str) -> Result<StatSignature, ChatError> {
     own_file(file, Platform::CURRENT)
 }
 
-/// `validChatReply`: a received chat reply has the P1 shape, and the tool items of contract T. The home checks a member's reply with this before it
-/// forwards it, unchanged.
+/// A chat reply of another machine that the home can pass on: a list of turns below the size limit. Its other parts can come from another ASB version,
+/// and each reader passes over what it does not know.
 pub fn valid_chat_reply(value: &Lossless) -> bool {
-    let has_shape = has_keys(value, &["api", "threadId", "more", "turns"], &["older"])
-        && number(value, "api") == Some(1.0)
-        && value.get("older").is_none_or(|older| text(Some(older)).is_some_and(|older| valid_chat_cursor(&older)))
-        && matches!(value.get("threadId"), Some(Lossless::String(id)) if (1..=MAX_THREAD_ID_LENGTH).contains(&id.len()))
-        && is_boolean(value, "more");
-    let Some(Lossless::Array(turns)) = value.get("turns").filter(|_| has_shape) else { return false };
-    // The caps: at most 30 text turns and 40 tool items, and a run over 12 ends in its one `more` item.
-    let (mut texts, mut tools, mut run, mut ended) = (0, 0, 0, false);
-    for item in turns {
-        if text(item.get("role")).as_deref() != Some("tool") {
-            if !valid_turn(item) {
-                return false;
-            }
-            texts += 1;
-            (run, ended) = (0, false);
-            continue;
-        }
-        tools += 1;
-        if ended || !valid_tool(item) {
-            return false;
-        }
-        if item.get("more").is_some() {
-            if run != MAX_RUN {
-                return false;
-            }
-            ended = true;
-        } else {
-            run += 1;
-            if run > MAX_RUN {
-                return false;
-            }
-        }
-    }
-    texts <= MAX_TURNS && tools <= MAX_TOOLS && js::stringify_lossless(value).len() <= MAX_CHAT_REPLY_BYTES
-}
-
-/// An object with exactly these keys, and maybe the optional ones.
-fn has_keys(value: &Lossless, wanted: &[&str], optional: &[&str]) -> bool {
-    let Lossless::Object(map) = value else { return false };
-    let more = optional.iter().filter(|key| value.get(key).is_some()).count();
-    wanted.iter().all(|key| value.get(key).is_some()) && map.len() == wanted.len() + more
-}
-
-fn text(value: Option<&Lossless>) -> Option<String> {
-    match value? {
-        Lossless::String(text) => Some(text.to_string_lossy()),
-        _ => None,
-    }
-}
-
-/// A text of at most `max` code points. A lone surrogate is one, also as U+FFFD.
-fn is_text(value: &Lossless, key: &str, max: usize) -> bool {
-    text(value.get(key)).is_some_and(|text| text.chars().nth(max).is_none())
-}
-
-/// A finite number.
-fn number(value: &Lossless, key: &str) -> Option<f64> {
-    match value.get(key)? {
-        Lossless::Number(number) if number.is_finite() => Some(*number),
-        _ => None,
-    }
-}
-
-fn is_boolean(value: &Lossless, key: &str) -> bool {
-    matches!(value.get(key), Some(Lossless::Bool(_)))
-}
-
-/// The P1 turns: user and assistant text, or a peer message; `fromPhone` only as boolean true; optional `attachments` on a `fromPhone` turn
-/// (contract F, only when asked with `tools=1`). Only contract keys, and the text is cut.
-fn valid_turn(item: &Lossless) -> bool {
-    let has_text =
-        is_text(item, "text", MESSAGE_TEXT_LIMIT) && number(item, "atMs").is_some() && is_boolean(item, "cut");
-    let keys = ["role", "text", "atMs", "cut"];
-    has_text
-        && match text(item.get("role")).as_deref() {
-            Some("user" | "assistant") => has_keys(item, &keys, &[]),
-            Some("peer") => {
-                let from_phone = item.get("fromPhone");
-                has_keys(item, &keys, &["name", "fromPhone", "attachments"])
-                    && text(item.get("name")).is_some()
-                    && matches!(from_phone, None | Some(Lossless::Bool(true)))
-                    && item.get("attachments").is_none_or(|files| from_phone.is_some() && valid_attachments(files))
-            }
-            _ => false,
-        }
-}
-
-fn valid_attachments(files: &Lossless) -> bool {
-    let Lossless::Array(files) = files else { return false };
-    (1..=MAX_FILES_PER_MESSAGE).contains(&files.len())
-        && files.iter().all(|file| {
-            let name = text(file.get("name")).unwrap_or_default();
-            has_keys(file, &["name", "size"], &[])
-                && !name.is_empty()
-                && is_text(file, "name", MAX_NAME_BYTES)
-                && !name.contains(['\\', '/'])
-                && number(file, "size").is_some_and(|size| is_safe_integer(size) && size >= 0.0)
-        })
-}
-
-/// A tool item: the exact keys of its shape, the four states, the name and label caps, and a positive `more` count.
-fn valid_tool(item: &Lossless) -> bool {
-    if item.get("more").is_some() {
-        return has_keys(item, &["role", "more"], &[])
-            && number(item, "more").is_some_and(|more| is_safe_integer(more) && more > 0.0);
-    }
-    let state = text(item.get("state"));
-    has_keys(item, &["role", "name", "label", "state", "atMs"], &[])
-        && is_text(item, "name", MAX_TOOL_NAME)
-        && is_text(item, "label", MAX_TOOL_LABEL)
-        && matches!(state.as_deref(), Some("done" | "failed" | "running" | "stopped"))
-        && number(item, "atMs").is_some()
+    matches!(value.get("turns"), Some(Lossless::Array(_)))
+        && js::stringify_lossless(value).len() <= MAX_CHAT_REPLY_BYTES
 }

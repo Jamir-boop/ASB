@@ -182,16 +182,6 @@ fn a_chat_hides_the_attachment_paths_of_phone_turns_and_keeps_the_role_of_typed_
     assert_eq!(plain.turns[0]["text"], format!("{head}\n{shown}"));
     assert_eq!(plain.turns[2..], page.turns[2..]);
     assert_hidden(&plain, &hidden);
-    // A member reply: only a phone turn has files, and only with a plain name.
-    let is_valid = |turn: Value| {
-        let mut whole = json!({ "role": "peer", "text": "hi", "atMs": 1, "cut": false });
-        whole = with(whole, turn);
-        valid_chat_reply(&Lossless::from(json!({ "api": 1, "threadId": "t1", "more": false, "turns": [whole] })))
-    };
-    let file = |name: &str| json!([{ "name": name, "size": 10 }]);
-    assert!(is_valid(json!({ "name": "Phone", "fromPhone": true, "attachments": file("a.png") })));
-    assert!(!is_valid(json!({ "name": "Desk", "attachments": file("a.png") })));
-    assert!(!is_valid(json!({ "name": "Phone", "fromPhone": true, "attachments": file("../a.png") })));
 }
 
 #[test]
@@ -560,45 +550,21 @@ fn the_256_kib_cap_drops_tool_items_first_then_the_oldest_text_turns() {
     assert!((2..31).contains(&reply.turns.len()) && reply.more);
 }
 
+/// Two machines can have different ASB versions.
 #[test]
-fn valid_chat_reply_takes_the_tool_items_and_every_old_reply_and_refuses_a_bad_shape_or_a_cap() {
-    let tool = |extra: Value| {
-        with(json!({ "role": "tool", "name": "Bash", "label": "Made-up label", "state": "done", "atMs": 1 }), extra)
-    };
-    let user = || json!({ "role": "user", "text": "a", "atMs": 1, "cut": false });
-    let reply = |turns: Vec<Value>| json!({ "api": 1, "threadId": "x", "more": false, "turns": turns });
+fn a_chat_reply_with_unknown_parts_is_good_and_one_with_no_list_of_turns_is_not() {
     let is_valid = |value: Value| valid_chat_reply(&Lossless::from(value));
-    let more = || json!({ "role": "tool", "more": 3 });
-    let run = |count| (0..count).map(|at_ms| tool(json!({ "atMs": at_ms })));
-    assert!(is_valid(reply([user()].into_iter().chain(run(12)).chain([more(), user()]).collect())));
-    for state in ["done", "failed", "running", "stopped"] {
-        assert!(is_valid(reply(vec![tool(json!({ "state": state }))])), "{state}");
+    let turns = json!([
+        { "role": "user", "text": "a", "atMs": 1, "cut": false, "new": { "a": 1 } },
+        { "role": "tool", "name": "Bash", "label": "l", "state": "paused", "atMs": 1 },
+        { "role": "summary" },
+    ]);
+    assert!(is_valid(json!({ "api": 2, "threadId": "x", "more": false, "turns": turns, "new": 1 })));
+    for turns in [json!({}), json!("a"), json!(null)] {
+        assert!(!is_valid(json!({ "api": 1, "threadId": "x", "more": false, "turns": turns })));
     }
-    // The old P1 replies still pass, unchanged.
-    let phone = json!({ "role": "peer", "name": "Phone", "text": "c", "atMs": 3, "cut": false, "fromPhone": true });
-    assert!(is_valid(with(reply(vec![phone]), json!({ "more": true }))));
-    // A tool item does not count as a text turn: 30 text turns with a run of 10 tools stay valid.
-    assert!(is_valid(reply((0..30).map(|_| user()).chain(run(10)).collect())));
-    let bad = [
-        vec![tool(json!({ "state": "pending" }))],
-        vec![tool(json!({ "extra": 1 }))],
-        vec![json!({ "role": "tool", "name": "Bash", "label": "l", "state": "done" })],
-        vec![tool(json!({ "name": "x".repeat(65) }))],
-        vec![tool(json!({ "label": "x".repeat(121) }))],
-        vec![tool(json!({ "atMs": "x" }))],
-        vec![json!({ "role": "tool", "more": 0 })],
-        vec![json!({ "role": "tool", "more": 1.5 })],
-        vec![json!({ "role": "tool", "more": -2 })],
-        vec![tool(json!({ "more": 3 }))],
-        vec![json!({ "role": "tool", "more": 3, "extra": 1 })],
-        run(13).chain([json!({ "role": "tool", "more": 2 })]).collect(),
-        run(14).collect(),
-        run(41).chain((0..29).map(|_| user())).collect(),
-        (0..31).map(|_| user()).collect(),
-    ];
-    for turns in bad {
-        assert!(!is_valid(reply(turns.clone())), "{turns:?}");
-    }
+    assert!(!is_valid(json!({ "api": 1, "threadId": "x", "more": false })) && !is_valid(json!([])));
+    assert!(!is_valid(json!({ "turns": ["x".repeat(MAX_CHAT_REPLY_BYTES)] })));
 }
 
 #[test]
