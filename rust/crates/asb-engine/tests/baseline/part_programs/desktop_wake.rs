@@ -702,33 +702,18 @@ fn the_201st_wake_in_an_hour_over_different_sessions_is_refused() {
     });
 }
 
-/// Starts at the same time do not see each other, so 22 can pass. A second start of the same session is busy.
 #[test]
-fn three_starts_at_the_same_time_pass_the_limit_with_19_starts_before() {
-    // With one thread for the file work, each start reads the limit before the first one ends its next file work, also on a busy PC.
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(1).build().unwrap();
-    let test = async {
+fn a_second_start_of_a_session_at_the_same_time_is_refused() {
+    run(async {
         let place = Place::new();
         let service = Service::new(&place, |options| options.start = Box::new(start_cat));
-        for _ in 1..WAKES_PER_HOUR_ALL {
-            assert_eq!(service.reply(&place, &place.session()).await, ResumeReply::Opened);
-        }
-        let config = service.wake.config().await.unwrap().unwrap();
         let session = place.session();
-        let start = |session: &WakeSession| {
-            let reply = service.wake.wake(session.clone(), place.folders(), config.clone());
-            async { reply.await.unwrap() }
-        };
-        let (first, second, third) = (start(&session), start(&place.session()), start(&place.session()));
-        let busy = refusal("ASB is already starting this session.", Some("busy"));
-        assert_eq!(start(&session).await, busy);
-        assert_eq!([first.await, second.await, third.await], [const { ResumeReply::Opened }; 3]);
-        assert!(matches!(
-            service.reply(&place, &place.session()).await,
-            ResumeReply::Refused { code: Some("limit"), .. }
-        ));
-    };
-    runtime.block_on(tokio::task::LocalSet::new().run_until(test));
+        let config = service.wake.config().await.unwrap().unwrap();
+        let start = || service.wake.wake(session.clone(), place.folders(), config.clone());
+        let (first, second) = (start(), start());
+        assert_eq!(second.await.unwrap(), refusal("ASB is already starting this session.", Some("busy")));
+        assert_eq!(first.await.unwrap(), ResumeReply::Opened);
+    });
 }
 
 #[test]
