@@ -5,7 +5,7 @@ use std::sync::Barrier;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::platform::{Env, Platform};
 use asb_core::row::Row;
 use asb_core::sources::{
@@ -87,7 +87,7 @@ fn without(fields: &Value, keys: &[&str]) -> Value {
 }
 
 fn json_of(sources: &[AppSource]) -> Vec<Value> {
-    sources.iter().map(|source| source.to_json().to_value()).collect()
+    sources.iter().map(|source| source.to_json()).collect()
 }
 
 fn read(registry: &AppSourceRegistry) -> Vec<Value> {
@@ -99,7 +99,7 @@ fn by_id(sources: &[Value], id: &str) -> Value {
 }
 
 fn update_at(registry: &AppSourceRegistry, source: Value, revision: Option<&str>) -> Result<String, SourceError> {
-    registry.update(&Lossless::from(source), revision)
+    registry.update(&source, revision)
 }
 
 fn update(registry: &AppSourceRegistry, source: Value) -> Result<String, SourceError> {
@@ -129,7 +129,7 @@ fn write_settings(registry: &AppSourceRegistry, sources: &[Value]) -> String {
 }
 
 fn report(registry: &AppSourceRegistry, providers: &[ProviderEntry], rows: &[Row]) -> Value {
-    registry.report(providers, rows).to_value()
+    registry.report(providers, rows)
 }
 
 #[test]
@@ -282,7 +282,7 @@ fn source_edits_validate_local_app_paths_protect_defaults_and_save_only_asb_sett
     set_mode(&home.launcher, 0o755);
     let shell_alias = home.at("codex-shell");
     symlink("/bin/sh", &shell_alias).unwrap();
-    assert_refused(validate_source_launcher(&Units::from(&*shell_alias), Platform::CURRENT), 400, "");
+    assert_refused(validate_source_launcher(&shell_alias, Platform::CURRENT), 400, "");
     update(&registry, home.source("second", json!({ "label": "  Personal  " }))).unwrap();
     let records = read(&registry);
     let added = records.iter().find(|source| source["builtin"] == false).unwrap();
@@ -710,15 +710,15 @@ fn a_windows_launcher_must_be_an_existing_exe_file_with_an_app_name_the_execute_
         fs::write(at(&folder, name), "").unwrap();
         set_mode(&at(&folder, name), 0o644);
     }
-    let check = |launcher: &str| validate_source_launcher(&Units::from(launcher), Platform::Windows);
+    let check = |launcher: &str| validate_source_launcher(launcher, Platform::Windows);
     for name in ["Claude.exe", "ChatGPT.exe"] {
-        assert_eq!(check(&at(&folder, name)).unwrap(), Units::from(&*at(&folder, name)));
+        assert_eq!(check(&at(&folder, name)).unwrap(), at(&folder, name));
     }
     for name in ["Claude", "codex.cmd"] {
         assert_refused(check(&at(&folder, name)), 400, "Select an installed ChatGPT, Codex, or Claude launcher.");
     }
     assert_refused(check(&at(&folder, "Codex.exe")), 400, "must be an existing executable app file");
-    assert_eq!(check("").unwrap(), Units::from(""));
+    assert_eq!(check("").unwrap(), "");
 }
 
 #[test]

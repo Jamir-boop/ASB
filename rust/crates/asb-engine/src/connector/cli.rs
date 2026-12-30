@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use asb_core::connector::{self, Field, LockWait, read_config, save_config, valid_entry, write_config};
+use asb_core::connector::{self, LockWait, read_config, save_config, valid_entry, write_config};
 use asb_core::connector_accounts::{
     CONNECTOR_APPS, ConnectorAccount, account_of, check_connector_title, valid_connector_app,
 };
@@ -138,11 +138,11 @@ fn error_line(message: &str) -> String {
 }
 
 fn config_of(io: &MainIo<'_>) -> Result<Option<Value>, Failure> {
-    Ok(read_config(io.env, io.platform, io.home).map_err(fail)?.map(|config| config.to_value()))
+    read_config(io.env, io.platform, io.home).map_err(fail)
 }
 
 fn write(io: &MainIo<'_>, config: &Value) -> Result<(), Failure> {
-    write_config(&connector::connector_path(io.env, io.platform, io.home), &config.clone().into()).map_err(fail)
+    write_config(&connector::connector_path(io.env, io.platform, io.home), config).map_err(fail)
 }
 
 /// The config and one of its labels, which must be there.
@@ -284,7 +284,7 @@ async fn read_accounts(config: &Value, labels: &[String], io: &MainIo<'_>) -> (b
             is_missing: devices.is_some() && device.is_none(),
             last_request_at_ms,
             request_count,
-            last_client: last_client.map(|name| name.to_string_lossy()),
+            last_client,
         })
     });
     (devices.is_some(), accounts.collect())
@@ -592,7 +592,7 @@ async fn pair_device(
         "secret": random_secret()?, "message": true, "addresses": link.addresses, "gatewayPort": link.port,
         "fingerprint": link.fingerprint,
     });
-    if !valid_entry(&entry.clone().into()) {
+    if !valid_entry(&entry) {
         return Err(fail("ASB sent an invalid pairing reply."));
     }
     // A new device may answer, approve, and message. The connector never answers or approves; it always may send messages.
@@ -662,7 +662,7 @@ async fn unpair(parsed: &Parsed, io: &mut MainIo<'_>) -> Result<(), Failure> {
     if let Some(connectors) = latest["connectors"].as_object_mut() {
         connectors.retain(|label, entry| removed.get(label).is_none_or(|id| **id != entry["deviceId"]));
     }
-    save_config(io.env, io.platform, io.home, &latest.into()).map_err(fail)?;
+    save_config(io.env, io.platform, io.home, &latest).map_err(fail)?;
     let inbox = connector::connector_inbox_dir(io.env, io.platform, io.home);
     for label in &labels {
         connector::remove_inbox(Path::new(&inbox), label, LockWait::blocking(INBOX_WAIT_MS)).map_err(fail)?;
@@ -693,8 +693,8 @@ fn send(parsed: &Parsed, io: &mut MainIo<'_>) -> Result<(), Failure> {
     let id = connector::queue_inbox_message(
         Path::new(&connector::connector_inbox_dir(io.env, io.platform, io.home)),
         label,
-        parsed.from.as_deref().map(Field::Text),
-        Field::Text(&text),
+        parsed.from.as_deref(),
+        &text,
         js::now_ms() as f64,
         LockWait::blocking(INBOX_WAIT_MS),
     )
@@ -747,7 +747,7 @@ fn public_url(parsed: &Parsed, io: &mut MainIo<'_>, exec: tunnel::Exec<'_>) -> R
         && parsed.clear
         && fields.shift_remove("publicUrl").is_some()
     {
-        save_config(io.env, io.platform, io.home, &config.clone().into()).map_err(fail)?;
+        save_config(io.env, io.platform, io.home, &config).map_err(fail)?;
     }
     let (url, source) = public_address(&config, exec);
     (io.print)(if parsed.json {
@@ -854,7 +854,7 @@ fn config_loader(env: &Env, platform: Platform, home: &str, print_error: Rc<dyn 
                         match read_config(env, *platform, home) {
                             Ok(None) => drop(current.take()),
                             Ok(Some(config)) => {
-                                let config = with_live_gateway(config.to_value(), env, *platform, home).await;
+                                let config = with_live_gateway(config, env, *platform, home).await;
                                 current.replace(Some(config));
                             }
                             Err(error) => {

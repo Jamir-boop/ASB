@@ -4,7 +4,7 @@ use std::fs::OpenOptions;
 use std::io::{self, Read as _};
 use std::time::Duration;
 
-use asb_core::js::{self, Units};
+use asb_core::js;
 use asb_core::path;
 use asb_core::sources::store_identity;
 use asb_engine::instance::RequestOptions;
@@ -132,11 +132,11 @@ fn has_fields(source: &Value, input: &Value, is_same_store: bool) -> bool {
     })
 }
 
-fn identity_of(source: &Value) -> io::Result<Option<Units>> {
+fn identity_of(source: &Value) -> io::Result<Option<String>> {
     let (Some(provider), Some(folder)) = (source["provider"].as_str(), source["dataDir"].as_str()) else {
         return Ok(None);
     };
-    store_identity(provider, &folder.into()).map(Some)
+    store_identity(provider, folder).map(Some)
 }
 
 /// The registered source of the store that the input names.

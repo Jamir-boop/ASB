@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use asb_core::js;
 use asb_core::local_http::exact_keys;
+use asb_core::machine_group::port_of;
 use asb_core::path;
 use asb_core::phone_files::{
     FILES_PROXY_TIMEOUT_MS, PhoneFiles, PhoneFilesOptions, SWEEP_INTERVAL_MS, UPLOAD_TIMEOUT_MS,
@@ -48,7 +49,7 @@ pub use identity::{
 };
 pub use peer::{ChatRequest, GroupEngine, GroupPhone, PeerReply, PeerRoutes, TextReply};
 pub use routes::{OpenRoutes, PhoneRoute, chat_query, is_valid_answer, phone_route, thread_query};
-pub use settings::{DEFAULT_PHONE_PORT, Device, Right, Rights, phone_settings_path, phone_tls_dir, port_of};
+pub use settings::{DEFAULT_PHONE_PORT, Device, Right, Rights, phone_settings_path, phone_tls_dir};
 pub use upload::{UploadedFile, read_file_body};
 
 use identity::CertificateStore;

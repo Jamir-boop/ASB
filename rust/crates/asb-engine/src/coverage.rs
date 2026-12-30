@@ -299,7 +299,7 @@ pub fn coverage_apps(
             AGY if platform == Platform::Linux => agy_app(status)?,
             _ => continue,
         };
-        let names = ["label", "name", "id"].map(|name| source.units(name).to_string_lossy());
+        let names = ["label", "name", "id"].map(|name| source.text(name));
         let label = names.into_iter().find(|name| !name.is_empty()).unwrap_or_default();
         let is_detected = provider != AGY || status["agy"]["detected"] == true;
         apps.push(CoverageApp {

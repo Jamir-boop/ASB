@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::data_cache::mtime_ms;
-use crate::js::{self, Lossless};
+use crate::js;
 use crate::platform::Platform;
 use crate::process::{random_hex, random_uuid};
 use crate::runtime_text::{self, SystemCall as _, uninterrupted};
@@ -383,12 +383,12 @@ impl From<io::Error> for WriteTargetError {
 
 /// Writes the settings file of an app. `file` is the REAL file and `before` its metadata at the
 /// read, or `None` when there was no file. The first write keeps the old file as `<file>.asb-backup`. A new file gets mode 0600 and is
-/// linked in place, so a file made at the same time stays. `value` is lossless, so that the other settings in the file keep their bytes.
+/// linked in place, so a file made at the same time stays. `value` comes from `js::parse_strict`, so that the other settings in the file stay exact.
 /// `before_rename` gets the temporary file; it is for tests.
 pub fn write_target(
     file: impl AsRef<Path>,
     before: Option<&Metadata>,
-    value: &Lossless,
+    value: &Value,
     before_rename: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<(), WriteTargetError> {
     let file = file.as_ref();
@@ -411,13 +411,13 @@ pub fn write_target(
 fn replace_target(
     file: &Path,
     before: Option<&Metadata>,
-    value: &Lossless,
+    value: &Value,
     before_rename: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<(), WriteTargetError> {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let path = parent(file).join(format!(".{name}.{}.tmp", random_uuid()));
     let new_mode = before.map_or(0o600, mode);
-    let text = format!("{}\n", js::stringify_pretty_lossless(value));
+    let text = format!("{}\n", js::stringify_pretty(value));
     let temporary = TemporaryFile::create(path, new_mode, |handle| handle.write_all(text.as_bytes()))?;
     // The umask can take bits away at open; the file is never more open than the target before this.
     set_mode(temporary.path(), new_mode)?;

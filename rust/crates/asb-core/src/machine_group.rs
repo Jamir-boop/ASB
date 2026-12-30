@@ -11,8 +11,10 @@ use std::sync::Arc;
 
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine as _};
 use indexmap::IndexMap;
+use serde_json::{Map, Value, json};
 
-use crate::js::{self, Lossless, Units};
+use crate::js;
+use crate::local_http::exact_keys;
 use crate::names::{valid_name, valid_phone_name};
 use crate::path;
 use crate::platform::{Env, Platform};
@@ -30,7 +32,7 @@ const MAX_ADDRESSES: usize = 8;
 const KINDS: [&str; 3] = ["lan", "zerotier", "tailscale"];
 const LINK_START: &str = "asb://join?";
 const MAX_LINK_UNITS: usize = 4096;
-const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 /// The rule for the kind and the address of a member; tests take 127.0.0.1 too.
 pub type AddressOk = fn(&str, &str) -> bool;
@@ -43,46 +45,13 @@ pub fn valid_peer_address(kind: &str, address: &str) -> bool {
     })
 }
 
-/// `fields(value, names)`: an object with exactly these keys. The baseline compares the joined names, so `{"":1}` has no keys, and one key can have a
-/// comma in place of two.
-pub fn has_fields(value: &Lossless, names: &[&str]) -> bool {
-    let Lossless::Object(entries) = value else { return false };
-    let mut keys: Vec<String> = entries.keys().map(Units::to_string_lossy).collect();
-    let mut names = names.to_vec();
-    keys.sort_unstable();
-    names.sort_unstable();
-    keys.join(",") == names.join(",")
-}
-
-/// A JSON object with its keys in this order.
-pub fn object<'a>(entries: impl IntoIterator<Item = (&'a str, Lossless)>) -> Lossless {
-    Lossless::Object(entries.into_iter().map(|(key, value)| (Units::from(key), value)).collect())
-}
-
-pub fn text(text: &str) -> Lossless {
-    Lossless::String(text.into())
-}
-
-fn number(value: i64) -> Lossless {
-    Lossless::Number(value as f64)
-}
-
-/// The text of a value that is a text.
-pub fn text_of(value: Option<&Lossless>) -> Option<String> {
-    if let Some(Lossless::String(text)) = value { Some(text.to_string_lossy()) } else { None }
-}
-
 /// `validPort`
-pub fn port_of(value: Option<&Lossless>) -> Option<u16> {
-    match value {
-        Some(Lossless::Number(port)) if port.fract() == 0.0 && (1024.0..=65535.0).contains(port) => Some(*port as u16),
-        _ => None,
-    }
+pub fn port_of(value: &Value) -> Option<u16> {
+    value.as_u64().and_then(|port| u16::try_from(port).ok()).filter(|port| *port >= 1024)
 }
 
-fn is_time(value: Option<&Lossless>) -> bool {
-    let is_time = |time: &f64| time.fract() == 0.0 && (0.0..=MAX_SAFE_INTEGER).contains(time);
-    matches!(value, Some(Lossless::Number(time)) if is_time(time))
+fn is_time(value: &Value) -> bool {
+    value.as_u64().is_some_and(|time| time <= MAX_SAFE_INTEGER)
 }
 
 fn is_hex(text: &str, length: usize) -> bool {
@@ -90,31 +59,31 @@ fn is_hex(text: &str, length: usize) -> bool {
 }
 
 /// The test of a regular expression takes the text of any value, so a number of 16 digits or a list with one good text is an ID too.
-fn is_hex_value(value: Option<&Lossless>, length: usize) -> bool {
-    match value {
-        Some(value) => is_hex(&js::string_of(&value.to_value()), length),
-        None => false,
-    }
+fn is_hex_value(value: &Value, length: usize) -> bool {
+    is_hex(&js::string_of(value), length)
 }
 
 /// 1 to 8 different addresses (`validAddresses`).
-pub fn valid_addresses(value: Option<&Lossless>, address_ok: AddressOk) -> bool {
-    let Some(Lossless::Array(items)) = value else { return false };
-    let address_of = |item: &Lossless| {
-        let kind = text_of(item.get("kind")).filter(|kind| KINDS.contains(&&**kind))?;
-        let address = text_of(item.get("address"))?;
-        (has_fields(item, &["kind", "address"]) && address_ok(&kind, &address)).then_some(address)
-    };
+pub fn valid_addresses(value: &Value, address_ok: AddressOk) -> bool {
+    let Some(items) = value.as_array() else { return false };
     let mut seen = HashSet::new();
     (1..=MAX_ADDRESSES).contains(&items.len())
-        && items.iter().all(|item| address_of(item).is_some_and(|address| seen.insert(address)))
+        && items.iter().all(|item| match (item["kind"].as_str(), item["address"].as_str()) {
+            (Some(kind), Some(address)) => {
+                exact_keys(item, &["kind", "address"], &[])
+                    && KINDS.contains(&kind)
+                    && address_ok(kind, address)
+                    && seen.insert(address)
+            }
+            _ => false,
+        })
 }
 
 /// A machine of the group.
 #[derive(Debug)]
 pub struct Member {
     /// The entry of the file, with the order of its keys.
-    value: Lossless,
+    value: Value,
     pub machine_id: String,
     pub name: String,
     pub fingerprint: String,
@@ -125,54 +94,45 @@ impl Member {
     pub fn new(
         fingerprint: &str,
         name: &str,
-        addresses: Lossless,
+        addresses: Value,
         port: u16,
         added_by: &str,
         added_at_ms: i64,
     ) -> Arc<Self> {
         let machine_id = machine_id_of(fingerprint).to_owned();
-        let value = object([
-            ("machineId", text(&machine_id)),
-            ("name", text(name)),
-            ("certFingerprint", text(fingerprint)),
-            ("addresses", addresses),
-            ("port", number(port.into())),
-            ("addedBy", text(added_by)),
-            ("addedAtMs", number(added_at_ms)),
-        ]);
+        let value = json!({ "machineId": machine_id, "name": name, "certFingerprint": fingerprint, "addresses": addresses,
+            "port": port, "addedBy": added_by, "addedAtMs": added_at_ms });
         Arc::new(Self { value, machine_id, name: name.to_owned(), fingerprint: fingerprint.to_owned(), port })
     }
 
-    fn read(value: &Lossless, address_ok: AddressOk) -> Option<Self> {
+    fn read(value: &Value, address_ok: AddressOk) -> Option<Self> {
         const KEYS: [&str; 7] = ["machineId", "name", "certFingerprint", "addresses", "port", "addedBy", "addedAtMs"];
-        let (id, fingerprint) = (value.get("machineId"), value.get("certFingerprint"));
-        if !has_fields(value, &KEYS) || !is_hex_value(id, 16) {
-            return None;
-        }
-        let name = text_of(value.get("name")).filter(|name| valid_name(name))?;
-        if !is_hex_value(fingerprint, 64) {
-            return None;
-        }
-        // A list that has the text of an ID is not equal to the start of the fingerprint.
-        let (Some(machine_id), Some(fingerprint)) = (text_of(id), text_of(fingerprint)) else { return None };
-        let port = port_of(value.get("port")).filter(|_| {
-            machine_id == machine_id_of(&fingerprint) && valid_addresses(value.get("addresses"), address_ok)
-        })?;
-        let is_valid = is_hex_value(value.get("addedBy"), 16) && is_time(value.get("addedAtMs"));
-        is_valid.then(|| Self { value: value.clone(), machine_id, name, fingerprint, port })
+        let name = value["name"].as_str().filter(|name| valid_name(name))?;
+        let fingerprint = value["certFingerprint"].as_str().filter(|fingerprint| is_hex(fingerprint, 64))?;
+        let port = port_of(&value["port"])?;
+        let is_valid = exact_keys(value, &KEYS, &[])
+            && value["machineId"] == machine_id_of(fingerprint)
+            && valid_addresses(&value["addresses"], address_ok)
+            && is_hex_value(&value["addedBy"], 16)
+            && is_time(&value["addedAtMs"]);
+        is_valid.then(|| Self {
+            value: value.clone(),
+            machine_id: machine_id_of(fingerprint).to_owned(),
+            name: name.to_owned(),
+            fingerprint: fingerprint.to_owned(),
+            port,
+        })
     }
 
-    pub fn addresses(&self) -> &Lossless {
-        self.value.get("addresses").unwrap_or(&Lossless::Null)
+    pub fn addresses(&self) -> &Value {
+        &self.value["addresses"]
     }
 
     /// `{ ...member, addresses, port }`
-    pub fn with_network(&self, addresses: Lossless, port: u16) -> Arc<Self> {
+    pub fn with_network(&self, addresses: Value, port: u16) -> Arc<Self> {
         let mut value = self.value.clone();
-        if let Lossless::Object(fields) = &mut value {
-            fields.insert("addresses".into(), addresses);
-            fields.insert("port".into(), number(port.into()));
-        }
+        value["addresses"] = addresses;
+        value["port"] = port.into();
         Arc::new(Self {
             value,
             machine_id: self.machine_id.clone(),
@@ -188,8 +148,8 @@ impl Member {
     }
 }
 
-pub fn network_text(addresses: &Lossless, port: u16) -> String {
-    js::stringify_lossless(&Lossless::Array(vec![addresses.clone(), number(port.into())]))
+pub fn network_text(addresses: &Value, port: u16) -> String {
+    js::stringify(&(addresses, port))
 }
 
 /// The machine ID is the start of the fingerprint of the certificate.
@@ -198,84 +158,62 @@ pub fn machine_id_of(fingerprint: &str) -> &str {
 }
 
 /// A phone or a tombstone. Its ID can be another value than a text (see `is_hex_value`), and is compared as text.
-type Entry = Arc<Lossless>;
+type Entry = Arc<Value>;
 
-fn removed_entry(value: &Lossless) -> bool {
-    has_fields(value, &["machineId", "certFingerprint", "removedBy", "removedAtMs"])
-        && is_hex_value(value.get("machineId"), 16)
-        && is_hex_value(value.get("certFingerprint"), 64)
-        && is_hex_value(value.get("removedBy"), 16)
-        && is_time(value.get("removedAtMs"))
+fn removed_entry(value: &Value) -> bool {
+    exact_keys(value, &["machineId", "certFingerprint", "removedBy", "removedAtMs"], &[])
+        && is_hex_value(&value["machineId"], 16)
+        && is_hex_value(&value["certFingerprint"], 64)
+        && is_hex_value(&value["removedBy"], 16)
+        && is_time(&value["removedAtMs"])
 }
 
-fn phone_entry(value: &Lossless) -> bool {
-    has_fields(value, &["deviceId", "name", "tokenHash", "addedBy", "addedAtMs"])
-        && is_hex_value(value.get("deviceId"), 12)
-        && text_of(value.get("name")).is_some_and(|name| valid_phone_name(&name))
-        && is_hex_value(value.get("tokenHash"), 64)
-        && is_hex_value(value.get("addedBy"), 16)
-        && is_time(value.get("addedAtMs"))
+fn phone_entry(value: &Value) -> bool {
+    exact_keys(value, &["deviceId", "name", "tokenHash", "addedBy", "addedAtMs"], &[])
+        && is_hex_value(&value["deviceId"], 12)
+        && value["name"].as_str().is_some_and(valid_phone_name)
+        && is_hex_value(&value["tokenHash"], 64)
+        && is_hex_value(&value["addedBy"], 16)
+        && is_time(&value["addedAtMs"])
 }
 
-fn removed_phone_entry(value: &Lossless) -> bool {
-    has_fields(value, &["deviceId", "removedBy", "removedAtMs"])
-        && is_hex_value(value.get("deviceId"), 12)
-        && is_hex_value(value.get("removedBy"), 16)
-        && is_time(value.get("removedAtMs"))
+fn removed_phone_entry(value: &Value) -> bool {
+    exact_keys(value, &["deviceId", "removedBy", "removedAtMs"], &[])
+        && is_hex_value(&value["deviceId"], 12)
+        && is_hex_value(&value["removedBy"], 16)
+        && is_time(&value["removedAtMs"])
 }
 
 /// A paired phone, for the entry of a group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairedPhone {
     pub id: String,
-    pub name: Units,
+    pub name: String,
     pub token_hash: String,
 }
 
 pub fn phone_value(phone: &PairedPhone, added_by: &str, added_at_ms: i64) -> Entry {
-    Arc::new(object([
-        ("deviceId", text(&phone.id)),
-        ("name", phone.name.clone().into()),
-        ("tokenHash", text(&phone.token_hash)),
-        ("addedBy", text(added_by)),
-        ("addedAtMs", number(added_at_ms)),
-    ]))
+    Arc::new(json!({ "deviceId": phone.id, "name": phone.name, "tokenHash": phone.token_hash, "addedBy": added_by,
+        "addedAtMs": added_at_ms }))
 }
 
 /// The tombstone of a machine.
 pub fn removed_value(machine_id: &str, fingerprint: &str, removed_by: &str, removed_at_ms: i64) -> Entry {
-    Arc::new(object([
-        ("machineId", text(machine_id)),
-        ("certFingerprint", text(fingerprint)),
-        ("removedBy", text(removed_by)),
-        ("removedAtMs", number(removed_at_ms)),
-    ]))
+    Arc::new(json!({ "machineId": machine_id, "certFingerprint": fingerprint, "removedBy": removed_by,
+        "removedAtMs": removed_at_ms }))
 }
 
 /// The tombstone of a phone.
 pub fn removed_phone_value(device_id: &str, removed_by: &str, removed_at_ms: i64) -> Entry {
-    Arc::new(object([
-        ("deviceId", text(device_id)),
-        ("removedBy", text(removed_by)),
-        ("removedAtMs", number(removed_at_ms)),
-    ]))
-}
-
-/// `entry[name] === text`
-pub fn is_text(entry: &Lossless, name: &str, text: &str) -> bool {
-    matches!(entry.get(name), Some(Lossless::String(own)) if *own == Units::from(text))
-}
-
-fn js_text(value: Option<&Lossless>) -> String {
-    js::string_of(&value.map(Lossless::to_value).unwrap_or_default()).into_owned()
+    Arc::new(json!({ "deviceId": device_id, "removedBy": removed_by, "removedAtMs": removed_at_ms }))
 }
 
 fn device_key(entry: &Entry) -> String {
-    js_text(entry.get("deviceId"))
+    js::string_of(&entry["deviceId"]).into_owned()
 }
 
 fn removed_key(entry: &Entry) -> String {
-    format!("{}:{}", js_text(entry.get("machineId")), js_text(entry.get("certFingerprint")))
+    format!("{}:{}", js::string_of(&entry["machineId"]), js::string_of(&entry["certFingerprint"]))
 }
 
 fn is_unique<T, K: Eq + Hash>(list: &[T], key: impl Fn(&T) -> K) -> bool {
@@ -323,20 +261,18 @@ impl Group {
     }
 
     /// The strict check of a loaded group (with `self`) or a received one (without it): `validateGroup`.
-    pub fn read(value: &Lossless, with_self: bool, address_ok: AddressOk) -> Option<Self> {
+    pub fn read(value: &Value, with_self: bool, address_ok: AddressOk) -> Option<Self> {
         let mut keys = vec!["schema", "groupId"];
         keys.extend(LISTS);
         if with_self {
             keys.push("self");
         }
-        let group_id = text_of(value.get("groupId")).filter(|id| is_hex(id, 16));
-        let is_group = has_fields(value, &keys) && value.get("schema") == Some(&Lossless::Number(1.0));
-        let group_id = group_id.filter(|_| is_group)?;
-        let list = |name: &str, limit: usize| match value.get(name) {
-            Some(Lossless::Array(items)) if items.len() <= limit => Some(items),
-            _ => None,
-        };
-        let entries = |name: &str, limit: usize, check: fn(&Lossless) -> bool, key: fn(&Entry) -> String| {
+        let group_id = value["groupId"].as_str().filter(|id| is_hex(id, 16))?.to_owned();
+        if !exact_keys(value, &keys, &[]) || value["schema"] != 1 {
+            return None;
+        }
+        let list = |name: &str, limit: usize| value[name].as_array().filter(|items| items.len() <= limit);
+        let entries = |name: &str, limit: usize, check: fn(&Value) -> bool, key: fn(&Entry) -> String| {
             let items = list(name, limit)?;
             let mut entries: Vec<Entry> = Vec::with_capacity(items.len());
             for item in items {
@@ -359,9 +295,8 @@ impl Group {
         let removed = entries("removed", MAX_TOMBSTONES, removed_entry, removed_key)?;
         let phones = entries("phones", MAX_PHONES, phone_entry, device_key)?;
         let removed_phones = entries("removedPhones", MAX_TOMBSTONES, removed_phone_entry, device_key)?;
-        if let Lossless::Object(fields) = value {
-            keys.sort_by_key(|key| fields.get_index_of(&Units::from(*key)));
-        }
+        let place_in = |value: &Value, name: &str| value.as_object()?.keys().position(|key| key == name);
+        keys.sort_by_key(|key| place_in(value, key));
         let mut group =
             Self { order: keys, group_id, own: None, members, removed, phones, removed_phones, has_name_first: false };
         let names: Vec<String> = group.active_members().map(|member| member.name.to_lowercase()).collect();
@@ -371,17 +306,14 @@ impl Group {
         if !with_self {
             return Some(group);
         }
-        let own = value.get("self").filter(|own| has_fields(own, &["machineId", "name"]))?;
-        if !is_hex_value(own.get("machineId"), 16) {
+        let own = &value["self"];
+        let (machine_id, name) = (own["machineId"].as_str()?, own["name"].as_str()?);
+        let is_member = group.members.iter().any(|member| member.machine_id == machine_id);
+        if !exact_keys(own, &["machineId", "name"], &[]) || !valid_name(name) || !is_member {
             return None;
         }
-        let (machine_id, name) = (text_of(own.get("machineId")), text_of(own.get("name")));
-        let own_member = |id: &String| group.members.iter().any(|member| member.machine_id == *id);
-        let (name, machine_id) = name.filter(|name| valid_name(name)).zip(machine_id.filter(own_member))?;
-        if let Some(Lossless::Object(fields)) = value.get("self") {
-            group.has_name_first = fields.get_index_of(&Units::from("name")) == Some(0);
-        }
-        group.own = Some(Own { machine_id, name });
+        group.has_name_first = place_in(own, "name") == Some(0);
+        group.own = Some(Own { machine_id: machine_id.to_owned(), name: name.to_owned() });
         Some(group)
     }
 
@@ -390,31 +322,29 @@ impl Group {
         Self::read(&self.to_json(), true, address_ok).is_some()
     }
 
-    pub fn to_json(&self) -> Lossless {
-        let list = |entries: &[Entry]| Lossless::Array(entries.iter().map(|entry| (**entry).clone()).collect());
+    pub fn to_json(&self) -> Value {
         let entry = |key: &&'static str| {
             let value = match *key {
-                "schema" => number(1),
-                "groupId" => text(&self.group_id),
-                "members" => Lossless::Array(self.members.iter().map(|member| member.value.clone()).collect()),
-                "removed" => list(&self.removed),
-                "phones" => list(&self.phones),
-                "removedPhones" => list(&self.removed_phones),
-                _ => object(self.own_fields()),
+                "schema" => json!(1),
+                "groupId" => json!(self.group_id),
+                "members" => self.members.iter().map(|member| member.value.clone()).collect(),
+                "removed" => json!(self.removed),
+                "phones" => json!(self.phones),
+                "removedPhones" => json!(self.removed_phones),
+                _ => self.own_json(),
             };
             (*key, value)
         };
-        object(self.order.iter().map(entry))
+        self.order.iter().map(entry).collect()
     }
 
-    /// The keys of `self`, or none.
-    pub fn own_fields(&self) -> Vec<(&'static str, Lossless)> {
-        let Some(own) = &self.own else { return Vec::new() };
-        let mut fields = vec![("machineId", text(&own.machine_id)), ("name", text(&own.name))];
-        if self.has_name_first {
-            fields.reverse();
+    /// `self`, or an empty object.
+    pub fn own_json(&self) -> Value {
+        match &self.own {
+            Some(own) if self.has_name_first => json!({ "name": own.name, "machineId": own.machine_id }),
+            Some(own) => json!({ "machineId": own.machine_id, "name": own.name }),
+            None => json!({}),
         }
-        fields
     }
 
     /// `{ ...group, self }` of a group of a reply.
@@ -432,8 +362,7 @@ impl Group {
     }
 
     pub fn is_removed(&self, machine_id: &str, fingerprint: &str) -> bool {
-        let is_own =
-            |item: &Entry| is_text(item, "machineId", machine_id) && is_text(item, "certFingerprint", fingerprint);
+        let is_own = |item: &Entry| item["machineId"] == machine_id && item["certFingerprint"] == fingerprint;
         self.removed.iter().any(is_own)
     }
 
@@ -448,7 +377,7 @@ impl Group {
     }
 
     pub fn has_phone(&self, device_id: &str) -> bool {
-        self.phones.iter().any(|phone| is_text(phone, "deviceId", device_id))
+        self.phones.iter().any(|phone| phone["deviceId"] == device_id)
     }
 
     /// The union of both groups; a tombstone always wins and stays. A group with another ID changes nothing (`mergeGroup`).
@@ -486,13 +415,11 @@ impl Group {
 }
 
 /// The older entry wins: the smaller time, then the smaller author ID.
-fn older(time_key: &'static str, by_key: &'static str) -> impl Fn(&Lossless, &Lossless) -> Ordering {
-    let time = move |entry: &Lossless| match entry.get(time_key) {
-        Some(Lossless::Number(time)) => *time,
-        _ => 0.0,
-    };
-    let author = move |entry: &Lossless| js_text(entry.get(by_key));
-    move |left, right| time(left).total_cmp(&time(right)).then_with(|| author(left).cmp(&author(right)))
+fn older(time_key: &'static str, by_key: &'static str) -> impl Fn(&Value, &Value) -> Ordering {
+    let time = move |entry: &Value| entry[time_key].as_u64();
+    move |left, right| {
+        time(left).cmp(&time(right)).then_with(|| js::string_of(&left[by_key]).cmp(&js::string_of(&right[by_key])))
+    }
 }
 
 /// Each entry one time, the older one of two with the same key, sorted by `order` and then by the key: all machines get the same list.
@@ -550,7 +477,7 @@ pub fn load_group(file: &str, address_ok: AddressOk) -> io::Result<LoadedGroup> 
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(LoadedGroup::default()),
         Err(error) => return Err(error),
     };
-    let value = js::parse_lossless(&raw).unwrap_or(Lossless::Null);
+    let value = js::parse(&raw).unwrap_or_default();
     let Some(group) = Group::read(&value, true, address_ok) else {
         let bad = format!("{file}.bad");
         uninterrupted(|| fs::rename(file, &bad)).with_paths("rename", file, &bad)?;
@@ -561,9 +488,9 @@ pub fn load_group(file: &str, address_ok: AddressOk) -> io::Result<LoadedGroup> 
 }
 
 /// Writes `group.json` or one of the files next to it in one step, with mode 0600 in a 0700 folder.
-pub fn save_group(file: &str, value: &Lossless) -> io::Result<()> {
+pub fn save_group(file: &str, value: &Value) -> io::Result<()> {
     let temporary = format!("{file}.tmp");
-    let text = js::stringify_pretty_lossless(value) + "\n";
+    let text = js::stringify_pretty(value) + "\n";
     create_private_dir(path::dirname(file))?;
     remove_file(&temporary)?;
     let result = TemporaryFile::create(&temporary, 0o600, |handle| handle.write_all(text.as_bytes()))
@@ -593,11 +520,8 @@ impl GroupSettings {
     /// `file` is the path of `group.json`.
     pub fn load(file: &str) -> Self {
         let text = read_text(group_settings_path(file)).unwrap_or_default();
-        let value = js::parse_lossless(&text).unwrap_or(Lossless::Null);
-        Self::new(
-            value.get("boardSync") != Some(&Lossless::Bool(false)),
-            value.get("autoUpdate") == Some(&Lossless::Bool(true)),
-        )
+        let value = js::parse(&text).unwrap_or_default();
+        Self::new(value["boardSync"] != false, value["autoUpdate"] == true)
     }
 
     /// `{ ...settings, ...change }`
@@ -614,12 +538,13 @@ impl GroupSettings {
         self.0.get("autoUpdate") == Some(&true)
     }
 
-    pub fn entries(&self) -> impl Iterator<Item = (&str, Lossless)> {
-        self.0.iter().map(|(name, on)| (&**name, Lossless::Bool(*on)))
+    pub fn entries(&self) -> impl Iterator<Item = (&str, bool)> {
+        self.0.iter().map(|(name, on)| (&**name, *on))
     }
 
     pub fn save(&self, file: &str) -> io::Result<()> {
-        save_group(&group_settings_path(file), &object([("schema", number(1))].into_iter().chain(self.entries())))
+        let entries = self.entries().map(|(name, on)| (name, json!(on)));
+        save_group(&group_settings_path(file), &[("schema", json!(1))].into_iter().chain(entries).collect())
     }
 }
 
@@ -633,22 +558,25 @@ pub struct AsbVersion {
 
 impl AsbVersion {
     /// The version of a hello or of the saved versions; a bad value gives an empty one (`asbVersionOf`).
-    pub fn of(value: Option<&Lossless>) -> Self {
-        let field = |name: &str| value.and_then(|value| value.get(name));
-        let build_at_ms = field("asbBuildAtMs").filter(|time| is_time(Some(time)));
+    pub fn of(value: &Value) -> Self {
+        let text = |name: &str, is_good: fn(&str) -> bool| {
+            value[name].as_str().filter(|text| is_good(text)).unwrap_or_default().to_owned()
+        };
+        let build_at_ms = Some(&value["asbBuildAtMs"]).filter(|time| is_time(time)).and_then(Value::as_i64);
         Self {
-            version: text_of(field("asbVersion")).filter(|version| is_version(version)).unwrap_or_default(),
-            build: text_of(field("asbBuild")).filter(|build| is_hex(build, 40)).unwrap_or_default(),
-            build_at_ms: if let Some(Lossless::Number(time)) = build_at_ms { *time as i64 } else { 0 },
+            version: text("asbVersion", is_version),
+            build: text("asbBuild", |build| is_hex(build, 40)),
+            build_at_ms: build_at_ms.unwrap_or_default(),
         }
     }
 
-    pub fn fields(&self) -> [(&'static str, Lossless); 3] {
-        [
-            ("asbVersion", text(&self.version)),
-            ("asbBuild", text(&self.build)),
-            ("asbBuildAtMs", number(self.build_at_ms)),
-        ]
+    pub fn fields(&self) -> Map<String, Value> {
+        let fields = [
+            ("asbVersion", json!(self.version)),
+            ("asbBuild", json!(self.build)),
+            ("asbBuildAtMs", json!(self.build_at_ms)),
+        ];
+        fields.map(|(name, value)| (name.to_owned(), value)).into_iter().collect()
     }
 }
 
@@ -670,15 +598,16 @@ pub type MemberVersions = Vec<(String, AsbVersion)>;
 /// `file` is the path of `group.json`.
 pub fn load_member_versions(file: &str) -> MemberVersions {
     let text = read_text(member_versions_path(file)).unwrap_or_default();
-    let value = js::parse_lossless(&text).unwrap_or(Lossless::Null);
-    let Some(Lossless::Object(members)) = value.get("members") else { return Vec::new() };
-    let entries = members.iter().map(|(id, version)| (id.to_string_lossy(), AsbVersion::of(Some(version))));
-    entries.filter(|(id, _)| is_hex(id, 16)).collect()
+    let value = js::parse(&text).unwrap_or_default();
+    let Some(members) = value["members"].as_object() else { return Vec::new() };
+    let members = members.iter().filter(|(id, _)| is_hex(id, 16));
+    members.map(|(id, version)| (id.clone(), AsbVersion::of(version))).collect()
 }
 
 pub fn save_member_versions(file: &str, versions: &MemberVersions) -> io::Result<()> {
-    let members = object(versions.iter().map(|(id, version)| (&**id, object(version.fields()))));
-    save_group(&member_versions_path(file), &object([("schema", number(1)), ("members", members)]))
+    let members: Map<String, Value> =
+        versions.iter().map(|(id, version)| (id.clone(), version.fields().into())).collect();
+    save_group(&member_versions_path(file), &json!({ "schema": 1, "members": members }))
 }
 
 /// The open invite of this machine: one at a time, only in memory.
@@ -714,7 +643,7 @@ impl Invite {
 pub struct JoinLink {
     pub group_id: String,
     /// The list of `{ kind, address }`.
-    pub addresses: Lossless,
+    pub addresses: Value,
     pub port: u16,
     pub fingerprint: String,
     pub code: String,
@@ -723,22 +652,21 @@ pub struct JoinLink {
 }
 
 /// The address list of a join link and a hello query: `kind:address` items with a comma between them.
-pub fn join_addresses(addresses: &Lossless) -> String {
-    let Lossless::Array(items) = addresses else { return String::new() };
-    let item = |item: &Lossless| format!("{}:{}", js_text(item.get("kind")), js_text(item.get("address")));
-    items.iter().map(item).collect::<Vec<_>>().join(",")
+pub fn join_addresses(addresses: &Value) -> String {
+    let item = |item: &Value| format!("{}:{}", js::string_of(&item["kind"]), js::string_of(&item["address"]));
+    addresses.as_array().into_iter().flatten().map(item).collect::<Vec<_>>().join(",")
 }
 
 /// Splits at `,`, then at the first `:`.
-pub fn split_addresses(addresses: &str) -> Lossless {
+pub fn split_addresses(addresses: &str) -> Value {
     let item = |item: &str| {
         let (kind, address) = item.split_once(':').unwrap_or_else(|| {
             // `slice(0, -1)` and `slice(0)` of an item with no colon.
             (item.char_indices().next_back().map_or("", |(last, _)| &item[..last]), item)
         });
-        object([("kind", text(kind)), ("address", text(address))])
+        json!({ "kind": kind, "address": address })
     };
-    Lossless::Array(addresses.split(',').map(item).collect())
+    addresses.split(',').map(item).collect()
 }
 
 /// `^[1-9][0-9]{3,4}$` and the port of a listener.
@@ -787,6 +715,6 @@ impl JoinLink {
             code: code.filter(|code| code.len() == 27 && code.bytes().all(is_code_byte))?,
             name: name.filter(|name| valid_name(name))?,
         };
-        valid_addresses(Some(&link.addresses), address_ok).then_some(link)
+        valid_addresses(&link.addresses, address_ok).then_some(link)
     }
 }

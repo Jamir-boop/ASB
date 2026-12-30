@@ -7,7 +7,7 @@ use std::fmt;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::js::{self, Lossless, Units};
+use crate::js;
 use crate::path;
 use crate::row::{Row, key};
 
@@ -290,17 +290,14 @@ pub fn row_reference(row: &Row, machine_id: &str, source_id: &str, scope_tag: &s
 
 /// The keyed input of a source scope tag: the provider and its configured folders, as the registry stores them.
 /// A JSON array of strings is unambiguous, and the first item separates this use from all others.
-/// Without a `projects_dir`, a Claude source has `<home>/.claude/projects`. The text is hashed, so a folder of `sources.json` with a lone surrogate
-/// must keep it: take the units of the folder from the lossless parser.
-pub fn scope_input(provider: &str, data_dir: &Units, projects_dir: &Units, home: &str) -> String {
+/// Without a `projects_dir`, a Claude source has `<home>/.claude/projects`.
+pub fn scope_input(provider: &str, data_dir: &str, projects_dir: &str, home: &str) -> String {
     let projects_dir = match provider {
-        "claude-desktop-code" if projects_dir.is_empty() => Units::from(&*path::join(&[home, ".claude", "projects"])),
-        "claude-desktop-code" => projects_dir.clone(),
-        _ => Units::from(""),
+        "claude-desktop-code" if projects_dir.is_empty() => path::join(&[home, ".claude", "projects"]),
+        "claude-desktop-code" => projects_dir.to_owned(),
+        _ => String::new(),
     };
-    let start = [json!("asb-session-reference-scope"), json!(1), json!(provider)].map(Lossless::from);
-    let folders = [data_dir.clone(), projects_dir].map(Lossless::from);
-    js::stringify_lossless(&Lossless::Array(start.into_iter().chain(folders).collect()))
+    js::stringify(&json!(["asb-session-reference-scope", 1, provider, data_dir, projects_dir]))
 }
 
 /// The short text that the board copies, when it is safe.

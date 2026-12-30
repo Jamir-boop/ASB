@@ -623,7 +623,7 @@ impl GroupActions for Services {
 
 impl RelayActions for Services {
     fn homes(&self, sources: Vec<AppSource>) -> Outcome<Value> {
-        let ids: Vec<String> = sources.iter().map(|source| source.units("id").to_string_lossy()).collect();
+        let ids: Vec<String> = sources.iter().map(|source| source.id()).collect();
         self.json("homes", json!([ids]), json!({ "homes": [] }))
     }
 

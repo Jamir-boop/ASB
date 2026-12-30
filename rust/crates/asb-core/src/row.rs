@@ -164,7 +164,7 @@ pub struct RowHidden {
     pub pi_live: bool,
     /// `NEXT_STEP`: the open next-step card, as it goes to the phone. The engine sets its `live` and `unavailable` at each scan, so a thread that
     /// has a card now gets a new row. A kept row can still have an old card: while the phone text switch is off, the thread has none, and the
-    /// row cache gives the last row again. A lone surrogate stays in the export to group members (C-13).
+    /// row cache gives the last row again.
     pub next_step: Option<Value>,
     /// `REAL_QUESTION`: the session also has a pending question that is not a next-step card, so the card is held.
     pub real_question: bool,
@@ -180,7 +180,7 @@ pub struct RowHidden {
     pub member_phone_chat: bool,
     pub member_phone_message: bool,
     /// `CLAUDE_QUESTION` of a member row: its open requests. A local row has a getter that reads the store of open requests at each use, so
-    /// for a local row ask that store. The labels keep a lone surrogate: the answer of a phone must have the same label (C-13).
+    /// for a local row ask that store.
     pub member_requests: Vec<Value>,
     /// `canMessage` and `messageReason` while no phone can send messages: not enumerable then, but the group export reads them. They are
     /// no Symbols, so `hiddenFields` does not copy them. Read them with `Row::can_message` and `Row::message_reason`.

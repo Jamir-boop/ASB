@@ -435,7 +435,7 @@ fn agy_install_needs_its_folder_and_reports_each_step() {
     assert!(home.tree().is_empty());
     home.folder(".gemini");
     assert_eq!(agy(&home, &["install"]), Output::new(0, &both("installed", "no agy"), ""));
-    let entry = json!({ "asb": agy_hook_entry(LAUNCHER, Platform::Linux).to_value() });
+    let entry = json!({ "asb": agy_hook_entry(LAUNCHER, Platform::Linux) });
     let saved = format!("{}\n", serde_json::to_string_pretty(&entry).unwrap());
     assert_eq!(home.read(".gemini/config/hooks.json"), saved);
     let before = home.tree();
@@ -477,7 +477,7 @@ fn agy_install_and_remove_of_a_given_file_keep_the_other_keys_and_the_first_back
         // As text, because the order of the keys counts.
         home.value("ws/.agents/hooks.json").to_string()
     };
-    let ours = agy_hook_entry(LAUNCHER, Platform::Linux).to_value();
+    let ours = agy_hook_entry(LAUNCHER, Platform::Linux);
     let (theirs, last) = (&value["theirs"], &value["last"]);
     assert_eq!(run("status", "changed", "not installed"), value.to_string());
     let installed = json!({ "theirs": theirs, "asb": ours, "last": last });
@@ -502,7 +502,7 @@ fn agy_status_reports_each_state_of_a_given_file() {
         agy(&home, &["status", "--json", "--file", &file]).json()["targets"][0].take()
     };
     let expected = |state: &str| json!({ "file": file, "state": state, "kind": "hooks" });
-    let entry = |launcher: &str| agy_hook_entry(launcher, Platform::Linux).to_value();
+    let entry = |launcher: &str| agy_hook_entry(launcher, Platform::Linux);
     let mut edited = entry(LAUNCHER);
     edited["Stop"][0]["timeout"] = 30.into();
     assert_eq!(state(None), expected("not installed"));
@@ -574,7 +574,7 @@ fn agy_refuses_unsafe_launchers_invalid_files_and_bad_command_lines() {
     fs::write(&launcher, "").unwrap();
     symlink(&launcher, home.path("link-asb")).unwrap();
     assert_eq!(install(&home.path("link-asb")).code, 0);
-    let entry = agy_hook_entry(&launcher, Platform::Linux).to_value();
+    let entry = agy_hook_entry(&launcher, Platform::Linux);
     assert_eq!(home.value(".gemini/config/hooks.json"), json!({ "asb": entry }));
     assert_eq!(run(&home.path("link-asb"), "status"), Output::new(0, &both("installed", "not installed"), ""));
 }
@@ -636,7 +636,7 @@ fn windows_agy_install_status_and_remove_use_the_cmd_entries_under_userprofile()
     let saved = home.value(".gemini/config/hooks.json");
     let command = format!(r#""{WINDOWS_LAUNCHER}" agent agy-hook PreToolUse 2>nul || echo {{"decision":"ask"}}"#);
     assert_eq!(saved["asb"]["PreToolUse"][0]["hooks"][0]["command"], command);
-    let title = json!({ "title": agy_title_entry(WINDOWS_LAUNCHER, Platform::Windows).to_value() });
+    let title = json!({ "title": agy_title_entry(WINDOWS_LAUNCHER, Platform::Windows) });
     assert_eq!(home.value(".gemini/antigravity-cli/settings.json"), title);
     let status = run("status");
     assert_eq!([&status["targets"][0]["state"], &status["targets"][1]["state"]], ["installed", "installed"]);

@@ -128,7 +128,7 @@ fn separate_stores_scope_their_lineage_and_keep_the_ids_and_links_of_the_app() {
     let home = Stores::new(&[]);
     fs::create_dir(home.at(".codex")).unwrap();
     let registry = home.registry();
-    registry.update(&home.profile("codex", "second", json!({})).into(), None).unwrap();
+    registry.update(&home.profile("codex", "second", json!({})), None).unwrap();
     let sources = registry.read();
     let extra = sources.iter().find(|source| !source.is_builtin()).unwrap();
     let second = home.at("second");
@@ -170,14 +170,14 @@ fn separate_stores_scope_their_lineage_and_keep_the_ids_and_links_of_the_app() {
 fn enabled_sources_load_independently_and_claude_uses_its_registered_profile_and_transcript_root() {
     let home = Stores::new(&[]);
     let registry = home.registry();
-    registry.update(&home.profile("codex", "failed", json!({})).into(), None).unwrap();
+    registry.update(&home.profile("codex", "failed", json!({})), None).unwrap();
     let mcode = registry.read().into_iter().find(|source| source.id() == "mcode").unwrap();
-    let mut mcode = mcode.to_json().to_value();
+    let mut mcode = mcode.to_json();
     mcode.as_object_mut().unwrap().shift_remove("builtin");
-    registry.update(&with(&mcode, json!({ "enabled": false })).into(), None).unwrap();
+    registry.update(&with(&mcode, json!({ "enabled": false })), None).unwrap();
     let projects = home.at("claude-projects");
     let claude = home.profile("claude-desktop-code", "claude-extra", json!({ "projectsDir": projects }));
-    registry.update(&claude.into(), None).unwrap();
+    registry.update(&claude, None).unwrap();
     let sources = registry.read();
     let claude_dir = home.at("claude-extra");
     let claude = FakeReader::new(move |source, _| {
@@ -203,7 +203,7 @@ fn enabled_sources_load_independently_and_claude_uses_its_registered_profile_and
     assert_eq!(row.text(key::APP_DEEP_LINK), format!("claude://code/continue?session={LOCAL_ID}"));
     assert_eq!(row.text(key::SOURCE_COLOR), sources.last().unwrap().color());
     assert_eq!(fields(row, &["sourceNumber", "sourceCount"]), json!([2, 2]));
-    let report = |board: &Board| registry.report(&board.providers, &board.threads).to_value()["sources"].clone();
+    let report = |board: &Board| registry.report(&board.providers, &board.threads)["sources"].clone();
     let column = |name: &str| -> Vec<Value> {
         report(&board).as_array().unwrap().iter().map(|source| source[name].clone()).collect()
     };
@@ -245,7 +245,7 @@ fn registered_codex_stores_select_their_own_database_names_and_lifecycle_without
     let read = || files.iter().map(|file| fs::read(file).unwrap()).collect::<Vec<_>>();
     let before = read();
     let registry = home.registry();
-    registry.update(&home.profile("codex", "second", json!({})).into(), None).unwrap();
+    registry.update(&home.profile("codex", "second", json!({})), None).unwrap();
     let board = run(load(&home.loader, &registry.read(), NOW));
     assert_eq!(board.threads.len(), 2);
     let names = ["title", "state", "sourceName"];
@@ -261,7 +261,7 @@ fn registered_codex_stores_select_their_own_database_names_and_lifecycle_without
 fn an_extra_profile_without_a_launcher_keeps_its_rows_but_cannot_open_them() {
     let home = Stores::new(&[]);
     let registry = home.registry();
-    registry.update(&home.profile("codex", "second", json!({})).into(), None).unwrap();
+    registry.update(&home.profile("codex", "second", json!({})), None).unwrap();
     let mut stored = js::parse(&fs::read_to_string(registry.config_path()).unwrap()).unwrap();
     stored["sources"].as_array_mut().unwrap().last_mut().unwrap()["launcher"] = "".into();
     write(registry.config_path(), stored.to_string());
@@ -272,7 +272,7 @@ fn an_extra_profile_without_a_launcher_keeps_its_rows_but_cannot_open_them() {
     assert_eq!(fields(row, &["canOpen", "appDeepLink"]), json!([false, format!("codex://threads/{ID}")]));
     let entry = board.providers.last().unwrap();
     assert_eq!((entry.status, &*entry.message), ("error", "Select an installed app launcher for App second."));
-    let report = registry.report(&board.providers, &board.threads).to_value();
+    let report = registry.report(&board.providers, &board.threads);
     assert_eq!(report["sources"].as_array().unwrap().last().unwrap()["status"], "error");
 }
 
@@ -697,7 +697,7 @@ fn two_claude_sources_with_one_registry_folder_give_one_row_of_a_live_session() 
         .sources
         .iter()
         .zip(ids)
-        .map(|(source, id)| AppSource::from_fields(&with(&source.to_json().to_value(), json!({ "id": id }))))
+        .map(|(source, id)| AppSource::from_fields(&with(&source.to_json(), json!({ "id": id }))))
         .collect();
     for _ in 0..2 {
         let board = run(load(&home.loader, &sources, NOW));

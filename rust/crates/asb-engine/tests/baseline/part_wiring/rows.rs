@@ -372,8 +372,7 @@ fn the_server_adds_the_reference_fields_to_local_rows_and_keeps_the_row_ids() {
         let sources = world.board_sources();
         let scope = |provider: &str| {
             let source = sources.iter().find(|source| source.id() == provider).unwrap();
-            let folder = |key: &str| source.units(key).to_string_lossy();
-            secret.tag(provider, &folder("dataDir"), &folder("projectsDir"), world.home.path())
+            secret.tag(provider, &source.text("dataDir"), &source.text("projectsDir"), world.home.path())
         };
         for (row_id, source, app_id, short) in [
             (UUID, "codex", format!("codex:{UUID}"), format!("codex/{UUID}")),

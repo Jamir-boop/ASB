@@ -400,7 +400,7 @@ fn one_total_deadline_cuts_a_held_poll_short_with_no_decision() {
 fn a_claude_question_goes_to_the_same_route_and_its_answers_come_back_with_the_questions() {
     let one = r#"[{"question":"Which item?","header":"Item","options":[{"label":"One","description":"First item"}],"multiSelect":false}]"#;
     // The questions go back unchanged, with their unknown keys.
-    let two = r#"[{"question":"Colors?","options":[{"label":"A"},{"label":"B"}],"multiSelect":true,"extra":[1,"kept"]},{"question":"Size?","options":[{"label":"Large"}]}]"#;
+    let two = r#"[{"question":"Colors?","options":[{"label":"A"},{"label":"B"}],"multiSelect":true,"extra":[12345678901234567890,"kept"]},{"question":"Size?","options":[{"label":"Large"}]}]"#;
     for (questions, answers) in
         [(one, r#"{"Which item?":"One"}"#), (two, r#"{"Colors?":"A, B","Size?":"Large, typed"}"#)]
     {

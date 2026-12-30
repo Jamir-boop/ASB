@@ -252,9 +252,8 @@ impl OpenTools {
         }
         let token = &request.activation_token;
         if !request.launcher.is_empty() {
-            let launcher = validate_source_launcher(&request.launcher.as_str().into(), Platform::CURRENT)
-                .map_err(|failed| error(failed.to_string()))?
-                .to_string_lossy();
+            let launcher = validate_source_launcher(&request.launcher, Platform::CURRENT)
+                .map_err(|failed| error(failed.to_string()))?;
             let env = opener_env(token, &self.env, self.platform);
             let scoped = scoped_command(&launcher, &[link], &env, Platform::CURRENT);
             let args: Vec<&str> = scoped.args.iter().map(String::as_str).collect();

@@ -478,7 +478,7 @@ impl Usage {
     }
 
     async fn hello(&self, label: &str, client: Option<&str>) {
-        if let Some(client) = client.and_then(|name| client_name(&name.into())) {
+        if let Some(client) = client.and_then(client_name) {
             self.change(label, |update| update.client = Some(client));
         }
         self.save().await;

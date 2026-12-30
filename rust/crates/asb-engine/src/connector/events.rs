@@ -543,7 +543,7 @@ impl Inner {
             }
         }
         self.last_round.borrow_mut().insert(label.to_owned(), now_ms);
-        let data = json!({ "from": newest.from.to_string_lossy(), "waiting": waiting });
+        let data = json!({ "from": newest.from, "waiting": waiting });
         let mut deliveries = tokio::task::JoinSet::new();
         for id in live {
             let (inner, label, data) = (self.clone(), label.to_owned(), data.clone());

@@ -6,9 +6,9 @@ use std::io::{self, Write};
 use std::mem;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::checks::{Check, SourceError, checked_source, invalid, resolve, text_of};
+use super::checks::{Check, SourceError, checked_source, invalid};
 use super::{
     AppSource, CLAUDE, FIXED_IDS, MAX_APP_SOURCES, PERSONAL, PROVIDERS, ProviderEntry, app_sources_revision,
     default_app_sources, default_source_color, key, number_app_sources, source_name, store_identity,
@@ -17,7 +17,7 @@ use super::{
 use crate::codex::database::discover_codex_state_database;
 use crate::data_cache::{StatSignature, path_signature};
 use crate::folder::is_file;
-use crate::js::{self, Lossless, Units};
+use crate::js;
 use crate::path;
 use crate::platform::{Env, Platform};
 use crate::platform_paths::config_dir;
@@ -153,14 +153,9 @@ impl AppSourceRegistry {
         if info.size > MAX_FILE_BYTES {
             return None;
         }
-        let value = js::parse_lossless(&read_text(&self.config_path).ok()?).ok()?;
-        let (Lossless::Object(fields), Some(Lossless::Array(stored))) = (&value, value.get("sources")) else {
-            return None;
-        };
-        if value.get("version") != Some(&Lossless::Number(1.0))
-            || fields.len() != 2
-            || stored.len() > MAX_APP_SOURCES + FIXED_IDS.len()
-        {
+        let value = js::parse(&read_text(&self.config_path).ok()?).ok()?;
+        let stored = value["sources"].as_array()?;
+        if value["version"] != 1 || value.as_object()?.len() != 2 || stored.len() > MAX_APP_SOURCES + FIXED_IDS.len() {
             return None;
         }
         let checked = stored.iter().map(|source| checked_source(source, Check::Stored));
@@ -174,7 +169,7 @@ impl AppSourceRegistry {
             match sources.iter_mut().find(|source| source.id() == id || source.provider() == id) {
                 // The folder is fixed; a file from before the support of this app gets the default source.
                 Some(kept) if kept.id() == id && kept.provider() == id => {
-                    kept.set(key::DATA_DIR, fixed.units(key::DATA_DIR));
+                    kept.set(key::DATA_DIR, fixed.data_dir());
                     kept.set(key::LAUNCHER, json!(""));
                 }
                 Some(_) => return None,
@@ -203,7 +198,7 @@ impl AppSourceRegistry {
         }));
         let mut sources = self.state().sources.clone();
         sources.push(personal);
-        let added = validate_source_launcher(&Units::from(&*launcher), Platform::CURRENT)
+        let added = validate_source_launcher(&launcher, Platform::CURRENT)
             .and_then(|_| check_stores(&sources))
             .and_then(|()| self.save(sources));
         if added.is_err() {
@@ -215,10 +210,8 @@ impl AppSourceRegistry {
     fn save(&self, sources: Vec<AppSource>) -> Result<(), SourceError> {
         if !self.config_path.is_empty() {
             create_private_dir(path::dirname(&self.config_path))?;
-            let list = Lossless::Array(sources.iter().map(AppSource::to_json).collect());
-            let entries = [("version", Lossless::Number(1.0)), ("sources", list)];
-            let value = Lossless::Object(entries.into_iter().map(|(key, value)| (key.into(), value)).collect());
-            let text = js::stringify_pretty_lossless(&value);
+            let list: Value = sources.iter().map(AppSource::to_json).collect();
+            let text = js::stringify_pretty(&json!({ "version": 1, "sources": list }));
             let temporary = format!("{}.{}.tmp", self.config_path, random_uuid());
             let replaced = self.replace_file(&temporary, &text);
             // The `finally` of the baseline.
@@ -250,14 +243,14 @@ impl AppSourceRegistry {
     }
 
     /// Adds a source, or changes the one with the ID of `source`. Gives the new revision.
-    pub fn update(&self, source: &Lossless, expected_revision: Option<&str>) -> Result<String, SourceError> {
+    pub fn update(&self, source: &Value, expected_revision: Option<&str>) -> Result<String, SourceError> {
         let _saving = lock(&self.saving);
         let sources = self.read();
         check_revision(&sources, expected_revision)?;
-        let id = text_of(source.get(key::ID));
-        let existing = id.and_then(|id| sources.iter().find(|item| item.units(key::ID) == *id));
+        let id = source[key::ID].as_str();
+        let existing = id.and_then(|id| sources.iter().find(|item| item.id() == id));
         self.check_fixed(source, existing)?;
-        let is_off = source.get(key::ENABLED) == Some(&Lossless::Bool(false));
+        let is_off = source[key::ENABLED] == false;
         let check = Check::Request { check_launcher: !is_off || existing.is_none() };
         let next = self.completed(checked_source(source, check)?, existing)?;
         let (id, name) = (next.id(), source_name(&next.label(), &next.id()));
@@ -279,24 +272,24 @@ impl AppSourceRegistry {
     }
 
     /// The rules of a source with a fixed folder.
-    fn check_fixed(&self, source: &Lossless, existing: Option<&AppSource>) -> Result<(), SourceError> {
-        let provider = text_of(source.get(key::PROVIDER)).map(Units::to_string_lossy);
+    fn check_fixed(&self, source: &Value, existing: Option<&AppSource>) -> Result<(), SourceError> {
+        let provider = source[key::PROVIDER].as_str();
         let existing_id = existing.map(AppSource::id);
-        let is_named = |item: &&AppSource| provider == Some(item.provider()) || existing_id == Some(item.id());
+        let is_named = |item: &&AppSource| provider == Some(&*item.provider()) || existing_id == Some(item.id());
         let Some(fixed) = self.fixed_sources.iter().find(is_named) else { return Ok(()) };
         let label = fixed.label();
         let Some(existing) = existing.filter(|existing| existing.id() == fixed.id()) else {
             // The provider matched, because the ID did not.
             return Err(invalid(format!("Only the default {label} profile is supported.")));
         };
-        let has_same_folder = match text_of(source.get(key::DATA_DIR)) {
-            Some(data_dir) => resolve(data_dir)? == existing.units(key::DATA_DIR),
+        let has_same_folder = match source[key::DATA_DIR].as_str() {
+            Some(data_dir) => path::resolve_here(data_dir)? == existing.data_dir(),
             None => false,
         };
         if !has_same_folder {
             return Err(invalid(format!("The {label} data folder cannot change.")));
         }
-        if text_of(source.get(key::LAUNCHER)).is_none_or(|launcher| !launcher.is_empty()) {
+        if source[key::LAUNCHER] != "" {
             return Err(invalid(format!("The {label} profile takes no launcher.")));
         }
         Ok(())
@@ -318,18 +311,18 @@ impl AppSourceRegistry {
         let kept = |key: &str| existing.and_then(|existing| existing.get(key)).cloned();
         next.set(key::BUILTIN, json!(existing.is_some_and(AppSource::is_builtin)));
         if !next.has(key::COLOR) {
-            let color = kept(key::COLOR).unwrap_or_else(|| json!(default_source_color(&next.id())).into());
+            let color = kept(key::COLOR).unwrap_or_else(|| json!(default_source_color(&next.id())));
             next.set(key::COLOR, color);
         }
         if !next.has(key::SHOW_MARKER) {
-            next.set(key::SHOW_MARKER, kept(key::SHOW_MARKER).unwrap_or(Lossless::Bool(true)));
+            next.set(key::SHOW_MARKER, kept(key::SHOW_MARKER).unwrap_or(json!(true)));
         }
         if !next.is_builtin() && next.launcher().is_empty() && (existing.is_none() || next.is_enabled()) {
             return Err(invalid("Additional app profiles need their own installed app launcher."));
         }
         if provider == CLAUDE {
             if !next.has(key::PROJECTS_DIR) {
-                let default = || json!(path::join(&[&self.home, ".claude", "projects"])).into();
+                let default = || json!(path::join(&[&self.home, ".claude", "projects"]));
                 next.set(key::PROJECTS_DIR, kept(key::PROJECTS_DIR).unwrap_or_else(default));
             }
             if let (false, Some(remote_claude)) = (next.has(key::REMOTE_CLAUDE), kept(key::REMOTE_CLAUDE)) {
@@ -357,7 +350,7 @@ impl AppSourceRegistry {
     }
 
     /// The reply of `GET /api/sources`, with the states and the rows of the board.
-    pub fn report(&self, providers: &[ProviderEntry], rows: &[Row]) -> Lossless {
+    pub fn report(&self, providers: &[ProviderEntry], rows: &[Row]) -> Value {
         let sources = number_app_sources(&self.read());
         let warning = self.warning();
         let source_of = |row: &Row| match row.text(row_key::SOURCE_ID) {
@@ -379,14 +372,11 @@ impl AppSourceRegistry {
             reported.set("sessionCount", json!(row_sources.iter().filter(|row| **row == id).count()));
             reported.set("status", json!(status));
             reported.set("message", json!(if message.is_empty() { warning } else { message }));
-            reported.into()
+            reported.to_json()
         };
-        let entries = [
-            ("revision", json!(app_sources_revision(&sources)).into()),
-            ("sources", Lossless::Array(sources.iter().map(reported).collect())),
-            ("maxSources", json!(MAX_APP_SOURCES + self.fixed_sources.len()).into()),
-        ];
-        Lossless::Object(entries.into_iter().map(|(key, value)| (key.into(), value)).collect())
+        let reported: Value = sources.iter().map(reported).collect();
+        json!({ "revision": app_sources_revision(&sources), "sources": reported,
+            "maxSources": MAX_APP_SOURCES + self.fixed_sources.len() })
     }
 }
 
@@ -403,7 +393,7 @@ fn check_stores(sources: &[AppSource]) -> Result<(), SourceError> {
     if ids.iter().filter(|id| !FIXED_IDS.contains(&&***id)).count() > MAX_APP_SOURCES {
         return Err(invalid(format!("ASB supports up to {MAX_APP_SOURCES} profiles.")));
     }
-    let identities = sources.iter().map(|source| store_identity(&source.provider(), &source.units(key::DATA_DIR)));
+    let identities = sources.iter().map(|source| store_identity(&source.provider(), &source.data_dir()));
     if identities.collect::<io::Result<HashSet<_>>>()?.len() != sources.len() {
         return Err(invalid("This session store is already registered."));
     }

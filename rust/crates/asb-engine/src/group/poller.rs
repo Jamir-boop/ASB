@@ -5,7 +5,7 @@ use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::machine_group::{AddressOk, AsbVersion, Member, port_of, valid_addresses};
 use serde_json::Value;
 use tokio::task::spawn_local;
@@ -44,7 +44,7 @@ impl PeerMember {
             machine_id: member.machine_id.clone(),
             name: member.name.clone(),
             fingerprint: member.fingerprint.clone(),
-            addresses: member.addresses().to_value(),
+            addresses: member.addresses().clone(),
             port: member.port,
             version,
             can_update: false,
@@ -380,13 +380,11 @@ impl Poller {
         }
         member.can_update = value["canUpdate"] == true;
         member.update = update_of(&value["update"]);
-        let value = Lossless::from(value.clone());
-        member.version = Some(AsbVersion::of(Some(&value)));
+        member.version = Some(AsbVersion::of(value));
         // The addresses stay in memory only, until the saved entry of the member changes.
-        let addresses =
-            value.get("addresses").filter(|addresses| valid_addresses(Some(addresses), self.0.options.address_ok));
-        if let Some((addresses, port)) = addresses.zip(port_of(value.get("port"))) {
-            member.addresses = addresses.to_value();
+        let port = port_of(&value["port"]);
+        if let Some(port) = port.filter(|_| valid_addresses(&value["addresses"], self.0.options.address_ok)) {
+            member.addresses = value["addresses"].clone();
             member.port = port;
         }
         true

@@ -350,7 +350,7 @@ fn the_short_form_parser_accepts_only_host_app_id_and_never_reads_full_text_as_s
 fn the_scope_input_is_unambiguous_and_uses_the_effective_claude_default() {
     let home = "/home/u";
     let scope_input = |provider: &str, data_dir: &str, projects_dir: &str, home: &str| {
-        asb_core::references::scope_input(provider, &data_dir.into(), &projects_dir.into(), home)
+        asb_core::references::scope_input(provider, data_dir, projects_dir, home)
     };
     let inputs = [
         (SOURCE, "/a", "/b/c"),

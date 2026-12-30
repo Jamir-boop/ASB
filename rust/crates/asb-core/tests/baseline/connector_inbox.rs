@@ -6,12 +6,13 @@ use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use asb_core::connector::{
-    Field, INBOX_DROP_MS, LockWait, ack_inbox, connector_inbox_summary, connector_path, https_origin,
-    queue_inbox_message, read_config, read_inbox, remove_inbox,
+    INBOX_DROP_MS, LockWait, ack_inbox, connector_inbox_summary, connector_path, https_origin, queue_inbox_message,
+    read_config, read_inbox, remove_inbox,
 };
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::platform::{Env, Platform};
 use asb_core::safe_file::set_file_time;
+use serde_json::Value;
 
 struct Clock(Cell<f64>);
 
@@ -46,14 +47,7 @@ fn send(
     clock.at(at);
     let now_ms = || clock.get();
     let sleep = || clock.tick();
-    queue_inbox_message(
-        root,
-        "work",
-        from.map(Field::Text),
-        Field::Text(text),
-        at,
-        LockWait { now_ms: &now_ms, sleep: &sleep, limit_ms: 2_000.0 },
-    )
+    queue_inbox_message(root, "work", from, text, at, LockWait { now_ms: &now_ms, sleep: &sleep, limit_ms: 2_000.0 })
 }
 
 #[test]
@@ -65,11 +59,14 @@ fn inbox_keeps_order_normalizes_fields_and_never_reuses_an_acknowledged_id() {
     let wait = LockWait { now_ms: &now_ms, sleep: &sleep, limit_ms: 2_000.0 };
     assert!(read_inbox(&root, "work", 1.0).unwrap().0.is_empty());
     assert_eq!(send(&root, &clock, " a\r\nb\rc ", None, 1.0).unwrap(), 1.0);
+    // The bytes of the file are the ones of 2.0.0.
+    let saved = r#"{"schema":1,"nextId":2,"messages":[{"id":1,"atMs":1,"from":"PC session","text":"a\nb\nc"}]}"#;
+    assert_eq!(fs::read_to_string(root.join("work.json")).unwrap(), format!("{saved}\n"));
     send(&root, &clock, "two", Some(" my   session "), 2.0).unwrap();
     send(&root, &clock, "three", None, 3.0).unwrap();
     let (messages, _) = read_inbox(&root, "work", 4.0).unwrap();
-    assert_eq!(messages[0].text.to_string_lossy(), "a\nb\nc");
-    assert_eq!(messages[1].from.to_string_lossy(), "my session");
+    assert_eq!(messages[0].text, "a\nb\nc");
+    assert_eq!(messages[1].from, "my session");
     assert_eq!(ack_inbox(&root, "work", 2.0, 4.0, wait).unwrap(), (2, 1));
     assert_eq!(read_inbox(&root, "work", 4.0).unwrap().0[0].id, 3.0);
     assert_eq!(send(&root, &clock, "four", None, 5.0).unwrap(), 4.0);
@@ -89,8 +86,7 @@ fn invalid_input_leaves_the_inbox_intact() {
     for text in ["", &"𐐀".repeat(MAX_INBOX_TEXT + 1), "a\0b", "a\u{2028}b", "a\u{200b}b"] {
         assert!(send(&root, &clock, text, None, 1.0).is_err());
     }
-    assert!(queue_inbox_message(&root, "work", None, Field::NotString, 1.0, wait).is_err());
-    assert!(queue_inbox_message(&root, "../work", None, Field::Text("hello"), 1.0, wait).is_err());
+    assert!(queue_inbox_message(&root, "../work", None, "hello", 1.0, wait).is_err());
     assert!(remove_inbox(&root, "../work", wait).is_err());
     assert_eq!(fs::read(&file).unwrap(), before);
     let _ = fs::remove_dir_all(&root);
@@ -100,7 +96,18 @@ fn invalid_input_leaves_the_inbox_intact() {
 fn a_broken_inbox_is_not_replaced() {
     let root = dir();
     let file = root.join("work.json");
-    for raw in ["{", "{\"schema\":2}", "{\"schema\":1,\"nextId\":0,\"messages\":[]}"] {
+    let raws = [
+        "{",
+        r#"{"schema":2}"#,
+        r#"{"schema":1,"nextId":0,"messages":[]}"#,
+        r#"{"schema":1,"nextId":1,"messages":[],"more":1}"#,
+        r#"{"schema":1,"nextId":2,"messages":[{"id":1,"atMs":1,"from":"PC"}]}"#,
+        r#"{"schema":1,"nextId":2,"messages":[{"id":1,"atMs":1,"from":"PC","text":"a","more":1}]}"#,
+        r#"{"schema":1,"nextId":2,"messages":[{"id":2,"atMs":1,"from":"PC","text":"a"}]}"#,
+        r#"{"schema":1,"nextId":2,"messages":[{"id":1,"atMs":1.5,"from":"PC","text":"a"}]}"#,
+        r#"{"schema":1,"nextId":2,"messages":[{"id":1,"atMs":1,"from":"PC","text":" a"}]}"#,
+    ];
+    for raw in raws {
         fs::write(&file, raw).unwrap();
         let error = read_inbox(&root, "work", 1.0).unwrap_err();
         assert_eq!(error.message, "The inbox file of \"work\" is not valid.");
@@ -138,7 +145,7 @@ fn only_stale_locks_can_be_removed() {
         &root,
         "work",
         None,
-        Field::Text("busy"),
+        "busy",
         clock.get(),
         LockWait { now_ms: &now_ms, sleep: &sleep, limit_ms: 75.0 },
     )
@@ -167,7 +174,7 @@ fn a_stale_lock_that_another_sender_removes_first_is_no_error() {
     };
     let sleep = || steps.set(steps.get() + 1);
     let wait = LockWait { now_ms: &now_ms, sleep: &sleep, limit_ms: 2_000.0 };
-    queue_inbox_message(&root, "work", None, Field::Text("hello"), moment as f64, wait).unwrap();
+    queue_inbox_message(&root, "work", None, "hello", moment as f64, wait).unwrap();
     assert_eq!((times.get(), steps.get()), (3, 1));
     let _ = fs::remove_dir_all(&root);
 }
@@ -200,11 +207,8 @@ fn summary_lists_only_account_identity() {
     let _ = fs::remove_dir_all(&root);
 }
 
-fn summary_accounts(value: &Lossless) -> &[Lossless] {
-    match value.get("accounts") {
-        Some(Lossless::Array(items)) => items,
-        _ => &[],
-    }
+fn summary_accounts(value: &Value) -> &[Value] {
+    value["accounts"].as_array().unwrap()
 }
 
 #[test]
@@ -242,7 +246,7 @@ fn thirty_concurrent_sends_keep_all_messages_and_ids() {
             std::thread::Builder::new()
                 .spawn(move || {
                     let wait = LockWait::blocking(10_000.0);
-                    queue_inbox_message(&inbox, "work", None, Field::Text("hello"), js::now_ms() as f64, wait).unwrap()
+                    queue_inbox_message(&inbox, "work", None, "hello", js::now_ms() as f64, wait).unwrap()
                 })
                 .unwrap(),
         );
@@ -285,6 +289,6 @@ fn https_origin_and_config_accept_ipv4_mapped_ipv6() {
     let mut env = Env::default();
     env.insert("XDG_CONFIG_HOME".into(), root.join("config").to_str().unwrap().into());
     let loaded = read_config(&env, Platform::Linux, home).unwrap().unwrap();
-    assert_eq!(loaded.get("publicUrl"), Some(&Lossless::String(Units::from("https://[::ffff:7f00:1]"))));
+    assert_eq!(loaded["publicUrl"], "https://[::ffff:7f00:1]");
     let _ = fs::remove_dir_all(&root);
 }

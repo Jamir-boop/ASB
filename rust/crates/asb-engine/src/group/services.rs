@@ -60,7 +60,7 @@ pub trait GroupGateway {
 
 impl From<&Device> for PairedPhone {
     fn from(device: &Device) -> Self {
-        Self { id: device.id.clone(), name: (&*device.name).into(), token_hash: device.token_sha256.clone() }
+        Self { id: device.id.clone(), name: device.name.clone(), token_hash: device.token_sha256.clone() }
     }
 }
 

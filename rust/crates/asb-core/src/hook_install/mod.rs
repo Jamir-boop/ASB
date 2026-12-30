@@ -14,10 +14,9 @@ use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use indexmap::IndexMap;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
-use crate::js::{self, Lossless, Units};
+use crate::js;
 use crate::path;
 use crate::platform::{Env, Platform, env_text, home_dir};
 use crate::platform_paths::{env_path, find_executable_in};
@@ -127,20 +126,9 @@ fn resolved(folder: &str) -> String {
     path::resolve_here(folder).unwrap_or_else(|_| folder.to_owned())
 }
 
-fn is_object(value: &Lossless) -> bool {
-    matches!(value, Lossless::Object(_))
-}
-
-fn is_text(value: Option<&Lossless>, wanted: &str) -> bool {
-    matches!(value, Some(Lossless::String(text)) if *text == Units::from(wanted))
-}
-
 /// `value.hooks.PermissionRequest` of valid settings; empty when it is absent.
-fn permission_requests(value: Option<&Lossless>) -> &[Lossless] {
-    match value.and_then(|value| value.get("hooks")).and_then(|hooks| hooks.get("PermissionRequest")) {
-        Some(Lossless::Array(items)) => items,
-        _ => &[],
-    }
+fn permission_requests(value: Option<&Value>) -> &[Value] {
+    value.and_then(|value| value["hooks"]["PermissionRequest"].as_array()).map_or(&[], Vec::as_slice)
 }
 
 /// The settings file of one profile.
@@ -150,7 +138,7 @@ struct Target {
     /// The real file.
     file: PathBuf,
     /// The metadata and the value of the file at the read; `None` for no file.
-    before: Option<(Metadata, Lossless)>,
+    before: Option<(Metadata, Value)>,
 }
 
 /// `Err` has the state of a profile that cannot change.
@@ -179,7 +167,7 @@ fn read_settings(link: &Path) -> Option<Target> {
     let (info, value) = before?;
     let hooks = value.get("hooks");
     let requests = hooks.and_then(|hooks| hooks.get("PermissionRequest"));
-    let is_valid = hooks.is_none_or(is_object) && requests.is_none_or(|list| matches!(list, Lossless::Array(_)));
+    let is_valid = hooks.is_none_or(Value::is_object) && requests.is_none_or(Value::is_array);
     is_valid.then(|| Target { key: file.clone(), file, before: Some((info, value)) })
 }
 
@@ -188,7 +176,7 @@ struct JsonFile {
     /// The real file.
     file: PathBuf,
     /// The metadata and the value of the file at the read; `None` for no file.
-    before: Option<(Metadata, Lossless)>,
+    before: Option<(Metadata, Value)>,
 }
 
 /// `None` for a file that ASB does not change: no regular file, too large, no JSON object, or a dangling link.
@@ -202,16 +190,16 @@ fn read_json_file(link: &Path) -> Option<JsonFile> {
     if !info.is_file() || info.len() > MAX_SETTINGS_BYTES {
         return None;
     }
-    let value = Lossless::from(js::parse_strict(&read_text(&file).ok()?).ok()?);
-    is_object(&value).then(|| JsonFile { file, before: Some((info, value)) })
+    let value = js::parse_strict(&read_text(&file).ok()?).ok()?;
+    value.is_object().then(|| JsonFile { file, before: Some((info, value)) })
 }
 
 impl JsonFile {
-    fn value(&self) -> Option<&Lossless> {
+    fn value(&self) -> Option<&Value> {
         self.before.as_ref().map(|(_, value)| value)
     }
 
-    fn write(&self, next: &Lossless, before_rename: &dyn Fn(&Path) -> io::Result<()>) -> Result<(), WriteTargetError> {
+    fn write(&self, next: &Value, before_rename: &dyn Fn(&Path) -> io::Result<()>) -> Result<(), WriteTargetError> {
         write_target(&self.file, self.before.as_ref().map(|(info, _)| info), next, before_rename)
     }
 }
@@ -270,46 +258,37 @@ impl PermissionRequestHook {
         format!("{command}'{suffix}")
     }
 
-    fn is_ours(&self, hook: &Lossless) -> bool {
-        let ends = |command: &Units| {
-            let suffix = Units::from(self.suffix);
-            command.as_slice().ends_with(suffix.as_slice())
-        };
-        is_text(hook.get("type"), "command")
-            && matches!(hook.get("command"), Some(Lossless::String(text)) if ends(text))
+    fn is_ours(&self, hook: &Value) -> bool {
+        hook["type"] == "command" && hook["command"].as_str().is_some_and(|command| command.ends_with(self.suffix))
     }
 
     /// The hooks of an item that has one of ours.
-    fn hooks_with_ours<'a>(&self, item: &'a Lossless) -> Option<&'a [Lossless]> {
-        match item.get("hooks") {
-            Some(Lossless::Array(hooks)) if hooks.iter().any(|hook| self.is_ours(hook)) => Some(hooks),
-            _ => None,
-        }
+    fn hooks_with_ours<'a>(&self, item: &'a Value) -> Option<&'a Vec<Value>> {
+        item["hooks"].as_array().filter(|hooks| hooks.iter().any(|hook| self.is_ours(hook)))
     }
 
     /// The state of the settings; `None` for no file. With an empty command, each launcher counts.
-    pub fn hook_state(&self, value: Option<&Lossless>, command: &str, platform: Platform) -> &'static str {
+    pub fn hook_state(&self, value: Option<&Value>, command: &str, platform: Platform) -> &'static str {
         let items = permission_requests(value).iter();
         let mut found = items.flat_map(|item| {
-            let hooks = self.hooks_with_ours(item).unwrap_or_default().iter();
-            hooks.filter(|hook| self.is_ours(hook)).map(|hook| (hook, item.get("matcher")))
+            let hooks = self.hooks_with_ours(item).into_iter().flatten();
+            hooks.filter(|hook| self.is_ours(hook)).map(|hook| (hook, &item["matcher"]))
         });
         let Some((hook, matcher)) = found.next() else { return NOT_INSTALLED };
         let has_windows_fields = || {
             let fields = self.hook_fields(platform);
-            fields.is_empty()
-                || (hook.get("args").is_none() && fields.iter().all(|(key, wanted)| is_text(hook.get(key), wanted)))
+            fields.is_empty() || (hook.get("args").is_none() && fields.iter().all(|(key, wanted)| hook[key] == *wanted))
         };
         if found.next().is_some()
-            || hook.get("timeout") != Some(&Lossless::Number(self.timeout.into()))
-            || !(command.is_empty() || is_text(hook.get("command"), command))
+            || hook["timeout"].as_f64() != Some(self.timeout.into())
+            || !(command.is_empty() || hook["command"] == command)
             || !has_windows_fields()
         {
             return OTHER_LAUNCHER;
         }
-        if is_text(matcher, self.matcher) {
+        if matcher == self.matcher {
             INSTALLED
-        } else if self.questions_matcher.is_some_and(|wanted| is_text(matcher, wanted)) {
+        } else if self.questions_matcher.is_some_and(|wanted| matcher == wanted) {
             QUESTIONS_ONLY
         } else {
             OTHER_LAUNCHER
@@ -318,7 +297,7 @@ impl PermissionRequestHook {
 
     /// The items without our hooks, and the place of the first one; `None` when there is none. An item goes only when removing our hook makes its list
     /// empty.
-    fn without_ours(&self, value: Option<&Lossless>) -> Option<(Vec<Lossless>, usize)> {
+    fn without_ours(&self, value: Option<&Value>) -> Option<(Vec<Value>, usize)> {
         let mut next = Vec::new();
         let mut at = None;
         for item in permission_requests(value) {
@@ -329,44 +308,44 @@ impl PermissionRequestHook {
             at.get_or_insert(next.len());
             let kept: Vec<_> = hooks.iter().filter(|hook| !self.is_ours(hook)).cloned().collect();
             if !kept.is_empty() {
-                next.push(with_field(Some(item), "hooks", Lossless::Array(kept)));
+                next.push(with_field(Some(item), "hooks", kept.into()));
             }
         }
         Some((next, at?))
     }
 
     /// The settings with one entry of ours, in the place of the first old one.
-    pub fn installed_value(&self, value: Option<&Lossless>, command: &str, platform: Platform) -> Lossless {
+    pub fn installed_value(&self, value: Option<&Value>, command: &str, platform: Platform) -> Value {
         let mut hook = json!({ "type": "command", "command": command, "timeout": self.timeout });
         if let Some(hook) = hook.as_object_mut() {
             hook.extend(self.hook_fields(platform).iter().map(|(key, field)| ((*key).to_owned(), json!(field))));
         }
-        let entry = json!({ "matcher": self.matcher, "hooks": [hook] }).into();
+        let entry = json!({ "matcher": self.matcher, "hooks": [hook] });
         let (mut list, at) = self.without_ours(value).unwrap_or_else(|| {
             let list = permission_requests(value);
             (list.to_vec(), list.len())
         });
         list.insert(at, entry);
         let hooks = value.and_then(|value| value.get("hooks"));
-        with_field(value, "hooks", with_field(hooks, "PermissionRequest", Lossless::Array(list)))
+        with_field(value, "hooks", with_field(hooks, "PermissionRequest", list.into()))
     }
 
     /// The settings without our entries; `None` when there is none.
-    pub fn removed_value(&self, value: Option<&Lossless>) -> Option<Lossless> {
+    pub fn removed_value(&self, value: Option<&Value>) -> Option<Value> {
         let (list, _) = self.without_ours(value)?;
         let mut hooks = fields_of(value.and_then(|value| value.get("hooks")));
         if list.is_empty() {
-            hooks.shift_remove(&Units::from("PermissionRequest"));
+            hooks.shift_remove("PermissionRequest");
         } else {
-            hooks.insert(Units::from("PermissionRequest"), Lossless::Array(list));
+            hooks.insert("PermissionRequest".to_owned(), list.into());
         }
         let mut next = fields_of(value);
         if hooks.is_empty() {
-            next.shift_remove(&Units::from("hooks"));
+            next.shift_remove("hooks");
         } else {
-            next.insert(Units::from("hooks"), Lossless::Object(hooks));
+            next.insert("hooks".to_owned(), hooks.into());
         }
-        Some(Lossless::Object(next))
+        Some(next.into())
     }
 
     /// The state of each profile. With an empty launcher, each launcher counts.
@@ -411,7 +390,7 @@ impl PermissionRequestHook {
         &self,
         action: HookAction,
         file: &Path,
-        before: Option<(Metadata, Lossless)>,
+        before: Option<(Metadata, Value)>,
         command: &str,
         platform: Platform,
         before_rename: &dyn Fn(&Path) -> io::Result<()>,
@@ -430,16 +409,13 @@ impl PermissionRequestHook {
 }
 
 /// `{ ...value }`
-fn fields_of(value: Option<&Lossless>) -> IndexMap<Units, Lossless> {
-    match value {
-        Some(Lossless::Object(fields)) => fields.clone(),
-        _ => IndexMap::new(),
-    }
+fn fields_of(value: Option<&Value>) -> Map<String, Value> {
+    value.and_then(Value::as_object).cloned().unwrap_or_default()
 }
 
 /// `{ ...value, [key]: field }`: an old key keeps its place.
-fn with_field(value: Option<&Lossless>, key: &str, field: Lossless) -> Lossless {
+fn with_field(value: Option<&Value>, key: &str, field: Value) -> Value {
     let mut fields = fields_of(value);
-    fields.insert(Units::from(key), field);
-    Lossless::Object(fields)
+    fields.insert(key.to_owned(), field);
+    fields.into()
 }

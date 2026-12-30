@@ -141,8 +141,7 @@ impl Port {
             "phone" => {
                 let device = &step["device"];
                 let field = |name: &str| str(&device[name]).to_owned();
-                let phone =
-                    PairedPhone { id: field("id"), name: (&*field("name")).into(), token_hash: field("tokenSha256") };
+                let phone = PairedPhone { id: field("id"), name: field("name"), token_hash: field("tokenSha256") };
                 self.group.phone_paired(phone).await;
                 Value::Null
             }

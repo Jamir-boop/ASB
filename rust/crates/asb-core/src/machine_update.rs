@@ -5,10 +5,10 @@ use std::io::{self, Read, Write as _};
 use std::path::Path;
 
 use flate2::bufread::GzDecoder;
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::js::{self, Lossless, Units};
-use crate::machine_group::text_of;
+use crate::js;
 use crate::path;
 use crate::platform::{Env, Platform, env_text};
 use crate::platform_paths::state_dir;
@@ -16,17 +16,16 @@ use crate::runtime_text::{SystemCall as _, read_text, uninterrupted};
 use crate::safe_file::{close_file, create_private_dir};
 
 /// The object of a file with `schema: 1`; an empty one for another schema and for a file that ASB cannot read.
-pub fn read_update_file(file: &str) -> Lossless {
-    let value = read_text(file).ok().and_then(|text| js::parse_lossless(&text).ok());
-    let is_known = |value: &Lossless| value.get("schema") == Some(&Lossless::Number(1.0));
-    value.filter(is_known).unwrap_or_else(|| crate::machine_group::object([]))
+pub fn read_update_file(file: &str) -> Value {
+    let value = read_text(file).ok().and_then(|text| js::parse(&text).ok());
+    value.filter(|value| value["schema"] == 1).unwrap_or_else(|| json!({}))
 }
 
 /// Writes `{ schema: 1, ...value }`. The temporary file has a fixed name, and one that is there is written again and keeps its mode.
-pub fn write_update_file(file: &str, value: &Lossless) -> io::Result<()> {
-    let start = [(Units::from("schema"), Lossless::Number(1.0))];
-    let entries = if let Lossless::Object(entries) = value { entries.clone() } else { Default::default() };
-    let text = js::stringify_lossless(&Lossless::Object(start.into_iter().chain(entries).collect())) + "\n";
+pub fn write_update_file(file: &str, value: &Value) -> io::Result<()> {
+    let mut fields = Map::from_iter([("schema".to_owned(), json!(1))]);
+    fields.extend(value.as_object().cloned().unwrap_or_default());
+    let text = js::stringify(&fields) + "\n";
     replace_state_file(file, &format!("{file}.tmp"), text.as_bytes(), || Ok(()))
 }
 
@@ -64,11 +63,11 @@ fn state_file(directory: &str) -> String {
     path::join(&[directory, "state.json"])
 }
 
-pub fn read_update_state(directory: &str) -> Lossless {
+pub fn read_update_state(directory: &str) -> Value {
     read_update_file(&state_file(directory))
 }
 
-pub fn write_update_state(directory: &str, value: &Lossless) -> io::Result<()> {
+pub fn write_update_state(directory: &str, value: &Value) -> io::Result<()> {
     write_update_file(&state_file(directory), value)
 }
 
@@ -97,8 +96,8 @@ pub fn program_archive(system: &str) -> String {
 
 /// The SHA-256 of the archive of a system in the text of `PROGRAM_HASHES`.
 pub fn archive_hash(hashes: &[u8], system: &str) -> Option<String> {
-    let hashes = js::parse_lossless(&String::from_utf8_lossy(hashes)).ok()?;
-    text_of(hashes.get(system))
+    let hashes = js::parse(&String::from_utf8_lossy(hashes)).ok()?;
+    hashes[system].as_str().map(str::to_owned)
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {

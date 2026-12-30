@@ -3,7 +3,7 @@
 use std::fs;
 use std::sync::LazyLock;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::machine_group::*;
 use asb_core::platform::Platform;
 use serde_json::{Value, json};
@@ -69,7 +69,7 @@ fn without_self(mut group: Value) -> Value {
 }
 
 fn read(value: &Value, with_self: bool) -> Option<Group> {
-    Group::read(&value.clone().into(), with_self, valid_peer_address)
+    Group::read(value, with_self, valid_peer_address)
 }
 
 fn is_valid(value: &Value) -> bool {
@@ -118,7 +118,7 @@ fn group_validation_is_strict_about_keys_ids_names_addresses_and_self() {
         json!([{ "machineId": id("b"), "certFingerprint": "b".repeat(64), "removedBy": id("a"), "removedAtMs": 20 }]);
     let two = [member("a", "debian"), member("b", "debian")];
     assert!(is_valid(&group(json!({ "members": two, "removed": removed }))));
-    assert!(Group::read(&group(json!({})).into(), true, |_, _| false).is_none());
+    assert!(Group::read(&group(json!({})), true, |_, _| false).is_none());
 }
 
 #[test]
@@ -133,8 +133,7 @@ fn the_merge_is_a_union_where_the_older_entry_wins_and_tombstones_win_and_stay()
         "removed": [{ "machineId": id("c"), "certFingerprint": "c".repeat(64), "removedBy": id("b"), "removedAtMs": 40 }],
         "removedPhones": [{ "deviceId": "ba9876543210", "removedBy": id("b"), "removedAtMs": 40 }],
     })));
-    let names =
-        |group: &Group| -> Vec<String> { group.phones.iter().filter_map(|phone| text_of(phone.get("name"))).collect() };
+    let names = |group: &Group| -> Vec<Value> { group.phones.iter().map(|phone| phone["name"].clone()).collect() };
     let merged = local.merge(&read(&remote, false).unwrap());
     assert_eq!(merged.own, local.own);
     assert_eq!(member_names(&merged), ["debian", "homeLP-new"]);
@@ -147,7 +146,7 @@ fn the_merge_is_a_union_where_the_older_entry_wins_and_tombstones_win_and_stay()
     assert_eq!(member_names(&again), ["debian", "homeLP-new"]);
     assert_eq!([again.phones.len(), again.removed.len()], [1, 1]);
     assert_eq!(again.active_members().count(), 2);
-    assert!(again.active_phones().all(|phone| is_text(phone, "deviceId", "0123456789ab")));
+    assert!(again.active_phones().all(|phone| phone["deviceId"] == "0123456789ab"));
     // Another group changes nothing.
     let other = with(remote, json!({ "groupId": "f".repeat(16) }));
     assert_eq!(local.merge(&read(&other, false).unwrap()).to_json(), local.to_json());
@@ -164,9 +163,9 @@ fn two_machines_get_the_same_order_from_their_merges() {
     });
     let merged = one.merge(&two).to_json();
     assert_eq!(merged, two.merge(&one).to_json());
-    let ids: Vec<Lossless> = [2, 1, 3, 0].map(|index| phones[index].clone().into()).into();
-    let Some(Lossless::Array(phones)) = merged.get("phones") else { panic!("no phones") };
-    assert_eq!(phones.iter().map(|phone| phone.get("deviceId").unwrap().clone()).collect::<Vec<_>>(), ids);
+    let ids = [2, 1, 3, 0].map(|index| &phones[index]);
+    let merged = merged["phones"].as_array().unwrap();
+    assert_eq!(merged.iter().map(|phone| &phone["deviceId"]).collect::<Vec<_>>(), ids);
 }
 
 #[test]
@@ -191,7 +190,7 @@ fn the_merge_keeps_the_newest_256_tombstones_and_32_members() {
     let merged = read(&group(json!({})), true).unwrap().merge(&part(removed(0..150), members(0..20)));
     let merged = merged.merge(&part(removed(150..300), members(20..40)));
     assert_eq!(merged.removed.len(), 256);
-    assert_eq!(merged.removed[0].get("removedAtMs"), Some(&Lossless::Number(44.0)));
+    assert_eq!(merged.removed[0]["removedAtMs"], 44);
     assert_eq!(merged.members.len(), 32);
     assert_eq!(merged.members[0].name, "debian");
 }
@@ -209,7 +208,7 @@ fn group_json_saves_atomically_with_mode_0600_and_an_invalid_file_moves_to_group
     let load = || load_group(&file, valid_peer_address).unwrap();
     let loaded = load();
     assert!(loaded.group.is_none() && loaded.warning.is_empty());
-    save_group(&file, &group(json!({})).into()).unwrap();
+    save_group(&file, &group(json!({}))).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -217,7 +216,7 @@ fn group_json_saves_atomically_with_mode_0600_and_an_invalid_file_moves_to_group
         assert_eq!(crate::support::names(at(home, "config/asb")), ["group.json"]);
     }
     let loaded = load();
-    assert_eq!(js::stringify_lossless(&loaded.group.unwrap().to_json()), js::stringify(&group(json!({}))));
+    assert_eq!(js::stringify(&loaded.group.unwrap().to_json()), js::stringify(&group(json!({}))));
     assert_eq!(loaded.warning, "");
     fs::write(&file, group(json!({ "schema": 7 })).to_string()).unwrap();
     let loaded = load();
@@ -251,7 +250,7 @@ fn the_join_link_round_trips_and_rejects_other_keys_and_values() {
         json!([{ "kind": "lan", "address": "192.168.1.10" }, { "kind": "tailscale", "address": "100.100.1.2" }]);
     let values = JoinLink {
         group_id: "0123456789abcdef".into(),
-        addresses: addresses.into(),
+        addresses,
         port: 4630,
         fingerprint: "a".repeat(64),
         code: Invite::new(0).code,
@@ -292,7 +291,7 @@ fn the_join_link_round_trips_and_rejects_other_keys_and_values() {
         assert_eq!(JoinLink::parse(&bad, valid_peer_address), None, "{bad}");
     }
     let parsed = JoinLink::parse(&replace("a", "lan%3A127.0.0.2"), any_address).unwrap();
-    assert_eq!(parsed.addresses, json!([{ "kind": "lan", "address": "127.0.0.2" }]).into());
+    assert_eq!(parsed.addresses, json!([{ "kind": "lan", "address": "127.0.0.2" }]));
 }
 
 #[test]
@@ -302,14 +301,14 @@ fn group_settings_and_member_versions_ignore_invalid_fields() {
     each("settings", |case| {
         fs::write(group_settings_path(&file), str(&case[0])).unwrap();
         let settings = GroupSettings::load(&file);
-        vec![(js::stringify_lossless(&object(settings.entries())), str(&case[1]).to_owned())]
+        vec![(js::stringify(&settings.entries().collect::<Value>()), str(&case[1]).to_owned())]
     });
     each("versions", |case| {
         fs::write(member_versions_path(&file), str(&case[0])).unwrap();
         let versions = load_member_versions(&file);
         let version = versions.iter().find(|(machine_id, _)| *machine_id == id("b"));
         // The baseline gives a member no version fields when the file has none.
-        let version = version.map_or_else(|| "{}".into(), |(_, own)| js::stringify_lossless(&object(own.fields())));
+        let version = version.map_or_else(|| "{}".into(), |(_, own)| js::stringify(&own.fields()));
         vec![(version, str(&case[1]).to_owned())]
     });
 }
@@ -324,6 +323,6 @@ fn peer_ports_are_integer_numbers_in_the_unprivileged_range() {
         (json!(1234.5), None),
         (json!("1234"), None),
     ] {
-        assert_eq!(port_of(Some(&value.into())), expected);
+        assert_eq!(port_of(&value), expected);
     }
 }

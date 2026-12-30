@@ -7,6 +7,7 @@ use std::rc::Rc;
 use asb_core::js;
 use asb_core::limits::is_connector_device;
 use asb_core::local_http::exact_keys;
+use asb_core::machine_group::port_of;
 use asb_core::path;
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::config_dir;
@@ -31,11 +32,6 @@ pub fn phone_tls_dir(env: &Env, platform: Platform, home: &str) -> String {
 /// `Number.isSafeInteger(value) && value >= 0`
 fn time_of(value: &Value) -> Option<i64> {
     value.as_i64().filter(|time| (0..=MAX_SAFE_INTEGER).contains(time))
-}
-
-/// `validPort`: the port of a listener.
-pub fn port_of(value: &Value) -> Option<u16> {
-    time_of(value).and_then(|port| u16::try_from(port).ok()).filter(|port| *port >= 1024)
 }
 
 pub(super) fn is_hex(text: &str, length: usize) -> bool {

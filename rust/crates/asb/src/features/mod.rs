@@ -477,7 +477,7 @@ fn group_state(context: &FeatureContext) -> io::Result<Current> {
     let Some(group) = group.filter(js::truthy) else {
         return Ok(Current::new(State::Off, "Not in a group."));
     };
-    Ok(match Group::read(&group.into(), true, valid_peer_address).map(|group| group.active_members().count()) {
+    Ok(match Group::read(&group, true, valid_peer_address).map(|group| group.active_members().count()) {
         None => Current::new(State::Off, "group.json is not valid."),
         Some(1) => Current::new(State::On, "1 machine."),
         Some(count) => Current::new(State::On, format!("{count} machines.")),

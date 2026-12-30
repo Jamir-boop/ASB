@@ -23,7 +23,7 @@ const FINGERPRINT: &str = "0123456789abcdef0123456789abcdef0123456789abcdef01234
 fn link() -> String {
     let link = JoinLink {
         group_id: "0123456789abcdef".to_owned(),
-        addresses: json!([{ "kind": "lan", "address": "192.168.1.10" }]).into(),
+        addresses: json!([{ "kind": "lan", "address": "192.168.1.10" }]),
         port: 4630,
         fingerprint: FINGERPRINT.to_owned(),
         code: "A".repeat(27),

@@ -39,7 +39,7 @@ impl Profiles {
         let registry = Arc::new(AppSourceRegistry::new(&options).unwrap());
         let source = json!({ "provider": "codex", "label": "App second", "dataDir": home.at("second"), "launcher": home.at(LAUNCHER),
             "enabled": true });
-        registry.update(&source.into(), None).unwrap();
+        registry.update(&source, None).unwrap();
         let (sources, starts) = (registry.clone(), Arc::<Mutex<Vec<String>>>::default());
         let started = starts.clone();
         let world = World::of(home, TestClock::new(), Rc::default(), |_, options| {
@@ -218,7 +218,7 @@ fn an_extra_profile_without_a_launcher_retains_its_rows_but_cannot_use_the_defau
             edit.as_object_mut().unwrap().shift_remove("builtin");
             edit["launcher"] = launcher.into();
             edit["enabled"] = is_enabled.into();
-            profiles.registry.update(&edit.into(), None).map_err(|error| match error {
+            profiles.registry.update(&edit, None).map_err(|error| match error {
                 SourceError::Invalid(message) => message,
                 other => panic!("{other}"),
             })
@@ -256,8 +256,7 @@ fn a_save_during_the_scan_of_another_save_gives_each_client_its_own_revision() {
         .await;
         let client = world.client;
         let save = |revision: &str, label: &str| {
-            let codex = world.board_sources().iter().find(|source| source.id() == "codex").unwrap().to_json();
-            let mut codex = codex.to_value();
+            let mut codex = world.board_sources().iter().find(|source| source.id() == "codex").unwrap().to_json();
             codex.as_object_mut().unwrap().shift_remove("builtin");
             codex["label"] = label.into();
             let (revision, body) = (format!("\"{revision}\""), json!({ "source": codex }).to_string());
@@ -378,7 +377,7 @@ fn backend_source_events_invalidate_codex_and_claude_metadata_with_identical_fil
         let sources = world.board_sources();
         let agy =
             sources.iter().find(|source| !["codex", "claude-desktop-code"].contains(&source.id().as_str())).unwrap();
-        let mut agy = agy.to_json().to_value();
+        let mut agy = agy.to_json();
         agy.as_object_mut().unwrap().shift_remove("builtin");
         agy["label"] = "Changed".into();
         let (status, reply) = world.post("/api/sources", &json!({ "source": agy })).await;

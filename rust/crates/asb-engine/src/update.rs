@@ -264,22 +264,22 @@ impl MachineUpdate {
 
     async fn read_state(&self) -> Value {
         let directory = self.0.options.directory.clone();
-        blocking(move || read_update_state(&directory).to_value()).await
+        blocking(move || read_update_state(&directory)).await
     }
 
     async fn write_state(&self, value: Value) -> io::Result<()> {
         let directory = self.0.options.directory.clone();
-        blocking(move || write_update_state(&directory, &value.into())).await
+        blocking(move || write_update_state(&directory, &value)).await
     }
 
     async fn read_history(&self) -> Value {
         let file = self.0.history_file.clone();
-        blocking(move || read_update_file(&file).to_value()).await
+        blocking(move || read_update_file(&file)).await
     }
 
     async fn write_history(&self, value: Value) -> Result<(), HttpError> {
         let file = self.0.history_file.clone();
-        let written = blocking(move || write_update_file(&file, &value.into())).await;
+        let written = blocking(move || write_update_file(&file, &value)).await;
         written.map_err(|error| HttpError::new(500, error.to_string()))
     }
 

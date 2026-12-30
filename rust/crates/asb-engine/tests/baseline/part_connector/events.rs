@@ -582,7 +582,7 @@ fn an_event_has_the_sender_and_the_count_of_one_moment() {
         world.world.answer(move |_| {
             // Another process leaves a message while the gateway answers.
             let wait = LockWait::blocking(2_000.0);
-            queue_inbox_message(&inbox, "work", Some(Field::Text("Late")), Field::Text("x"), now.get(), wait).unwrap();
+            queue_inbox_message(&inbox, "work", Some("Late"), "x", now.get(), wait).unwrap();
             ok(json!({}))
         });
         world.message(&service, "work", "First");

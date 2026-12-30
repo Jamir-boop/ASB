@@ -117,7 +117,7 @@ mod system {
             "remove" => runtime::remove_file(file),
             "target" => {
                 let before = fs::symlink_metadata(file).ok();
-                let result = safe_file::write_target(file, before.as_ref(), &value.into(), |_| Ok(()));
+                let result = safe_file::write_target(file, before.as_ref(), &value, |_| Ok(()));
                 result.map_err(|error| match error {
                     safe_file::WriteTargetError::Io(error) => error,
                     error => panic!("{error}"),

@@ -7,9 +7,8 @@ mod registry;
 use std::fs;
 use std::io;
 
-use indexmap::IndexMap;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 pub use checks::{SourceError, validate_source_launcher};
@@ -19,7 +18,7 @@ use crate::claude::desktop::{default_claude_app_dir, default_claude_projects_dir
 use crate::codex::database::discover_codex_state_database;
 use crate::data_cache::path_signature;
 use crate::folder::{is_file, read_dir_sorted};
-use crate::js::{self, Lossless, Units};
+use crate::js;
 use crate::mcode::live::mcode_data_dir;
 use crate::path;
 use crate::pi::pi_sessions_dir;
@@ -67,48 +66,34 @@ mod key {
     pub const SOURCE_COUNT: &str = "sourceCount";
 }
 
-/// A source with the keys in the order of its file or request, because `sources.json`, `GET /api/sources`, and the kept loads have this order. A
-/// text of a file made by hand can have a lone surrogate, which the next save writes again.
+/// A source with the keys in the order of its file or request, because `sources.json`, `GET /api/sources`, and the kept loads have this order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppSource {
-    fields: IndexMap<Units, Lossless>,
+    fields: Map<String, Value>,
 }
 
 impl AppSource {
     /// A source with these fields and no check.
     pub fn from_fields(fields: &Value) -> Self {
-        match Lossless::from(fields.clone()) {
-            Lossless::Object(fields) => Self { fields },
-            _ => Self::default(),
-        }
+        Self { fields: fields.as_object().cloned().unwrap_or_default() }
     }
 
-    fn get(&self, key: &str) -> Option<&Lossless> {
-        self.fields.get(&Units::from(key))
+    fn get(&self, key: &str) -> Option<&Value> {
+        self.fields.get(key)
     }
 
     /// The text of a field; empty when it is absent.
-    pub fn units(&self, key: &str) -> Units {
-        match self.get(key) {
-            Some(Lossless::String(text)) => text.clone(),
-            _ => Units::from(""),
-        }
-    }
-
-    fn text(&self, key: &str) -> String {
-        match self.get(key) {
-            Some(Lossless::String(text)) => text.to_string_lossy(),
-            _ => String::new(),
-        }
+    pub fn text(&self, key: &str) -> String {
+        self.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
     }
 
     fn flag(&self, key: &str) -> bool {
-        self.get(key) == Some(&Lossless::Bool(true))
+        self.get(key) == Some(&Value::Bool(true))
     }
 
     /// A new field goes to the end, and an old one keeps its place, as in JavaScript.
-    fn set(&mut self, key: &str, value: impl Into<Lossless>) {
-        self.fields.insert(Units::from(key), value.into());
+    fn set(&mut self, key: &str, value: impl Into<Value>) {
+        self.fields.insert(key.to_owned(), value.into());
     }
 
     fn has(&self, key: &str) -> bool {
@@ -174,17 +159,17 @@ impl AppSource {
     }
 
     fn count(&self, key: &str) -> u32 {
-        if let Some(Lossless::Number(count)) = self.get(key) { *count as u32 } else { 0 }
+        self.get(key).and_then(Value::as_u64).unwrap_or_default() as u32
     }
 
-    pub fn to_json(&self) -> Lossless {
-        Lossless::Object(self.fields.clone())
+    pub fn to_json(&self) -> Value {
+        Value::Object(self.fields.clone())
     }
 
     /// The source for a session reader, after `number_app_sources`: a kept load of a reader ends when the color, the label, or the number of its
     /// source changes. A Claude source with no transcript folder has the one of `home`.
     pub fn reader_source(&self, home: &str) -> ReaderSource {
-        let (id, settings, data_dir) = (self.id(), js::stringify_lossless(&self.to_json()), self.data_dir());
+        let (id, settings, data_dir) = (self.id(), js::stringify(&self.fields), self.data_dir());
         if self.provider() != CLAUDE {
             return ReaderSource { id, settings, cache_scope: data_dir.clone(), data_dir, projects_dir: String::new() };
         }
@@ -194,12 +179,6 @@ impl AppSource {
             folder => path::resolve_here(&folder).unwrap_or(folder),
         };
         ReaderSource { id, settings, cache_scope: format!("{data_dir}\0{projects_dir}"), data_dir, projects_dir }
-    }
-}
-
-impl From<AppSource> for Lossless {
-    fn from(source: AppSource) -> Self {
-        Self::Object(source.fields)
     }
 }
 
@@ -277,9 +256,8 @@ pub fn default_app_sources(home: &str, env: &Env, platform: Platform) -> io::Res
 
 /// The sources with a color, a marker flag, and their number and count among the ones of their provider.
 pub fn number_app_sources(sources: &[AppSource]) -> Vec<AppSource> {
-    let providers: Vec<Option<&Lossless>> = sources.iter().map(|source| source.get(key::PROVIDER)).collect();
-    let count_in =
-        |providers: &[Option<&Lossless>], provider| providers.iter().filter(|item| **item == provider).count();
+    let providers: Vec<Option<&Value>> = sources.iter().map(|source| source.get(key::PROVIDER)).collect();
+    let count_in = |providers: &[Option<&Value>], provider| providers.iter().filter(|item| **item == provider).count();
     let numbered = |(index, source): (usize, &AppSource)| {
         let mut numbered = source.clone();
         let color = match source.has(key::COLOR) {
@@ -299,12 +277,11 @@ pub fn number_app_sources(sources: &[AppSource]) -> Vec<AppSource> {
 
 /// The hash of the settings of the sources: a save with another one than the client saw is refused.
 pub fn app_sources_revision(sources: &[AppSource]) -> String {
-    let settings_of = |source: &AppSource| {
-        let fields = SOURCE_FIELDS.iter().filter_map(|key| Some((Units::from(*key), source.get(key)?.clone())));
-        Lossless::Object(fields.collect())
+    let settings_of = |source: &AppSource| -> Value {
+        SOURCE_FIELDS.iter().filter_map(|key| Some((*key, source.get(key)?.clone()))).collect()
     };
-    let settings = Lossless::Array(number_app_sources(sources).iter().map(settings_of).collect());
-    let digest = Sha256::digest(js::stringify_lossless(&settings));
+    let settings: Value = number_app_sources(sources).iter().map(settings_of).collect();
+    let digest = Sha256::digest(js::stringify(&settings));
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -320,25 +297,21 @@ pub fn source_name(label: &str, id: &str) -> String {
 }
 
 /// What tells if two sources read the same store.
-pub fn store_identity(provider: &str, data_dir: &Units) -> io::Result<Units> {
-    // A folder that is not there keeps its lone surrogates: two of them are two stores.
-    let mut root = checks::resolve(data_dir)?;
-    if let Ok(real) = uninterrupted(|| fs::canonicalize(root.to_string_lossy())) {
-        root = Units::from(&*strip_windows_verbatim_path(&real.to_string_lossy()));
+pub fn store_identity(provider: &str, data_dir: &str) -> io::Result<String> {
+    let mut root = path::resolve_here(data_dir)?;
+    if let Ok(real) = uninterrupted(|| fs::canonicalize(&root)) {
+        root = strip_windows_verbatim_path(&real.to_string_lossy());
     }
     // Resolve the actual database too, so linked copies of one Codex store cannot be added twice.
     if provider == "codex" {
-        let database = discover_codex_state_database(&root.to_string_lossy());
+        let database = discover_codex_state_database(&root);
         if is_file(&database)
             && let Ok(info) = path_signature(&database)
         {
-            let file = format!("codex:{}:{}", info.dev, info.ino);
-            return Ok(Units::from(&*file));
+            return Ok(format!("codex:{}:{}", info.dev, info.ino));
         }
     }
-    let mut identity = Units::from(&*format!("{provider}:")).as_slice().to_vec();
-    identity.extend(root.as_slice());
-    Ok(Units::from(identity))
+    Ok(format!("{provider}:{root}"))
 }
 
 /// The check of the folder of a source before its load. A folder that is not there shows the source as missing.

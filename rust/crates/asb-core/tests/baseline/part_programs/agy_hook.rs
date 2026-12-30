@@ -10,7 +10,6 @@ use asb_core::hook_install::agy::{
     agy_home, agy_hook_entry, agy_hook_line, agy_hook_state, agy_hook_status, agy_hooks_file, agy_launcher,
     agy_settings_file, agy_title_entry, agy_title_state, change_agy_hook, change_agy_title, usable_launcher,
 };
-use asb_core::js::Lossless;
 use asb_core::platform::Platform::{self, Linux, Windows};
 use asb_core::safe_file::set_mode;
 use serde_json::{Value, json};
@@ -63,15 +62,15 @@ impl Home {
 }
 
 fn entry(launcher: &str) -> Value {
-    agy_hook_entry(launcher, Linux).to_value()
+    agy_hook_entry(launcher, Linux)
 }
 
 fn state(value: Value, launcher: &str, platform: Platform) -> &'static str {
-    agy_hook_state(Some(&Lossless::from(value)), launcher, platform)
+    agy_hook_state(Some(&value), launcher, platform)
 }
 
-fn title_state(entry: Lossless, launcher: &str, platform: Platform) -> &'static str {
-    agy_title_state(Some(&json!({ "title": entry.to_value() }).into()), launcher, platform)
+fn title_state(entry: Value, launcher: &str, platform: Platform) -> &'static str {
+    agy_title_state(Some(&json!({ "title": entry })), launcher, platform)
 }
 
 /// Runs the installed line of an event with this input: the exit code and the output.
@@ -248,7 +247,7 @@ fn agy_the_state_without_a_launcher_takes_the_launcher_of_the_entry() {
     assert_eq!(state(json!({ "made": "up" }), "", Linux), "not installed");
     let title = || agy_title_entry("/other/asb", Linux);
     assert_eq!((title_state(title(), "", Linux), title_state(title(), LAUNCHER, Linux)), ("installed", "other"));
-    assert_eq!(agy_title_state(Some(&json!({}).into()), LAUNCHER, Linux), "not installed");
+    assert_eq!(agy_title_state(Some(&json!({})), LAUNCHER, Linux), "not installed");
 }
 
 #[test]
@@ -299,7 +298,7 @@ fn agy_a_file_that_is_too_big_no_object_no_json_or_a_dangling_link_is_refused_wi
 fn agy_the_title_is_installed_kept_and_removed_and_a_title_of_the_owner_stays() {
     let home = Home::new();
     fs::create_dir_all(Path::new(&home.title).parent().unwrap()).unwrap();
-    let ours = agy_title_entry(LAUNCHER, Linux).to_value();
+    let ours = agy_title_entry(LAUNCHER, Linux);
     assert_eq!(home.title(Install), "installed");
     assert_eq!(read_json(&home.title), json!({ "title": ours }));
     assert_eq!(home.title(Install), "unchanged");
@@ -321,7 +320,7 @@ fn agy_the_windows_lines_entries_and_states_have_the_exact_cmd_forms() {
     for (event, neutral) in EVENTS {
         assert_eq!(agy_hook_line(WINDOWS_LAUNCHER, event, Windows), line(event, neutral));
     }
-    let asb = agy_hook_entry(WINDOWS_LAUNCHER, Windows).to_value();
+    let asb = agy_hook_entry(WINDOWS_LAUNCHER, Windows);
     let plain = |event: &str| json!([{ "type": "command", "command": line(event, "{}"), "timeout": 10 }]);
     for event in ["SessionStart", "PreInvocation", "Stop"] {
         assert_eq!(asb[event], plain(event));
@@ -330,7 +329,7 @@ fn agy_the_windows_lines_entries_and_states_have_the_exact_cmd_forms() {
     assert_eq!(asb["PreToolUse"][0]["hooks"][0]["command"], line("PreToolUse", EVENTS[0].1));
     let title = || agy_title_entry(WINDOWS_LAUNCHER, Windows);
     let command = format!("\"{WINDOWS_LAUNCHER}\" agent agy-title");
-    assert_eq!(title().to_value(), json!({ "type": "command", "command": command, "enabled": true }));
+    assert_eq!(title(), json!({ "type": "command", "command": command, "enabled": true }));
     let other = r"C:\other\asb.cmd";
     for (launcher, hook, title_is) in
         [("", "installed", "installed"), (WINDOWS_LAUNCHER, "installed", "installed"), (other, "changed", "other")]
@@ -365,8 +364,8 @@ fn doctor_distinguishes_custom_titles_from_broken_settings_and_suggests_a_missin
         ("{}".into(), "not installed", "info"),
         ("{".into(), "invalid settings", "warn"),
         (r#"{"title":"custom"}"#.into(), "other", "info"),
-        (json!({"title": agy_title_entry("/other/asb",Linux).to_value()}).to_string(), "other", "info"),
-        (json!({"title": agy_title_entry(LAUNCHER,Linux).to_value()}).to_string(), "installed", "ok"),
+        (json!({"title": agy_title_entry("/other/asb",Linux)}).to_string(), "other", "info"),
+        (json!({"title": agy_title_entry(LAUNCHER,Linux)}).to_string(), "installed", "ok"),
     ] {
         fs::write(&home.title, settings).unwrap();
         assert_eq!(agy_title_status(&home.title, LAUNCHER, Linux), status);

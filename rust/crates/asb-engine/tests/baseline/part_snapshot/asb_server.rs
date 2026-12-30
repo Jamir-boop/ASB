@@ -3,7 +3,6 @@
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 
-use asb_core::js::Lossless;
 use asb_core::sources::{AppSourceRegistry, RegistryOptions};
 use asb_engine::snapshot::{EventFields, Opens, Raise};
 use base64::Engine as _;
@@ -192,7 +191,7 @@ fn external_registry_edits_have_a_polling_fallback() {
         let options = RegistryOptions::new(home, &Env::new(), Platform::CURRENT);
         let registry = AppSourceRegistry::new(&RegistryOptions { discover_personal: false, ..options }).unwrap();
         let source = json!({ "provider": "codex", "label": "App second", "dataDir": second, "launcher": launcher, "enabled": true });
-        registry.update(&Lossless::from(source), None).unwrap();
+        registry.update(&source, None).unwrap();
         let file = registry.config_path().to_owned();
         // One row for the store of each profile that a person added.
         let engine = engine(move |now_ms| {

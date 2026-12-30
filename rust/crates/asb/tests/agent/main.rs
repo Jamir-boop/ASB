@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use asb_core::js::{Lossless, now_ms};
+use asb_core::js::now_ms;
 use asb_core::platform::{Env, Platform};
 use asb_core::safe_file::create_private_dir;
 use asb_core::sources::{AppSourceRegistry, RegistryOptions, SourceError, app_sources_revision};
@@ -107,7 +107,7 @@ impl Engine {
 
     fn source(&self, id: &str) -> Value {
         let source = self.registry.read().into_iter().find(|source| source.id() == id);
-        source.map_or(Value::Null, |source| source.to_json().to_value())
+        source.map_or(Value::Null, |source| source.to_json())
     }
 
     /// Changes a source as another client does.
@@ -115,11 +115,11 @@ impl Engine {
         let mut source = self.source(id);
         source.as_object_mut().unwrap().shift_remove("builtin");
         source[key] = value;
-        self.registry.update(&source.into(), None).unwrap();
+        self.registry.update(&source, None).unwrap();
     }
 
     fn sources(&self) -> Value {
-        self.registry.report(&[], &[]).to_value()
+        self.registry.report(&[], &[])
     }
 
     fn saved(&self, result: Result<String, SourceError>) -> (u16, Value) {
@@ -146,9 +146,7 @@ impl Engine {
                 (200, status)
             }
             ("GET", ["api", "sources"]) => (200, self.sources()),
-            ("POST", ["api", "sources"]) => {
-                self.saved(self.registry.update(&Lossless::from(asked.body["source"].clone()), revision))
-            }
+            ("POST", ["api", "sources"]) => self.saved(self.registry.update(&asked.body["source"], revision)),
             ("POST", ["api", "sources", id, "remove"]) => self.saved(self.registry.remove(id, revision)),
             _ => (404, json!({ "error": "Not found" })),
         }

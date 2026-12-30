@@ -251,7 +251,7 @@ impl Inner {
     fn inbox_summary(&self) -> impl Future<Output = Option<Value>> + use<> {
         let (env, platform) = (self.options.env.clone(), self.options.platform);
         let (home, now_ms) = (self.options.home.clone(), self.now() as f64);
-        let read = spawn_blocking(move || connector_inbox_summary(&env, platform, &home, now_ms).to_value());
+        let read = spawn_blocking(move || connector_inbox_summary(&env, platform, &home, now_ms));
         async { read.await.ok() }
     }
 

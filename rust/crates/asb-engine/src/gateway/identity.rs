@@ -71,7 +71,7 @@ impl ReferenceScopes {
     /// The arguments of `asb_core::references::scope_input`.
     pub fn tag(&self, provider: &str, data_dir: &str, projects_dir: &str, home: &str) -> String {
         let mut mac = Hmac::<Sha256>::new_from_slice(&self.0).expect("each key length is good");
-        mac.update(scope_input(provider, &data_dir.into(), &projects_dir.into(), home).as_bytes());
+        mac.update(scope_input(provider, data_dir, projects_dir, home).as_bytes());
         mac.finalize().into_bytes()[..16].iter().map(|byte| format!("{byte:02x}")).collect()
     }
 }

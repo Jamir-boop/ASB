@@ -1419,7 +1419,7 @@ impl Agy {
     }
 
     fn add_hook(&self) {
-        let hooks = js::stringify(&json!({ "asb": agy_hook_entry("/synthetic/asb", Platform::Linux).to_value() }));
+        let hooks = js::stringify(&json!({ "asb": agy_hook_entry("/synthetic/asb", Platform::Linux) }));
         write(self.f.at("home/.gemini/config/hooks.json"), hooks);
     }
 

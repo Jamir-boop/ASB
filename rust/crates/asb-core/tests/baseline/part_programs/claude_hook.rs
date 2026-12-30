@@ -7,7 +7,7 @@ use std::path::Path;
 
 use asb_core::hook_install::claude::{HOOK, HOOK_TIMEOUT, hook_targets};
 use asb_core::hook_install::{HookAction, HookResult, home_form, phone_hook_launcher, read_hook_targets};
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::platform::Platform;
 use asb_core::safe_file::set_mode;
 use serde_json::{Value, json};
@@ -130,8 +130,7 @@ fn install_on_an_empty_object_on_other_hooks_and_keys_and_on_an_old_entry_a_seco
 
 #[test]
 fn hook_state_for_the_new_entry_the_questions_only_entry_both_and_the_wrong_matcher_timeout_or_launcher() {
-    let state_with =
-        |command: &str, items: &[Value]| HOOK.hook_state(Some(&requests(items).into()), command, Platform::Linux);
+    let state_with = |command: &str, items: &[Value]| HOOK.hook_state(Some(&requests(items)), command, Platform::Linux);
     let state = |items: &[Value]| state_with(COMMAND, items);
     let changed = |item: Value, key: &str, value: Value| {
         let mut item = item;
@@ -160,10 +159,9 @@ fn hook_state_for_the_new_entry_the_questions_only_entry_both_and_the_wrong_matc
     let inside = with_hooks(&questions(), &[their_hook, question_hook]);
     assert_eq!(state(std::slice::from_ref(&inside)), "installed (questions only)");
     let kept = with_hooks(&inside, &[their_hook]);
-    let installed =
-        HOOK.installed_value(Some(&requests(&[bash(), inside.clone()]).into()), COMMAND, Platform::Linux).to_value();
+    let installed = HOOK.installed_value(Some(&requests(&[bash(), inside.clone()])), COMMAND, Platform::Linux);
     assert_eq!(installed, requests(&[bash(), entry(), kept.clone()]));
-    let removed = HOOK.removed_value(Some(&requests(&[bash(), inside, entry()]).into())).unwrap().to_value();
+    let removed = HOOK.removed_value(Some(&requests(&[bash(), inside, entry()]))).unwrap();
     assert_eq!(removed, requests(&[bash(), kept]));
 }
 
@@ -208,6 +206,7 @@ fn install_replaces_the_questions_only_entry_in_place_once_with_the_backup_and_t
 #[test]
 fn invalid_json_and_wrong_types_are_refused_the_file_and_the_dir_stay_as_they_are() {
     let home = tempfile::tempdir().unwrap();
+    let deep = format!("{{\"env\":{}{}}}", "[".repeat(128), "]".repeat(128));
     let texts = [
         "{bad",
         "[]",
@@ -219,8 +218,10 @@ fn invalid_json_and_wrong_types_are_refused_the_file_and_the_dir_stay_as_they_ar
         // No baseline case: a byte order mark, and a null list.
         "\u{feff}{}",
         "{\"hooks\":{\"PermissionRequest\":null}}",
-        // ASB cannot write half an emoji back.
+        // ASB cannot write these values back: half an emoji, a number above the range, and 128 levels.
         "{\"env\":\"\\ud83d\"}",
+        "{\"env\":1e400}",
+        &deep,
     ];
     for (index, text) in texts.into_iter().enumerate() {
         let config = target(&home, &format!("bad-{index}"), Some(text));
@@ -532,24 +533,19 @@ fn a_failed_write_gives_a_fixed_result() {
     }
 }
 
-/// No baseline test: the settings of the user keep their key order, their number forms, and half an emoji. JavaScript puts a key that is an integer
-/// first and rounds a large integer (kept from 1.26.0), and it writes bytes that are not UTF-8 as U+FFFD.
+/// No baseline test: the settings of the user keep their key order and their exact values.
 #[test]
-fn the_other_settings_keep_their_values_as_in_javascript() {
-    let value = js::parse_lossless(
-        r#"{"b":1.50,"7":"\ud83d","n":12345678901234567890,"hooks":{"z":-0,"1":[1e400]},"a":"\udc00é"}"#,
-    )
-    .unwrap();
+fn the_other_settings_keep_their_order_and_their_values() {
+    let value =
+        js::parse_strict(r#"{"b":1.50,"7":"é","n":12345678901234567890,"hooks":{"z":-1,"1":[1e3]},"a":"é"}"#).unwrap();
     let installed = HOOK.installed_value(Some(&value), "x agent claude-wait", LINUX);
     let entry = r#"{"matcher":"*","hooks":[{"type":"command","command":"x agent claude-wait","timeout":21600}]}"#;
+    let hooks = format!(r#"{{"z":-1,"1":[1000],"PermissionRequest":[{entry}]}}"#);
     assert_eq!(
-        js::stringify_lossless(&installed),
-        format!(
-            r#"{{"7":"\ud83d","b":1.5,"n":12345678901234567000,"hooks":{{"1":[null],"z":0,"PermissionRequest":[{entry}]}},"a":"\udc00é"}}"#
-        )
+        js::stringify(&installed),
+        format!(r#"{{"b":1.5,"7":"é","n":12345678901234567890,"hooks":{hooks},"a":"é"}}"#)
     );
-    let removed: Lossless = HOOK.removed_value(Some(&installed)).unwrap();
-    assert_eq!(js::stringify_lossless(&removed), js::stringify_lossless(&value));
+    assert_eq!(js::stringify(&HOOK.removed_value(Some(&installed)).unwrap()), js::stringify(&value));
     let home = tempfile::tempdir().unwrap();
     let config = target(&home, "bytes", None);
     fs::write(at(&config, "settings.json"), b"{\"a\":\"\xff\xe2\x82\"}").unwrap();

@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use asb_core::machine_group::{member_versions_path, object};
+use asb_core::machine_group::member_versions_path;
 
 use super::version::{UpdateState, UpdateStatus, newer_asb};
 use super::*;
@@ -23,7 +23,7 @@ fn newer() -> AsbVersion {
 }
 
 fn hello_of(version: &AsbVersion, extra: Value) -> Value {
-    with(&object(version.fields()).to_value(), extra)
+    with(&version.fields().into(), extra)
 }
 
 #[test]
@@ -286,7 +286,7 @@ fn an_offline_member_keeps_its_last_known_version_after_a_restart_and_a_removed_
         let first = Fleet::new(hellos, "").await.started().await;
         let file = member_versions_path(&first.world.file);
         let saved = || js::parse(&fs::read_to_string(&file).unwrap_or_default()).unwrap_or_default();
-        let version = |version: AsbVersion| object(version.fields()).to_value();
+        let version = |version: AsbVersion| Value::Object(version.fields());
         let both = json!({ "schema": 1, "members": { id("b"): version(newer()), id("c"): version(own()) } });
         until("the saved versions", || saved() == both).await;
         // The same versions write nothing.
@@ -429,7 +429,7 @@ fn saved_member_versions_ignore_invalid_machine_ids_and_malformed_lists() {
         (json!([]), vec![]),
         (Value::Null, vec![]),
     ] {
-        save_group(&member_versions_path(&file), &json!({"schema":1,"members":members}).into()).unwrap();
+        save_group(&member_versions_path(&file), &json!({"schema":1,"members":members})).unwrap();
         let ids: Vec<_> = load_member_versions(&file).into_iter().map(|(id, _)| id).collect();
         assert_eq!(ids, expected);
     }

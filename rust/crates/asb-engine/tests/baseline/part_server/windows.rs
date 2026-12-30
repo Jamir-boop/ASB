@@ -3,7 +3,7 @@
 use asb_core::local_http::DEFAULT_BODY_LIMIT;
 use std::path::Path;
 
-use asb_core::connector::{Field, LockWait, ack_inbox, connector_inbox_dir, queue_inbox_message};
+use asb_core::connector::{LockWait, ack_inbox, connector_inbox_dir, queue_inbox_message};
 
 use super::*;
 
@@ -320,7 +320,7 @@ fn the_connector_inbox_is_read_only_and_tells_the_board_of_each_message() {
         for step in 0..2 {
             let (folder, from) = (folder.clone(), if step == 0 { "PC" } else { "Laptop" });
             let queue = tokio::task::spawn_blocking(move || {
-                let (from, text) = (Some(Field::Text(from)), Field::Text("private"));
+                let (from, text) = (Some(from), "private");
                 let wait = LockWait::blocking(2000.0);
                 queue_inbox_message(Path::new(&folder), "work", from, text, NOW as f64 + step as f64, wait)
             });
@@ -382,7 +382,7 @@ fn the_end_of_the_last_window_stream_ends_the_inbox_watch_at_once() {
             engine.leave(client).await;
         }
         let queue = tokio::task::spawn_blocking(move || {
-            let (from, text) = (Some(Field::Text("PC")), Field::Text("private"));
+            let (from, text) = (Some("PC"), "private");
             queue_inbox_message(Path::new(&folder), "work", from, text, NOW as f64, LockWait::blocking(2000.0))
         });
         until("message", || queue.is_finished()).await;

@@ -238,10 +238,7 @@ fn the_registered_opencode_source_loads_from_its_fixed_folder_and_stays_off_when
     assert_eq!(fields(&board.threads[0], &names), json!(["ses_one", "ses_one", "opencode", "OpenCode", false, true]));
     let disabled: Vec<AppSource> = sources
         .iter()
-        .map(|source| {
-            let fields: Value = serde_json::from_str(&js::stringify_lossless(&source.to_json())).unwrap();
-            AppSource::from_fields(&with(&fields, json!({ "enabled": source.id() != "opencode" })))
-        })
+        .map(|source| AppSource::from_fields(&with(&source.to_json(), json!({ "enabled": source.id() != "opencode" }))))
         .collect();
     let board = scan(&disabled);
     assert_eq!((status_of(&board, "opencode"), board.threads.len()), ("disabled", 0));
@@ -483,7 +480,7 @@ fn session_messages_use_the_scoped_row_ids_of_a_non_builtin_source() {
     let home = home.path().to_str().unwrap();
     let mut sources = default_sources(home);
     let work = json!({ "id": "work", "label": "Work", "builtin": false, "launcher": "/bin/true", "dataDir": at(home, "work") });
-    sources.push(AppSource::from_fields(&with(&source("codex", home).to_json().to_value(), work)));
+    sources.push(AppSource::from_fields(&with(&source("codex", home).to_json(), work)));
     let work_dir = at(home, "work");
     let codex = FakeReader::new(move |source, _| {
         let messages = json!([{ "from": LOCAL_ID, "atMs": NOW - 2000 }]);

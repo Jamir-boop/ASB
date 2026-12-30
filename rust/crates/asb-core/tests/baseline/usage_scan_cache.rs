@@ -84,11 +84,8 @@ fn a_private_file_with_another_mode_or_behind_a_link_is_not_read() {
     assert_eq!(read(&at(&linked_folder, "rates.json")), None);
     let error = write_private_json(at(&linked_folder, "rates.json"), &json!([3]), Linux).unwrap_err();
     assert_eq!(error.to_string(), "The usage cache folder is not a folder of this user.");
-    // JSON of another program, with a lone surrogate.
-    let text = r#"{"a":"\ud83d","b":1}"#;
-    let value = asb_core::js::parse_lossless(text).unwrap();
-    let json = asb_core::js::stringify_lossless(&value);
-    write_private_file(&file, Linux, |handle| handle.write_all(json.as_bytes())).unwrap();
+    let text = r#"{"b":1,"a":"x"}"#;
+    write_private_file(&file, Linux, |handle| handle.write_all(text.as_bytes())).unwrap();
     assert_eq!(fs::read_to_string(&file).unwrap(), text);
 }
 

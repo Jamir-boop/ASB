@@ -352,7 +352,7 @@ fn a_kept_load_gets_the_new_label_color_and_number_of_its_source_and_goes_with_i
         board.threads.iter().filter(|row| row.text(key::PROVIDER) == "codex").map(|row| fields(row, &names)).collect()
     };
     watched.full();
-    let change = |source: &AppSource, extra: Value| AppSource::from_fields(&with(&source.to_json().to_value(), extra));
+    let change = |source: &AppSource, extra: Value| AppSource::from_fields(&with(&source.to_json(), extra));
     let [codex, claude] = &*watched.home.sources else { unreachable!() };
     let other = change(
         codex,
@@ -380,7 +380,7 @@ fn a_kept_load_gets_the_new_label_color_and_number_of_its_source_and_goes_with_i
 fn a_source_that_had_another_app_for_a_while_is_read_again() {
     let mut watched = Watched::new(1, 1);
     let claude = watched.home.sources[1].clone();
-    let change = |extra: Value| AppSource::from_fields(&with(&claude.to_json().to_value(), extra));
+    let change = |extra: Value| AppSource::from_fields(&with(&claude.to_json(), extra));
     for (other, wanted) in [(json!({ "provider": "codex" }), "working"), (json!({ "enabled": false }), "idle")] {
         fs::remove_file(watched.transcript(0)).unwrap();
         append(&watched.transcript(0), jsonl(&[prompt(NOW), success(NOW)]));
@@ -406,7 +406,7 @@ fn the_folder_of_a_source_that_had_another_app_for_a_while_is_checked_again() {
         let watch =
             WatchState { directories: vec![folder.clone()], recursive: vec![folder.clone()], ..WatchState::default() };
         let store = source("opencode", &folder);
-        let changed = AppSource::from_fields(&with(&store.to_json().to_value(), other));
+        let changed = AppSource::from_fields(&with(&store.to_json(), other));
         let status = |source: &AppSource| {
             let board = run(load_with(&loader, std::slice::from_ref(source), NOW, Some(&watch)));
             board.providers[0].status
@@ -464,9 +464,7 @@ fn two_stores_share_a_log_and_disabling_one_preserves_the_other() {
             home.sources
                 .iter()
                 .zip([("one", is_on), ("two", true)])
-                .map(|(source, (id, enabled))| {
-                    AppSource::from_fields(&with(&source.to_json().to_value(), extra(id, enabled)))
-                })
+                .map(|(source, (id, enabled))| AppSource::from_fields(&with(&source.to_json(), extra(id, enabled))))
                 .collect()
         };
         let (both, one) = (sources(true), sources(false));

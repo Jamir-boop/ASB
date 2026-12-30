@@ -902,9 +902,9 @@ fn agy_lines_say_if_agy_is_found_and_the_states_of_the_hook_and_the_title_and_sh
     fake.has_own_hook_readers = false;
     fake.set_env("ASB_INSTALLED_LAUNCHER", launcher);
     let folders = [".gemini/config", ".gemini/antigravity-cli"];
-    let own = json!({ "asb": agy_hook_entry(launcher, platform).to_value() }).to_string();
-    let changed = json!({ "asb": agy_hook_entry("/other/asb", platform).to_value() }).to_string();
-    let title = json!({ "title": agy_title_entry(launcher, platform).to_value() }).to_string();
+    let own = json!({ "asb": agy_hook_entry(launcher, platform) }).to_string();
+    let changed = json!({ "asb": agy_hook_entry("/other/asb", platform) }).to_string();
+    let title = json!({ "title": agy_title_entry(launcher, platform) }).to_string();
     let other = json!({ "title": { "type": "command", "command": "echo hi", "enabled": true } }).to_string();
     let rows = |fake: &Fake, hooks: &str, settings: &str| {
         for (folder, name, text) in [(folders[0], "hooks.json", hooks), (folders[1], "settings.json", settings)] {

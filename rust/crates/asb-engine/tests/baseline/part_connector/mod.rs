@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use asb_core::connector::{Field, LockWait, queue_inbox_message};
+use asb_core::connector::{LockWait, queue_inbox_message};
 use asb_core::js;
 use asb_core::platform::{Env, Platform};
 use asb_engine::connector::cli::{MainIo, main};
@@ -185,8 +185,7 @@ impl World {
     /// Leaves a message in an inbox, as `asb connector send` does.
     fn queue(&self, label: &str, from: &str, text: &str) {
         let wait = LockWait::blocking(2_000.0);
-        queue_inbox_message(&self.inbox(), label, Some(Field::Text(from)), Field::Text(text), self.now.get(), wait)
-            .unwrap();
+        queue_inbox_message(&self.inbox(), label, Some(from), text, self.now.get(), wait).unwrap();
     }
 
     async fn serve(&self, events: Option<EventsOptions>) -> Service {

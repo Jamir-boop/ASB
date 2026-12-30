@@ -5,14 +5,14 @@ use std::fs::DirBuilder;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{
     HookAction, INSTALLED, INVALID_SETTINGS, JsonFile, NOT_INSTALLED, REMOVED, UNCHANGED, fields_of,
     installed_launcher, phone_hook_launcher, read_json_file, real_path, with_field, write_result,
 };
 use crate::folder::is_folder;
-use crate::js::{Lossless, Units, stringify_lossless};
+use crate::js::stringify;
 use crate::path::{self, win32};
 use crate::platform::{Env, Platform, env_text, home_dir};
 use crate::platform_paths::find_executable;
@@ -88,7 +88,7 @@ pub fn agy_hook_line(launcher: &str, event: &str, platform: Platform) -> String 
     )
 }
 
-pub fn agy_hook_entry(launcher: &str, platform: Platform) -> Lossless {
+pub fn agy_hook_entry(launcher: &str, platform: Platform) -> Value {
     let hooks =
         |event| json!([{ "type": "command", "command": agy_hook_line(launcher, event, platform), "timeout": TIMEOUT }]);
     json!({
@@ -98,12 +98,11 @@ pub fn agy_hook_entry(launcher: &str, platform: Platform) -> Lossless {
         "PreToolUse": [{ "matcher": TOOL_MATCHER, "hooks": hooks("PreToolUse") }],
         "PostToolUse": [{ "matcher": TOOL_MATCHER, "hooks": hooks("PostToolUse") }],
     })
-    .into()
 }
 
-pub fn agy_title_entry(launcher: &str, platform: Platform) -> Lossless {
+pub fn agy_title_entry(launcher: &str, platform: Platform) -> Value {
     let quote = quote(platform);
-    json!({ "type": "command", "command": format!("{quote}{launcher}{quote} agent agy-title"), "enabled": true }).into()
+    json!({ "type": "command", "command": format!("{quote}{launcher}{quote} agent agy-title"), "enabled": true })
 }
 
 fn quote(platform: Platform) -> char {
@@ -120,40 +119,35 @@ fn launcher_in(command: &str, start: &str, end: impl Fn(&str) -> bool, platform:
 
 /// The state of the key `name`. Without a launcher (a doctor outside the installed asb), the launcher of the entry itself counts.
 fn state_of(
-    value: Option<&Lossless>,
+    value: Option<&Value>,
     name: &str,
     launcher: &str,
-    own_launcher: impl Fn(&Lossless) -> Option<String>,
-    entry_of: impl Fn(&str) -> Lossless,
+    own_launcher: impl Fn(&Value) -> Option<String>,
+    entry_of: impl Fn(&str) -> Value,
     other: &'static str,
 ) -> &'static str {
     let Some(entry) = value.and_then(|value| value.get(name)) else { return NOT_INSTALLED };
     let used = if launcher.is_empty() { own_launcher(entry) } else { Some(launcher.to_owned()) };
-    let is_ours = |used: String| stringify_lossless(entry) == stringify_lossless(&entry_of(&used));
+    let is_ours = |used: String| stringify(entry) == stringify(&entry_of(&used));
     if used.is_some_and(is_ours) { INSTALLED } else { other }
 }
 
-pub fn agy_hook_state(value: Option<&Lossless>, launcher: &str, platform: Platform) -> &'static str {
+pub fn agy_hook_state(value: Option<&Value>, launcher: &str, platform: Platform) -> &'static str {
     let start = if platform.is_windows() { "" } else { "out=$(timeout 5 " };
-    let own_launcher = |entry: &Lossless| {
-        let command = first(first_hook(entry.get("SessionStart")?)?)?;
-        launcher_in(&command, start, |rest| rest.starts_with(" agent agy-hook "), platform)
+    let own_launcher = |entry: &Value| {
+        launcher_in(
+            entry["SessionStart"][0]["command"].as_str()?,
+            start,
+            |rest| rest.starts_with(" agent agy-hook "),
+            platform,
+        )
     };
     state_of(value, "asb", launcher, own_launcher, |used| agy_hook_entry(used, platform), CHANGED)
 }
 
-/// `list[0]`
-fn first_hook(list: &Lossless) -> Option<&Lossless> {
-    if let Lossless::Array(items) = list { items.first() } else { None }
-}
-
-/// The text of `entry.command`.
-fn first(entry: &Lossless) -> Option<String> {
-    if let Some(Lossless::String(command)) = entry.get("command") { Some(command.to_string_lossy()) } else { None }
-}
-
-pub fn agy_title_state(value: Option<&Lossless>, launcher: &str, platform: Platform) -> &'static str {
-    let own_launcher = |entry: &Lossless| launcher_in(&first(entry)?, "", |rest| rest == " agent agy-title", platform);
+pub fn agy_title_state(value: Option<&Value>, launcher: &str, platform: Platform) -> &'static str {
+    let own_launcher =
+        |entry: &Value| launcher_in(entry["command"].as_str()?, "", |rest| rest == " agent agy-title", platform);
     state_of(value, "title", launcher, own_launcher, |used| agy_title_entry(used, platform), OTHER)
 }
 
@@ -234,10 +228,10 @@ pub fn change_agy_title(
 }
 
 /// The value without the key, when it has it.
-fn without(value: Option<&Lossless>, key: &str) -> Option<Lossless> {
+fn without(value: Option<&Value>, key: &str) -> Option<Value> {
     let mut fields = fields_of(value);
-    fields.shift_remove(&Units::from(key))?;
-    Some(Lossless::Object(fields))
+    fields.shift_remove(key)?;
+    Some(fields.into())
 }
 
 /// A line of `asb doctor`.

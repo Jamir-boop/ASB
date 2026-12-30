@@ -8,14 +8,18 @@ use std::time::Duration;
 
 use crate::connector_accounts::account_of;
 use crate::data_cache::mtime_ms;
-use crate::js::{self, Lossless, Units};
+use crate::js;
 use crate::platform::{Env, Platform};
 use crate::platform_paths::state_dir;
 use crate::process::error_code;
 use crate::runtime_text::{self, SystemCall as _};
+use crate::text::compact_inline_text;
+use indexmap::IndexSet;
 use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
-use super::config::{self, field};
+use super::config;
 use super::store::{make_private, metadata, write_exclusive};
 
 pub const MAX_INBOX_TEXT: usize = 8000;
@@ -27,15 +31,6 @@ const MAX_DATE_MS: f64 = 8_640_000_000_000_000.0;
 
 const FROM_ERROR: &str = "The sender name (from) needs 1 to 100 characters without control or format characters.";
 const TEXT_ERROR: &str = "Message text needs 1 to 8000 characters. Only tabs and line breaks can be control characters. No format characters.";
-
-/// A string, or a value that is not a string (`null`, a number). `None` is an absent `from`, which is `PC session`.
-#[derive(Clone, Copy)]
-pub enum Field<'a> {
-    Text(&'a str),
-    /// UTF-16 units, so a lone surrogate is saved as itself.
-    Units(&'a [u16]),
-    NotString,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InboxError {
@@ -58,14 +53,6 @@ impl std::fmt::Display for InboxError {
 
 impl std::error::Error for InboxError {}
 
-fn units_of(field: Field<'_>) -> Units {
-    match field {
-        Field::Text(text) => Units::from(text),
-        Field::Units(units) => Units::from(units.to_vec()),
-        Field::NotString => Units::from(Vec::new()),
-    }
-}
-
 fn failure(message: impl Into<String>) -> InboxError {
     InboxError { message: message.into(), code: String::new() }
 }
@@ -74,10 +61,10 @@ pub fn connector_inbox_dir(env: &Env, platform: Platform, home: &str) -> String 
     config::join(platform, &state_dir(env, platform, home), "connector-inbox")
 }
 
-fn bad_char(units: &[u16]) -> bool {
+pub(super) fn has_bad_char(text: &str) -> bool {
     static BAD: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"[\p{Cc}\p{Cf}\u{2028}\u{2029}]").expect("a constant pattern"));
-    BAD.is_match(&String::from_utf16_lossy(units))
+    BAD.is_match(text)
 }
 
 fn label_ok(label: &str) -> bool {
@@ -89,76 +76,18 @@ pub(crate) fn is_safe_integer(value: f64) -> bool {
     value.is_finite() && value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0
 }
 
-pub(super) fn code_points(units: &[u16]) -> usize {
-    char::decode_utf16(units.iter().copied()).count()
-}
-
-fn push_char(out: &mut Vec<u16>, char: char) {
-    let mut buf = [0; 2];
-    let written = char.encode_utf16(&mut buf);
-    out.extend_from_slice(written);
-}
-
-pub(super) fn collapse(units: &[u16]) -> Vec<u16> {
-    let mut out = Vec::with_capacity(units.len());
-    let mut in_space = false;
-    for item in char::decode_utf16(units.iter().copied()) {
-        match item {
-            Ok(char) if js::is_white_space(char) => {
-                if !in_space {
-                    out.push(u32::from(' ') as u16);
-                }
-                in_space = true;
-            }
-            Ok(char) => {
-                push_char(&mut out, char);
-                in_space = false;
-            }
-            Err(error) => {
-                out.push(error.unpaired_surrogate());
-                in_space = false;
-            }
-        }
-    }
-    out
-}
-
-fn newlines(units: &[u16]) -> Vec<u16> {
-    let mut out = Vec::with_capacity(units.len());
-    let mut at = 0;
-    while at < units.len() {
-        if units[at] == u32::from('\r') as u16 {
-            out.push(u32::from('\n') as u16);
-            at += 1;
-            if units.get(at) == Some(&(u32::from('\n') as u16)) {
-                at += 1;
-            }
-        } else {
-            out.push(units[at]);
-            at += 1;
-        }
-    }
-    out
-}
-
-/// `messageFields`. Units, so a lone surrogate still compares equal to the text that was saved.
-pub fn message_fields(from: Option<&[u16]>, text: Option<&[u16]>) -> Result<(Units, Units), InboxError> {
-    let from = Units::from(collapse(from.unwrap_or_default())).trim();
-    if from.is_empty() || code_points(from.as_slice()) > MAX_INBOX_FROM || bad_char(from.as_slice()) {
+/// The sender name and the text as the file has them.
+fn message_fields(from: &str, text: &str) -> Result<(String, String), InboxError> {
+    let from = compact_inline_text(from);
+    if !(1..=MAX_INBOX_FROM).contains(&from.chars().count()) || has_bad_char(&from) {
         return Err(failure(FROM_ERROR));
     }
-    let text = Units::from(newlines(text.unwrap_or_default())).trim();
-    let checked: Vec<u16> = text.as_slice().iter().copied().filter(|unit| !matches!(*unit, 9 | 10)).collect();
-    if text.is_empty() || code_points(text.as_slice()) > MAX_INBOX_TEXT || bad_char(&checked) {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text = js::trim(&text);
+    if !(1..=MAX_INBOX_TEXT).contains(&text.chars().count()) || has_bad_char(&text.replace(['\t', '\n'], "")) {
         return Err(failure(TEXT_ERROR));
     }
-    Ok((from, text))
-}
-
-pub fn fields_of(from: Field<'_>, text: Field<'_>) -> Result<(Units, Units), InboxError> {
-    let from = units_of(from);
-    let text = units_of(text);
-    message_fields(Some(from.as_slice()), Some(text.as_slice()))
+    Ok((from, text.to_owned()))
 }
 
 #[derive(Clone, Copy)]
@@ -256,101 +185,57 @@ pub fn with_lock<T>(
     result
 }
 
-#[derive(Clone)]
-struct Message {
-    id: f64,
-    at_ms: f64,
-    from: Units,
-    text: Units,
+/// One waiting message.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InboxMessage {
+    pub id: f64,
+    pub at_ms: f64,
+    pub from: String,
+    pub text: String,
 }
 
-struct Loaded {
-    value: Lossless,
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Inbox {
+    schema: u32,
     next_id: f64,
-    messages: Vec<Message>,
+    messages: Vec<InboxMessage>,
 }
 
-fn as_units(value: &Lossless) -> Option<&Units> {
-    match value {
-        Lossless::String(units) => Some(units),
-        _ => None,
-    }
-}
-
-fn as_number(value: &Lossless) -> Option<f64> {
-    match value {
-        Lossless::Number(value) => Some(*value),
-        _ => None,
-    }
-}
-
-fn object(entries: &[(&str, Lossless)]) -> Lossless {
-    Lossless::Object(entries.iter().map(|(key, value)| (Units::from(*key), value.clone())).collect())
-}
-
-fn empty_inbox() -> Lossless {
-    object(&[
-        ("schema", Lossless::Number(1.0)),
-        ("nextId", Lossless::Number(1.0)),
-        ("messages", Lossless::Array(Vec::new())),
-    ])
-}
-
-fn load(file: &Path, label: &str) -> Result<Loaded, InboxError> {
+fn load(file: &Path, label: &str) -> Result<Inbox, InboxError> {
     let raw = match runtime_text::read_text(file) {
         Ok(raw) => raw,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(Loaded { value: empty_inbox(), next_id: 1.0, messages: Vec::new() });
+            return Ok(Inbox { schema: 1, next_id: 1.0, messages: Vec::new() });
         }
         Err(error) => return Err(error.into()),
     };
-    parse_inbox(&raw).map_err(|_| failure(format!("The inbox file of \"{label}\" is not valid.")))
+    parse_inbox(&raw).ok_or_else(|| failure(format!("The inbox file of \"{label}\" is not valid.")))
 }
 
-fn parse_inbox(raw: &str) -> Result<Loaded, ()> {
-    let value = js::parse_lossless(raw).map_err(|_| ())?;
-    let Lossless::Object(map) = &value else { return Err(()) };
-    if map.len() != 3 || as_number(field(map, "schema").ok_or(())?).ok_or(())? != 1.0 {
-        return Err(());
-    }
-    let next_id = as_number(field(map, "nextId").ok_or(())?).ok_or(())?;
-    if !is_safe_integer(next_id) || next_id < 1.0 {
-        return Err(());
-    }
-    let Lossless::Array(items) = field(map, "messages").ok_or(())? else { return Err(()) };
-    if items.len() > MAX_INBOX_MESSAGES {
-        return Err(());
-    }
-    let mut messages = Vec::with_capacity(items.len());
+fn parse_inbox(raw: &str) -> Option<Inbox> {
+    let inbox: Inbox = serde_json::from_value(js::parse(raw).ok()?).ok()?;
     let mut previous = 0.0;
-    for message in items {
-        let Lossless::Object(fields) = message else { return Err(()) };
-        if fields.len() != 4 {
-            return Err(());
-        }
-        let id = as_number(field(fields, "id").ok_or(())?).ok_or(())?;
-        let at_ms = as_number(field(fields, "atMs").ok_or(())?).ok_or(())?;
-        let from = as_units(field(fields, "from").ok_or(())?).ok_or(())?;
-        let text = as_units(field(fields, "text").ok_or(())?).ok_or(())?;
-        let (clean_from, clean_text) = message_fields(Some(from.as_slice()), Some(text.as_slice())).map_err(|_| ())?;
-        if !is_safe_integer(id)
-            || id <= previous
-            || id >= next_id
-            || !is_safe_integer(at_ms)
-            || at_ms.abs() > MAX_DATE_MS
-            || clean_from != *from
-            || clean_text != *text
-        {
-            return Err(());
-        }
-        previous = id;
-        messages.push(Message { id, at_ms, from: from.clone(), text: text.clone() });
-    }
-    Ok(Loaded { value, next_id, messages })
+    let are_good = inbox.messages.iter().all(|InboxMessage { id, at_ms, from, text }| {
+        let is_next = *id > previous && *id < inbox.next_id;
+        previous = *id;
+        is_next
+            && is_safe_integer(*id)
+            && is_safe_integer(*at_ms)
+            && at_ms.abs() <= MAX_DATE_MS
+            && message_fields(from, text).is_ok_and(|fields| fields.0 == *from && fields.1 == *text)
+    });
+    let is_good = inbox.schema == 1
+        && is_safe_integer(inbox.next_id)
+        && inbox.next_id >= 1.0
+        && inbox.messages.len() <= MAX_INBOX_MESSAGES
+        && are_good;
+    is_good.then_some(inbox)
 }
 
-fn save(file: &Path, inbox: &Lossless) -> Result<(), InboxError> {
-    let text = format!("{}\n", js::stringify_lossless(inbox));
+fn save(file: &Path, inbox: &Inbox) -> Result<(), InboxError> {
+    let text = format!("{}\n", js::stringify(inbox));
     Ok(write_exclusive(file, text.as_bytes(), false)?)
 }
 
@@ -358,86 +243,52 @@ fn fresh(at_ms: f64, now_ms: f64) -> bool {
     now_ms - at_ms <= INBOX_DROP_MS
 }
 
-/// Leaves out each saved message that is not in `kept`, and adds the new one. The others stay as they are in the file.
-fn write_messages(value: &mut Lossless, kept: &[Message], new: Option<Lossless>) {
-    let Lossless::Object(map) = value else { return };
-    let Some(Lossless::Array(items)) = map.get_mut(&Units::from("messages")) else { return };
-    items.retain(|item| kept.iter().any(|message| item.get("id") == Some(&Lossless::Number(message.id))));
-    items.extend(new);
-}
-
 /// `from` absent (`None`) is `PC session`.
 pub fn queue_inbox_message(
     dir: &Path,
     label: &str,
-    from: Option<Field<'_>>,
-    text: Field<'_>,
+    from: Option<&str>,
+    text: &str,
     now_ms: f64,
     wait: LockWait<'_>,
 ) -> Result<f64, InboxError> {
-    let from = match from {
-        None => Units::from("PC session"),
-        Some(field) => units_of(field),
-    };
-    let text = units_of(text);
-    let (from, text) = message_fields(Some(from.as_slice()), Some(text.as_slice()))?;
+    let (from, text) = message_fields(from.unwrap_or("PC session"), text)?;
     with_lock(dir, label, wait, |file| {
-        let mut loaded = load(file, label)?;
-        loaded.messages.retain(|message| fresh(message.at_ms, now_ms));
-        let kept = &loaded.messages;
-        if kept.len() >= MAX_INBOX_MESSAGES {
+        let mut inbox = load(file, label)?;
+        inbox.messages.retain(|message| fresh(message.at_ms, now_ms));
+        if inbox.messages.len() >= MAX_INBOX_MESSAGES {
             return Err(failure(format!(
                 "The inbox of \"{label}\" is full ({MAX_INBOX_MESSAGES} messages). Wait until the account removes messages."
             )));
         }
-        if !is_safe_integer(loaded.next_id + 1.0) {
+        let id = inbox.next_id;
+        inbox.next_id += 1.0;
+        if !is_safe_integer(inbox.next_id) {
             return Err(failure("No more inbox message ids are available."));
         }
-        let id = loaded.next_id;
-        if let Lossless::Object(map) = &mut loaded.value {
-            map.insert(Units::from("nextId"), Lossless::Number(id + 1.0));
-        }
-        let new = object(&[
-            ("id", Lossless::Number(id)),
-            ("atMs", Lossless::Number(now_ms)),
-            ("from", Lossless::String(from)),
-            ("text", Lossless::String(text)),
-        ]);
-        write_messages(&mut loaded.value, kept, Some(new));
-        save(file, &loaded.value)?;
+        inbox.messages.push(InboxMessage { id, at_ms: now_ms, from, text });
+        save(file, &inbox)?;
         Ok(id)
     })
 }
 
-fn waiting(dir: &Path, label: &str, now_ms: f64) -> Result<Vec<Message>, InboxError> {
+fn waiting(dir: &Path, label: &str, now_ms: f64) -> Result<Vec<InboxMessage>, InboxError> {
     let file = inbox_file(dir, label)?;
     Ok(load(&file, label)?.messages.into_iter().filter(|message| fresh(message.at_ms, now_ms)).collect())
 }
 
-/// One waiting message. `from` and `text` keep a lone surrogate.
-#[derive(Clone, Debug, PartialEq)]
-pub struct InboxMessage {
-    pub id: f64,
-    pub at_ms: f64,
-    pub from: Units,
-    pub text: Units,
-}
-
-fn shown(message: &Message) -> InboxMessage {
-    InboxMessage { id: message.id, at_ms: message.at_ms, from: message.from.clone(), text: message.text.clone() }
-}
-
 pub fn read_inbox(dir: &Path, label: &str, now_ms: f64) -> Result<(Vec<InboxMessage>, usize), InboxError> {
-    let waiting = waiting(dir, label, now_ms)?;
+    let mut waiting = waiting(dir, label, now_ms)?;
     let more = waiting.len().saturating_sub(INBOX_PAGE_SIZE);
-    Ok((waiting.iter().take(INBOX_PAGE_SIZE).map(shown).collect(), more))
+    waiting.truncate(INBOX_PAGE_SIZE);
+    Ok((waiting, more))
 }
 
 /// The newest waiting message and how many wait. It reads without the lock.
 pub fn inbox_tail(dir: &Path, label: &str, now_ms: f64) -> Result<(Option<InboxMessage>, usize), InboxError> {
-    let waiting = waiting(dir, label, now_ms)?;
+    let mut waiting = waiting(dir, label, now_ms)?;
     let count = waiting.len();
-    Ok((waiting.last().map(shown), count))
+    Ok((waiting.pop(), count))
 }
 
 pub fn ack_inbox(
@@ -451,16 +302,16 @@ pub fn ack_inbox(
         return Err(failure("through must be a safe integer of 0 or more."));
     }
     with_lock(dir, label, wait, |file| {
-        let mut loaded = load(file, label)?;
-        let active: Vec<Message> =
-            loaded.messages.iter().filter(|message| fresh(message.at_ms, now_ms)).cloned().collect();
-        let waiting: Vec<Message> = active.iter().filter(|message| message.id > through).cloned().collect();
-        let removed = active.len() - waiting.len();
-        if waiting.len() != loaded.messages.len() {
-            write_messages(&mut loaded.value, &waiting, None);
-            save(file, &loaded.value)?;
+        let mut inbox = load(file, label)?;
+        let saved = inbox.messages.len();
+        inbox.messages.retain(|message| fresh(message.at_ms, now_ms));
+        let active = inbox.messages.len();
+        inbox.messages.retain(|message| message.id > through);
+        let waiting = inbox.messages.len();
+        if waiting != saved {
+            save(file, &inbox)?;
         }
-        Ok((removed, waiting.len()))
+        Ok((active - waiting, waiting))
     })
 }
 
@@ -468,91 +319,37 @@ pub fn remove_inbox(dir: &Path, label: &str, wait: LockWait<'_>) -> Result<(), I
     with_lock(dir, label, wait, |file| Ok(runtime_text::remove_file(file)?))
 }
 
-fn truthy_entry(value: &Lossless) -> bool {
-    match value {
-        Lossless::Null | Lossless::Bool(false) => false,
-        Lossless::String(units) => !units.is_empty(),
-        Lossless::Number(number) => *number != 0.0 && !number.is_nan(),
-        Lossless::Bool(true) | Lossless::Array(_) | Lossless::Object(_) => true,
-    }
-}
-
 /// Labels, waiting counts, and sender names. No message text and no secret. A bad config or a bad inbox counts as none.
-pub fn connector_inbox_summary(env: &Env, platform: Platform, home: &str, now_ms: f64) -> Lossless {
-    let accounts = configured_accounts(env, platform, home);
+pub fn connector_inbox_summary(env: &Env, platform: Platform, home: &str, now_ms: f64) -> Value {
     let dir = connector_inbox_dir(env, platform, home);
-    let accounts: Vec<Lossless> = accounts
-        .into_iter()
-        .map(|(label, app, title)| {
-            let messages = waiting(Path::new(&dir), &label, now_ms).unwrap_or_default();
-            let mut ranked = messages.clone();
-            ranked.sort_by(|left, right| js_desc(right.at_ms, left.at_ms).then_with(|| js_desc(right.id, left.id)));
-            let mut from = Vec::new();
-            for message in &ranked {
-                if !from.iter().any(|name: &Units| name == &message.from) {
-                    from.push(message.from.clone());
-                }
-            }
-            from.truncate(5);
-            let account = account_of(&label, app.as_deref(), title.as_deref());
-            let number = |value: Option<f64>| value.map(Lossless::Number).unwrap_or(Lossless::Null);
-            object(&[
-                ("label", Lossless::String(Units::from(account.label.as_str()))),
-                ("app", Lossless::String(Units::from(account.app))),
-                ("appName", Lossless::String(Units::from(account.app_name))),
-                ("title", Lossless::String(Units::from(account.title.as_str()))),
-                ("waiting", Lossless::Number(messages.len() as f64)),
-                ("oldestAtMs", number(ranked.last().map(|message| message.at_ms))),
-                ("newestAtMs", number(ranked.first().map(|message| message.at_ms))),
-                ("from", Lossless::Array(from.into_iter().map(Lossless::String).collect())),
-            ])
-        })
-        .collect();
-    object(&[("accounts", Lossless::Array(accounts))])
-}
-
-/// `b - a` as the sort of the baseline does it, so a difference that is not exact stays in the same place.
-fn js_desc(left: f64, right: f64) -> std::cmp::Ordering {
-    let difference = left - right;
-    if difference < 0.0 {
-        std::cmp::Ordering::Less
-    } else if difference > 0.0 {
-        std::cmp::Ordering::Greater
-    } else {
-        std::cmp::Ordering::Equal
-    }
+    let accounts = configured_accounts(env, platform, home).into_iter().map(|(label, app, title)| {
+        let mut messages = waiting(Path::new(&dir), &label, now_ms).unwrap_or_default();
+        messages.sort_by(|left, right| right.at_ms.total_cmp(&left.at_ms).then(right.id.total_cmp(&left.id)));
+        let time_of = |message: Option<&InboxMessage>| message.map(|message| js::number(message.at_ms));
+        let from: IndexSet<&str> = messages.iter().map(|message| &*message.from).collect();
+        let account = account_of(&label, app.as_deref(), title.as_deref());
+        json!({ "label": account.label, "app": account.app, "appName": account.app_name, "title": account.title,
+            "waiting": messages.len(), "oldestAtMs": time_of(messages.last()), "newestAtMs": time_of(messages.first()),
+            "from": from.into_iter().take(5).collect::<Vec<_>>() })
+    });
+    json!({ "accounts": accounts.collect::<Vec<_>>() })
 }
 
 fn configured_accounts(env: &Env, platform: Platform, home: &str) -> Vec<(String, Option<String>, Option<String>)> {
     let file = config::connector_path(env, platform, home);
     // A missing file and a read error are both no accounts. The caller cannot tell them apart.
     let Ok(raw) = runtime_text::read_text(&file) else { return Vec::new() };
-    let Ok(value) = js::parse_lossless(&raw) else { return Vec::new() };
-    let Lossless::Object(map) = &value else { return Vec::new() };
-    if as_number(field(map, "schema").unwrap_or(&Lossless::Null)) == Some(1.0) {
+    let value = js::parse(&raw).unwrap_or_default();
+    if value["schema"] == 1 {
         return vec![("default".to_owned(), None, None)];
     }
-    if as_number(field(map, "schema").unwrap_or(&Lossless::Null)) != Some(2.0) {
-        return Vec::new();
-    }
-    let Some(Lossless::Object(entries)) = field(map, "connectors") else { return Vec::new() };
-    let mut labels: Vec<(String, Option<String>, Option<String>)> = entries
+    let Some(entries) = value["connectors"].as_object().filter(|_| value["schema"] == 2) else { return Vec::new() };
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    let mut accounts: Vec<_> = entries
         .iter()
-        .filter(|(_, entry)| truthy_entry(entry))
-        .filter_map(|(label, entry)| {
-            let label = label.to_string_lossy();
-            label_ok(&label).then(|| {
-                let (app, title) = entry_text(entry);
-                (label, app, title)
-            })
-        })
+        .filter(|(label, entry)| label_ok(label) && js::truthy(entry))
+        .map(|(label, entry)| (label.clone(), text(&entry["app"]), text(&entry["title"])))
         .collect();
-    labels.sort_by(|left, right| js::utf16_compare(&left.0, &right.0));
-    labels
-}
-
-fn entry_text(value: &Lossless) -> (Option<String>, Option<String>) {
-    let Lossless::Object(map) = value else { return (None, None) };
-    let text = |name: &str| field(map, name).and_then(as_units).map(|units| units.to_string_lossy());
-    (text("app"), text("title"))
+    accounts.sort();
+    accounts
 }

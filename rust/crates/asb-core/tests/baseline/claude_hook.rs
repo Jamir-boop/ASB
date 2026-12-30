@@ -4,14 +4,13 @@ use std::fs::{self, Metadata};
 use std::io::Write;
 use std::path::Path;
 
-use asb_core::js::Lossless;
 use asb_core::safe_file::{WriteTargetError, mode, set_mode, write_target};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::support::{at, names};
 
-fn value() -> Lossless {
-    json!({ "model": "made-up", "hooks": { "PermissionRequest": [] }, "list": [1, { "a": "é" }] }).into()
+fn value() -> Value {
+    json!({ "model": "made-up", "hooks": { "PermissionRequest": [] }, "list": [1, { "a": "é" }] })
 }
 fn file_mode(file: impl AsRef<Path>) -> u32 {
     mode(&fs::metadata(file).unwrap())
@@ -43,9 +42,9 @@ fn a_write_between_the_read_and_the_rename_changes_nothing_and_asks_for_a_new_ru
 fn the_other_settings_of_the_file_keep_their_bytes() {
     let config = tempfile::tempdir().unwrap();
     let file = at(&config, "settings.json");
-    let text = "{\n  \"env\": \"\u{fdd0} é\",\n  \"n\": 1.5\n}\n";
+    let text = "{\n  \"env\": \"\u{fdd0} é\",\n  \"n\": 1.5,\n  \"id\": 12345678901234567890\n}\n";
     fs::write(&file, text).unwrap();
-    let value = asb_core::js::parse_lossless(text).unwrap();
+    let value = asb_core::js::parse_strict(text).unwrap();
     write_target(&file, Some(&info(&file)), &value, |_| Ok(())).unwrap();
     assert_eq!(fs::read_to_string(&file).unwrap(), text);
 }

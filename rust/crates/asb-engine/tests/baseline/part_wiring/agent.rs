@@ -101,10 +101,10 @@ fn registry_of(home: &Home) -> Arc<AppSourceRegistry> {
 
 /// Gives the first source another label.
 fn rename(registry: &AppSourceRegistry, label: &str) {
-    let mut source = registry.read()[0].to_json().to_value();
+    let mut source = registry.read()[0].to_json();
     source.as_object_mut().unwrap().shift_remove("builtin");
     source["label"] = label.into();
-    registry.update(&source.into(), None).unwrap();
+    registry.update(&source, None).unwrap();
 }
 
 #[test]

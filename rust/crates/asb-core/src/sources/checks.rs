@@ -6,10 +6,10 @@ use std::io;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{AppSource, CLAUDE, PROVIDERS, SOURCE_FIELDS, default_source_color, key};
-use crate::js::{Lossless, Units};
+use crate::js;
 use crate::path;
 use crate::platform::Platform;
 use crate::platform_paths::executable_file;
@@ -64,54 +64,18 @@ pub(super) fn invalid(message: impl Into<String>) -> SourceError {
     SourceError::Invalid(message.into())
 }
 
-/// The text of a value that is a text.
-pub(super) fn text_of(value: Option<&Lossless>) -> Option<&Units> {
-    if let Some(Lossless::String(text)) = value { Some(text) } else { None }
-}
-
-/// U+0000 to U+001F and U+007F
-fn has_control_char(text: &Units) -> bool {
-    text.as_slice().iter().any(|unit| matches!(unit, 0..=0x1f | 0x7f))
-}
-
-/// `path.resolve(path)`, which keeps a lone surrogate.
-pub(super) fn resolve(path: &Units) -> io::Result<Units> {
-    if path.is_well_formed() {
-        return Ok(Units::from(&*path::resolve_here(&path.to_string_lossy())?));
-    }
-    // The rules of a path look only at ASCII characters, so a private character can stand for each surrogate. Both halves of a pair get one too: a
-    // real character of this range is then never taken for a stand-in.
-    const STAND_IN: u32 = 0x10_0000 - 0xd800;
-    let stand_in = |unit: &u16| {
-        let unit = u32::from(*unit);
-        char::from_u32(unit).or_else(|| char::from_u32(STAND_IN + unit)).unwrap_or(char::REPLACEMENT_CHARACTER)
+pub(super) fn absolute(path: &Value, field: &str) -> Result<String, SourceError> {
+    let is_good = |path: &&str| {
+        path::is_absolute(path) && !path.contains(|char: char| char.is_ascii_control()) && path.len() <= MAX_PATH_BYTES
     };
-    let text: String = path.as_slice().iter().map(stand_in).collect();
-    let mut units = Vec::new();
-    for char in path::resolve_here(&text)?.chars() {
-        match u32::from(char).wrapping_sub(STAND_IN) {
-            lone @ 0xd800..=0xdfff => units.push(lone as u16),
-            _ => units.extend(char.encode_utf16(&mut [0; 2]).iter()),
-        }
-    }
-    Ok(Units::from(units))
+    let good = path.as_str().filter(is_good).ok_or_else(|| {
+        invalid(format!("{field} must be an absolute local path with no control characters and at most 4096 bytes."))
+    })?;
+    Ok(path::resolve_here(good)?)
 }
 
-pub(super) fn absolute(value: Option<&Lossless>, field: &str) -> Result<Units, SourceError> {
-    let good = text_of(value).filter(|value| {
-        let text = value.to_string_lossy();
-        path::is_absolute(&text) && !has_control_char(value) && text.len() <= MAX_PATH_BYTES
-    });
-    let Some(good) = good else {
-        return Err(invalid(format!(
-            "{field} must be an absolute local path with no control characters and at most 4096 bytes."
-        )));
-    };
-    Ok(resolve(good)?)
-}
-
-fn valid_color(value: &Lossless) -> Result<String, SourceError> {
-    let color = text_of(Some(value)).map(Units::to_string_lossy).filter(|color| {
+fn valid_color(value: &Value) -> Result<String, SourceError> {
+    let color = value.as_str().filter(|color| {
         color.strip_prefix('#').is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
     });
     let color = color.ok_or_else(|| invalid("Color must use six hex digits, for example #8296b4."))?;
@@ -139,26 +103,24 @@ fn is_launcher_file(file: &str, platform: Platform) -> bool {
 }
 
 /// The launcher of a profile in its resolved form, or empty for none.
-pub fn validate_source_launcher(launcher: &Units, platform: Platform) -> Result<Units, SourceError> {
+pub fn validate_source_launcher(launcher: &str, platform: Platform) -> Result<String, SourceError> {
     if launcher.is_empty() {
-        return Ok(launcher.clone());
+        return Ok(String::new());
     }
-    let launcher = absolute(Some(&launcher.clone().into()), "Launcher")?;
-    let file = launcher.to_string_lossy();
-    if !is_launcher(path::basename(&file), platform) {
+    let launcher = absolute(&launcher.into(), "Launcher")?;
+    if !is_launcher(path::basename(&launcher), platform) {
         return Err(invalid("Select an installed ChatGPT, Codex, or Claude launcher."));
     }
-    if !is_launcher_file(&file, platform) {
+    if !is_launcher_file(&launcher, platform) {
         return Err(invalid("The app launcher must be an existing executable app file."));
     }
     Ok(launcher)
 }
 
 /// `^[a-z0-9][a-z0-9-]{0,79}$`
-fn is_source_id(id: &Units) -> bool {
-    let is_name = |unit: &u16| matches!(u8::try_from(*unit), Ok(b'a'..=b'z' | b'0'..=b'9'));
-    let id = id.as_slice();
-    (1..=80).contains(&id.len()) && is_name(&id[0]) && id.iter().all(|unit| is_name(unit) || *unit == u16::from(b'-'))
+fn is_source_id(id: &str) -> bool {
+    let is_name = |byte: u8| matches!(byte, b'a'..=b'z' | b'0'..=b'9');
+    (1..=80).contains(&id.len()) && !id.starts_with('-') && id.bytes().all(|byte| is_name(byte) || byte == b'-')
 }
 
 /// Where a source comes from.
@@ -171,47 +133,42 @@ pub(super) enum Check {
 }
 
 /// The label of a source with good fields.
-fn checked_fields(source: &Lossless, check: Check) -> Option<&Units> {
-    let Lossless::Object(fields) = source else { return None };
+fn checked_fields(source: &Value, check: Check) -> Option<&str> {
     let is_stored = check == Check::Stored;
-    let is_known = |name: &Units| {
-        let name = name.to_string_lossy();
-        SOURCE_FIELDS.contains(&&*name) || (is_stored && name == key::BUILTIN)
-    };
-    let is_provider = |provider: &Units| PROVIDERS.contains(&&*provider.to_string_lossy());
+    let is_known = |name: &String| SOURCE_FIELDS.contains(&&**name) || (is_stored && name == key::BUILTIN);
     let is_id = match source.get(key::ID) {
         None => !is_stored,
-        id => text_of(id).is_some_and(is_source_id),
+        Some(id) => id.as_str().is_some_and(is_source_id),
     };
-    let label = text_of(source.get(key::LABEL))?;
-    let is_good = fields.keys().all(is_known)
-        && text_of(source.get(key::PROVIDER)).is_some_and(is_provider)
-        && !label.trim().is_empty()
-        && label.len() <= MAX_LABEL
-        && !has_control_char(label)
-        && matches!(source.get(key::ENABLED), Some(Lossless::Bool(_)))
-        && matches!(source.get(key::LAUNCHER), Some(Lossless::String(_)))
-        && matches!(source.get(key::SHOW_MARKER), None | Some(Lossless::Bool(_)))
+    let label = source[key::LABEL].as_str()?;
+    let is_good = source.as_object()?.keys().all(is_known)
+        && source[key::PROVIDER].as_str().is_some_and(|provider| PROVIDERS.contains(&provider))
+        && !js::trim(label).is_empty()
+        && js::utf16_len(label) <= MAX_LABEL
+        && !label.contains(|char: char| char.is_ascii_control())
+        && source[key::ENABLED].is_boolean()
+        && source[key::LAUNCHER].is_string()
+        && source.get(key::SHOW_MARKER).is_none_or(Value::is_boolean)
         && is_id;
     is_good.then_some(label)
 }
 
 /// The source with its texts and paths in their saved form. The first failed check gives the error.
-pub(super) fn checked_source(source: &Lossless, check: Check) -> Result<AppSource, SourceError> {
-    let (Some(label), Lossless::Object(fields)) = (checked_fields(source, check), source) else {
-        return Err(invalid("Invalid profile fields."));
-    };
-    let data_dir = absolute(source.get(key::DATA_DIR), "Data folder")?;
-    let launcher = text_of(source.get(key::LAUNCHER)).cloned().unwrap_or_else(|| Units::from(""));
+pub(super) fn checked_source(source: &Value, check: Check) -> Result<AppSource, SourceError> {
+    let label = checked_fields(source, check).ok_or_else(|| invalid("Invalid profile fields."))?;
+    let data_dir = absolute(&source[key::DATA_DIR], "Data folder")?;
+    let launcher = &source[key::LAUNCHER];
     let launcher = match check {
-        Check::Request { check_launcher: true } => validate_source_launcher(&launcher, Platform::CURRENT)?,
-        _ if launcher.is_empty() => launcher,
-        _ => absolute(Some(&launcher.into()), "Launcher")?,
+        Check::Request { check_launcher: true } => {
+            validate_source_launcher(launcher.as_str().unwrap_or_default(), Platform::CURRENT)?
+        }
+        _ if launcher == "" => String::new(),
+        _ => absolute(launcher, "Launcher")?,
     };
-    if !launcher.is_empty() && !is_launcher_name(path::basename(&launcher.to_string_lossy())) {
+    if !launcher.is_empty() && !is_launcher_name(path::basename(&launcher)) {
         return Err(invalid("Invalid app launcher."));
     }
-    let is_claude = text_of(source.get(key::PROVIDER)).is_some_and(|provider| *provider == Units::from(CLAUDE));
+    let is_claude = source[key::PROVIDER] == CLAUDE;
     if source.get(key::PROJECTS_DIR).is_some() && !is_claude {
         return Err(invalid("Only Claude profiles have a transcript folder."));
     }
@@ -219,7 +176,7 @@ pub(super) fn checked_source(source: &Lossless, check: Check) -> Result<AppSourc
         if !is_claude {
             return Err(invalid("Only Claude profiles have a remote Claude setting."));
         }
-        if !text_of(Some(remote_claude)).is_some_and(|mode| REMOTE_CLAUDE.contains(&&*mode.to_string_lossy())) {
+        if !remote_claude.as_str().is_some_and(|mode| REMOTE_CLAUDE.contains(&mode)) {
             return Err(invalid(
                 "Remote Claude sessions must be Automatic, Through ASB, or Claude Remote Control only.",
             ));
@@ -228,13 +185,12 @@ pub(super) fn checked_source(source: &Lossless, check: Check) -> Result<AppSourc
     let color = match source.get(key::COLOR) {
         Some(color) => Some(valid_color(color)?),
         None if check == Check::Stored => {
-            let id = text_of(source.get(key::ID)).map(Units::to_string_lossy).unwrap_or_default();
-            Some(default_source_color(&id).to_owned())
+            Some(default_source_color(source[key::ID].as_str().unwrap_or_default()).to_owned())
         }
         None => None,
     };
-    let mut checked = AppSource { fields: fields.clone() };
-    checked.set(key::LABEL, label.trim());
+    let mut checked = AppSource::from_fields(source);
+    checked.set(key::LABEL, js::trim(label));
     checked.set(key::DATA_DIR, data_dir);
     checked.set(key::LAUNCHER, launcher);
     if let Some(color) = color {
@@ -244,7 +200,7 @@ pub(super) fn checked_source(source: &Lossless, check: Check) -> Result<AppSourc
         checked.set(key::SHOW_MARKER, json!(true));
     }
     if let Some(projects_dir) = source.get(key::PROJECTS_DIR) {
-        checked.set(key::PROJECTS_DIR, absolute(Some(projects_dir), "Transcript folder")?);
+        checked.set(key::PROJECTS_DIR, absolute(projects_dir, "Transcript folder")?);
     }
     Ok(checked)
 }

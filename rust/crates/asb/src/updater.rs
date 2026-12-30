@@ -530,7 +530,7 @@ pub fn run_update(plan: &UpdatePlan, tools: UpdaterTools<'_>) -> io::Result<bool
         "startedAtMs": started_at_ms,
         "error": error
     });
-    write_update_state(&plan.directory, &state.into())?;
+    write_update_state(&plan.directory, &state)?;
     if let Err(cause) = updater.finish(&boards, !error.is_empty()) {
         updater.log_error(&cause);
     }

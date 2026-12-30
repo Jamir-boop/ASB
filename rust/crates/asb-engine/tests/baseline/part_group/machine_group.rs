@@ -79,7 +79,7 @@ fn an_invite_after_a_port_or_address_change_saves_them_in_the_entry_of_this_mach
             machine.join(body, pin(letter)).await.unwrap()
         };
         // The first invite makes the group with the current values.
-        assert_eq!(values().await.addresses.to_value(), json!([lan("192.168.1.10")]));
+        assert_eq!(values().await.addresses, json!([lan("192.168.1.10")]));
         let first = world.saved_member("a");
         assert_eq!([&first["addresses"], &first["port"]], [&json!([lan("192.168.1.10")]), &json!(4630)]);
         // The same values save nothing.
@@ -92,7 +92,7 @@ fn an_invite_after_a_port_or_address_change_saves_them_in_the_entry_of_this_mach
         world.gateway.listens(network.clone(), 4700);
         world.changes.set(0);
         let link = values().await;
-        assert_eq!((link.addresses.to_value(), link.port, world.changes.get()), (network.clone(), 4700, 1));
+        assert_eq!((link.addresses, link.port, world.changes.get()), (network.clone(), 4700, 1));
         // The saved entry has the new values and keeps its time and author. The entry of the other member does not change.
         let saved = world.saved();
         let entry = |member: &Value| json!([member["name"], member["addresses"], member["port"], member["addedBy"]]);

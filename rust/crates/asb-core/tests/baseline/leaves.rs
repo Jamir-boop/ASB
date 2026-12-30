@@ -99,19 +99,8 @@ fn references_are_the_texts_of_the_baseline() {
         result.into()
     });
     each("scopeInput", |arguments| {
-        let [data_dir, projects_dir] = [1, 2].map(|index| str(&arguments[index]).into());
-        references::scope_input(str(&arguments[0]), &data_dir, &projects_dir, "/home/u").into()
-    });
-    each("scopeInputUnits", |arguments| {
-        let [data_dir, projects_dir] = [1, 2].map(|index| {
-            let unit = |unit: &Value| format!("\\u{:04x}", unit.as_u64().unwrap());
-            let text: String = arguments[index].as_array().unwrap().iter().map(unit).collect();
-            match js::parse_lossless(&format!("\"{text}\"")).unwrap() {
-                js::Lossless::String(units) => units,
-                other => panic!("{other:?}"),
-            }
-        });
-        references::scope_input(str(&arguments[0]), &data_dir, &projects_dir, "/home/u").into()
+        let [provider, data_dir, projects_dir] = [0, 1, 2].map(|index| str(&arguments[index]));
+        references::scope_input(provider, data_dir, projects_dir, "/home/u").into()
     });
 }
 

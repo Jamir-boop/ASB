@@ -127,7 +127,7 @@ fn the_state_is_written_again_and_a_delete_takes_read_only_files() {
     let directory = folder.path().join("update");
     let directory = directory.to_str().unwrap();
     for state in ["running", "failed"] {
-        write_update_state(directory, &json!({ "state": state }).into()).unwrap();
+        write_update_state(directory, &json!({ "state": state })).unwrap();
         let text = fs::read_to_string(format!(r"{directory}\state.json")).unwrap();
         assert_eq!(text, format!("{{\"schema\":1,\"state\":\"{state}\"}}\n"));
     }

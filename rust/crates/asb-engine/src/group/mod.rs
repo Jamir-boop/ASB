@@ -11,14 +11,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use asb_core::agy::screen::AGY_NO_FORM;
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::limits::MAX_ACTIVITY_BYTES;
 use asb_core::local_http::exact_keys;
 use asb_core::machine_group::{
     AddressOk, AsbVersion, Group, GroupSettings, Invite, JoinLink, LoadedGroup, MAX_MEMBERS, MAX_PHONES, Member,
-    MemberVersions, Own, is_text, join_addresses, load_group, load_member_versions, machine_id_of, network_text,
-    phone_value, port_of, port_of_text, removed_phone_value, removed_value, save_group, save_member_versions,
-    split_addresses, valid_addresses, valid_peer_address,
+    MemberVersions, Own, join_addresses, load_group, load_member_versions, machine_id_of, network_text, phone_value,
+    port_of, port_of_text, removed_phone_value, removed_value, save_group, save_member_versions, split_addresses,
+    valid_addresses, valid_peer_address,
 };
 use asb_core::names::{suggest_name, valid_name};
 use asb_core::phone_files::{ClaimedFile, FILE_MISSING, read_claimed_file, valid_file_id};
@@ -352,8 +352,7 @@ impl MachineGroup {
     /// Each hello tells the member the current network of this machine, so a member that cannot reach the old one learns the new one.
     async fn hello_query(&self) -> String {
         let Ok((addresses, port)) = self.network().await else { return String::new() };
-        let addresses = Lossless::from(addresses);
-        if port < 1024 || !valid_addresses(Some(&addresses), self.options().address_ok) {
+        if port < 1024 || !valid_addresses(&addresses, self.options().address_ok) {
             return String::new();
         }
         format!("?a={}&p={port}", encode_component(&join_addresses(&addresses)))
@@ -524,7 +523,7 @@ impl MachineGroup {
             // Only a changed saved entry replaces the addresses and port that the poller learned from a hello reply.
             let network = member.saved_network();
             if *saved != network {
-                (state.addresses, state.port) = (member.addresses().to_value(), member.port);
+                (state.addresses, state.port) = (member.addresses().clone(), member.port);
             }
             *saved = network;
             true
@@ -669,13 +668,13 @@ impl MachineGroup {
     async fn apply_group(&self, value: Value) -> Result<(), HttpError> {
         let address_ok = self.options().address_ok;
         let Some(group) = self.group_now() else { return Ok(()) };
-        let Some(remote) = Group::read(&value.into(), false, address_ok) else { return Ok(()) };
+        let Some(remote) = Group::read(&value, false, address_ok) else { return Ok(()) };
         let merged = group.merge(&remote);
         let fingerprint = self.tls().await?.fingerprint;
         if merged.own.as_ref().is_some_and(|own| merged.is_removed(&own.machine_id, &fingerprint)) {
             return self.removed().await;
         }
-        let text_of = |group: &Group| js::stringify(&group.to_json().to_value());
+        let text_of = |group: &Group| js::stringify(&group.to_json());
         if text_of(&merged) == text_of(&group) {
             return Ok(());
         }
@@ -700,7 +699,7 @@ impl MachineGroup {
         &self,
         has_phone: impl Fn(&str) -> bool,
         added_by: &str,
-    ) -> Result<Vec<Arc<Lossless>>, HttpError> {
+    ) -> Result<Vec<Arc<Value>>, HttpError> {
         let devices = self.gateway()?.devices().await?;
         let new = devices.iter().filter(|device| !has_phone(&device.id));
         Ok(new.map(|device| phone_value(device, added_by, self.now())).collect())
@@ -727,7 +726,7 @@ impl MachineGroup {
             add_fields(&mut named, own);
             let mut json = json!({ "groupId": group_id, "self": named, "networkEnabled": has_network });
             for (name, is_on) in settings.entries() {
-                json[name] = is_on.to_value();
+                json[name] = is_on.into();
             }
             json["members"] = members.into();
             json["phones"] = phones.into();
@@ -740,12 +739,8 @@ impl MachineGroup {
         };
         let own_id = group.own.as_ref().map(|own| own.machine_id.clone()).unwrap_or_default();
         let (members, entries) = group.active_members().map(|member| self.member_status(member, &own_id, &own)).unzip();
-        let phones = group.active_phones().map(|phone| {
-            let phone = phone.to_value();
-            json!({ "deviceId": phone["deviceId"], "name": phone["name"] })
-        });
-        let named = group.own_fields().into_iter().map(|(name, value)| (name, value.to_value())).collect();
-        let json = status(&group.group_id, named, own, entries, phones.collect());
+        let phones = group.active_phones().map(|phone| json!({ "deviceId": phone["deviceId"], "name": phone["name"] }));
+        let json = status(&group.group_id, group.own_json(), own, entries, phones.collect());
         Ok(GroupStatus { members, json })
     }
 
@@ -755,7 +750,7 @@ impl MachineGroup {
         let is_online = is_self || state.as_ref().is_some_and(|state| state.is_online);
         let last_ok_at_ms = if is_self { self.now() } else { state.as_ref().map_or(0, |state| state.last_ok_at_ms) };
         let addresses =
-            state.as_ref().map_or_else(|| member.addresses().to_value(), |state| state.member.addresses.clone());
+            state.as_ref().map_or_else(|| member.addresses().clone(), |state| state.member.addresses.clone());
         let mut json = json!({ "machineId": member.machine_id, "name": member.name, "online": is_online,
             "lastOkAtMs": last_ok_at_ms, "addresses": addresses, "isSelf": is_self });
         let fields = if is_self {
@@ -951,7 +946,7 @@ impl MachineGroup {
     pub fn member_phone_ready(&self, is_question: bool, was_seen: bool) -> bool {
         let Some(group) = self.group_now() else { return false };
         group.active_phones().any(|phone| {
-            let Some(poller) = phone.to_value()["addedBy"].as_str().and_then(|id| self.poller(id)) else {
+            let Some(poller) = phone["addedBy"].as_str().and_then(|id| self.poller(id)) else {
                 return false;
             };
             let state = poller.state();
@@ -1168,7 +1163,6 @@ impl MachineGroup {
     async fn make_invitation(&self) -> Result<Invitation, HttpError> {
         let address_ok = self.options().address_ok;
         let (addresses, port) = self.network().await?;
-        let addresses = Lossless::from(addresses);
         let fingerprint = self.tls().await?.fingerprint;
         let next = match self.group_now() {
             None => {
@@ -1242,7 +1236,7 @@ impl MachineGroup {
         }
         let wanted = if name.is_empty() { suggest_name(&self.options().host_name, []) } else { name };
         let body = json!({ "code": link.code, "name": wanted, "addresses": addresses, "port": port });
-        let their_addresses = address_list(&link.addresses.to_value());
+        let their_addresses = address_list(&link.addresses);
         let call = PeerCall::new(their_addresses, link.port, &link.fingerprint, "/peer/v1/join", own.clone());
         let reply = self.options().client.request(call.post(body)).await;
         let reply = reply.map_err(|_| HttpError::new(502, "The other machine did not answer."))?;
@@ -1360,7 +1354,7 @@ impl MachineGroup {
         };
         let is_caller = |member: &&Arc<Member>| member.fingerprint == caller && member.machine_id != own.machine_id;
         let member = group.active_members().find(is_caller).cloned();
-        let member = member.filter(|_| valid_addresses(Some(&addresses), address_ok));
+        let member = member.filter(|_| valid_addresses(&addresses, address_ok));
         let Some(member) = member.filter(|member| member.saved_network() != network_text(&addresses, port)) else {
             return Ok(());
         };
@@ -1383,11 +1377,11 @@ impl MachineGroup {
         let Some((group, own)) = saved.filter(|_| has_code) else {
             return Ok(error_reply(401, "This join code is not valid. Make a new invite."));
         };
-        if group.removed.iter().any(|item| is_text(item, "certFingerprint", caller)) {
+        if group.removed.iter().any(|item| item["certFingerprint"] == caller) {
             return Ok(error_reply(409, "This machine was removed. Reset its identity and join again."));
         }
         let reply = |group: &Group| {
-            let own_group = group.without_self().to_json().to_value();
+            let own_group = group.without_self().to_json();
             PeerReply::new(200, json!({ "groupId": group.group_id, "group": own_group }))
         };
         let active: Vec<&Arc<Member>> = group.active_members().collect();
@@ -1396,9 +1390,8 @@ impl MachineGroup {
             self.state_mut().invite = None;
             return Ok(reply(&group));
         }
-        let network = Lossless::from(json!({ "addresses": value["addresses"], "port": value["port"] }));
-        let port = port_of(network.get("port"));
-        let is_valid = valid_addresses(network.get("addresses"), self.options().address_ok);
+        let port = port_of(&value["port"]);
+        let is_valid = valid_addresses(&value["addresses"], self.options().address_ok);
         let Some(port) = port.filter(|_| is_valid) else {
             return Ok(error_reply(400, "Invalid join request."));
         };
@@ -1416,7 +1409,7 @@ impl MachineGroup {
         if active.len() >= MAX_MEMBERS {
             return Ok(error_reply(409, "The group is full."));
         }
-        let addresses = listening_json(&address_list(&value["addresses"])).into();
+        let addresses = listening_json(&address_list(&value["addresses"]));
         let member = Member::new(caller, name, addresses, port, &own.machine_id, self.now());
         let mut next = (*group).clone();
         next.members.retain(|item| item.machine_id != member.machine_id);
@@ -1447,7 +1440,7 @@ impl MachineGroup {
         let gateway = self.gateway()?;
         let has_phone = group.active_phones().next().is_some();
         let (can_answer, can_approve) = (gateway.answer_ready(), gateway.approve_ready());
-        let answers = can_answer && group.active_phones().any(|phone| is_text(phone, "addedBy", &own.machine_id));
+        let answers = can_answer && group.active_phones().any(|phone| phone["addedBy"] == own.machine_id);
         let answers = answers.then_some(PhoneAnswerFlags { can_approve, is_recent: can_approve && was_seen });
         // Contract P2b §0: this member's own switches and a paired phone in the group.
         let takes_messages = gateway.message_ready();
@@ -1622,8 +1615,9 @@ impl MachineGroup {
 
 /// `asbVersion`, `asbBuild`, `asbBuildAtMs`, `canUpdate`, and `update` of a machine.
 fn version_fields(version: &AsbVersion, can_update: bool, update: &UpdateStatus) -> Map<String, Value> {
-    let fields = version.fields().map(|(name, value)| (name.to_owned(), value.to_value()));
-    fields.into_iter().chain([("canUpdate".into(), can_update.into()), ("update".into(), update.to_json())]).collect()
+    let mut fields = version.fields();
+    fields.extend([("canUpdate".into(), can_update.into()), ("update".into(), update.to_json())]);
+    fields
 }
 
 /// Adds the fields to a JSON object.
@@ -1654,7 +1648,7 @@ fn has_member_chat(row: &Row) -> bool {
 }
 
 /// The group with one more tombstone of a machine.
-fn with_removed(group: &Group, tombstone: Arc<Lossless>) -> Group {
+fn with_removed(group: &Group, tombstone: Arc<Value>) -> Group {
     let mut change = group.without_self();
     change.removed.push(tombstone);
     group.merge(&change)
@@ -1692,7 +1686,7 @@ fn joined_group(
     if group["groupId"] != link.group_id {
         return Ok(None);
     }
-    Ok(Group::read(&group.clone().into(), false, address_ok).and_then(|group| {
+    Ok(Group::read(group, false, address_ok).and_then(|group| {
         let own = group.members.iter().find(|member| member.machine_id == own_id);
         let own = own.filter(|own| own.fingerprint == own_fingerprint)?;
         let has_inviter = group.active_members().any(|member| member.fingerprint == link.fingerprint);
@@ -1771,12 +1765,12 @@ impl PeerRoutes for MachineGroup {
 
     fn is_removed(&self, caller: &str) -> bool {
         let group = self.group_now();
-        group.is_some_and(|group| group.removed.iter().any(|item| is_text(item, "certFingerprint", caller)))
+        group.is_some_and(|group| group.removed.iter().any(|item| item["certFingerprint"] == caller))
     }
 
     fn phones(&self) -> Vec<GroupPhone> {
         let Some(group) = self.group_now() else { return Vec::new() };
-        let phone = |phone: Value| {
+        let phone = |phone: &Arc<Value>| {
             GroupPhone {
                 // A list or a number is the hash of no token.
                 token_hash: phone["tokenHash"].as_str().unwrap_or_default().to_owned(),
@@ -1784,7 +1778,7 @@ impl PeerRoutes for MachineGroup {
                 name: phone["name"].as_str().unwrap_or_default().to_owned(),
             }
         };
-        group.active_phones().map(|entry| phone(entry.to_value())).collect()
+        group.active_phones().map(phone).collect()
     }
 
     /// The phone hello lists the members, so a phone can change to another engine (plan 15.1).
@@ -1797,7 +1791,7 @@ impl PeerRoutes for MachineGroup {
             fingerprint: member.fingerprint.clone(),
             addresses: match self.poller(&member.machine_id) {
                 Some(poller) => poller.state().member.addresses.clone(),
-                None => member.addresses().to_value(),
+                None => member.addresses().clone(),
             },
         };
         group.active_members().map(engine).collect()
@@ -1823,7 +1817,7 @@ impl PeerRoutes for MachineGroup {
     }
 
     fn group(&self) -> Answer<Value> {
-        let group = self.group_now().map(|group| group.without_self().to_json().to_value());
+        let group = self.group_now().map(|group| group.without_self().to_json());
         Box::pin(async { group.ok_or_else(|| internal(NO_GROUP)) })
     }
 

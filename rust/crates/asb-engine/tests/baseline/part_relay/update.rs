@@ -435,7 +435,7 @@ fn the_package_request_names_the_system_of_this_machine() {
 fn save(updater: &Updater, state: &str, error: &str) {
     let state =
         json!({ "state": state, "build": build("b"), "from": build("a"), "startedAtMs": 1_000_000, "error": error });
-    write_update_state(&updater.directory, &state.into()).unwrap();
+    write_update_state(&updater.directory, &state).unwrap();
 }
 
 #[test]

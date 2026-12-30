@@ -299,7 +299,7 @@ fn agent_selects_sources_by_id_or_name_and_rejects_ambiguous_names() {
     assert_eq!(home.engine.source(id), Value::Null);
     // Settings saved before names existed can hold the same label twice, or a label that names the ID of another source.
     let old = |id: &str, label: &str| json!({ "id": id, "provider": "codex", "label": label, "dataDir": home.path(id), "launcher": home.path("bin/chatgpt-test"), "enabled": true });
-    let mut sources: Vec<_> = home.engine.registry.read().iter().map(|source| source.to_json().to_value()).collect();
+    let mut sources: Vec<_> = home.engine.registry.read().iter().map(|source| source.to_json()).collect();
     sources.retain(|source| source["provider"] != "mcode");
     for source in &mut sources {
         source.as_object_mut().unwrap().shift_remove("builtin");
@@ -365,7 +365,7 @@ fn agent_peers_lists_live_claude_registry_agents_by_app_instance_without_other_e
         with(&proxy, "projectsDir", home.path("claude-proxy/projects")),
     ];
     // Full settings from before mcode support stay valid and do not gain its fixed source.
-    let mut sources: Vec<_> = home.engine.registry.read().iter().map(|source| source.to_json().to_value()).collect();
+    let mut sources: Vec<_> = home.engine.registry.read().iter().map(|source| source.to_json()).collect();
     sources.retain(|source| source["provider"] != "mcode");
     sources.extend(additions);
     fs::create_dir_all(home.path("config/asb")).unwrap();

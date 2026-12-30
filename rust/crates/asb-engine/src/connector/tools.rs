@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-use asb_core::connector::{self, Field, INBOX_PAGE_SIZE, InboxError, InboxMessage, LockWait, MAX_INBOX_TEXT};
+use asb_core::connector::{self, INBOX_PAGE_SIZE, InboxError, InboxMessage, LockWait, MAX_INBOX_TEXT};
 use asb_core::connector_accounts::{ConnectorAccount, account_of};
 use asb_core::js;
 use asb_core::process::random_hex;
@@ -323,14 +323,7 @@ async fn message_account(input: &Value, context: &ToolEnv) -> Value {
     let inbox = context.inbox_dir.clone();
     let (target, message) = (account.to_owned(), message.to_owned());
     let queued = blocking(move || {
-        connector::queue_inbox_message(
-            &inbox,
-            &target,
-            Some(Field::Text(&from)),
-            Field::Text(&message),
-            real_now(),
-            LockWait::blocking(2000.0),
-        )
+        connector::queue_inbox_message(&inbox, &target, Some(&from), &message, real_now(), LockWait::blocking(2000.0))
     });
     match queued.await {
         Ok(id) => {
@@ -407,7 +400,7 @@ fn inbox_text(title: &str, label: &str, messages: &[InboxMessage], more: usize) 
     let Some(last) = messages.last() else { return head + "No messages." };
     let messages = messages.iter().map(|message| {
         let at = js::to_iso_string(message.at_ms).unwrap_or_else(|| "Invalid Date".into());
-        format!("#{} {at} from {}:\n{}", message.id, message.from.to_string_lossy(), message.text.to_string_lossy())
+        format!("#{} {at} from {}:\n{}", message.id, message.from, message.text)
     });
     let mut text = head + &messages.collect::<Vec<_>>().join("\n\n");
     if more > 0 {

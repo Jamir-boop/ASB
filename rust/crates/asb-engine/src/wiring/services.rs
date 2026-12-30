@@ -195,7 +195,7 @@ impl SourceActions for Switchboard {
                 let board = board.borrow();
                 (board.providers.clone(), board.threads.clone())
             };
-            spawn_blocking(move || registry.report(&providers, &rows).to_value()).await.map_err(internal)
+            spawn_blocking(move || registry.report(&providers, &rows)).await.map_err(internal)
         })
     }
 

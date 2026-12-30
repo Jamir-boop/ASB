@@ -4,12 +4,12 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use indexmap::IndexMap;
 use regex::Regex;
+use serde_json::{Value, json};
 use url::Url;
 
 use crate::connector_accounts::{check_connector_title, valid_connector_app};
-use crate::js::{self, Lossless, Units};
+use crate::js;
 use crate::path::{posix, win32};
 use crate::platform::{Env, Platform};
 use crate::platform_paths::config_dir;
@@ -78,134 +78,57 @@ pub(crate) fn valid_port(port: f64) -> bool {
     port.fract() == 0.0 && (1024.0..=65535.0).contains(&port)
 }
 
-fn lossy(units: &Units) -> String {
-    units.to_string_lossy()
-}
-
-fn text_of(value: &Lossless) -> Option<String> {
-    match value {
-        Lossless::String(units) => Some(lossy(units)),
-        _ => None,
-    }
-}
-
-fn number_of(value: &Lossless) -> Option<f64> {
-    match value {
-        Lossless::Number(value) => Some(*value),
-        _ => None,
-    }
-}
-
-fn record(value: &Lossless) -> Option<&IndexMap<Units, Lossless>> {
-    match value {
-        Lossless::Object(map) => Some(map),
-        _ => None,
-    }
-}
-
-pub(crate) fn field<'a>(map: &'a IndexMap<Units, Lossless>, name: &str) -> Option<&'a Lossless> {
-    map.get(&Units::from(name))
-}
-
-/// `String(value)`: what a pattern of the baseline tests. So a number, or a list with one text, passes as its text does.
-pub fn tested_text(value: Option<&Lossless>) -> String {
-    value.map_or("undefined".into(), |value| js::string_of(&value.to_value()).into_owned())
-}
-
 /// One pairing. `app` and `title` may be absent; `message` is `null` or a boolean.
-pub fn valid_entry(value: &Lossless) -> bool {
-    let Some(map) = record(value) else { return false };
-    let passes = |name: &str, test: &dyn Fn(&str) -> bool| test(&tested_text(field(map, name)));
-    if !(passes("deviceId", &|text| hex_ok(text, 12))
-        && passes("token", &token_ok)
-        && passes("secret", &token_ok)
-        && passes("fingerprint", &|text| hex_ok(text, 64)))
-    {
-        return false;
-    }
-    let optional = |name: &str, test: &dyn Fn(&str) -> bool| {
-        field(map, name).is_none_or(|value| text_of(value).is_some_and(|text| test(&text)))
-    };
-    let addresses_ok = match field(map, "addresses") {
-        Some(Lossless::Array(items)) if !items.is_empty() => {
-            items.iter().all(|item| matches!(item, Lossless::String(_)))
-        }
-        _ => false,
-    };
-    optional("app", &valid_connector_app)
+pub fn valid_entry(value: &Value) -> bool {
+    let is = |name: &str, test: &dyn Fn(&str) -> bool| value[name].as_str().is_some_and(test);
+    let optional = |name: &str, test: &dyn Fn(&str) -> bool| value.get(name).is_none() || is(name, test);
+    is("deviceId", &|text| hex_ok(text, 12))
+        && is("token", &token_ok)
+        && is("secret", &token_ok)
+        && is("fingerprint", &|text| hex_ok(text, 64))
+        && optional("app", &valid_connector_app)
         && optional("title", &|title| check_connector_title(title).is_some())
-        && field(map, "gatewayPort").and_then(number_of).is_some_and(valid_port)
-        && addresses_ok
-        && matches!(field(map, "message"), Some(Lossless::Null | Lossless::Bool(_)))
+        && value["gatewayPort"].as_f64().is_some_and(valid_port)
+        && value["addresses"].as_array().is_some_and(|items| !items.is_empty() && items.iter().all(Value::is_string))
+        && matches!(value.get("message"), Some(Value::Null | Value::Bool(_)))
 }
 
 /// Schema 2. Each secret and each device belongs to one label. A `publicUrl` must already be an origin; `null` is none.
-pub fn valid_config(value: &Lossless) -> bool {
-    let Some(map) = record(value) else { return false };
-    let public_url_ok = match field(map, "publicUrl") {
-        None | Some(Lossless::Null) => true,
-        Some(url) => text_of(url).is_some_and(|text| https_origin(&text).as_deref() == Some(text.as_str())),
-    };
-    let Some(Lossless::Object(entries)) = field(map, "connectors") else { return false };
-    if field(map, "schema").and_then(number_of) != Some(2.0)
-        || !field(map, "port").and_then(number_of).is_some_and(valid_port)
-        || !public_url_ok
-    {
-        return false;
-    }
-    for (label, entry) in entries {
-        if !label_ok(&lossy(label)) || !valid_entry(entry) {
-            return false;
-        }
-    }
-    // A `Set`: two lists are never the same value.
+pub fn valid_config(value: &Value) -> bool {
+    let public_url = &value["publicUrl"];
+    let Some(entries) = value["connectors"].as_object() else { return false };
     let is_unique = |name: &str| {
         let mut seen = HashSet::new();
-        entries.values().filter_map(|entry| entry.get(name)).all(|value| match value {
-            Lossless::Array(_) => true,
-            value => seen.insert(js::stringify_lossless(value)),
-        })
+        entries.values().all(|entry| seen.insert(entry[name].as_str()))
     };
-    is_unique("secret") && is_unique("deviceId")
-}
-
-fn object(entries: Vec<(&str, Lossless)>) -> Lossless {
-    Lossless::Object(entries.into_iter().map(|(key, value)| (Units::from(key), value)).collect())
+    value["schema"] == 2
+        && value["port"].as_f64().is_some_and(valid_port)
+        && (public_url.is_null() || public_url.as_str().is_some_and(|text| https_origin(text).as_deref() == Some(text)))
+        && entries.iter().all(|(label, entry)| label_ok(label) && valid_entry(entry))
+        && is_unique("secret")
+        && is_unique("deviceId")
 }
 
 /// A schema 1 file becomes the label `default` and keeps its secret. It never saved the message right, so that stays `null`.
-pub fn upgrade_config(value: Lossless) -> Lossless {
-    let Some(map) = record(&value) else { return value };
-    if field(map, "schema").and_then(number_of) != Some(1.0) {
+pub fn upgrade_config(value: Value) -> Value {
+    if value["schema"] != 1 {
         return value;
     }
-    let take = |name: &str| field(map, name).cloned().unwrap_or(Lossless::Null);
-    let entry = object(vec![
-        ("deviceId", take("deviceId")),
-        ("token", take("token")),
-        ("secret", take("secret")),
-        ("message", Lossless::Null),
-        ("addresses", take("addresses")),
-        ("gatewayPort", take("gatewayPort")),
-        ("fingerprint", take("fingerprint")),
-    ]);
-    object(vec![
-        ("schema", Lossless::Number(2.0)),
-        ("port", take("port")),
-        ("connectors", object(vec![("default", entry)])),
-    ])
+    let entry = json!({ "deviceId": value["deviceId"], "token": value["token"], "secret": value["secret"], "message": null,
+        "addresses": value["addresses"], "gatewayPort": value["gatewayPort"], "fingerprint": value["fingerprint"] });
+    json!({ "schema": 2, "port": value["port"], "connectors": { "default": entry } })
 }
 
 /// `None` when there is no file. A file that is there but not valid is an error, so no command writes over the secrets in it.
 /// The error names the file and never a part of it.
-pub fn read_config(env: &Env, platform: Platform, home: &str) -> Result<Option<Lossless>, ConfigError> {
+pub fn read_config(env: &Env, platform: Platform, home: &str) -> Result<Option<Value>, ConfigError> {
     let file = connector_path(env, platform, home);
     let raw = match runtime_text::read_text(&file) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(failure(format!("Cannot read {file}: {error}"))),
     };
-    let value = js::parse_lossless(&raw).map(upgrade_config).unwrap_or(Lossless::Null);
+    let value = js::parse(&raw).map(upgrade_config).unwrap_or_default();
     if !valid_config(&value) {
         return Err(failure(format!("{file} is not a valid connector file. Fix it or remove it.")));
     }
@@ -213,28 +136,19 @@ pub fn read_config(env: &Env, platform: Platform, home: &str) -> Result<Option<L
 }
 
 /// Pretty JSON, owner-only, through `<file>.<pid>.tmp`.
-pub fn write_config(file: &str, value: &Lossless) -> Result<(), ConfigError> {
+pub fn write_config(file: &str, value: &Value) -> Result<(), ConfigError> {
     let path = Path::new(file);
     let parent = path.parent().unwrap_or(Path::new("."));
     create_private_dir(parent).map_err(|error| failure(error.to_string()))?;
-    let text = format!("{}\n", js::stringify_pretty_lossless(value));
+    let text = format!("{}\n", js::stringify_pretty(value));
     write_exclusive(path, text.as_bytes(), true).map_err(|error| failure(error.to_string()))
 }
 
 /// The file stays while it holds a label or the public address, and goes when it holds neither.
-pub fn save_config(env: &Env, platform: Platform, home: &str, value: &Lossless) -> Result<(), ConfigError> {
+pub fn save_config(env: &Env, platform: Platform, home: &str, value: &Value) -> Result<(), ConfigError> {
     let file = connector_path(env, platform, home);
-    let map = record(value);
-    let connectors = map.and_then(|map| field(map, "connectors")).and_then(record);
-    let has_label = connectors.is_some_and(|entries| !entries.is_empty());
-    // `value.publicUrl`: a missing key, null, false, 0, and "" are not enough to keep the file.
-    let has_url = map.and_then(|map| field(map, "publicUrl")).is_some_and(|url| match url {
-        Lossless::Null | Lossless::Bool(false) => false,
-        Lossless::String(units) => !units.is_empty(),
-        Lossless::Number(number) => *number != 0.0 && !number.is_nan(),
-        Lossless::Bool(true) | Lossless::Array(_) | Lossless::Object(_) => true,
-    });
-    if has_label || has_url {
+    let has_label = value["connectors"].as_object().is_some_and(|entries| !entries.is_empty());
+    if has_label || js::truthy(&value["publicUrl"]) {
         write_config(&file, value)
     } else {
         runtime_text::remove_file(&file).map_err(|error| failure(error.to_string()))

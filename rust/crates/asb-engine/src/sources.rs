@@ -38,7 +38,7 @@ impl SourceRegistry {
         source: Value,
         expected_revision: Option<String>,
     ) -> impl Future<Output = Result<String, SourceError>> + use<> {
-        self.save(move |registry| registry.update(&source.into(), expected_revision.as_deref()))
+        self.save(move |registry| registry.update(&source, expected_revision.as_deref()))
     }
 
     /// Removes an added source, and gives the new revision.

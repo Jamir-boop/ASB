@@ -1045,7 +1045,7 @@ fn the_first_engine_after_an_update_installs_the_old_bridge_again_one_time() {
         let program = "#!/bin/sh\necho \"$*\" >> '<home>/calls'\nif [ \"$2\" = status ]; then /bin/cat '<home>/status.json'; fi\n";
         home.put("<home>/bridge.sh", program, NOW, 0o755);
         let saved = json!({ "state": "done", "build": build });
-        write_update_state(&home.at(".local/state/asb/update"), &saved.into()).unwrap();
+        write_update_state(&home.at(".local/state/asb/update"), &saved).unwrap();
         let installs = |home: &Home| -> Vec<String> {
             home.read("calls").lines().filter(|line| line.starts_with("bridge install")).map(str::to_owned).collect()
         };
