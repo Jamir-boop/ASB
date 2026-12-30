@@ -4,6 +4,7 @@
 
 use asb_core::activity::messages::Machine;
 use asb_core::agy::screen::AGY_NO_FORM;
+use asb_core::limits::{MAX_ACTIVITY_BYTES, MESSAGE_TEXT_LIMIT};
 use asb_core::machine_group::object;
 use asb_core::requests::REPLACED_ERROR;
 use asb_core::row::key;
@@ -673,14 +674,14 @@ fn the_activity_of_a_member_has_only_valid_fields_and_an_offline_member_keeps_it
         assert_eq!(ids(&first), ["m-1", "m-2"]);
         let kept = first.usage().sessions;
         assert_eq!((kept.len(), &*kept[0].id, &*kept[0].title), (1, "s-1", "Remote task"));
-        let request = ("/peer/v1/activity?period=7d".to_owned(), 5000, 16 * 1024 * 1024);
+        let request = ("/peer/v1/activity?period=7d".to_owned(), 5000, MAX_ACTIVITY_BYTES);
         assert_eq!(asked(), std::slice::from_ref(&request));
         // 30 s with no second request.
         world.advance(10_000);
         member().await;
         assert_eq!(asked(), []);
         is_up.set(false);
-        world.advance(30_000);
+        world.advance(ACTIVITY_KEEP_MS);
         let offline = member().await;
         assert_eq!(asked(), [request]);
         assert_eq!((offline.is_online, offline.last_report_at_ms, ids(&offline)), (false, NOW, ids(&first)));
@@ -699,7 +700,7 @@ fn a_message_record_of_a_member_keeps_only_a_valid_hash_label_and_text() {
         let record = ActivityReply::read(&value.into()).unwrap().messages[0].clone();
         json!([record.body.hash, record.label, record.body.text])
     };
-    let text = "😀".repeat(2001);
+    let text = "😀".repeat(MESSAGE_TEXT_LIMIT + 1);
     let good = json!({ "hash": "abcdef0123456789", "label": "beta-helper", "text": text, "privateField": "discard" });
     assert_eq!(read(good), json!(["abcdef0123456789", "beta-helper", text]));
     for hash in
@@ -710,7 +711,7 @@ fn a_message_record_of_a_member_keeps_only_a_valid_hash_label_and_text() {
     for label in [json!("x".repeat(121)), Value::Null, json!(7)] {
         assert_eq!(read(json!({ "label": label }))[1], "");
     }
-    for text in [json!("😀".repeat(2002)), Value::Null, json!(7)] {
+    for text in [json!("😀".repeat(MESSAGE_TEXT_LIMIT + 2)), Value::Null, json!(7)] {
         assert_eq!(read(json!({ "text": text }))[2], Value::Null);
     }
     assert_eq!(ActivityReply::read(&json!({ "messages": {} }).into()), None);

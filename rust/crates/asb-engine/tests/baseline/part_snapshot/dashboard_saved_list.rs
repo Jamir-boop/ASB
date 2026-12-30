@@ -5,6 +5,7 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 
 use asb_core::folder::read_dir_sorted;
 use asb_core::path::dirname;
+use asb_engine::saved_list::WRITE_MS;
 use tempfile::TempDir;
 use tokio::sync::Semaphore;
 
@@ -262,12 +263,12 @@ fn a_second_scan_with_the_same_list_writes_nothing_and_at_most_one_write_runs_in
             folder.saved()["savedAtMs"].as_i64().unwrap() - NOW
         };
         assert_eq!(saved_after(0).await, 0);
-        assert_eq!(saved_after(30_000).await, 0);
+        assert_eq!(saved_after(WRITE_MS as i64).await, 0);
         shown.borrow_mut()["threads"][0]["title"] = "Changed".into();
         // The scan with the same list wrote nothing, so it does not hold this one back.
-        assert_eq!(saved_after(1).await, 30_001);
+        assert_eq!(saved_after(1).await, WRITE_MS as i64 + 1);
         shown.borrow_mut()["threads"][0]["title"] = "Changed again".into();
-        assert_eq!(saved_after(29_999).await, 30_001);
+        assert_eq!(saved_after(WRITE_MS as i64 - 1).await, WRITE_MS as i64 + 1);
         assert_eq!(saved_after(1).await, 60_001);
     });
 }

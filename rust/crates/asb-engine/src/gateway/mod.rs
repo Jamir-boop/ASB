@@ -62,7 +62,7 @@ pub const PHONE_API_VERSION: i64 = 1;
 /// upload gets 60 s.
 const JSON_BODY_LIMIT: Duration = Duration::from_secs(15);
 const PROXY_LIMIT: Duration = Duration::from_secs(30);
-const ADDRESS_CHECK_PERIOD: Duration = Duration::from_secs(30);
+pub const ADDRESS_CHECK_PERIOD: Duration = Duration::from_secs(30);
 const PAIRING_MS: i64 = 600_000;
 const SEEN_SAVE_MS: i64 = 600_000;
 const FAILURE_WINDOW_MS: i64 = 60_000;

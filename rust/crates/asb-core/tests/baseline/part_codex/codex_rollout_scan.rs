@@ -1,5 +1,6 @@
 //! `test/codex-rollout-scan.test.mjs`. There is no case without zstd (decision D-09).
 
+use asb_core::codex::rollout::{DEFAULT_INITIAL_BYTES, DEFAULT_MAX_BYTES};
 use std::fs;
 use std::io::Write;
 use std::sync::Arc;
@@ -256,7 +257,7 @@ fn a_compressed_codex_log_larger_than_16_mib_gives_the_signals_of_its_whole_text
     let rollout_path = at(&folder, "large.jsonl");
     let mut file = fs::File::create(format!("{rollout_path}.zst")).unwrap();
     file.write_all(&compress(&text)).unwrap();
-    let actual = read(&RolloutReader::default(), &rollout_path, 512 * 1024, 16 * 1024 * 1024);
+    let actual = read(&RolloutReader::default(), &rollout_path, DEFAULT_INITIAL_BYTES, DEFAULT_MAX_BYTES);
     assert_eq!(actual.lifecycle.agent_running, Some(true));
     assert_eq!(actual, parse(&text));
 }

@@ -8,7 +8,7 @@ use asb_core::chat::claude::{claude_chat_file, read_claude_chat};
 use asb_core::chat::page::{ChatOptions, ChatPage, valid_chat_reply};
 use asb_core::claude::desktop::ClaudeReader;
 use asb_core::js::{self, Lossless};
-use asb_core::limits::MAX_CHAT_REPLY_BYTES;
+use asb_core::limits::{MAX_CHAT_REPLY_BYTES, MESSAGE_TEXT_LIMIT};
 use serde_json::{Value, json};
 
 use super::{PLAIN, TOOLS, append, assert_hidden, before, field, iso, jsonl, limit, ms, numbered, roles, valid, write};
@@ -209,8 +209,12 @@ fn the_reader_keeps_only_the_newest_turns_of_the_limit_and_sets_more_when_older_
 
 #[test]
 fn a_prompt_above_2000_code_points_has_cut_true_and_exactly_2000_code_points() {
-    let long = format!("{} tail", "𝄞".repeat(1999));
-    let fixture = Fixture::new([user(1, long), user(2, "a".repeat(2000)), user(3, "b".repeat(1999))]);
+    let long = format!("{} tail", "𝄞".repeat(MESSAGE_TEXT_LIMIT - 1));
+    let fixture = Fixture::new([
+        user(1, long),
+        user(2, "a".repeat(MESSAGE_TEXT_LIMIT)),
+        user(3, "b".repeat(MESSAGE_TEXT_LIMIT - 1)),
+    ]);
     let reply = fixture.read(&PLAIN);
     let lengths: Vec<_> = field(&reply, "text").iter().map(|text| text.chars().count()).collect();
     let cuts: Vec<_> = reply.turns.iter().map(|turn| turn["cut"] == true).collect();
@@ -221,7 +225,7 @@ fn a_prompt_above_2000_code_points_has_cut_true_and_exactly_2000_code_points() {
 #[test]
 fn the_reply_stays_under_256_kib_of_json_and_drops_the_oldest_turns_with_more_true() {
     // 2,000 control characters are 12 KB each in JSON, so 30 turns exceed the cap.
-    let fixture = Fixture::new((1..=30).map(|second| user(second, "\u{1}".repeat(2000))));
+    let fixture = Fixture::new((1..=30).map(|second| user(second, "\u{1}".repeat(MESSAGE_TEXT_LIMIT))));
     let reply = fixture.read(&PLAIN);
     assert!(reply.more && (1..30).contains(&reply.turns.len()));
     assert!(bytes(&reply) <= MAX_CHAT_REPLY_BYTES);
@@ -544,7 +548,7 @@ fn a_run_of_more_than_12_tool_items_ends_in_one_more_item_with_the_count_of_the_
 #[test]
 fn the_256_kib_cap_drops_tool_items_first_then_the_oldest_text_turns() {
     // 30 turns of 2000 control characters are 12 KB each in JSON, so the reply exceeds the cap.
-    let long = (1..=30).map(|second| user(second, "\u{1}".repeat(2000)));
+    let long = (1..=30).map(|second| user(second, "\u{1}".repeat(MESSAGE_TEXT_LIMIT)));
     let mut content: Vec<_> = (0..5).map(|_| tool("t", "Read", json!({ "file_path": "/work/f.txt" }))).collect();
     content.push(text("Newest answer."));
     let fixture = Fixture::new(long.chain([assistant(1, "m-tools", content.into())]));
@@ -693,7 +697,7 @@ fn the_size_cut_measures_the_collapsed_reply_so_a_run_that_fits_only_after_colla
     // reply (12 items and one `more`) is not. A measure of the plain list would drop every tool before a text turn.
     let label = "\u{1}".repeat(120);
     let item = json!({ "role": "tool", "name": "Bash", "label": label, "state": "done", "atMs": ms(2) });
-    let turn = turn("user", &"\u{1}".repeat(2000), 1);
+    let turn = turn("user", &"\u{1}".repeat(MESSAGE_TEXT_LIMIT), 1);
     let bytes = |texts: usize, tools: usize, rest: Option<Value>| {
         let turns =
             std::iter::repeat_n(turn.clone(), texts).chain(std::iter::repeat_n(item.clone(), tools)).chain(rest);
@@ -704,7 +708,7 @@ fn the_size_cut_measures_the_collapsed_reply_so_a_run_that_fits_only_after_colla
         .count();
     assert!(bytes(count, 40, None) > MAX_CHAT_REPLY_BYTES, "the plain list is over the cap");
     let calls = (0..40).map(|_| tool("t", "Bash", json!({ "command": "hidden", "description": label }))).collect();
-    let texts = (0..count).map(|_| user(1, "\u{1}".repeat(2000)));
+    let texts = (0..count).map(|_| user(1, "\u{1}".repeat(MESSAGE_TEXT_LIMIT)));
     let reply = Fixture::new(texts.chain([assistant(2, "m-tools", calls)])).read(&TOOLS);
     // All 40 tools stay (13 items after the collapse), and no text turn was dropped before them.
     assert_eq!(tools_of(&reply).len(), 13);

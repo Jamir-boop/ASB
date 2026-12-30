@@ -18,7 +18,7 @@ pub const REPLACED_ERROR: &str = "Replaced by a newer request.";
 
 /// The largest text of one display item, in UTF-16 units. The phone app has the same two limits.
 pub const MAX_DISPLAY_TEXT: usize = 16_000;
-const MAX_DISPLAY: usize = 32_000;
+pub const MAX_DISPLAY: usize = 32_000;
 
 /// `HIDDEN` of `scripts/asb-agent.mjs` and `bridge/src/approval.ts`: the controls but a tab and a newline, and the invisible and direction marks
 /// that can make a command look like another one.

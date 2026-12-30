@@ -36,7 +36,7 @@ const AGY: &str = "antigravity";
 const CHECK_ERROR: &str = "ASB cannot check ASB Bridge. Run asb bridge status in a terminal.";
 const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 
-const STATUS_TIMEOUT: Duration = Duration::from_secs(30);
+pub const STATUS_TIMEOUT: Duration = Duration::from_secs(30);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(180);
 const MEMBER_TIMEOUT: Duration = Duration::from_secs(4);
 /// In UTF-16 units.

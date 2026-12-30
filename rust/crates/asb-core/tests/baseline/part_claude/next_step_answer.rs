@@ -1,6 +1,7 @@
 //! `test/next-step-answer.test.mjs`: the reader. The row, the answer route, the gateway, and the group go with those modules.
 
 use asb_core::claude::desktop::ClaudeReader;
+use asb_core::claude::question::WRAP_UP_ASK_CHARS;
 use asb_core::js;
 use asb_core::thread::Thread;
 use serde_json::{Value, json};
@@ -56,7 +57,7 @@ fn a_wrap_up_with_no_ask_gives_no_card_a_later_user_turn_clears_it_and_the_ask_a
     assert_eq!(card(&json!([prompt(-60_000), asked(ASK, json!([])), prompt(-10_000)]), true).0, None);
     // An ask of 2500 code points is cut to 2000.
     let long = question(&"é".repeat(2500), json!([])).unwrap();
-    assert_eq!(long["questions"][0]["question"].as_str().unwrap().chars().count(), 2000);
+    assert_eq!(long["questions"][0]["question"].as_str().unwrap().chars().count(), WRAP_UP_ASK_CHARS);
     // Labels: an empty, a too-long, and a duplicate label give no entry; at most 8.
     let mut labels = vec!["A".to_owned(), "A".to_owned(), String::new(), "x".repeat(201)];
     labels.extend((0..9).map(|index| format!("L{index}")));
@@ -89,11 +90,11 @@ fn a_next_step_question_keeps_the_lone_surrogate_of_its_ask_and_not_of_its_label
     let reader = ClaudeReader::default();
     reader.use_question_text(true);
     let actions = json!([{ "label": "ONE" }, { "label": "TWO" }, { "label": "ONE" }, { "label": "ONE", "action": 1 }, { "label": "x" }]);
-    let text = jsonl(&asked(&format!("ASK{}", "x".repeat(2000)), actions));
+    let text = jsonl(&asked(&format!("ASK{}", "x".repeat(WRAP_UP_ASK_CHARS)), actions));
     let text = text.replace("ASK", r"\ud83d").replace("ONE", r"x\ud83d").replace("TWO", r"x\ud83e");
     let signals = reader.parse_signals(&text).unwrap();
     let thread = Thread { cli_session_id: CLI.into(), pending_tools: signals.pending_tools, ..Thread::default() };
-    let ask = format!(r#""\ud83d{}""#, "x".repeat(1999));
+    let ask = format!(r#""\ud83d{}""#, "x".repeat(WRAP_UP_ASK_CHARS - 1));
     let option = |label: &str| format!(r#"{{"label":"{label}","description":""}}"#);
     let options = format!("[{},{}]", option("x\u{fffd}"), option("x"));
     let wanted = format!(

@@ -27,7 +27,7 @@ use crate::usage::{Clock, LocalFuture, Shared};
 
 const VERSION: i64 = 1;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
-const WRITE_MS: f64 = 30_000.0;
+pub const WRITE_MS: f64 = 30_000.0;
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 const LIST_KEYS: [&str; 8] = [
     "threads",

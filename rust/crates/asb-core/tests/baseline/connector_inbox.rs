@@ -1,5 +1,6 @@
 //! Port of `test/connector-inbox.test.mjs`. The lock clock is injected, so the busy case does not sleep.
 
+use asb_core::connector::MAX_INBOX_TEXT;
 use std::cell::Cell;
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -82,10 +83,10 @@ fn invalid_input_leaves_the_inbox_intact() {
     let now_ms = || clock.get();
     let sleep = || clock.tick();
     let wait = LockWait { now_ms: &now_ms, sleep: &sleep, limit_ms: 2_000.0 };
-    send(&root, &clock, &"𐐀".repeat(8000), None, 1.0).unwrap();
+    send(&root, &clock, &"𐐀".repeat(MAX_INBOX_TEXT), None, 1.0).unwrap();
     let file = root.join("work.json");
     let before = fs::read(&file).unwrap();
-    for text in ["", &"𐐀".repeat(8001), "a\0b", "a\u{2028}b", "a\u{200b}b"] {
+    for text in ["", &"𐐀".repeat(MAX_INBOX_TEXT + 1), "a\0b", "a\u{2028}b", "a\u{200b}b"] {
         assert!(send(&root, &clock, text, None, 1.0).is_err());
     }
     assert!(queue_inbox_message(&root, "work", None, Field::NotString, 1.0, wait).is_err());

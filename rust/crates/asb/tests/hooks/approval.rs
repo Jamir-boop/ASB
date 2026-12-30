@@ -1,6 +1,7 @@
 //! The approval that the phone shows for a Claude Code request (`test/phone-approvals.test.mjs`).
 
 use asb::hook_wait::claude_approval;
+use asb_core::requests::MAX_DISPLAY_TEXT;
 use asb_core::requests::checked_approval;
 use serde_json::{Map, Value, json};
 
@@ -50,8 +51,11 @@ fn a_command_is_shown_whole_or_not_at_all_and_a_description_can_be_cut() {
     }
     assert_eq!(display("WebSearch", json!({ "query": "a\u{2066}b\u{2069}" })), json!([plain("Query", "ab")]));
     assert_eq!(text(&display("WebSearch", json!({ "query": "q".repeat(700) })), 0).chars().count(), 500);
-    assert_eq!(text(&display("Bash", json!({ "command": "x".repeat(16_000) })), 0).len(), 16_000);
-    assert_eq!(text(&display("Bash", json!({ "command": "x".repeat(16_001) })), 0), format!("{}…", "x".repeat(15_999)));
+    assert_eq!(text(&display("Bash", json!({ "command": "x".repeat(MAX_DISPLAY_TEXT) })), 0).len(), MAX_DISPLAY_TEXT);
+    assert_eq!(
+        text(&display("Bash", json!({ "command": "x".repeat(MAX_DISPLAY_TEXT + 1) })), 0),
+        format!("{}…", "x".repeat(MAX_DISPLAY_TEXT - 1))
+    );
     assert_eq!(text(&display("Bash", json!({ "command": "echo \u{1b}[31mred" })), 0), "echo [31mred");
     assert_eq!(text(&display("Bash", json!({ "command": "two\nlines\tok" })), 0), "two\nlines\tok");
     for input in [json!({ "command": "" }), json!({ "command": "\u{1b}\u{202e}" }), json!({})] {
@@ -85,8 +89,8 @@ fn a_file_or_web_tool_shows_its_target_and_never_its_content() {
     for (tool, input, expected) in [
         (
             "Write",
-            json!({ "file_path": format!("/work/{}", "p".repeat(16_000)) }),
-            format!("/work/{}…", "p".repeat(15_993)),
+            json!({ "file_path": format!("/work/{}", "p".repeat(MAX_DISPLAY_TEXT)) }),
+            format!("/work/{}…", "p".repeat(MAX_DISPLAY_TEXT - "/work/…".chars().count())),
         ),
         ("Edit", json!({ "file_path": "/work/a\u{7}.txt" }), "/work/a.txt".to_owned()),
         ("NotebookEdit", json!({ "notebook_path": "/work/\u{1b}n.ipynb" }), "/work/n.ipynb".to_owned()),
@@ -138,10 +142,10 @@ fn a_plan_is_shown_whole_up_to_16000_characters_and_never_its_file_path() {
     let list = json!([plain("Plan", plan), after]);
     let expected = json!({ "kind": "plan", "title": "Approve this plan?", "note": true, "display": list });
     assert_eq!(approval_of("ExitPlanMode", input, json!({ "permission_mode": "plan" })), Some(expected.clone()));
-    assert!(approval("ExitPlanMode", json!({ "plan": "p".repeat(16_000) })).is_some());
+    assert!(approval("ExitPlanMode", json!({ "plan": "p".repeat(MAX_DISPLAY_TEXT) })).is_some());
     assert_eq!(
-        text(&display("ExitPlanMode", json!({ "plan": "p".repeat(16_001) })), 0),
-        format!("{}…", "p".repeat(15_999))
+        text(&display("ExitPlanMode", json!({ "plan": "p".repeat(MAX_DISPLAY_TEXT + 1) })), 0),
+        format!("{}…", "p".repeat(MAX_DISPLAY_TEXT - 1))
     );
     for (raw, shown) in [("a\u{202e}b", "ab"), ("a\u{200b}b", "ab"), ("\u{feff}a", "a"), ("a\u{1b}b", "ab")] {
         assert_eq!(text(&display("ExitPlanMode", json!({ "plan": raw })), 0), shown);
@@ -170,11 +174,11 @@ fn permission_suggestions_add_allow_always_label() {
 #[test]
 fn the_engine_takes_each_approval_of_the_client() {
     for (tool, input) in [
-        ("Bash", json!({ "command": "x".repeat(16_000), "description": "d".repeat(600) })),
+        ("Bash", json!({ "command": "x".repeat(MAX_DISPLAY_TEXT), "description": "d".repeat(600) })),
         ("Write", json!({ "file_path": "/work/a.txt", "content": "text" })),
         ("Edit", json!({ "file_path": "/work/a.txt", "old_string": "a", "new_string": "" })),
         ("WebFetch", json!({ "url": "https://example.com/x" })),
-        ("ExitPlanMode", json!({ "plan": "p".repeat(16_000) })),
+        ("ExitPlanMode", json!({ "plan": "p".repeat(MAX_DISPLAY_TEXT) })),
     ] {
         assert!(checked_approval(&lossless(&approval(tool, input).unwrap())).is_some(), "{tool}");
     }

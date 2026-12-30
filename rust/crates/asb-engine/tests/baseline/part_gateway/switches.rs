@@ -1,6 +1,7 @@
 //! The switches for answers, approvals, and messages.
 
 use super::*;
+use asb_core::local_http::DEFAULT_BODY_LIMIT;
 
 /// The switch events in their order.
 #[derive(Default)]
@@ -96,7 +97,7 @@ fn the_answer_switch_saves_independently_and_gates_its_route() {
             assert_eq!(f.post_json(ANSWER, &token, body.clone()).await.both(), error(400, "Invalid answer."), "{body}");
         }
         assert_eq!(f.post(ANSWER, &token, "{").await.both(), error(400, "Invalid answer."));
-        assert_eq!(f.post(ANSWER, &token, vec![b'x'; 64 * 1024 + 1]).await.status, 413);
+        assert_eq!(f.post(ANSWER, &token, vec![b'x'; DEFAULT_BODY_LIMIT + 1]).await.status, 413);
         assert_eq!(f.get(ANSWER, &token).await.status, 405);
         assert!(f.seen().is_empty());
         // The upper limits pass: four answers, each with eight labels and 2,000 non-ASCII characters of typed text.

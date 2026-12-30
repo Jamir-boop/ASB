@@ -1,6 +1,7 @@
 //! `dashboard-trusted-scans.test.mjs` through the snapshot, with the readers of the engine and real session files. The readers alone are in
 //! `part_rows/trusted_scans.rs`. The baseline counts the reads of files; here an edit that no watch reported proves that a scan did not read its file.
 
+use asb_engine::snapshot::SERVICE_SAFETY_SCAN_MS;
 use std::io::Write as _;
 #[cfg(unix)]
 use std::process::{Command, Stdio};
@@ -300,7 +301,7 @@ fn a_waiting_rollout_with_a_lost_append_is_checked_without_a_working_row() {
         assert_eq!(sessions.state("codex-0"), "waiting");
         sessions.wait(1_000);
         sessions.codex_edit(0, "task_complete");
-        sessions.time(30_000).await;
+        sessions.time(SERVICE_SAFETY_SCAN_MS as i64).await;
         assert_eq!(sessions.state("codex-0"), "idle");
     });
 }
@@ -324,7 +325,7 @@ fn an_ended_registry_process_with_no_file_event_makes_its_cli_card_leave_working
         assert_eq!(sessions.state(&uuid(0)), "working");
         child.kill().unwrap();
         child.wait().unwrap();
-        sessions.time(30_000).await;
+        sessions.time(SERVICE_SAFETY_SCAN_MS as i64).await;
         assert_eq!(sessions.state(&uuid(0)), "unknown");
         let board = sessions.engine.snapshot.cached().unwrap();
         assert_eq!(board.borrow().threads[0].text(key::REASON), "The Claude Code process ended during a task.");

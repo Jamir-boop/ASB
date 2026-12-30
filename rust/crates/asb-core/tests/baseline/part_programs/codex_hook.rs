@@ -1,5 +1,6 @@
 //! `test/codex-hook.test.mjs` at the functions of the installer. The lines, the exit codes, and the refusals of `asb agent codex-hook` go with part 3B.
 
+use asb_core::hook_install::MAX_SETTINGS_BYTES;
 use std::cell::RefCell;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -137,7 +138,7 @@ fn codex_status_accepts_any_launcher_if_none_is_set() {
 #[test]
 fn invalid_json_types_oversized_files_and_dangling_links_are_refused_without_exposing_contents() {
     let home = tempfile::tempdir().unwrap();
-    let oversized = format!("{{}}{}", " ".repeat(4 * 1024 * 1024 - 1));
+    let oversized = format!("{{}}{}", " ".repeat(MAX_SETTINGS_BYTES as usize - 1));
     let invalid = [
         "{\"made-up-secret\":",
         "[]",

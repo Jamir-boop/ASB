@@ -1,6 +1,7 @@
 //! The whole engine (`Engine::new`): the gateway, the group, and TLS on `127.0.0.1`, in front of a made-up relay program. The readers, the wake, and the
 //! rates of the PC are not there.
 
+use asb_core::hook_install::codex;
 use asb_core::machine_group::PairedPhone;
 use asb_core::machine_update::write_update_state;
 use asb_core::phone_files::MAX_FILE_BYTES;
@@ -324,7 +325,7 @@ fn the_phone_status_lists_the_enabled_codex_homes_and_not_the_disabled_ones() {
         let settings = json!({ "version": 1, "sources": sources });
         home.put("<home>/.config/asb/sources.json", &settings.to_string(), NOW, 0o600);
         let launcher = "/opt/asb-test/bin/asb";
-        let hook = json!({ "type": "command", "command": format!("{launcher} agent codex-wait"), "timeout": 45 });
+        let hook = json!({ "type": "command", "command": format!("{launcher} agent codex-wait"), "timeout": codex::HOOK.timeout });
         let hooks = json!({ "hooks": { "PermissionRequest": [{ "matcher": ".*", "hooks": [hook] }] } });
         home.put("<home>/codex/hooks.json", &hooks.to_string(), NOW, 0o600);
         let whole = Whole::new("desk", home, |options| {

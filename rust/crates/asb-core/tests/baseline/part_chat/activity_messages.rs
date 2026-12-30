@@ -1,6 +1,7 @@
 //! `test/activity-messages.test.mjs`: the records of this machine and the merge. The caches and the services are in the tests of the engine;
 //! `periodBuckets` is in `part_usage`; the routes, the real machine group, and `validActivity` are in later parts.
 
+use asb_core::limits::MESSAGE_TEXT_LIMIT;
 use std::collections::HashMap;
 use std::fs;
 use std::sync::Arc;
@@ -442,7 +443,7 @@ fn a_thread_has_the_newest_messages_oldest_first_the_total_and_local_text_withou
     let first = json!({ "id": msg(105), "from": X, "to": Y, "atMs": at_ms(5), "status": "accepted", "reason": "", "fromLabel": "", "toLabel": "",
         "text": "Message 5." });
     assert_eq!(js::stringify(&thread["messages"][0]), js::stringify(&first));
-    assert_eq!(thread["messages"][59]["text"], format!("{}…", "z".repeat(1999)));
+    assert_eq!(thread["messages"][59]["text"], format!("{}…", "z".repeat(MESSAGE_TEXT_LIMIT - 1)));
 
     let of_seat = home.thread(seat(Y));
     assert_eq!(of_seat["total"], 67);

@@ -3,6 +3,7 @@
 //! The rows for Node.js, sqlite3, Python, and PyGObject are gone (decision R-10). So these tests have no port: `Node.js 18 prints only the route`, the
 //! Node.js part of `AlmaLinux 9 without Node.js`, and `Windows needs built-in SQLite for the engine`.
 
+use asb_core::hook_install::codex;
 use std::fs;
 use std::time::{Duration, Instant};
 
@@ -87,6 +88,9 @@ fn hook_rows(fake: &Fake) -> Vec<(&'static str, String)> {
 fn hook(dir: &str, state: &'static str) -> HookResult {
     HookResult { dir: format!("{HOME}/{dir}"), state }
 }
+
+/// The start of the title of the firewall part.
+const FIREWALL_TITLE: &str = "Phone access and machine links through ";
 
 fn tail(lines: &[String], count: usize) -> &[String] {
     &lines[lines.len() - count..]
@@ -458,7 +462,8 @@ fn firewalld_without_a_zone_ufw_ufw_turned_off_and_no_firewall() {
     assert!(ufw.reads.borrow().iter().any(|file| file == UFW));
     for ufw in [Some("ENABLED=no\n"), None] {
         let report = system(ufw, None).collect();
-        assert_eq!((format(&report).len(), report.commands.firewall.len()), (15, 0));
+        assert!(!format(&report).iter().any(|line| line.starts_with(FIREWALL_TITLE)));
+        assert_eq!(report.commands.firewall, Vec::<Vec<String>>::new());
     }
 }
 
@@ -502,7 +507,8 @@ fn doctor_prints_no_firewall_lines_when_the_engine_is_off_access_is_off_or_the_r
     ] {
         let fake = system(phone);
         let (code, lines) = fake.main(&[]);
-        assert_eq!((code, lines.len(), fake.calls().len()), (0, 15, 4));
+        assert!(!lines.iter().any(|line| line.starts_with(FIREWALL_TITLE)), "{lines:?}");
+        assert_eq!((code, fake.calls().len()), (0, 4));
         assert_eq!(fake.phone_requests.get(), 1);
     }
     // Setup step 0 leaves out the firewall part.
@@ -539,11 +545,11 @@ fn doctor_asks_the_running_engine_itself_and_takes_only_a_good_reply_in_2_s() {
     // The record is there, and no engine answers.
     let (engine, fake) = asked(200);
     engine.reply("GET /api/service", 403, json!({}));
-    assert_eq!(fake.lines().len(), 15);
+    assert!(!fake.lines().iter().any(|line| line.starts_with(FIREWALL_TITLE)));
     assert_eq!(engine.take_records().len(), 1);
     // No record.
     std::fs::remove_file(engine.home.path().join("runtime/asb/service.json")).unwrap();
-    assert_eq!(fake.lines().len(), 15);
+    assert!(!fake.lines().iter().any(|line| line.starts_with(FIREWALL_TITLE)));
     assert!(engine.take_records().is_empty());
 }
 
@@ -839,7 +845,7 @@ fn doctor_shows_codex_hook_states_and_advises_reinstall_only_for_another_launche
         [("", "not installed", "info"), (launcher, "installed", "ok"), ("/other/asb", "other launcher", "warn")]
     {
         if !command.is_empty() {
-            let hook = json!({ "type": "command", "command": format!("{command} agent codex-wait"), "timeout": 45 });
+            let hook = json!({ "type": "command", "command": format!("{command} agent codex-wait"), "timeout": codex::HOOK.timeout });
             let groups = json!([{ "matcher": ".*", "hooks": [hook] }]);
             let text = json!({ "hooks": { "PermissionRequest": groups }, "other": "made-up-secret" }).to_string();
             fs::write(fake.path("codex-test/hooks.json"), text).unwrap();

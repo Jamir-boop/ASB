@@ -28,7 +28,7 @@ use crate::watchers::{FileWatch, FolderChange, ReadWatchPaths, Timeout, Watchers
 const DEFAULT_DEBOUNCE_MS: f64 = 500.0;
 /// Service mode without full watch coverage: the age of the last full scan that starts the next one. Also the time between two checks of the active
 /// sources.
-const SERVICE_SAFETY_SCAN_MS: f64 = 30_000.0;
+pub const SERVICE_SAFETY_SCAN_MS: f64 = 30_000.0;
 /// The safety scan with full watch coverage, also while a local row works.
 const SERVICE_REST_SCAN_MS: f64 = 300_000.0;
 const DESKTOP_SCAN_MS: f64 = 5_000.0;

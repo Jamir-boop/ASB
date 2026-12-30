@@ -1,5 +1,6 @@
 //! `test/claude-messages.test.mjs`. The two sources of a test with the same folder are the case that a folder is read once.
 
+use asb_core::limits::MESSAGE_TEXT_LIMIT;
 use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
@@ -217,7 +218,7 @@ fn append_reads_only_new_complete_lines_rewrite_rereads_and_text_checks_hashes_a
     write(&fixture.file, [long(&"😀".repeat(2100))]);
     let reader = fixture.reader();
     let old = fixture.records(&reader, 0).remove(0);
-    assert_eq!(reader.text(&old).unwrap(), format!("{}…", "😀".repeat(1999)));
+    assert_eq!(reader.text(&old).unwrap(), format!("{}…", "😀".repeat(MESSAGE_TEXT_LIMIT - 1)));
     // The count of the messages, and the bytes that this read took.
     let read = || {
         let bytes = reader.stats().read_bytes;
@@ -292,7 +293,7 @@ fn byte_marker_scans_handle_split_markers_and_candidate_lines_larger_than_three_
     let wanted = [
         ("After the long line.".into(), format!("claude:{}", uuid(30))),
         ("Synthetic body.".into(), "claude:split-marker".into()),
-        (format!("{}…", "x".repeat(1999)), "claude:long-candidate".into()),
+        (format!("{}…", "x".repeat(MESSAGE_TEXT_LIMIT - 1)), "claude:long-candidate".into()),
     ];
     assert_eq!(texts, wanted);
 }

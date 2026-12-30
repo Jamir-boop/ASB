@@ -7,7 +7,8 @@ use std::future::{pending, ready};
 
 use asb_core::agy::request::Decision;
 use asb_core::requests::{
-    PhoneDecision, RequestKind, answers_for, checked_approval, checked_decision, checked_questions,
+    CODEX_FIRST_MS, MAX_DISPLAY, MAX_DISPLAY_TEXT, MAX_WAIT_MS, PhoneDecision, RequestKind, answers_for,
+    checked_approval, checked_decision, checked_questions,
 };
 use asb_engine::questions::{RequestAnswer, RequestContent, RequestStore, SOCKET_GRACE, WaitReply};
 use tokio::sync::oneshot;
@@ -360,7 +361,7 @@ fn the_store_checks_an_approval() {
                 approval(json!({ "kind": "plan", "note": false, "display": [] })),
                 approval(json!({ "title": "t".repeat(300) })),
                 display(vec![line("L", x(1000), false); 8]),
-                display(vec![line(&"l".repeat(40), x(16_000), true); 2]),
+                display(vec![line(&"l".repeat(40), x(MAX_DISPLAY_TEXT), true); 2]),
                 display(vec![line("L", "a\tb\nc".to_owned(), true)]),
             ],
         );
@@ -377,7 +378,7 @@ fn the_store_checks_an_approval() {
             display(vec![line("L", x(11_000), false); 3]),
             display(vec![line(&"l".repeat(41), String::new(), true)]),
             display(vec![line("", String::new(), true)]),
-            display(vec![line("L", x(16_001), true)]),
+            display(vec![line("L", x(MAX_DISPLAY_TEXT + 1), true)]),
             display(vec![line("L", "a\u{1b}".to_owned(), true)]),
             display(vec![line("L\t", String::new(), true)]),
             display(vec![json!({ "label": "L", "text": "", "mono": 1 })]),
@@ -530,30 +531,30 @@ fn codex_expires_in_28_s_on_answer_poll_and_list_reads_without_waiting_for_a_swe
         let store = Phone(RequestStore::new(clock.clock(), SOCKET_GRACE));
         let wait = |ms: i64| clock.set(clock.now() + ms);
         let answered = store.hold("codex", "s");
-        wait(27_900);
+        wait(CODEX_FIRST_MS - 100);
         assert!(store.answer(&answered, decide(Decision::Allow)));
         assert_eq!(store.state(&answered).await, Some("answered"));
         // No list read or sweep before the late answer, poll, or list read.
         let late = store.hold("codex", "s");
-        wait(28_100);
+        wait(CODEX_FIRST_MS + 100);
         assert!(!store.answer(&late, decide(Decision::Allow)));
         assert_eq!(store.state(&late).await, Some("closed"));
         let polled = store.hold("codex", "s");
-        wait(28_100);
+        wait(CODEX_FIRST_MS + 100);
         assert_eq!(store.state(&polled).await, Some("closed"));
         let listed = store.hold("codex", "s");
-        wait(28_100);
+        wait(CODEX_FIRST_MS + 100);
         assert!(store.open_requests().is_empty());
         assert_eq!(store.state(&listed).await, Some("closed"));
         // The timer ends a held wait.
         let store = Phone::new();
         let id = store.hold("codex", "s");
-        sleep_ms(27_900).await;
-        let held = store.wait(&id, 25_000, pending()).unwrap();
+        sleep_ms(CODEX_FIRST_MS - 100).await;
+        let held = store.wait(&id, MAX_WAIT_MS, pending()).unwrap();
         sleep_ms(101).await;
         assert_eq!(held.await, WaitReply::Closed);
         let other = store.hold("opencode", "s");
-        sleep_ms(28_100).await;
+        sleep_ms(CODEX_FIRST_MS + 100).await;
         assert!(store.answer(&other, decide(Decision::Allow)));
     });
 }
@@ -594,9 +595,9 @@ fn codex_alone_sends_one_change_per_open_answer_and_close() {
                     store.close(&id);
                     store.close(&id);
                 }
-                "deadline" => sleep_ms(28_100).await,
+                "deadline" => sleep_ms(CODEX_FIRST_MS + 100).await,
                 _ => {
-                    assert_eq!(store.wait(&id, 25_000, ready(())).unwrap().await, WaitReply::Open);
+                    assert_eq!(store.wait(&id, MAX_WAIT_MS, ready(())).unwrap().await, WaitReply::Open);
                     sleep_ms(5_001).await;
                 }
             }
@@ -673,7 +674,7 @@ fn a_question_wait_neither_keeps_nor_closes_an_approval_of_its_session() {
         load();
         assert_eq!([shown(APPROVAL), shown(QUESTION)], [Some(held.clone()), Some(question.clone())]);
         // The hook that Claude stops drops its wait, and no next poll comes.
-        store.wait(&held, 25_000, ready(())).unwrap().await;
+        store.wait(&held, MAX_WAIT_MS, ready(())).unwrap().await;
         sleep_ms(5_001).await;
         assert_eq!([shown(APPROVAL), shown(QUESTION)], [None, Some(question)]);
         // With no such end, the wait gap closes it after 60 s.
@@ -696,9 +697,18 @@ fn a_plan_or_a_tool_has_texts_of_up_to_16_000_characters_and_32_000_together() {
         let text = |length: usize, label: &str| line(label, "x".repeat(length), false);
         let of = |kind: &str, display: Vec<Value>| approval(json!({ "kind": kind, "display": display }));
         for kind in ["plan", "tool"] {
-            takes(&store, vec![of(kind, vec![text(16_000, "Plan"), text(16_000, "After")])]);
-            refuses(&store, of(kind, vec![text(16_001, "Plan")]));
-            refuses(&store, of(kind, vec![text(16_000, "Plan"), text(16_000, "After"), text(1, "L")]));
+            takes(
+                &store,
+                vec![of(kind, vec![text(MAX_DISPLAY_TEXT, "Plan"), text(MAX_DISPLAY - MAX_DISPLAY_TEXT, "After")])],
+            );
+            refuses(&store, of(kind, vec![text(MAX_DISPLAY_TEXT + 1, "Plan")]));
+            refuses(
+                &store,
+                of(
+                    kind,
+                    vec![text(MAX_DISPLAY_TEXT, "Plan"), text(MAX_DISPLAY - MAX_DISPLAY_TEXT, "After"), text(1, "L")],
+                ),
+            );
             refuses(&store, of(kind, vec![line("Plan", "p\u{1b}".to_owned(), false)]));
             // An item that is no object is refused.
             for item in [json!(null), json!("Plan"), json!(["Plan"]), json!(1)] {

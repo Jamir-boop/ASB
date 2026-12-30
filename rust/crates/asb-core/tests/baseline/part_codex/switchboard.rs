@@ -1,5 +1,6 @@
 //! `test/switchboard.test.mjs`: the reader halves of the Codex tests. Part 2A has the rows, the Pending rules, and the server.
 
+use asb_core::codex::rollout::DEFAULT_MAX_BYTES;
 use std::fs;
 
 use asb_core::codex::database::{StateFiles, discover_codex_state_database};
@@ -227,7 +228,7 @@ fn terminal_codex_errors_survive_cached_lifecycle_reads_and_resolve_questions() 
     assert_eq!((parsed.lifecycle.latest_lifecycle_kind, parsed.questions.awaiting_user_input), ("failed", false));
     fs::write(&path, jsonl(&lines)).unwrap();
     let reader = RolloutReader::default();
-    let lifecycle_now = || read(&reader, &path, 32, 16 * 1024 * 1024).lifecycle;
+    let lifecycle_now = || read(&reader, &path, 32, DEFAULT_MAX_BYTES).lifecycle;
     let kind_and_time = |lifecycle: &asb_core::codex::signals::Lifecycle| {
         (lifecycle.latest_lifecycle_kind, lifecycle.latest_lifecycle_at_ms.unwrap() as i64 - now())
     };

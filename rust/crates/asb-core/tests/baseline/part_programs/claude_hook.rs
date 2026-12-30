@@ -1,5 +1,6 @@
 //! `test/claude-hook.test.mjs` at the functions of the installer. The lines, the exit codes, and `--json` of `asb agent claude-hook` go with part 3B.
 
+use asb_core::hook_install::MAX_SETTINGS_BYTES;
 use std::cell::RefCell;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -560,8 +561,8 @@ fn the_other_settings_keep_their_values_as_in_javascript() {
 #[test]
 fn a_file_above_4_mib_is_refused() {
     let home = tempfile::tempdir().unwrap();
-    for (size, wanted) in [(4 * 1024 * 1024, "not installed"), (4 * 1024 * 1024 + 1, "invalid settings")] {
-        let config = target(&home, &format!("size-{size}"), Some(&format!("{{}}{}", " ".repeat(size - 2))));
+    for (size, wanted) in [(MAX_SETTINGS_BYTES, "not installed"), (MAX_SETTINGS_BYTES + 1, "invalid settings")] {
+        let config = target(&home, &format!("size-{size}"), Some(&format!("{{}}{}", " ".repeat(size as usize - 2))));
         assert_eq!(status(&config), wanted);
     }
 }

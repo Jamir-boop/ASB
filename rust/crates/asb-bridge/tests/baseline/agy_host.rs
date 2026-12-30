@@ -138,9 +138,11 @@ mod unix_agy {
     use asb_bridge::host::{AgyQueue, Delivery, DeliveryError, Host as _, Input, LocalFuture, Runtime, WithdrawnInput};
     use asb_bridge::peer::{RegisterIdentity, SendOptions, find_peer, inbox, peers, register, send_frames};
     use asb_bridge::terminal_host::{
-        AGY_RECEIVER_ERROR, TerminalHost, TerminalHostConfig, WithdrawnReason, agy_runtime,
+        AGY_RECEIVER_ERROR, CLAIM_MS, PROOF_MS, TerminalHost, TerminalHostConfig, WithdrawnReason, agy_runtime,
     };
-    use asb_core::agy::mailbox::{AGY_MAILBOX_TTL_MS, StopHook, take_agy_mailbox};
+    use asb_core::agy::mailbox::{
+        AGY_MAILBOX_TTL_MS, AGY_TEXT_MAX_CHARS, AGY_TEXT_MAX_LINES, StopHook, take_agy_mailbox,
+    };
     use asb_core::agy::records::{AgyRecord, AgyState};
     use asb_core::focus::{KittyTarget, ProcessIdentity, agy_process};
     use asb_core::js::{self, Lossless, Units, to_iso_string};
@@ -1192,7 +1194,9 @@ mod unix_agy {
             assert_eq!(stored["text"], "AB");
             host.close().await.unwrap();
 
-            for text in ["a".repeat(24_001), vec!["x"; 501].join("\n"), "A".repeat(25_000)] {
+            for text in
+                ["a".repeat(AGY_TEXT_MAX_CHARS + 1), vec!["x"; AGY_TEXT_MAX_LINES + 1].join("\n"), "A".repeat(25_000)]
+            {
                 let err = deliver_msg(&f.host, &random_uuid(), &text, false).await.unwrap_err();
                 assert!(matches!(err, DeliveryError::Refused(_)));
             }
@@ -1882,7 +1886,8 @@ mod unix_agy {
     fn mcode_refuses_text_over_agy_limit_with_its_own_name() {
         run(async {
             let f = Fixture::new(true, "unix:/fake/kitty.sock", Provider::Mcode);
-            let err = deliver_msg(&f.host, &random_uuid(), &"x".repeat(24_001), true).await.unwrap_err();
+            let err =
+                deliver_msg(&f.host, &random_uuid(), &"x".repeat(AGY_TEXT_MAX_CHARS + 1), true).await.unwrap_err();
             assert!(matches!(err, DeliveryError::Refused(_)));
             assert!(err.to_string().starts_with("mcode accepts at most "), "got: {err}");
             f.host.close().await.unwrap();
@@ -2208,7 +2213,7 @@ mod unix_agy {
             f.poll().await;
             assert!(Path::new(&format!("{}.msg", f.base)).exists());
             assert!(f.pasted.borrow().is_empty());
-            f.advance(60.0 * 60_000.0);
+            f.advance(AGY_MAILBOX_TTL_MS);
             f.poll().await;
             assert_eq!(
                 f.host.inputs(vec![notice.clone(), message.clone()]).await.unwrap().withdrawn,
@@ -2234,7 +2239,11 @@ mod unix_agy {
     fn enforces_the_60_line_and_6000_character_kitty_typing_limits() {
         run(async {
             let head = BODY.split('\n').next().unwrap();
-            for (lines, chars, paste) in [(500usize, 24_000usize, true), (501, 20_000, false), (500, 24_001, false)] {
+            for (lines, chars, paste) in [
+                (AGY_TEXT_MAX_LINES, AGY_TEXT_MAX_CHARS, true),
+                (AGY_TEXT_MAX_LINES + 1, 20_000, false),
+                (AGY_TEXT_MAX_LINES, AGY_TEXT_MAX_CHARS + 1, false),
+            ] {
                 let f = Fixture::new(true, "unix:/fake/kitty.sock", Provider::Agy);
                 let mut parts = vec![head.to_owned()];
                 parts.extend(vec!["x".repeat(32); lines.saturating_sub(2)]);
@@ -2551,7 +2560,7 @@ mod unix_agy {
                     let non_get: Vec<String> = f.call_actions().into_iter().filter(|a| a != "get-text").collect();
                     assert_eq!(non_get, vec!["send-text"]);
                 }
-                f.advance(5_001.0);
+                f.advance(PROOF_MS + 1.0);
                 f.poll().await;
                 if changed == "no proof" {
                     assert_eq!(
@@ -2587,7 +2596,7 @@ mod unix_agy {
             f.poll().await;
             assert_eq!(f.run_stop().as_deref(), Some(BODY));
             assert!(f.calls.borrow().is_empty());
-            f.advance(60.0 * 60_000.0 + 1.0);
+            f.advance(AGY_MAILBOX_TTL_MS + 1.0);
             f.poll().await;
             let res = f.host.inputs(vec![id.clone(), next.clone()]).await.unwrap();
             assert_eq!(res.consumed, vec![]);
@@ -2615,7 +2624,7 @@ mod unix_agy {
             f.poll().await;
             fs::remove_file(format!("{}.msg", f.base)).unwrap();
             f.poll().await;
-            f.advance(9_999.0);
+            f.advance(CLAIM_MS - 1.0);
             f.poll().await;
             assert!(f.host.inputs(vec![id.clone()]).await.unwrap().lost.is_empty());
             f.advance(1.0);
@@ -2680,7 +2689,7 @@ mod unix_agy {
             f.advance(6_000.0);
             binding.tick().await.unwrap();
             binding.tick().await.unwrap();
-            f.advance(60.0 * 60_000.0);
+            f.advance(AGY_MAILBOX_TTL_MS);
             binding.tick().await.unwrap();
             binding.tick().await.unwrap();
             assert_eq!(unread_count(&bridge), 0);
@@ -2870,7 +2879,7 @@ mod unix_agy {
             let f = Fixture::new(true, "unix:/fake/kitty.sock", Provider::Agy);
             deliver_msg(&f.host, &random_uuid(), BODY, true).await.unwrap();
             f.poll().await;
-            f.advance(5_000.0);
+            f.advance(PROOF_MS);
             f.poll().await;
             assert_eq!(
                 fs::read_to_string(join(&[&f.root_str, "kitty-verify.log"])).unwrap(),

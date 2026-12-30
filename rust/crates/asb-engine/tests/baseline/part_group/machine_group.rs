@@ -327,14 +327,14 @@ fn a_member_that_was_offline_at_an_activity_check_is_asked_again_30_s_later() {
         // The offline check ends before any await; the period must not stay blocked after it.
         is_up.set(true);
         world.timers.fire(5000).await;
-        world.advance(30_000);
+        world.advance(ACTIVITY_KEEP_MS);
         assert_eq!(activity(Period::All).await, [(true, 3.0)]);
         let asked = || world.client.take("/peer/v1/activity").into_iter().map(|call| call.path).collect::<Vec<_>>();
         assert_eq!(asked(), ["/peer/v1/activity?period=all"]);
         // 91d asks with all and shares its cached reply.
         assert_eq!(activity(Period::Days91).await, [(true, 3.0)]);
         assert_eq!(asked(), [] as [&str; 0]);
-        world.advance(30_000);
+        world.advance(ACTIVITY_KEEP_MS);
         activity(Period::Days91).await;
         assert_eq!(asked(), ["/peer/v1/activity?period=all"]);
         machine.stop().await;

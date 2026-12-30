@@ -1,6 +1,7 @@
 //! What the update of 2.x has more than 1.26.0 (C-11 of the allowed differences): the packed programs of each system, the refusals of a sender, the task that
 //! gets the programs of the other systems, and the start of the program of the new package.
 
+use asb_engine::group::version::MAX_PACKAGE_BYTES;
 use std::io::Write as _;
 
 use asb_core::machine_update::{archive_hash, program_system, sha256_hex, systems_dir, unpack_program};
@@ -147,7 +148,7 @@ fn an_engine_gets_the_programs_of_the_other_systems_from_the_members_with_the_sa
         assert_eq!(machines, [B, C, B, C, B, C, B]);
         for call in &calls {
             assert_eq!((&*call.path, call.method), ("/peer/v1/package?system=win32-x64", "GET"));
-            assert_eq!((call.timeout, call.max_bytes), (Duration::from_secs(60), 32 * 1024 * 1024));
+            assert_eq!((call.timeout, call.max_bytes), (Duration::from_secs(60), MAX_PACKAGE_BYTES));
         }
         // One line for each text. No update state changes.
         let from = |name: &str, error: &str| format!("ASB cannot get the programs for win32-x64 from {name}: {error}");

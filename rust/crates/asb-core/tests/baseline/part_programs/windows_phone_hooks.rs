@@ -45,9 +45,9 @@ fn installer_uses_the_npm_launcher(hook: &PermissionRequestHook, file: &str, is_
     assert_eq!(install(), "installed");
     let entry = if is_claude {
         json!({ "matcher": "*", "hooks": [{ "type": "command", "command": format!("& '{}' agent claude-wait", launcher.replace('\'', "''")),
-            "timeout": 21600, "shell": "powershell", "onFailure": "continue" }] })
+            "timeout": claude::HOOK_TIMEOUT, "shell": "powershell", "onFailure": "continue" }] })
     } else {
-        json!({ "matcher": ".*", "hooks": [{ "type": "command", "command": format!("\"{launcher}\" agent codex-wait"), "timeout": 45 }] })
+        json!({ "matcher": ".*", "hooks": [{ "type": "command", "command": format!("\"{launcher}\" agent codex-wait"), "timeout": codex::HOOK.timeout }] })
     };
     let mut wanted = original.clone();
     wanted["hooks"]["PermissionRequest"] = json!([entry]);

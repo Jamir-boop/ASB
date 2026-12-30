@@ -3,6 +3,7 @@
 use asb_core::machine_group::AsbVersion;
 use asb_engine::board::Board;
 use asb_engine::gateway::{AddressKind, Gateway, GatewayOptions, PhoneAddress};
+use asb_engine::group::version::MAX_PACKAGE_BYTES;
 use asb_engine::group::{GroupOptions, GroupServer, GroupUpdater, MachineGroup, NetworkClient};
 use asb_engine::relay::checks::Outcome;
 use asb_engine::update::{MachineUpdate, UpdateOptions};
@@ -103,7 +104,7 @@ impl Machine {
         let tls = self.group.tls().await.unwrap();
         let call = PeerCall::new(vec![address], settings.port, &other.fingerprint().await, path, tls);
         let call = body.map(|body| call.clone().post(body.into())).unwrap_or(call);
-        let call = PeerCall { max_bytes: 32 * 1024 * 1024, ..call };
+        let call = PeerCall { max_bytes: MAX_PACKAGE_BYTES, ..call };
         let reply = NetworkClient::default().request(call).await.unwrap();
         (reply.status, reply.body.to_value())
     }

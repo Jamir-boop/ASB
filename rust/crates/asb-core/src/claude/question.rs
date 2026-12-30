@@ -21,7 +21,7 @@ pub(super) const QUESTION_TOOL: &str = "AskUserQuestion";
 /// The start of the pending ID of a wrap-up ask. No tool result has such an ID, so none deletes it.
 pub(super) const WRAP_UP_ID: &str = "wrap-up:";
 const MAX_QUESTION_CHARS: usize = 300;
-const WRAP_UP_ASK_CHARS: usize = 2000;
+pub const WRAP_UP_ASK_CHARS: usize = 2000;
 const WRAP_UP_LABELS: usize = 8;
 
 /// A pending tool that asks the user a question: AskUserQuestion (also a wrap-up ask) or the offer card. Only AskUserQuestion takes an

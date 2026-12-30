@@ -1,6 +1,7 @@
 //! The time limits and the ends of connections, with short limits.
 
 use super::*;
+use asb_core::local_http::DEFAULT_BODY_LIMIT;
 
 const SHORT: Duration = Duration::from_millis(100);
 
@@ -121,7 +122,7 @@ fn a_connection_stays_after_each_reply_but_one_for_a_body_that_was_not_read() {
             let reply = socket.reply().await.unwrap();
             assert!(reply.starts_with(&format!("HTTP/1.1 {status} ")), "{path} {reply}");
         }
-        socket.write(request("POST", "threads/x/open", &"x".repeat(64 * 1024 + 1))).await;
+        socket.write(request("POST", "threads/x/open", &"x".repeat(DEFAULT_BODY_LIMIT + 1))).await;
         let reply = socket.rest().await;
         assert!(reply.starts_with("HTTP/1.1 413 ") && reply.contains("Request body too large."), "{reply}");
         assert_eq!(f.get("/phone/v1/hello", &token).await.status, 200);

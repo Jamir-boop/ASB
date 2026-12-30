@@ -370,7 +370,7 @@ fn the_address_check_binds_a_selected_address_that_appears_later_and_restarts_on
         assert_eq!(status.to_json().get("bindAddresses").unwrap().to_value(), addresses);
         *listed.borrow_mut() = vec![lan.clone(), zerotier.clone()];
         let refresh = async || {
-            tick(30_000).await;
+            tick(ADDRESS_CHECK_PERIOD.as_millis() as u64).await;
             gateway.status().await.unwrap()
         };
         let status = refresh().await;
@@ -403,10 +403,10 @@ fn the_address_check_retries_a_busy_port_or_a_missing_openssl_only_when_the_addr
         };
         assert_eq!(check(120_000).await.error, busy);
         listed.borrow_mut().clear();
-        let gone = check(30_000).await;
+        let gone = check(ADDRESS_CHECK_PERIOD.as_millis() as u64).await;
         assert_eq!((gone.running, gone.error), (false, ABSENT.replace("127.0.0.3", LOOPBACK)));
         *listed.borrow_mut() = on_loopback();
-        let status = check(30_000).await;
+        let status = check(ADDRESS_CHECK_PERIOD.as_millis() as u64).await;
         assert_eq!((status.running, &*status.error), (true, ""));
 
         // Unix only: uses a shell-script `openssl` stub with executable mode.
@@ -432,7 +432,7 @@ fn the_address_check_retries_a_busy_port_or_a_missing_openssl_only_when_the_addr
             save(json!([LOOPBACK, "127.0.0.3"])).await;
             assert_eq!(runs(), 2);
             listed.borrow_mut().pop();
-            tick(30_000).await;
+            tick(ADDRESS_CHECK_PERIOD.as_millis() as u64).await;
             missing.status().await.unwrap();
             assert_eq!(runs(), 3);
         }

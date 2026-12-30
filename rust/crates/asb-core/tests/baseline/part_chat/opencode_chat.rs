@@ -1,5 +1,6 @@
 //! `test/opencode-chat.test.mjs`: the reader. The routes, the messages, the binder, the member path, and the relay rules are in later parts.
 
+use asb_core::limits::MESSAGE_TEXT_LIMIT;
 use std::cell::Cell;
 use std::fs;
 use std::time::{Duration, Instant};
@@ -110,7 +111,7 @@ fn the_reader_gives_the_p1_reply_from_content_parts_oldest_first_with_the_claude
     assert_eq!(roles(&reply)[..3], ["user: First prompt.", "assistant: First reply.", "assistant: Second reply."]);
     let long = &reply.turns[3];
     assert_eq!((&long["role"], &long["cut"]), (&json!("user"), &json!(true)));
-    assert_eq!(long["text"], format!("{}…", "é".repeat(1999)));
+    assert_eq!(long["text"], format!("{}…", "é".repeat(MESSAGE_TEXT_LIMIT - 1)));
     let limited = store.read(&limit(2));
     assert_eq!((field(&limited, "role"), limited.more), (vec!["assistant", "user"], true));
 }

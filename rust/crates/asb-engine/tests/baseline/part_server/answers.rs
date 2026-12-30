@@ -2,6 +2,7 @@
 //! and `question-text.test.mjs`. The scans that close a request have their tests with the readers.
 
 use asb_core::js::Lossless;
+use asb_core::local_http::DEFAULT_BODY_LIMIT;
 use asb_engine::gateway::PeerReply;
 
 use super::messages::{device, hello, message};
@@ -153,7 +154,7 @@ fn the_answer_route_checks_the_answer_against_the_stored_questions_and_builds_th
         ] {
             assert_eq!(engine.answer("one", &body).await.0, 400, "{body}");
         }
-        for (body, status) in [("{bad", 400), (&*"x".repeat(64 * 1024 + 1), 413)] {
+        for (body, status) in [("{bad", 400), (&*"x".repeat(DEFAULT_BODY_LIMIT + 1), 413)] {
             assert_eq!(engine.post_with("/api/threads/one/answer", body, &[]).await.status, status);
         }
         assert!(engine.is_open("claude", "key"));

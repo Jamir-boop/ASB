@@ -5,7 +5,7 @@ use asb_core::codex::signals::parse_rollout_signals;
 use asb_core::mcode::live::mcode_bridge_id;
 use asb_core::opencode::rows::open_code_bridge_id;
 use asb_core::references::parse_reference;
-use asb_engine::coverage::{CliCall, CliRun};
+use asb_engine::coverage::{CliCall, CliRun, STATUS_TIMEOUT};
 use asb_engine::gateway::ReferenceScopes;
 use asb_engine::pending::PendingTracker;
 use asb_engine::snapshot::Invalidation;
@@ -581,7 +581,7 @@ fn the_switchboard_has_bridge_coverage_only_with_a_bridge_runner_and_gives_it_th
         let reply = world.client.get("/api/bridge").await.json();
         // The home of the default Claude source.
         let args = ["status", "--json", "--claude-home", &world.home.at(".claude")].map(str::to_owned).to_vec();
-        let call = CliCall { args, timeout: Duration::from_secs(30), env: Vec::new() };
+        let call = CliCall { args, timeout: STATUS_TIMEOUT, env: Vec::new() };
         assert_eq!(*calls.borrow(), [call]);
         assert_eq!(reply["expectedVersion"], "1.2.0");
         let machine = &reply["machines"][0];

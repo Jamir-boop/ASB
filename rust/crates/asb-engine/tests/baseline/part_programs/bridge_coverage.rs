@@ -378,7 +378,7 @@ fn the_check_runs_the_cli_once_per_ttl_again_with_force_and_once_for_parallel_ca
     run(async {
         let service = Service::of(report(json!({})));
         let first = service.coverage.local(false).await;
-        let wanted = CliCall { args: status_args(&[CLAUDE, EXTRA]), timeout: Duration::from_secs(30), env: Vec::new() };
+        let wanted = CliCall { args: status_args(&[CLAUDE, EXTRA]), timeout: STATUS_TIMEOUT, env: Vec::new() };
         assert_eq!(service.calls.borrow()[0], wanted);
         let found = first.found.as_ref().unwrap();
         assert_eq!(found.expected_version, Some("1.2.0".into_lossless()));

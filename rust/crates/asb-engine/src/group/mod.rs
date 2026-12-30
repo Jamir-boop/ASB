@@ -73,10 +73,10 @@ const MESSAGE_MS: u64 = 25_000;
 /// A fresh scan or agy typing can take longer than the default peer timeout.
 const ANSWER_MS: u64 = 25_000;
 const ACTIVITY_MS: u64 = 5_000;
-const ACTIVITY_KEEP_MS: i64 = 30_000;
+pub const ACTIVITY_KEEP_MS: i64 = 30_000;
 const PACKAGE_MS: u64 = 60_000;
 /// The member answers after its download of the package from here.
-const UPDATE_START_MS: u64 = 75_000;
+pub const UPDATE_START_MS: u64 = 75_000;
 const SMALL_REPLY_BYTES: usize = 1024;
 /// A member that can take a phone request now answered a poll in this time.
 const READY_MS: i64 = 10_000;

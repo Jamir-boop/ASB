@@ -6,7 +6,7 @@ use asb_core::chat::ChatError;
 use asb_core::chat::codex::{read_codex_chat, read_codex_chat_reply};
 use asb_core::chat::page::{ChatOptions, ChatPage, ChatReply};
 use asb_core::js;
-use asb_core::limits::MAX_CHAT_REPLY_BYTES;
+use asb_core::limits::{MAX_CHAT_REPLY_BYTES, MESSAGE_TEXT_LIMIT};
 use serde_json::{Value, json};
 
 use super::{PLAIN, TOOLS, append, assert_hidden, before, field, iso, jsonl, limit, ms, numbered, roles, valid, write};
@@ -208,7 +208,7 @@ fn limit_bounds_more_flag_for_extra_turns_and_files_above_8_mib_and_cut_first_li
 #[test]
 fn the_256_kib_cap_keeps_30_turns_of_2000_4_byte_characters_and_drops_oldest_turns_when_json_exceeds_it() {
     let prompts = |character: &str| {
-        let text = character.repeat(2000);
+        let text = character.repeat(MESSAGE_TEXT_LIMIT);
         (1..=30).map(move |second| user(second, text.clone()))
     };
     // About 242 KiB of JSON.
@@ -220,7 +220,7 @@ fn the_256_kib_cap_keeps_30_turns_of_2000_4_byte_characters_and_drops_oldest_tur
     write(&fixture.file, prompts("\u{1}"));
     let capped = fixture.read(&PLAIN);
     assert!(capped.more && (1..30).contains(&capped.turns.len()) && bytes(&capped) <= MAX_CHAT_REPLY_BYTES);
-    assert_eq!(*capped.turns.last().unwrap(), turn("user", &"\u{1}".repeat(2000), 30));
+    assert_eq!(*capped.turns.last().unwrap(), turn("user", &"\u{1}".repeat(MESSAGE_TEXT_LIMIT), 30));
 }
 
 #[test]
@@ -235,13 +235,16 @@ fn a_corrupt_zst_path_and_a_missing_file_are_errors() {
 #[test]
 fn a_long_prompt_is_cut_to_2000_code_points() {
     let fixture = Fixture::new([
-        user(1, format!("{} overflow", "𝄞".repeat(1999))),
+        user(1, format!("{} overflow", "𝄞".repeat(MESSAGE_TEXT_LIMIT - 1))),
         agent(2, "Short reply."),
         user(3, from_peer("Phone", "[Sent from the owner's phone (Phone).]\nHi")),
     ]);
     let reply = fixture.read(&PLAIN);
     let text = field(&reply, "text")[0];
-    assert_eq!((&reply.turns[0]["cut"], text.chars().count(), text.ends_with('…')), (&json!(true), 2000, true));
+    assert_eq!(
+        (&reply.turns[0]["cut"], text.chars().count(), text.ends_with('…')),
+        (&json!(true), MESSAGE_TEXT_LIMIT, true)
+    );
 }
 
 #[test]

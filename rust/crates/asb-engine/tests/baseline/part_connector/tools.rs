@@ -1,5 +1,6 @@
 //! The tools of `test/asb-connector.test.mjs`, and the requests that count wrong paths.
 
+use asb_core::connector::MAX_INBOX_TEXT;
 use asb_engine::connector::{board_summary, label_from_title};
 
 use super::*;
@@ -336,7 +337,7 @@ fn message_account_leaves_a_message_in_the_inbox_of_another_account_at_most_60_a
         let own = "This is your own account. Use the label of another account.";
         assert_eq!(send("a", "default".into(), "Hi".into()).await, (true, own.into()));
         // The inbox checks the text: an error there is the tool error, and it does not use a slot of the limit.
-        let long = send("a", "work".into(), "x".repeat(8001).into()).await.1;
+        let long = send("a", "work".into(), "x".repeat(MAX_INBOX_TEXT + 1).into()).await.1;
         assert!(long.starts_with("Message text needs 1 to 8000 characters"), "{long}");
 
         // 60 in any 60 minutes to one account; other pairs have their own count.

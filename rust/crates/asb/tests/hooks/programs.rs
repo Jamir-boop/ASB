@@ -1,6 +1,7 @@
 //! The hooks as real programs with a made-up engine: `test/codex-wait.test.mjs`, the hook tests of `test/phone-approvals.test.mjs`, and the ones of
 //! `test/asb-agy-hook.test.mjs` that start the client.
 
+use asb_core::requests::MAX_DISPLAY_TEXT;
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
@@ -258,7 +259,7 @@ fn codex_accepts_non_bash_tools_and_sanitizes_long_or_hidden_inputs() {
         "session_id": "codex-test-thread",
         "tool_name": "Bash",
         "cwd": false,
-        "tool_input": { "command": format!("safe\u{202e}{}", "x".repeat(16_000)) }
+        "tool_input": { "command": format!("safe\u{202e}{}", "x".repeat(MAX_DISPLAY_TEXT)) }
     });
     let home = Home::answered(json!({ "state": "answered", "decision": "deny" }));
     assert_eq!(home.output("codex-wait", &long_bash), deny("Denied."));
@@ -504,9 +505,9 @@ fn a_plan_allow_gives_the_unchanged_input_and_the_bypass_mode_and_a_plan_deny_ke
     }
     // A plan of 16,000 characters goes to the phone.
     let longest = Home::answered(json!({ "state": "answered", "decision": "deny" }));
-    longest.output("claude-wait", &permission("ExitPlanMode", json!({ "plan": "p".repeat(16_000) })));
+    longest.output("claude-wait", &permission("ExitPlanMode", json!({ "plan": "p".repeat(MAX_DISPLAY_TEXT) })));
     let text = longest.requests()[0][3]["approval"]["display"][0]["text"].clone();
-    assert_eq!(text.as_str().unwrap().len(), 16_000);
+    assert_eq!(text.as_str().unwrap().len(), MAX_DISPLAY_TEXT);
 }
 
 #[test]

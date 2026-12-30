@@ -327,7 +327,7 @@ fn an_update_of_another_member_runs_until_its_hello_shows_a_new_build_a_failure_
         fleet.requests();
         let running = json!({ "state": "running", "error": "" });
         assert_eq!(fleet.update("b").await.unwrap().json.to_value()["members"][1]["update"], running);
-        assert_eq!(fleet.requests(), [("b".into(), "/peer/v1/update".into(), 75_000)]);
+        assert_eq!(fleet.requests(), [("b".into(), "/peer/v1/update".into(), u128::from(UPDATE_START_MS))]);
         assert_eq!(refused(fleet.update("b").await), refusal(409, "An update runs already."));
         // The hello comes each 5 s now, and the member can be offline in the middle.
         fleet.says("b", hello_of(&third, json!({ "canUpdate": true, "update": running })));

@@ -232,7 +232,7 @@ pub struct PermissionRequestHook {
     file_name: &'static str,
     matcher: &'static str,
     /// In seconds, as in the file.
-    timeout: u32,
+    pub timeout: u32,
     /// The end of each command of ASB.
     suffix: &'static str,
     /// The matcher of the older entry that only answers questions.

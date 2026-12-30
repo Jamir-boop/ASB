@@ -1,5 +1,6 @@
 //! The windows of the board: their reports, event streams, `show-window`, the sound, and the watch of the connector inbox.
 
+use asb_core::local_http::DEFAULT_BODY_LIMIT;
 use std::path::Path;
 
 use asb_core::connector::{Field, LockWait, ack_inbox, connector_inbox_dir, queue_inbox_message};
@@ -68,7 +69,7 @@ fn reports_reject_unknown_fields_bad_values_malformed_json_and_large_bodies() {
             body[name] = value;
             assert_eq!(engine.report(&body).await.error(), invalid, "{body}");
         }
-        assert_eq!(engine.post_with(UI, &" ".repeat(64 * 1024 + 1), &[]).await.status, 413);
+        assert_eq!(engine.post_with(UI, &" ".repeat(DEFAULT_BODY_LIMIT + 1), &[]).await.status, 413);
         assert_eq!(engine.windows().await, NONE);
     });
 }

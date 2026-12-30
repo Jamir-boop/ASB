@@ -1,5 +1,6 @@
 //! `test/agy-hook.test.mjs` at the functions of the installer. The lines, the exit codes, and the refusals of `asb agent agy-hook` go with part 3B2.
 
+use asb_core::hook_install::MAX_SETTINGS_BYTES;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -281,7 +282,7 @@ fn agy_the_launcher_is_the_real_path_of_the_installed_one() {
 
 #[test]
 fn agy_a_file_that_is_too_big_no_object_no_json_or_a_dangling_link_is_refused_with_no_write() {
-    let big = format!("{{\"made\":\"{}\"}}", "x".repeat(4 * 1024 * 1024));
+    let big = format!("{{\"made\":\"{}\"}}", "x".repeat(MAX_SETTINGS_BYTES as usize));
     for text in [&*big, "[]", "\"text\"", "null", "not json {"] {
         let home = Home::with_hooks(text);
         let folder = Path::new(&home.hooks).parent().unwrap();

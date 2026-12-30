@@ -198,6 +198,6 @@ fn member_sessions_have_valid_entries_only() {
             clean("docs", &long, 1),
         ]
     );
-    assert_eq!(valid_sessions(&vec![good; 2500].into()).len(), 2000);
+    assert_eq!(valid_sessions(&vec![good; MAX_MEMBER_SESSIONS + 500].into()).len(), MAX_MEMBER_SESSIONS);
     assert_eq!(valid_sessions(&"x".into()), []);
 }

@@ -1,6 +1,7 @@
 //! Single tests of the leaves from ten baseline test files; each test names its file. The tests of these files that need a row builder,
 //! a server, or an installer are in later parts.
 
+use asb_core::limits::MESSAGE_TEXT_LIMIT;
 use std::collections::HashSet;
 
 use asb_core::classification::{SubagentInfo, subagent_info};
@@ -196,7 +197,7 @@ fn thread_text_has_no_cross_session_envelope_and_a_long_body_is_cut_to_1999_char
     assert_eq!(message_text(&format!("{open}Hello{close}\n")), "Hello");
     assert_eq!(message_text(&format!("{open}One\nTwo{close}")), "One\nTwo");
     assert_eq!(message_text(&format!("Plain{close}")), "Plain");
-    assert_eq!(message_text(&"z".repeat(2500)), format!("{}\u{2026}", "z".repeat(1999)));
+    assert_eq!(message_text(&"z".repeat(2500)), format!("{}\u{2026}", "z".repeat(MESSAGE_TEXT_LIMIT - 1)));
 }
 
 /// `test/asb-package.test.mjs`: "the bridge runtime whitelist ...". The three bundles that Bun ran for Codex and the relay, and the script, are programs now.

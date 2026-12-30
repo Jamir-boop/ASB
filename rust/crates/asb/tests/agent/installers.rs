@@ -1,6 +1,7 @@
 //! The command lines, the output, and the exit codes of `test/claude-hook.test.mjs`, `test/codex-hook.test.mjs`, `test/agy-hook.test.mjs`, and
 //! `test/windows-phone-hooks.test.mjs`. The tests of `asb_core::hook_install` have the files.
 
+use asb_core::hook_install::{MAX_SETTINGS_BYTES, codex};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
@@ -344,12 +345,16 @@ fn codex_status_install_and_remove_on_an_explicit_home() {
     };
     assert_eq!(run("status"), json!({ "dir": folder, "state": "not installed" }));
     assert_eq!(run("install"), json!({ "dir": folder, "result": "installed" }));
-    let saved = requests(&entry(".*", &format!("{LAUNCHER} agent codex-wait"), 45));
+    let saved = requests(&entry(".*", &format!("{LAUNCHER} agent codex-wait"), codex::HOOK.timeout));
     assert_eq!(home.read("codex-one/hooks.json"), format!("{}\n", serde_json::to_string_pretty(&saved).unwrap()));
     assert_eq!(run("status"), json!({ "dir": folder, "state": "installed" }));
     assert_eq!(run("remove"), json!({ "dir": folder, "result": "removed" }));
     assert_eq!(run("remove"), json!({ "dir": folder, "result": "not installed" }));
-    home.profile("codex-one", "hooks.json", &requests(&entry(".*", "'/opt/old asb' agent codex-wait", 45)));
+    home.profile(
+        "codex-one",
+        "hooks.json",
+        &requests(&entry(".*", "'/opt/old asb' agent codex-wait", codex::HOOK.timeout)),
+    );
     let mut env = home.env.clone();
     env.shift_remove("ASB_INSTALLED_LAUNCHER");
     let any_launcher = home.run_in(&env, &["codex-hook", "status", "--codex-home", &folder]);
@@ -411,7 +416,7 @@ fn the_codex_targets_are_the_enabled_homes_of_the_asb_sources() {
         source("codex-off", "codex", false),
         source("claude-desktop-code", "claude-desktop-code", true),
     ];
-    let hooks = requests(&entry(".*", &format!("{LAUNCHER} agent codex-wait"), 45));
+    let hooks = requests(&entry(".*", &format!("{LAUNCHER} agent codex-wait"), codex::HOOK.timeout));
     home.profile("codex", "hooks.json", &hooks);
     home.profile("config/asb", "sources.json", &json!({ "version": 1, "sources": sources }));
     let targets = json!({ "targets": [{ "dir": home.path("codex"), "state": "installed" }, { "dir": home.path("codex-two"), "state": "not installed" }] });
@@ -549,7 +554,13 @@ fn agy_refuses_unsafe_launchers_invalid_files_and_bad_command_lines() {
     assert_eq!(home.run_in(&env, &["agy-hook", "install"]), Output::new(1, "", no_launcher));
     assert_eq!(home.tree(), before);
     let shown = |title: &str| format!("agy hook (~/bad/hooks.json): invalid settings\n{TITLE_LINE}: {title}\n");
-    for text in ["[]", "\"text\"", "null", "not json {", &format!(r#"{{"made":"{}"}}"#, "x".repeat(4 * 1024 * 1024))] {
+    for text in [
+        "[]",
+        "\"text\"",
+        "null",
+        "not json {",
+        &format!(r#"{{"made":"{}"}}"#, "x".repeat(MAX_SETTINGS_BYTES as usize)),
+    ] {
         fs::write(&file, text).unwrap();
         for (action, title) in [("install", "no agy"), ("remove", "not installed")] {
             assert_eq!(agy(&home, &[action, "--file", &file]), Output::new(1, &shown(title), ""));
