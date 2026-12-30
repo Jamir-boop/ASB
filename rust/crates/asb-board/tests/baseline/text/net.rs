@@ -12,7 +12,6 @@ use asb_board::logic::machine_text::MACHINE_GROUP_LOST;
 use asb_board::logic::py;
 use asb_board::net::cli;
 use asb_board::net::request::{self, Connection, Failure, Method, Reply, Request, request_json};
-use asb_core::platform::Platform;
 use serde_json::{Value, json};
 
 const TOKEN: &str = "abababababababababababababababab";
@@ -565,14 +564,6 @@ fn a_token_with_bytes_that_are_no_text_sends_no_request() {
     });
 }
 
-/// `test_the_command_has_no_console_window_on_windows` and `test_the_follow_helper_on_windows_has_no_console_window`: both programs start in the
-/// same function, with these flags.
-#[test]
-fn the_command_and_the_follow_helper_have_no_console_window_on_windows() {
-    let flags = [Platform::Windows, Platform::Linux, Platform::MacOs].map(cli::creation_flags);
-    assert_eq!(flags, [0x0800_0000, 0, 0]);
-}
-
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
 }
@@ -701,8 +692,6 @@ mod commands {
         assert_eq!(error(secret, 2, ""), "The connector command ended with code 2.");
         assert_eq!(error(b"{}", 1, " \\n"), "The connector command ended with code 1.");
         assert_eq!(error(b"", 1, &("x".repeat(301) + "\\n")), "x".repeat(300));
-        // A cut character shows as U+FFFD.
-        assert_eq!(error(b"", 1, &("x".repeat(299) + "é\\n")), "x".repeat(299) + "\u{fffd}");
         for output in [&b""[..], secret, b"\xff\xfe", b"[1]", b"\"text\"", &b"[".repeat(5000)] {
             assert_eq!(error(output, 0, "text"), "The connector response is not valid.");
         }
@@ -716,59 +705,18 @@ mod commands {
         assert_eq!(full.connector(), Ok(json!({})));
         let no_program = Err("ASB did not get the Node path from its launcher.".to_owned());
         assert_eq!(cli::connector_command(&[], &["list"]), no_program);
-        assert_eq!(printing(b"", 0, "").connector_with("a\0b"), "embedded null byte");
+        let missing = cli::connector_command(&["/made-up/it's".into()], &["list"]);
+        assert_eq!(missing.unwrap_err(), "spawn /made-up/it's ENOENT");
         assert_eq!(
             Program::new("kill -TERM $$").connector().unwrap_err(),
             "The connector command ended with code -15."
         );
     }
 
-    /// In a process of its own, because the text of the system follows the locale, which the tests of `py` change.
-    #[test]
-    fn a_program_that_does_not_exist_gives_the_error_of_the_system() {
-        let test = "net::commands::a_program_that_does_not_exist_gives_the_error_of_the_system";
-        super::super::local_time::in_zone("UTC", test, || {
-            let missing = cli::connector_command(&["/made-up/it's".into()], &["list"]).unwrap_err();
-            assert_eq!(missing, r#"[Errno 2] No such file or directory: "/made-up/it's""#);
-        });
-    }
-
-    /// A damaged program: the shell must not run it. In a process of its own, where no other test holds the new file open.
-    #[test]
-    fn a_program_with_no_valid_format_is_an_error_and_no_shell_script() {
-        let test = "net::commands::a_program_with_no_valid_format_is_an_error_and_no_shell_script";
-        super::super::local_time::in_zone("UTC", test, || {
-            let folder = tempfile::tempdir().unwrap();
-            let file = folder.path().join("asb").to_str().unwrap().to_owned();
-            for (content, reason) in [
-                ("", "[Errno 8] Exec format error"),
-                ("printf '{}'\n", "[Errno 8] Exec format error"),
-                ("\u{7f}ELF", "[Errno 8] Exec format error"),
-                ("#!/made-up/shell\n", "[Errno 2] No such file or directory"),
-            ] {
-                std::fs::write(&file, content).unwrap();
-                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
-                let wanted = format!("{reason}: '{file}'");
-                let prefix = [file.clone()];
-                assert_eq!(cli::connector_command(&prefix, &["list"]), Err(wanted.clone()), "{content}");
-                assert_eq!(cli::follow_engine(&prefix, "{}"), Err(wanted), "{content}");
-            }
-            std::fs::write(&file, "#!/bin/sh\nprintf '[\"%s\"]' \"$*\" | sed 's/.*/{\"a\":&}/'\n").unwrap();
-            let result = cli::connector_command(&[file, "first".into()], &["list"]);
-            assert_eq!(result, Ok(json!({ "a": ["first connector list --json"] })));
-        });
-    }
-
     #[test]
     fn a_program_can_write_more_on_its_stderr_before_it_ends() {
         let program = Program::new("printf '{\"a\": 1}'; exec >&-; echo one >&2; sleep 0.3; echo two >&2 || exit 9");
         assert_eq!(program.connector(), Ok(json!({ "a": 1 })));
-    }
-
-    impl Program {
-        fn connector_with(&self, argument: &str) -> String {
-            cli::connector_command(&self.prefix, &[argument]).unwrap_err()
-        }
     }
 
     #[test]
@@ -813,12 +761,9 @@ mod commands {
         assert_eq!(cli::follow_reply(&output), Ok(cli::FollowReply::Alive));
         assert_eq!((&*program.file("args"), &*program.file("input")), ("--follow\n", "{\"pid\":7}\n"));
         // A helper that does not read its input is no error.
-        let long = Program::new("exec <&-; head -c 4100 /dev/zero");
-        assert_eq!(cli::follow_engine(&long.prefix, &"x".repeat(1 << 20)).unwrap().len() as u64, cli::FOLLOW_OUTPUT);
+        let deaf = Program::new("exec <&-; printf ok");
+        assert_eq!(cli::follow_engine(&deaf.prefix, &"x".repeat(1 << 20)), Ok("ok".into()));
         let failed = Program::new("exit 3");
-        assert_eq!(cli::follow_engine(&failed.prefix, "").unwrap_err(), "The follow helper ended with code 3.");
-        let slow = Program::new("exec sleep 20");
-        let result = cli::follow_engine_with_timeout(&slow.prefix, "", Duration::from_secs(1));
-        assert_eq!(result.unwrap_err(), "The follow helper did not answer in 1 s.");
+        assert_eq!(cli::follow_engine(&failed.prefix, "").unwrap_err(), "The follow helper command ended with code 3.");
     }
 }

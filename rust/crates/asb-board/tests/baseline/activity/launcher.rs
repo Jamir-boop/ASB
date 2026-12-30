@@ -312,7 +312,7 @@ fn a_helper_failure_writes_one_stderr_line_and_keeps_the_stream() {
         let follow_calls = calls.follows.clone();
         let hook = move |program: &str, request: &str| {
             follow_calls.lock().unwrap().push((program.into(), request.into()));
-            answer.clone().map(String::into_bytes)
+            answer.clone()
         };
         let (start, events) = follow(LauncherHooks { follow: Box::new(hook), ..calls.hooks(&["{}"]) }, &full_line());
         start.lost();

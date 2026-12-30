@@ -20,7 +20,7 @@ pub const FOLLOW_WAIT: Duration = Duration::from_secs(30);
 pub const LINE_LIMIT: usize = 4096;
 
 pub type Fetch<D> = Box<dyn FnOnce(&str, &str) -> Result<D, String> + Send>;
-pub type Follow = Box<dyn Fn(&str, &str) -> Result<Vec<u8>, String> + Send + Sync>;
+pub type Follow = Box<dyn Fn(&str, &str) -> Result<String, String> + Send + Sync>;
 
 /// What the start does outside of this module. Each call is in a thread of the start.
 pub struct LauncherHooks<D> {
