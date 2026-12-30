@@ -167,11 +167,6 @@ pub fn listen_message(error: &io::Error, path: &str) -> String {
     }
 }
 
-/// `await reply.json()`: an empty reply has another text than `JSON.parse`.
-pub fn reply_json_message(text: &str) -> String {
-    if text.is_empty() { "Unexpected end of JSON input".into() } else { json_message(text) }
-}
-
 /// The text of the `SyntaxError` of JavaScriptCore for a text that `js::parse` refused.
 pub fn json_message(text: &str) -> String {
     let fault = Reader { text, at: 0, stuck: false }.document().err();

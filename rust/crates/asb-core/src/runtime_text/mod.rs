@@ -25,18 +25,6 @@ pub struct FixedError {
     pub message: &'static str,
 }
 
-/// The server closed the connection before the head of its reply was complete.
-pub const SOCKET_HANG_UP: FixedError = FixedError { code: "ECONNRESET", message: "socket hang up" };
-/// The server closed the connection inside the body of its reply.
-pub const REPLY_ABORTED: FixedError = FixedError { code: "ECONNRESET", message: "aborted" };
-/// The server closed the connection inside the TLS handshake.
-pub const CLOSED_IN_HANDSHAKE: FixedError = FixedError {
-    code: "ECONNRESET",
-    message: "Client network socket disconnected before secure TLS connection was established",
-};
-/// The reply is not HTTP.
-pub const NOT_HTTP: FixedError =
-    FixedError { code: "HPE_INVALID_CONSTANT", message: "Parse Error: Expected HTTP/, RTSP/ or ICE/" };
 /// An `AbortError`: the signal of a request ended it, also at a time limit.
 pub const ABORTED: FixedError = FixedError { code: "ABORT_ERR", message: "The operation was aborted" };
 
@@ -126,11 +114,6 @@ pub fn is_spawn_event(error: &io::Error) -> bool {
 pub fn spawn_message(error: &io::Error, program: &str) -> String {
     let code = error_code(error);
     if is_spawn_event(error) { format!("spawn {program} {code}") } else { format!("spawn {code}") }
-}
-
-/// `getaddrinfo ENOTFOUND example.invalid`
-pub fn lookup_message(error: &io::Error, host: &str) -> String {
-    format!("getaddrinfo {} {host}", lookup_code(error, host))
 }
 
 /// The text of a `node:sqlite` error: `sqlite3_errmsg` with none of the additions of rusqlite.
