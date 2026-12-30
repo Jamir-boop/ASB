@@ -66,7 +66,7 @@ ASB_TEST_DISPOSABLE_DISPLAY=1 xvfb-run -a -s '-screen 0 1920x1200x24 -noreset' p
 
 ## Write a module
 
-- The tests of a module are in `tests/baseline/<name>.rs` of its crate, with a `mod` line in `tests/baseline/main.rs`.
+- Most tests of a module are in a folder of `tests`, often `tests/baseline/<name>.rs`, with a `mod` line in the `main.rs` of that folder. The tests of `asb-client` are mostly in `asb-board/tests/baseline`.
 - Tests use made-up data in a temporary folder. The Windows code takes the platform, the environment, and the program runner as arguments,
   so its tests run on Linux.
 
@@ -75,7 +75,7 @@ Use these in place of the usual Rust functions, because the results differ:
 | Not this | This |
 |---|---|
 | `serde_json::from_str`, `to_string`, `to_string_pretty` | `js::parse`, `js::stringify`, `js::stringify_pretty` |
-| the same for JSON of another program that ASB gives back or writes again | `js::parse_lossless` with `js::stringify_lossless` or `js::stringify_pretty_lossless` (type `js::Lossless`); in HTTP, `JsonBody::finish_lossless` and `send_json_lossless` |
+| the same for JSON of another program that ASB gives back or writes again | `js::parse_lossless` with `js::stringify_lossless` or `js::stringify_pretty_lossless` (type `js::Lossless`); in HTTP, `JsonBody::finish_lossless` |
 | `Value::from(f64)`; `as_f64()` for `Number(value)` | `js::number`; `js::number_of` (`as_f64()` is only for `typeof value === 'number' && Number.isFinite(value)`) |
 | `js::string_of`, `js::number_of` for a value that can be an object of another program | `js::try_string_of`, `js::try_number_of`: an object with an own `toString` throws in JavaScript |
 | `is_object()` for a value that can be `Infinity` or NaN | `js::is_object`: `js::number` holds these two as an object |
@@ -95,20 +95,19 @@ Use these in place of the usual Rust functions, because the results differ:
 | the text of an `io::Error` that ASB can show | `runtime_text`: `.with_path("open", file)?` at the call, `read_file`, `connect_message` or `connect_at_once_message`, `listen_message`, `sqlite_message`; in a Bridge process first `runtime_text::bun` |
 | `UnixStream::connect` of std or tokio, which wait with no limit for a server with a full queue | `unix_socket::connect`, `runtime_text::bun::connect` in a Bridge process |
 | `fs::write`, `fs::copy`, and a written `File` that is only dropped, which loses the error of the close (a full disk on NFS, SMB, or FUSE) | `safe_file::write_atomic` or `write_private_file`; `TemporaryFile::create` for `writeFile` with a step before the rename, `create_with_handle` for a file that the baseline closes in a `finally`; `close_file` for a file that a part writes itself |
-| `fs::create_dir_all` for a private folder | `safe_file::create_private_dir` for `mkdir` of `fs/promises`, `create_private_dir_sync` for `mkdirSync`, `runtime_text::bun::create_private_dir` in a Bridge process |
+| `fs::create_dir_all` for a private folder | `safe_file::create_private_dir` |
 | `println!`, `eprintln!`; `panic!` in a program | `program::log`, `log_error`, `write_stdout`, `write_stderr` (`runtime_text::bun::write_stdout` in a Bridge process, but `program::write_or_else` in `pi-host`: there a closed stdout is the shutdown, with exit code 0 after its cleanup). A full pipe does not stop the program, and an error of a write can come later in another thread |
 | a print directly before an exit | `program::log` or `log_error` for a `console.log` or `console.error`, in Node.js and in a Bridge process; `program::write` for a `process.stdout.write` |
 | `std::process::exit` | `program::exit`, which waits for no reader; `program::finish` as the last call of `main` for a normal end (`process.exitCode`), which waits for the readers of stdout and stderr |
 | `std::env::current_exe` for a new start of ASB | `program::own_program`: its path stays right after an update replaced the file |
-| `JSON.parse` that no code catches | `program::uncaught_json` |
 | `std::thread::spawn`, `Scope::spawn`, which panic when the system gives no thread | `std::thread::Builder::spawn` or `spawn_scoped`, and go on without the thread, or do its work in this one |
 | `tokio::runtime::Builder`, `#[tokio::main]` in the engine and each command | `asb_engine::runtime()`: its threads for `spawn_blocking` start with the program and stay, because tokio panics when it has none and the system gives none |
 | `io::Error::kind` for an `error.code` that ASB shows or saves | `process::error_code` (an empty text is an error with no code); `process::pid_error` for `process.kill(pid, 0)` |
 
 ## The start of a program
 
-`program::start(Runtime::Node)` is the first line of each `main` except the one of the board, and `program::start(Runtime::Bun)` the one of each Bridge process. It does what the runtime of the baseline did before the
-first line of a script (C-15 of the allowed differences):
+`program::start(Runtime::Node)` is the first line of each `main` except the ones of the board and the Linux tray, and `program::start(Runtime::Bun)` the one of each Bridge process. It does what the runtime of the baseline did before the
+first line of a script:
 
 - The process folder: Node.js keeps the folder of its start. If that folder is gone and `HOME` is relative, the program ends with an uncaught error. In Bun, `process.cwd()` (`path::current_dir`) keeps the one of its first use, and `path.resolve` (`path::resolve_here`, `path::resolve_dir`) the one of the start. An absolute path needs no folder.
 - The signals: SIGPIPE and SIGXFSZ are ignored. In Node.js, the parent has no effect on the others. Bun keeps the signals that its parent ignored or blocked: a program that it starts also has the blocked ones, and with an
@@ -117,7 +116,7 @@ first line of a script (C-15 of the allowed differences):
 - The environment, the home folder, and the texts of system errors have the rules of the runtime.
 - A panic ends the process with the text and the exit code of an uncaught error.
 
-`program::finish()` is the last call of each such `main`.
+`program::finish()` is the last call of each `main` that starts with `Runtime::Node`. A Bridge process ends with `program::exit`.
 
-The first call of the board and the tray is `program::start_window_program()`: it ignores SIGPIPE and SIGXFSZ, and reads the path of the program and the package folder. The file limit, the other signals, and a panic
+The first call of the board and the Linux tray is `program::start_window_program()`: it ignores SIGPIPE and SIGXFSZ, and reads the path of the program and the package folder. The file limit, the other signals, and a panic
 stay as they are, because these programs go on after an error in a callback. Their last call is also `program::finish()`.

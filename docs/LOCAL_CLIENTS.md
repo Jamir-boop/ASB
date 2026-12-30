@@ -11,7 +11,7 @@ Send routes (`/api/agent/send-member`, `/api/threads/<id>/message`) are not in t
 
 ## Connection
 
-Read `port` and `sourceToken` from `service.json` (see [Runtime path](../SYSTEM_OVERVIEW.md#runtime-path)).
+Read `port` and `sourceToken` from `service.json` in `$XDG_RUNTIME_DIR/asb` (without this variable, `$XDG_STATE_HOME/asb/run`, by default `~/.local/state/asb/run`; on Windows, `%LOCALAPPDATA%\asb\run`).
 Use `http://127.0.0.1:<port>`. All processes of the same user can read this file. A separate token for each client gives no extra protection.
 Keep the token in the client server process. Never put it in a browser page, a log, or an error message.
 
@@ -25,7 +25,7 @@ Use GET without a token or an Origin header:
 - `/api/activity/usage?period=91d`
 - `/api/activity/messages?period=30d&text=0`
 
-Keep one `/api/events` connection without `?ui=`. The engine sends no `sound` or `show-window` command to this listener.
+Keep one `/api/events` connection without `?ui=`. Ignore the events `sound` and `show-window`: they are for the board window in `clientId`.
 Read `/api/dashboard` again after an event. Also poll at long intervals as a backup.
 After an engine restart, read `service.json` again. The port and token can change. Increase the delay between connection attempts.
 
@@ -50,7 +50,7 @@ Use `/api/threads/<id>/<action>` with these actions:
 - `mark-read`, `mark-unread`, `pin`, `unpin`
 - `move-pin` with `targetId` and `placement`
 - `mute` with `durationMs`, or `unmute`
-- `drawer-in` with `{}` for Always or `{"durationMs":N}` for 3600000, 28800000, or 86400000 ms from the time of the request
+- `drawer-in` with `{}` for Always or `{"durationMs":N}` for 3600000, 28800000, or 86400000 ms
 - `drawer-out`, `keep-result`
 - `discard-result` with `{}` or `{"next":true}`
 

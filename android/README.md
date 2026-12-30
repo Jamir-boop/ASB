@@ -117,8 +117,8 @@ address, because an action tries only one address.
 
 The live notification is an ongoing, silent notification with the session
 counts, for example `1 pending · 2 working`, with no count of all sessions.
-Archived sessions are not counted. Expand it to see the titles of the Working sessions, one on each
-line (six titles, then `+N more`). Tap it to open the app. Select Stop to turn
+Archived sessions are not counted. Expand it to see the titles of the pending
+and working sessions. Tap it to open the app. Select Stop to turn
 it off. When Android hides sensitive content on the lock screen, the lock screen
 shows only the counts (and the offline status). When the PC does not answer, the
 notification keeps the last counts and shows `Offline · last update 5m ago`.
@@ -448,14 +448,14 @@ inspector.
 A Working row has a small dot before `Working` that pulses (1.6 s) in the
 Working color, and its working time updates each 30 s. The pulse runs only
 while the list shows and the app is in view; with Android animations off, the
-dot is still. TalkBack reads no change. While Offline, the dot is still and
+dot is still. TalkBack reads no change. While Offline, there is no dot and
 `Working` has the caption color.
 
 Settings > Appearance > **Pets** is Off by default. Select a pixel crab,
 pigeon, or cat to carry each message from card to card, as on the PC. Pets and
 message lights draw under the card text, so they never cover it. The stage
-below the choices shows this motion. With animations off, the 2 marks light
-instead.
+below the choices shows this motion. With animations off, an arrow
+replaces each of the 2 app marks for 2 seconds.
 
 Touch and hold a card to open the session inspector at that point. If the card
 does not offer chat or messaging, a tap opens the same inspector. A card tap
@@ -550,8 +550,8 @@ card first, and each posts its own answer (two answers of one row go out one
 after the other, each once). The inspector closes after an answer only when the
 row has no other live request; the notification title is `Waiting for approval`.
 A row with one request keeps one card. While **Approve requests from phones** is
-off, the approval card stays read-only (`Approvals are off on the PC.`) and the
-question card stays answerable.
+off, the PC sends no approval to the phone, and the question card stays
+answerable.
 
 The PC wins: when you answer on the PC, the card closes in place at the next
 phone read with the line `This request is closed.` and the buttons off (at most
@@ -583,7 +583,7 @@ rows (`?archived=1`) only when `Include archived` is on.
 
 The top bar has a 1 dp line under it. In one list, it has two rows. The first
 row is at least 48 dp high: the ASB disc, the connection text, Search, and
-Settings. The second row has the Pending, Working, Drawer, and Filters pills,
+the ⋮ main menu. The second row has the Pending, Working, Drawer, and Filters pills,
 so all four show in full on a 384 dp wide phone with two-digit counts. A pill
 shows its count when it is 1 or more (`Pending 4`, spoken `Pending, 4
 sessions`; at 0 it shows no number and is spoken `Pending, 0 sessions`): the rows that the pill shows when it is on with no other filter
@@ -595,7 +595,7 @@ filled dot on the disc shows Live (success color); a hollow ring shows Offline
 `Last update 12m ago`, and Refresh (Retry while Offline). Pull the list down to refresh. Search
 replaces the first row with a search field. The field stays open while it has
 a query. In Column Flow, the top bar is one row, at least 48 dp high: the disc,
-the connection text, a search field, the pills, and Settings. With large text,
+the connection text, a search field, the pills, and the main menu. With large text,
 the rows, the pills, and the search field get taller. Pull to refresh does not
 work in Column Flow, so use Refresh in the disc menu. The pills scroll sideways
 and fade at the end when more pills are there.
@@ -621,8 +621,8 @@ Over the Pending rows of the list (Comfortable and Compact), a small header
 says `Pending`; the Pending pill has the count. While a search is set, a row that matches only by its
 folder path shows that path (with `~` for a usual home folder, cut in the
 middle when it is long) in place of the project name. An empty list says `No
-sessions on studio-pc.` with a Refresh button (while Offline, no Refresh: the band's Retry is the action); no result says `No sessions
-match the search and filters.` with a `Clear search and filters` button. When
+sessions on studio-pc.` with a Refresh button (while Offline, no Refresh: the band's Retry is the action); no result says `No matching
+sessions` with a `Clear search and filters` button. When
 the PC removed the phone, the screen says `studio-pc removed this phone.`, how
 to make a new pairing link on the PC, and `Pair again`.
 
