@@ -40,8 +40,8 @@ class NotificationTokenTest {
             app.preferences.values.putAll(mapOf("token" to token, "host" to "127.0.0.1", "port" to server.port,
                 "fingerprint" to tls.fingerprint, "deviceId" to deviceId))
             app.sendBroadcast(Intent(app, ActionReceiver::class.java).setAction(ACTION_NOTIFICATION)
-                .putExtra("id", "one").putExtra("action", "open").putExtra("kind", BIT_DONE)
-                .putExtra("notificationId", notificationId("one", BIT_DONE)).putExtra("deviceId", deviceId))
+                .putExtra("id", "one").putExtra("action", "open")
+                .putExtra("notificationId", notificationId("one")).putExtra("deviceId", deviceId))
             shadowOf(Looper.getMainLooper()).idle()
             val sent = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
             assertEquals("/phone/v1/threads/one/open", sent.path)
@@ -67,8 +67,8 @@ class NotificationTokenTest {
             tls.server.enqueue(MockResponse().setBody("""{"thread":{"id":"one"}}"""))
             assertTrue(app.notificationMutex.tryLock())
             app.sendBroadcast(Intent(app, ActionReceiver::class.java).setAction(ACTION_NOTIFICATION)
-                .putExtra("id", "one").putExtra("action", "mark-read").putExtra("kind", BIT_DONE)
-                .putExtra("notificationId", notificationId("one", BIT_DONE)).putExtra("deviceId", deviceId))
+                .putExtra("id", "one").putExtra("action", "mark-read")
+                .putExtra("notificationId", notificationId("one")).putExtra("deviceId", deviceId))
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals("/phone/v1/threads/one/mark-read", tls.server.takeRequest(5, TimeUnit.SECONDS)?.path)
             fun bits() = app.store.loadBaselineIfPaired("t".repeat(43), "")!!.getValue("one").bits

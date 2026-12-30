@@ -8,10 +8,6 @@ import androidx.test.core.app.ApplicationProvider
 import local.asb.companion.data.Thread
 import local.asb.companion.notify.ABOUT_APPROVAL
 import local.asb.companion.notify.ABOUT_QUESTION
-import local.asb.companion.notify.BIT_DONE
-import local.asb.companion.notify.BIT_FAILED
-import local.asb.companion.notify.BIT_INPUT
-import local.asb.companion.notify.Cleared
 import local.asb.companion.notify.Event
 import local.asb.companion.notify.InputChange
 import local.asb.companion.notify.notificationTag
@@ -61,23 +57,18 @@ class NotifierChannelsTest {
         val qRow = Thread(id = "q-1", title = "Question row", questionAttention = true, questionText = "Pick one?")
         val aRow = Thread(id = "a-1", title = "Approval row", actionRequired = true)
         val bRow = Thread(id = "b-1", title = "Both row", questionAttention = true, actionRequired = true, questionText = "Also?")
-        val dRow = Thread(id = "d-1", title = "Done row", completionAttention = true)
-        val fRow = Thread(id = "f-1", title = "Failed row", failedAttention = true)
 
-        // A Done event and a Failed event are in the same batch and post nothing.
         app.notifier.post(listOf(
-            Event(qRow, BIT_INPUT, InputChange.QUESTION),
-            Event(aRow, BIT_INPUT, InputChange.APPROVAL),
-            Event(bRow, BIT_INPUT, InputChange.BOTH),
-            Event(dRow, BIT_DONE),
-            Event(fRow, BIT_FAILED),
+            Event(qRow, InputChange.QUESTION),
+            Event(aRow, InputChange.APPROVAL),
+            Event(bRow, InputChange.BOTH),
         ), "")
 
         val active = manager.activeNotifications.associateBy { it.tag }
-        assertEquals("asb_question", active[notificationTag("q-1", BIT_INPUT)]?.notification?.channelId)
-        assertEquals("asb_input", active[notificationTag("a-1", BIT_INPUT)]?.notification?.channelId)
-        assertEquals("asb_input", active[notificationTag("b-1", BIT_INPUT)]?.notification?.channelId)
-        assertEquals(setOf(notificationTag("q-1", BIT_INPUT), notificationTag("a-1", BIT_INPUT), notificationTag("b-1", BIT_INPUT),
+        assertEquals("asb_question", active[notificationTag("q-1")]?.notification?.channelId)
+        assertEquals("asb_input", active[notificationTag("a-1")]?.notification?.channelId)
+        assertEquals("asb_input", active[notificationTag("b-1")]?.notification?.channelId)
+        assertEquals(setOf(notificationTag("q-1"), notificationTag("a-1"), notificationTag("b-1"),
             "asb-summary"), active.keys)
 
         val summary = active["asb-summary"]?.notification
@@ -86,21 +77,13 @@ class NotifierChannelsTest {
 
         // Dropping question text keeps the notification on asb_question and clears BIG_TEXT.
         app.notifier.dropQuestionText(listOf(qRow.copy(questionText = "")), "")
-        val reposted = manager.activeNotifications.first { it.tag == notificationTag("q-1", BIT_INPUT) }.notification
+        val reposted = manager.activeNotifications.first { it.tag == notificationTag("q-1") }.notification
         assertEquals("asb_question", reposted.channelId)
         assertNull(reposted.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
 
         // Clearing the row cancels the asb_question notification too.
-        app.notifier.cancelCleared(listOf(Cleared("q-1", BIT_INPUT)))
-        assertNull(manager.activeNotifications.firstOrNull { it.tag == notificationTag("q-1", BIT_INPUT) })
-    }
-
-    @Test fun aDoneOrFailedEventPostsNothing() {
-        app.notifier.post(listOf(
-            Event(Thread(id = "d-2", title = "Done row", completionAttention = true), BIT_DONE),
-            Event(Thread(id = "f-2", title = "Failed row", failedAttention = true, lastOutcome = "limit"), BIT_FAILED),
-        ), "")
-        assertEquals(0, manager.activeNotifications.size)
+        app.notifier.cancelCleared(listOf("q-1"))
+        assertNull(manager.activeNotifications.firstOrNull { it.tag == notificationTag("q-1") })
     }
 
     @Test fun disabledQuestionsChannelSkipsQuestionOnlyAndNotifyInputSwitchControlsBoth() {
@@ -109,18 +92,18 @@ class NotifierChannelsTest {
 
         manager.getNotificationChannel("asb_question").importance = NotificationManager.IMPORTANCE_NONE
         app.notifier.post(listOf(
-            Event(qRow, BIT_INPUT, InputChange.QUESTION),
-            Event(aRow, BIT_INPUT, InputChange.APPROVAL),
+            Event(qRow, InputChange.QUESTION),
+            Event(aRow, InputChange.APPROVAL),
         ), "")
-        assertNull(manager.activeNotifications.firstOrNull { it.tag == notificationTag("q-2", BIT_INPUT) })
-        assertEquals("asb_input", manager.activeNotifications.firstOrNull { it.tag == notificationTag("a-2", BIT_INPUT) }?.notification?.channelId)
+        assertNull(manager.activeNotifications.firstOrNull { it.tag == notificationTag("q-2") })
+        assertEquals("asb_input", manager.activeNotifications.firstOrNull { it.tag == notificationTag("a-2") }?.notification?.channelId)
 
         app.notifier.clear()
         manager.getNotificationChannel("asb_question").importance = NotificationManager.IMPORTANCE_HIGH
         app.store.notifyInput = false
         app.notifier.post(listOf(
-            Event(qRow, BIT_INPUT, InputChange.QUESTION),
-            Event(aRow, BIT_INPUT, InputChange.APPROVAL),
+            Event(qRow, InputChange.QUESTION),
+            Event(aRow, InputChange.APPROVAL),
         ), "")
         assertEquals(0, manager.activeNotifications.size)
     }

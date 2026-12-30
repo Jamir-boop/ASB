@@ -155,13 +155,13 @@ class LiveNotificationTest {
     }
 
     @Test fun newlyDoneSkipsAUsageLimitStop() {
-        // A usage-limit stop ends the turn as a result, but diff() posts no Done for it.
+        // A usage-limit stop ends the turn as a result, but it is not Done.
         val limited = row("a", "idle").copy(completionAttention = true, limitResetsAtMs = now + 3_600_000)
         assertFalse(newlyDone(LiveUpdate(listOf(row("a", "working")), now, ""), LiveUpdate(listOf(limited), now, "")))
     }
 
     @Test fun newlyDoneSkipsTheFirstResultAfterALimitReset() {
-        // diff() also posts no Done for the first return of the mark after the reset.
+        // The first return of the mark after the reset is no new result.
         val limited = row("a").copy(completionAttention = false, limitResetsAtMs = now + 1_000)
         assertFalse(newlyDone(LiveUpdate(listOf(limited), now, ""),
             LiveUpdate(listOf(limited.copy(completionAttention = true)), now + 2_000, "")))

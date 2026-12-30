@@ -27,12 +27,11 @@ internal fun actionOpened(reply: JsonObject): Boolean = (reply["opened"] as? Jso
     !it.isString && it.booleanOrNull == true
 } == true
 
-// A merge may only clear bits: a bit that the action reply adds was never notified. The old times stay, so a newer
-// result still notifies.
+// A merge may only clear bits: a bit that the action reply adds was never notified.
 internal fun mergeActionBaseline(baseline: Map<String, Mark>?, row: Thread): Map<String, Mark>? =
     baseline?.let {
         val old = it[row.key] ?: Mark(0)
-        it + (row.key to old.copy(bits = old.bits and update(it, listOf(row)).getValue(row.key).bits))
+        it + (row.key to old.copy(bits = old.bits and bits(row)))
     }
 
 /** The session of a notification action; a notification from before the machine group has no key and no engine. */
@@ -49,15 +48,13 @@ class ActionReceiver : BroadcastReceiver() {
         val (id, key, engine) = notificationRow(intent.getStringExtra("id"), intent.getStringExtra("key"),
             intent.getStringExtra("engine")) ?: return
         val action = intent.getStringExtra("action")?.takeIf { it == "open" || it == "mark-read" } ?: return
-        val kind = intent.getIntExtra("kind", 0)
-        if (kind !in setOf(BIT_DONE, BIT_FAILED, BIT_INPUT)) return
-        val notificationId = notificationId(key, kind)
+        val notificationId = notificationId(key)
         if (!intent.hasExtra("notificationId") || intent.getIntExtra("notificationId", 0) != notificationId) return
         val deviceId = intent.getStringExtra("deviceId") ?: return
         val token = synchronized(app.store) {
             if (!app.store.paired || app.store.revoked || app.store.deviceId != deviceId) null else app.store.token
         } ?: return
-        val tag = notificationTag(key, kind)
+        val tag = notificationTag(key)
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             var succeeded = false

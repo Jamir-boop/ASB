@@ -35,8 +35,8 @@ private const val SINGLE_GROUP = "asb-single"
 private const val SUMMARY_TAG = "asb-summary"
 private const val STATUS_TAG = "asb-status"
 
-internal fun notificationId(id: String, kind: Int): Int = "$id:$kind".hashCode()
-internal fun notificationTag(id: String, kind: Int): String = "$id:$kind"
+internal fun notificationTag(id: String): String = "$id:$BIT_INPUT"
+internal fun notificationId(id: String): Int = notificationTag(id).hashCode()
 
 private fun inputKind(row: Thread, inputChange: InputChange?): InputChange =
     inputChange ?: if (actionNeedsAttention(row)) InputChange.APPROVAL else InputChange.QUESTION
@@ -115,7 +115,7 @@ internal data class Repost(val child: ActiveChild, val row: Thread)
  * the remote rows of another engine prove nothing.
  */
 internal fun textOffReposts(active: List<ActiveChild>, threads: List<Thread>, engine: String): List<Repost> {
-    val rows = threads.filter { engine.isEmpty() || !it.remote }.associateBy { notificationTag(it.key, BIT_INPUT) }
+    val rows = threads.filter { engine.isEmpty() || !it.remote }.associateBy { notificationTag(it.key) }
     return active.mapNotNull { child ->
         rows[child.tag]?.takeIf { child.hasBigText && it.notificationQuestionText() == null && bits(it) and BIT_INPUT != 0 }
             ?.let { Repost(child, it) }
@@ -123,9 +123,9 @@ internal fun textOffReposts(active: List<ActiveChild>, threads: List<Thread>, en
 }
 
 /** The extras of a notification action: [key] names the session on every engine, [engine] gets the action. */
-internal fun actionExtras(row: Thread, kind: Int, action: String, engine: String, deviceId: String): Map<String, Any> = mapOf(
-    "id" to row.id, "key" to row.key, "engine" to engine, "action" to action, "kind" to kind,
-    "notificationId" to notificationId(row.key, kind), "deviceId" to deviceId)
+internal fun actionExtras(row: Thread, action: String, engine: String, deviceId: String): Map<String, Any> = mapOf(
+    "id" to row.id, "key" to row.key, "engine" to engine, "action" to action,
+    "notificationId" to notificationId(row.key), "deviceId" to deviceId)
 
 class Notifier(private val app: AsbApp) {
     private val manager = app.getSystemService(NotificationManager::class.java)
@@ -173,17 +173,15 @@ class Notifier(private val app: AsbApp) {
     /** [engine] gave the rows of [events]; their actions go to it. */
     fun post(events: List<Event>, engine: String) {
         // Most reads find no new event; this skips the binder calls of the group check.
-        if (events.isEmpty() || !notificationsAllowed(app)) return
+        if (events.isEmpty() || !app.store.notifyInput || !notificationsAllowed(app)) return
         val children = children().toMutableSet()
         for (event in events) {
-            // Only Needs input notifies. A Done or Failed result shows as a card mark, with no notification and no sound.
-            if (event.kind != BIT_INPUT || !app.store.notifyInput) continue
             val row = event.row
             // The key, so the same session from another engine of the group replaces its notification.
-            val tag = notificationTag(row.key, event.kind)
-            val id = notificationId(row.key, event.kind)
+            val tag = notificationTag(row.key)
+            val id = notificationId(row.key)
             val spec = childSpec(row, app.store.serverName, event.inputChange)
-            if (show(tag, id, child(spec, event, engine, tag, id))) children.add(tag)
+            if (show(tag, id, child(spec, row, engine, tag, id))) children.add(tag)
         }
         summary(children)
     }
@@ -204,20 +202,20 @@ class Notifier(private val app: AsbApp) {
             val spec = childSpec(row, app.store.serverName)
             show(child.tag, child.id, child(
                 spec.copy(channel = child.channel ?: spec.channel, whenMs = child.whenMs, onlyAlertOnce = true, group = child.group),
-                Event(row, BIT_INPUT), engine, child.tag, child.id))
+                row, engine, child.tag, child.id))
         }
     }
 
-    private fun child(spec: ChildSpec, event: Event, engine: String, tag: String, id: Int): Notification {
+    private fun child(spec: ChildSpec, row: Thread, engine: String, tag: String, id: Int): Notification {
         val builder = builder(spec.channel, spec.public, spec.publicWhenMs).setGroup(spec.group).setContentTitle(spec.words.title)
             .setContentText(spec.words.text).setSubText(spec.words.subText).setCategory(spec.category)
             .setContentIntent(contentIntent(tag, id)).setAutoCancel(true).setOnlyAlertOnce(spec.onlyAlertOnce)
-            .setDeleteIntent(broadcast(event, engine, "dismiss", ACTION_DISMISS))
+            .setDeleteIntent(broadcast(row, engine, "dismiss", ACTION_DISMISS))
         spec.whenMs?.let { builder.setWhen(it) }
         // Only the private version: the public version from builder() keeps its words on the lock screen.
         spec.words.bigText?.let { builder.setStyle(Notification.BigTextStyle().bigText(it)) }
         for ((label, action) in spec.actions) builder.addAction(Notification.Action.Builder(
-            Icon.createWithResource(app, R.drawable.ic_stat_asb), label, broadcast(event, engine, action)).build())
+            Icon.createWithResource(app, R.drawable.ic_stat_asb), label, broadcast(row, engine, action)).build())
         return builder.build()
     }
 
@@ -253,13 +251,13 @@ class Notifier(private val app: AsbApp) {
         summary(children() - tag)
     }
 
-    /** Cancels the active notifications of [cleared] and updates the group summary once. */
-    fun cancelCleared(cleared: List<Cleared>) {
+    /** Cancels the active notifications of the rows [keys] and updates the group summary once. */
+    fun cancelCleared(keys: List<String>) {
         // No notificationsAllowed check, unlike post(): a cancel needs no permission, and an old notification must go
-        // also when its kind is off now. An empty list (no baseline, no rows) makes no binder call.
-        if (cleared.isEmpty()) return
+        // also when the alerts are off now. An empty list (no baseline, no rows) makes no binder call.
+        if (keys.isEmpty()) return
         val active = manager.activeNotifications.mapNotNull { item -> item.tag?.let { it to item.id } }.toSet()
-        val gone = cleared.map { notificationTag(it.key, it.kind) to notificationId(it.key, it.kind) }.filter { it in active }.toSet()
+        val gone = keys.map { notificationTag(it) to notificationId(it) }.filter { it in active }.toSet()
         if (gone.isEmpty()) return
         for ((tag, id) in gone) manager.cancel(tag, id)
         summary(children() - gone.map { it.first }.toSet())
@@ -327,11 +325,11 @@ class Notifier(private val app: AsbApp) {
         return PendingIntent.getActivity(app, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
-    private fun broadcast(event: Event, engine: String, action: String, intentAction: String = ACTION_NOTIFICATION): PendingIntent {
+    private fun broadcast(row: Thread, engine: String, action: String, intentAction: String = ACTION_NOTIFICATION): PendingIntent {
         val intent = Intent(app, ActionReceiver::class.java).setAction(intentAction)
-            .setData(Uri.Builder().scheme("asb").authority("notification").appendPath(app.store.deviceId).appendPath(event.row.key)
-                .appendPath(event.kind.toString()).appendPath(action).build())
-        for ((name, value) in actionExtras(event.row, event.kind, action, engine, app.store.deviceId)) {
+            .setData(Uri.Builder().scheme("asb").authority("notification").appendPath(app.store.deviceId).appendPath(row.key)
+                .appendPath(BIT_INPUT.toString()).appendPath(action).build())
+        for ((name, value) in actionExtras(row, action, engine, app.store.deviceId)) {
             if (value is Int) intent.putExtra(name, value) else intent.putExtra(name, value as String)
         }
         return PendingIntent.getBroadcast(app, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

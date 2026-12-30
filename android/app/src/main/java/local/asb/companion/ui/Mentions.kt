@@ -218,16 +218,6 @@ internal fun mentionHeader(shown: Int, total: Int): String =
     if (total > shown) "Tap a session to insert · $shown of $total matches, type more to narrow"
     else "Tap a session to insert · $shown ${if (shown == 1) "match" else "matches"}"
 
-/** Normalized vertical thumb range `[start, end]` in `[0f..1f]` for the mention list scroll bar, or null when it does not scroll. */
-internal fun mentionScrollThumb(value: Int, maxValue: Int, viewport: Int): Pair<Float, Float>? {
-    if (maxValue <= 0 || maxValue == Int.MAX_VALUE) return null
-    val vp = viewport.coerceAtLeast(1)
-    val fraction = (vp.toFloat() / (vp.toFloat() + maxValue.toFloat())).coerceIn(0.15f, 1f)
-    val progress = (value.toFloat() / maxValue.toFloat()).coerceIn(0f, 1f)
-    val start = progress * (1f - fraction)
-    return start to (start + fraction)
-}
-
 /** Maximum rows visible in the mention list at once: with the keyboard open 4 on a window at least 800 dp tall, else 3; 5 otherwise. */
 internal fun mentionMaxVisibleRows(imeVisible: Boolean, windowHeight: Dp): Int = when {
     !imeVisible -> 5
@@ -290,7 +280,7 @@ internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (Ment
         Box(
             Modifier.fillMaxWidth().clipToBounds().drawWithContent {
                 drawContent()
-                mentionScrollThumb(scroll.value, scroll.maxValue, scroll.viewportSize)?.let { (start, end) ->
+                scrollThumbRange(scroll.value, scroll.maxValue, scroll.viewportSize)?.let { (start, end) ->
                     val barWidth = 3.dp.toPx()
                     drawRoundRect(
                         color = thumbColor,

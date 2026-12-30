@@ -24,7 +24,6 @@ import local.asb.companion.ui.mentionHeader
 import local.asb.companion.ui.mentionInsert
 import local.asb.companion.ui.mentionMaxVisibleRows
 import local.asb.companion.ui.mentionQuery
-import local.asb.companion.ui.mentionScrollThumb
 import local.asb.companion.ui.mentionSubtitle
 import local.asb.companion.ui.mentionTitle
 import local.asb.companion.ui.mentionTitleMatch

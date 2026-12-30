@@ -54,7 +54,6 @@ import local.asb.companion.notify.BIT_DONE
 import local.asb.companion.notify.BIT_FAILED
 import local.asb.companion.notify.LiveUpdate
 import local.asb.companion.notify.ScreenPoll
-import local.asb.companion.notify.diff
 import local.asb.companion.ui.Filter
 import local.asb.companion.ui.SessionsViewModel
 import local.asb.companion.ui.UiState
@@ -433,7 +432,6 @@ class SessionsViewModelTest {
             Thread(id = "done", state = "idle", completionAttention = true),
             Thread(id = "failed", state = "idle", failedAttention = true),
         ))
-        assertTrue(diff(stored, reset.threads).isEmpty())
         server.enqueue(response(reset))
         model.refresh()
         await { !model.state.value.refreshing }

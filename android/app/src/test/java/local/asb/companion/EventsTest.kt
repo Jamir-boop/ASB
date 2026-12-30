@@ -7,7 +7,6 @@ import local.asb.companion.data.Thread
 import local.asb.companion.notify.BIT_DONE
 import local.asb.companion.notify.BIT_FAILED
 import local.asb.companion.notify.BIT_INPUT
-import local.asb.companion.notify.Cleared
 import local.asb.companion.notify.Event
 import local.asb.companion.notify.InputChange
 import local.asb.companion.notify.bits
@@ -53,15 +52,12 @@ class EventsTest {
         assertEquals(mapOf(row.id to Mark(7, approvalRequestId = "", questionRequestId = "")), update(null, listOf(attention)))
     }
 
-    @Test fun eachNewBitEmitsItsOwnEvent() {
-        for ((attention, kind) in listOf(
-            row.copy(completionAttention = true) to BIT_DONE,
-            row.copy(failedAttention = true) to BIT_FAILED,
-            row.copy(questionAttention = true) to BIT_INPUT,
-            row.copy(actionRequired = true) to BIT_INPUT,
-        )) {
-            assertEquals(listOf(Event(attention, kind)), diff(mapOf(row.id to Mark(0)), listOf(attention)))
+    @Test fun onlyNeedsInputAlerts() {
+        for (attention in listOf(row.copy(questionAttention = true), row.copy(actionRequired = true))) {
+            assertEquals(listOf(Event(attention)), diff(mapOf(row.id to Mark(0)), listOf(attention)))
         }
+        val result = row.copy(completionAttention = true, failedAttention = true, completionAtMs = 200, failedAtMs = 200)
+        assertEquals(emptyList<Event>(), diff(mapOf(row.id to Mark(0)), listOf(result)))
     }
 
     private fun approval(id: String) = row.copy(actionRequired = true, approval = PhoneApproval(id, "tool", "Approve?"))
@@ -70,9 +66,9 @@ class EventsTest {
         val previous = approval("a")
         val next = approval("b")
         val event = diff(update(null, listOf(previous)), listOf(next)).single()
-        assertEquals(Event(next, BIT_INPUT, InputChange.APPROVAL), event)
-        assertEquals(notificationTag(previous.key, BIT_INPUT), notificationTag(event.row.key, event.kind))
-        assertEquals(notificationId(previous.key, BIT_INPUT), notificationId(event.row.key, event.kind))
+        assertEquals(Event(next, InputChange.APPROVAL), event)
+        assertEquals(notificationTag(previous.key), notificationTag(event.row.key))
+        assertEquals(notificationId(previous.key), notificationId(event.row.key))
         assertFalse(childSpec(event.row, "Test PC", event.inputChange).onlyAlertOnce)
         assertEquals(Mark(BIT_INPUT, approvalRequestId = "b", questionRequestId = ""), update(null, listOf(next))[row.key])
     }
@@ -84,15 +80,15 @@ class EventsTest {
         }
         val read = approval("b").copy(actionAttention = false)
         assertEquals(emptyList<Event>(), diff(saved, listOf(read)))
-        assertEquals(Cleared(row.key, BIT_INPUT), cleared(saved, listOf(read), "").first())
+        assertEquals(row.key, cleared(saved, listOf(read), "").single())
     }
 
     @Test fun aNewQuestionOrAnApprovalAfterAQuestionAlertsAgain() {
         val a = row.copy(questionAttention = true, question = PhoneQuestion("a", emptyList()))
         val b = a.copy(question = PhoneQuestion("b", emptyList()))
-        assertEquals(listOf(Event(b, BIT_INPUT, InputChange.QUESTION)), diff(update(null, listOf(a)), listOf(b)))
+        assertEquals(listOf(Event(b, InputChange.QUESTION)), diff(update(null, listOf(a)), listOf(b)))
         val next = withQuestion(approval("c"), "b")
-        assertEquals(listOf(Event(next, BIT_INPUT, InputChange.APPROVAL)), diff(update(null, listOf(b)), listOf(next)))
+        assertEquals(listOf(Event(next, InputChange.APPROVAL)), diff(update(null, listOf(b)), listOf(next)))
     }
 
     private fun withQuestion(row: Thread, id: String) = row.copy(questionAttention = true,
@@ -103,7 +99,7 @@ class EventsTest {
         val next = withQuestion(approving, "b")
         for (previous in listOf(approving, withQuestion(approving, "a"))) {
             val event = diff(update(null, listOf(previous)), listOf(next)).single()
-            assertEquals(Event(next, BIT_INPUT, InputChange.QUESTION), event)
+            assertEquals(Event(next, InputChange.QUESTION), event)
             val words = childSpec(event.row, "Test PC", event.inputChange).words
             assertEquals("Needs your answer · Test PC", words.title)
             assertEquals("Question b?", words.bigText)
@@ -119,7 +115,7 @@ class EventsTest {
         val previous = withQuestion(approval("a"), "q1")
         val next = withQuestion(approval("b"), "q2")
         val event = diff(update(null, listOf(previous)), listOf(next)).single()
-        assertEquals(Event(next, BIT_INPUT, InputChange.BOTH), event)
+        assertEquals(Event(next, InputChange.BOTH), event)
         val words = childSpec(event.row, "Test PC", event.inputChange).words
         assertEquals("Waiting for approval · Needs your answer · Test PC", words.title)
         assertEquals("Question q2?", words.bigText)
@@ -134,7 +130,7 @@ class EventsTest {
         val newerApproval = previous.copy(approval = approval("b").approval, actionAttention = true)
         for ((next, change) in listOf(newerQuestion to InputChange.QUESTION, newerApproval to InputChange.APPROVAL)) {
             val event = diff(saved, listOf(next)).single()
-            assertEquals(Event(next, BIT_INPUT, change), event)
+            assertEquals(Event(next, change), event)
             val words = childSpec(event.row, "Test PC", event.inputChange).words
             assertEquals(if (change == InputChange.QUESTION) "Needs your answer · Test PC" else "Waiting for approval · Test PC", words.title)
             assertEquals(if (change == InputChange.QUESTION) "Question q2?" else null, words.bigText)
@@ -143,22 +139,12 @@ class EventsTest {
         val hiddenReplacement = withQuestion(newerApproval, "q2").copy(questionAttention = false)
         assertEquals(emptyList<Event>(), diff(onlyApproval, listOf(hiddenReplacement)))
         val unmuted = withQuestion(newerApproval, "q2").copy(muted = false)
-        assertEquals(listOf(Event(unmuted, BIT_INPUT, InputChange.QUESTION)), diff(onlyApproval, listOf(unmuted)))
+        assertEquals(listOf(Event(unmuted, InputChange.QUESTION)), diff(onlyApproval, listOf(unmuted)))
     }
 
-    @Test fun newRowsEmitInputThenFailedThenDone() {
-        val attention = row.copy(completionAttention = true, failedAttention = true,
-            questionAttention = true, actionRequired = true)
-        assertEquals(
-            listOf(Event(attention, BIT_INPUT), Event(attention, BIT_FAILED), Event(attention, BIT_DONE)),
-            diff(mapOf("another" to Mark(7)), listOf(attention)),
-        )
-    }
-
-    @Test fun onlyRisingBitsEmitEvents() {
+    @Test fun onlyARisingInputBitAlerts() {
         val attention = row.copy(completionAttention = true, failedAttention = true, actionRequired = true)
-        assertEquals(listOf(Event(attention, BIT_INPUT), Event(attention, BIT_FAILED)),
-            diff(mapOf(row.id to Mark(BIT_DONE)), listOf(attention)))
+        assertEquals(listOf(Event(attention)), diff(mapOf(row.id to Mark(BIT_DONE)), listOf(attention)))
         assertEquals(emptyList<Event>(), diff(update(null, listOf(attention)), listOf(row)))
     }
 
@@ -170,47 +156,12 @@ class EventsTest {
         assertEquals(mapOf(row.id to Mark(0)), update(null, listOf(archived)))
     }
 
-    @Test fun aNewerCompletionEmitsAgainAndANewerUpdateDoesNot() {
-        val done = row.copy(completionAttention = true, completionAtMs = 100)
-        val saved = update(null, listOf(done))
-        val next = done.copy(completionAtMs = 200)
-        assertEquals(listOf(Event(next, BIT_DONE)), diff(saved, listOf(next)))
-        assertEquals(emptyList<Event>(), diff(saved, listOf(done.copy(updatedAtMs = 200))))
-    }
-
-    @Test fun aNewerFailureEmitsAgain() {
-        val failed = row.copy(failedAttention = true, failedAtMs = 100)
-        val next = failed.copy(failedAtMs = 200)
-        assertEquals(listOf(Event(next, BIT_FAILED)), diff(update(null, listOf(failed)), listOf(next)))
-    }
-
-    @Test fun anUnknownSavedTimeOrAClearBitEmitsNoTimeEvent() {
-        val done = row.copy(completionAttention = true, completionAtMs = 200)
-        assertEquals(emptyList<Event>(), diff(mapOf(row.id to Mark(BIT_DONE)), listOf(done)))
-        assertEquals(emptyList<Event>(), diff(mapOf(row.id to Mark(BIT_DONE, 100)), listOf(done.copy(completionAttention = false))))
-    }
-
     @Test fun timedDrawerReturnsTheSameApprovalAsNewInput() {
         val waiting = approval("a").copy(actionAttention = true)
         val tucked = waiting.copy(drawer = true, drawerUntilMs = reset, actionAttention = false)
         val saved = update(null, listOf(waiting))
         assertEquals(emptyList<Event>(), diff(saved, listOf(tucked)))
-        assertEquals(listOf(Event(waiting, BIT_INPUT, InputChange.APPROVAL)), diff(update(saved, listOf(tucked)), listOf(waiting)))
-    }
-
-    @Test fun drawerInDoesNotEmitAnEvent() {
-        val done = row.copy(completionAttention = true, unread = true, pending = true)
-        val drawer = done.copy(drawer = true, unread = false, pending = false)
-        assertEquals(emptyList<Event>(), diff(update(null, listOf(done)), listOf(drawer)))
-        assertEquals(emptyList<Event>(), diff(mapOf(row.id to Mark(0)), listOf(row.copy(drawer = true))))
-    }
-
-    @Test fun readThenNewCompletionEmitsAgain() {
-        val done = row.copy(completionAttention = true, completionAtMs = 100)
-        val read = done.copy(completionAttention = false)
-        assertEquals(emptyList<Event>(), diff(update(null, listOf(done)), listOf(read)))
-        val next = done.copy(completionAtMs = 200)
-        assertEquals(listOf(Event(next, BIT_DONE)), diff(update(null, listOf(read)), listOf(next)))
+        assertEquals(listOf(Event(waiting, InputChange.APPROVAL)), diff(update(saved, listOf(tucked)), listOf(waiting)))
     }
 
     @Test fun rowsMissingFromOneUpdateKeepTheirBitsAndDoNotNotifyAgain() {
@@ -240,187 +191,78 @@ class EventsTest {
         }
     }
 
-    @Test fun codexNativeAttentionOnAnIdleRowIsDone() {
+    @Test fun codexNativeAttentionOnAnIdleRowIsItsResult() {
         val native = row.copy(state = "idle", nativeAttention = true)
         assertEquals(BIT_DONE, bits(native))
+        for (outcome in listOf("failed", "limit")) assertEquals(BIT_FAILED, bits(native.copy(lastOutcome = outcome)))
         assertEquals(0, bits(native.copy(state = "working")))
+        assertEquals(0, bits(native.copy(state = "working", lastOutcome = "failed")))
         assertEquals(0, bits(native.copy(archived = true)))
-        assertEquals(listOf(Event(native, BIT_DONE)), diff(mapOf(row.id to Mark(0)), listOf(native)))
-    }
-
-    @Test fun codexNativeFailureIsFailedOnly() {
-        val success = row.copy(state = "idle", nativeAttention = true)
-        val failure = success.copy(lastOutcome = "failed")
-        assertEquals(listOf(Event(success, BIT_DONE)), diff(mapOf(row.id to Mark(0)), listOf(success)))
-        assertEquals(BIT_FAILED, bits(failure))
-        assertEquals(listOf(Event(failure, BIT_FAILED)), diff(mapOf(row.id to Mark(0)), listOf(failure)))
-        assertEquals(0, bits(failure.copy(state = "working")))
-        assertEquals(emptyList<Event>(), diff(mapOf(row.id to Mark(0)), listOf(failure.copy(state = "working"))))
-    }
-
-    @Test fun limitedServerAttentionUsesCurrentResultBitsAndNotifiesNewBits() {
-        for (kind in listOf(BIT_DONE, BIT_FAILED)) {
-            val limited = row.copy(state = "idle", limitResetsAtMs = reset,
-                completionAttention = kind == BIT_DONE, failedAttention = kind == BIT_FAILED)
-            for (old in 0..3) {
-                val baseline = mapOf(row.id to Mark(old))
-                val expected = if (old and kind == 0) listOf(Event(limited, kind)) else emptyList()
-                assertEquals(expected, diff(baseline, listOf(limited)))
-                val saved = update(baseline, listOf(limited))
-                assertEquals(mapOf(row.id to Mark(kind)), saved)
-                assertEquals(saved, update(saved, listOf(limited)))
-            }
-        }
-    }
-
-    @Test fun firstRunSavesLimitedAttentionAndNewRowsNotifyAtOnceNotAtReset() {
-        val limited = row.copy(completionAttention = true, limitResetsAtMs = reset)
-        for (baseline in listOf(null, emptyMap(), mapOf("other" to Mark(BIT_FAILED)))) {
-            val expected = if (baseline == null) emptyList() else listOf(Event(limited, BIT_DONE))
-            assertEquals(expected, diff(baseline, listOf(limited)))
-            val saved = update(baseline, listOf(limited))
-            assertEquals(BIT_DONE, saved.getValue(row.id).bits)
-            assertEquals(emptyList<Event>(), diff(saved, listOf(limited.copy(limitResetsAtMs = 0))))
-        }
     }
 
     @Test fun inputCanClearAndRiseDuringTheLimitAndAtReset() {
         val limited = row.copy(completionAttention = true, limitResetsAtMs = reset)
         val initial = update(mapOf(row.id to Mark(BIT_FAILED)), listOf(limited))
         val input = limited.copy(questionAttention = true)
-        assertEquals(listOf(Event(input, BIT_INPUT)), diff(initial, listOf(input)))
+        assertEquals(listOf(Event(input)), diff(initial, listOf(input)))
         val waiting = update(initial, listOf(input))
         assertEquals(BIT_DONE or BIT_INPUT, waiting.getValue(row.id).bits)
         assertEquals(emptyList<Event>(), diff(waiting, listOf(input)))
         val cleared = update(waiting, listOf(limited))
         assertEquals(BIT_DONE, cleared.getValue(row.id).bits)
         val atReset = input.copy(limitResetsAtMs = 0, questionAttention = false, actionRequired = true)
-        assertEquals(listOf(Event(atReset, BIT_INPUT)), diff(cleared, listOf(atReset)))
+        assertEquals(listOf(Event(atReset)), diff(cleared, listOf(atReset)))
         assertEquals(mapOf(row.id to Mark(BIT_DONE or BIT_INPUT, approvalRequestId = "", questionRequestId = "")),
             update(cleared, listOf(atReset)))
     }
 
-    @Test fun archivedLimitedRowsClearAllAttention() {
-        val limited = row.copy(completionAttention = true, limitResetsAtMs = reset)
-        val saved = update(mapOf(row.id to Mark(7)), listOf(limited))
-        val archived = limited.copy(archived = true, failedAttention = true, actionRequired = true)
-        assertEquals(emptyList<Event>(), diff(saved, listOf(archived)))
-        assertEquals(mapOf(row.id to Mark(0)), update(saved, listOf(archived)))
-        assertEquals(saved, update(saved, emptyList()))
-    }
-
-    @Test fun aLimitStopNotifiesFailedOnceAndTheResetNotifiesNothing() {
-        val limited = row.copy(state = "idle", lastOutcome = "limit", failedAttention = true, unread = true,
-            alert = true, limitResetsAtMs = reset)
-        assertEquals(listOf(Event(limited, BIT_FAILED)), diff(mapOf(row.id to Mark(0)), listOf(limited)))
-        val saved = update(mapOf(row.id to Mark(0)), listOf(limited))
-        assertEquals(mapOf(row.id to Mark(BIT_FAILED)), saved)
-        assertEquals(emptyList<Event>(), diff(saved, listOf(limited)))
-        assertEquals(emptyList<Event>(), diff(saved, listOf(limited.copy(limitResetsAtMs = 0))))
-    }
-
-    @Test fun nativeAttentionAfterALimitStopIsFailed() {
-        val native = row.copy(state = "idle", nativeAttention = true, lastOutcome = "limit")
-        assertEquals(BIT_FAILED, bits(native))
-        assertEquals(listOf(Event(native, BIT_FAILED)), diff(mapOf(row.id to Mark(0)), listOf(native)))
-    }
-
-    @Test fun observedTaskAfterResetCanCompleteNormally() {
-        val limited = row.copy(failedAttention = true, limitResetsAtMs = reset)
-        val saved = update(mapOf(row.id to Mark(0)), listOf(limited))
-        val working = row.copy(state = "working", workingSinceMs = reset + 1)
-        assertEquals(emptyList<Event>(), diff(saved, listOf(working)))
-        val workingBaseline = update(saved, listOf(working))
-        assertEquals(mapOf(row.id to Mark(0)), workingBaseline)
-        val done = row.copy(completionAttention = true, completionAtMs = reset + 10_000)
-        assertEquals(listOf(Event(done, BIT_DONE)), diff(workingBaseline, listOf(done)))
-    }
-
-    @Test fun aCompletionBetweenTheResetAndTheNextPollNotifies() {
-        val limited = row.copy(failedAttention = true, limitResetsAtMs = reset)
-        val saved = update(mapOf(row.id to Mark(0)), listOf(limited))
-        val done = row.copy(completionAttention = true, completionAtMs = reset + 10_000)
-        assertEquals(listOf(Event(done, BIT_DONE)), diff(saved, listOf(done)))
-        assertEquals(mapOf(row.id to Mark(BIT_DONE, reset + 10_000)), update(saved, listOf(done)))
-    }
-
     @Test fun theBaselineUsesTheGlobalIdSoAnotherEngineDoesNotPostAgain() {
         // The same session on the paired PC and as a remote row of another engine has two row IDs and one key.
-        val local = Thread(id = "codex:1", globalId = "aaaaaaaaaaaaaaaa:codex:1", completionAttention = true)
+        val local = Thread(id = "codex:1", globalId = "aaaaaaaaaaaaaaaa:codex:1", actionRequired = true)
         val remote = local.copy(id = "m:aaaaaaaaaaaaaaaa:codex:1", remote = true)
         val seen = update(mapOf(local.key to Mark(0)), listOf(local))
-        assertEquals(mapOf("aaaaaaaaaaaaaaaa:codex:1" to Mark(BIT_DONE)), seen)
+        assertEquals(setOf("aaaaaaaaaaaaaaaa:codex:1"), seen.keys)
         assertEquals(emptyList<Event>(), diff(seen, listOf(remote)))
         assertEquals(seen, update(seen, listOf(remote)))
         // An older PC sends no globalId: the key is the row ID.
-        assertEquals(mapOf("old" to Mark(BIT_DONE)), update(null, listOf(Thread(id = "old", completionAttention = true))))
+        assertEquals(setOf("old"), update(null, listOf(Thread(id = "old", actionRequired = true))).keys)
     }
 
-    private val all = listOf(BIT_INPUT, BIT_FAILED, BIT_DONE)
-
-    // The kinds that the cancel list names for the row "one". [engine] is the engine of the read ("" is the paired PC).
-    private fun cancelled(baseline: Map<String, Mark>?, vararg rows: Thread, engine: String = "", nowMs: Long = now) =
-        cleared(baseline, rows.toList(), engine).filter { it.key == row.id }.map { it.kind }
-
-    @Test fun aReadRowCancelsItsNotificationAndAnUnreadMarkDoesNot() {
-        val done = row.copy(completionAttention = true)
-        assertEquals(listOf(BIT_INPUT, BIT_FAILED), cancelled(update(null, listOf(done)), done))
-        assertEquals(all, cancelled(mapOf(row.id to Mark(BIT_DONE)), row))
-    }
-
-    @Test fun theCancelListDoesNotNeedABitChange() {
-        // The open screen saves the cleared bit before the service reads: the old bit is already clear, and the cancel still comes.
-        for (old in listOf(0, BIT_DONE, BIT_DONE or BIT_FAILED or BIT_INPUT)) {
-            assertEquals(all, cancelled(mapOf(row.id to Mark(old)), row))
+    @Test fun aRowThatNeedsNoInputCancelsItsNotification() {
+        // The open screen can save the cleared bit before the service reads: the old bit is already clear, and the cancel still comes.
+        for (old in listOf(0, BIT_DONE, BIT_INPUT)) {
+            val baseline = mapOf(row.id to Mark(old))
+            assertEquals(listOf(row.id), cleared(baseline, listOf(row), ""))
+            assertEquals(listOf(row.id), cleared(baseline, listOf(row.copy(completionAttention = true)), ""))
+            assertEquals(listOf(row.id), cleared(baseline, listOf(row.copy(archived = true, questionAttention = true)), ""))
+            assertEquals(emptyList<String>(), cleared(baseline, listOf(row.copy(questionAttention = true)), ""))
         }
-        assertEquals(listOf(BIT_INPUT, BIT_FAILED), cancelled(emptyMap(), row.copy(completionAttention = true)))
-    }
-
-    @Test fun onlyTheClearedKindIsInTheCancelList() {
-        val marked = row.copy(completionAttention = true, failedAttention = true)
-        val baseline = update(null, listOf(marked.copy(actionRequired = true)))
-        assertEquals(listOf(BIT_INPUT), cancelled(baseline, marked))
-        assertEquals(listOf(BIT_FAILED), cancelled(baseline, marked.copy(failedAttention = false, actionRequired = true)))
     }
 
     @Test fun theCancelListUsesTheRowKey() {
         val local = Thread(id = "codex:1", globalId = "aaaaaaaaaaaaaaaa:codex:1")
-        assertEquals(all.map { Cleared("aaaaaaaaaaaaaaaa:codex:1", it) }, cleared(mapOf(local.key to Mark(BIT_DONE)), listOf(local), ""))
+        assertEquals(listOf("aaaaaaaaaaaaaaaa:codex:1"), cleared(mapOf(local.key to Mark(BIT_INPUT)), listOf(local), ""))
     }
 
-    @Test fun readingALimitedRowCancelsItsFailedNotification() {
-        val limited = row.copy(state = "idle", lastOutcome = "limit", failedAttention = true, limitResetsAtMs = reset)
-        assertEquals(listOf(BIT_INPUT, BIT_DONE), cancelled(mapOf(row.id to Mark(BIT_FAILED)), limited))
-        assertEquals(all, cancelled(mapOf(row.id to Mark(BIT_FAILED)), limited.copy(failedAttention = false)))
-    }
-
-    @Test fun aRowMissingFromTheUpdateKeepsItsNotifications() {
-        val other = Thread(id = "other", actionRequired = true)
-        val baseline = mapOf(row.id to Mark(BIT_DONE), other.id to Mark(BIT_INPUT))
-        val list = cleared(baseline, listOf(other), "")
-        assertEquals(listOf(Cleared(other.id, BIT_FAILED), Cleared(other.id, BIT_DONE)), list)
-        assertEquals(emptyList<Cleared>(), cleared(baseline, emptyList(), ""))
-    }
-
-    @Test fun anArchivedRowCancelsAllKinds() {
-        val archived = row.copy(archived = true, completionAttention = true,
-            failedAttention = true, questionAttention = true, actionRequired = true)
-        assertEquals(all, cancelled(mapOf(row.id to Mark(7)), archived))
+    @Test fun aRowMissingFromTheUpdateKeepsItsNotification() {
+        val baseline = mapOf(row.id to Mark(BIT_INPUT), "other" to Mark(BIT_INPUT))
+        assertEquals(listOf("other"), cleared(baseline, listOf(Thread(id = "other")), ""))
+        assertEquals(emptyList<String>(), cleared(baseline, emptyList(), ""))
     }
 
     @Test fun aRemoteRowCancelsOnlyOnAReadOfThePairedPc() {
         val remote = row.copy(remote = true)
-        val baseline = mapOf(row.id to Mark(BIT_DONE))
+        val baseline = mapOf(row.id to Mark(BIT_INPUT))
         // The paired PC marks its remote rows with its own tracker, so its clear bits are true.
-        assertEquals(all, cancelled(baseline, remote))
+        assertEquals(listOf(row.id), cleared(baseline, listOf(remote), ""))
         // Another engine starts a remote row that it sees for the first time with no mark, so its clear bits prove nothing.
-        assertEquals(emptyList<Int>(), cancelled(baseline, remote, engine = "aaaaaaaaaaaaaaaa"))
+        assertEquals(emptyList<String>(), cleared(baseline, listOf(remote), "aaaaaaaaaaaaaaaa"))
         // A local row of that engine has the marks of that engine.
-        assertEquals(all, cancelled(baseline, row, engine = "aaaaaaaaaaaaaaaa"))
+        assertEquals(listOf(row.id), cleared(baseline, listOf(row), "aaaaaaaaaaaaaaaa"))
     }
 
     @Test fun aFirstRunCancelsNothing() {
-        assertEquals(emptyList<Cleared>(), cleared(null, listOf(row), ""))
-        assertEquals(emptyList<Cleared>(), cleared(null, listOf(row.copy(remote = true)), "aaaaaaaaaaaaaaaa"))
+        assertEquals(emptyList<String>(), cleared(null, listOf(row), ""))
+        assertEquals(emptyList<String>(), cleared(null, listOf(row.copy(remote = true)), "aaaaaaaaaaaaaaaa"))
     }
 }

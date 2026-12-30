@@ -59,7 +59,6 @@ import local.asb.companion.data.QuestionItem
 import local.asb.companion.data.QuestionOption
 import local.asb.companion.data.Thread
 import local.asb.companion.net.AsbApi
-import local.asb.companion.notify.BIT_INPUT
 import local.asb.companion.notify.LiveUpdate
 import local.asb.companion.notify.notificationTag
 import local.asb.companion.ui.AsbTheme
@@ -168,7 +167,7 @@ class SessionInspectorUiTest {
                 view = LocalView.current
                 var inChat by remember { mutableStateOf(false) }
                 var selected by remember { mutableStateOf<String?>(null) }
-                var pending by remember { mutableStateOf(if (tap) QuestionTap(notificationTag(shown.key, BIT_INPUT), System.currentTimeMillis()) else null) }
+                var pending by remember { mutableStateOf(if (tap) QuestionTap(notificationTag(shown.key), System.currentTimeMillis()) else null) }
                 ScreenLayers(if (inChat) Screen.CHAT else Screen.SESSIONS, sessions = { covered ->
                     SessionsScreen(model, "Test PC", cardTextScale = 1f, backgroundCounts = false, covered = covered,
                         onSettings = {}, onUsage = {}, onPairAgain = {}, onChat = { selected = it; inChat = true },
@@ -567,12 +566,12 @@ class SessionInspectorUiTest {
         screen = Screen.CHAT
         waitFor { compose.onAllNodes(hasContentDescription("Message") and hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasContentDescription("Message") and hasSetTextAction()).performTextInput("Half a message")
-        tap = QuestionTap(notificationTag(asks.key, BIT_INPUT), System.currentTimeMillis())
+        tap = QuestionTap(notificationTag(asks.key), System.currentTimeMillis())
         waitForText("Test question?")
         assertEquals("local_2", selected)
         assertNull(tap)
         assertEquals("Half a message", model.chats.draft("local_1").composer.draft)
-        tap = QuestionTap(notificationTag(noChat.key, BIT_INPUT), System.currentTimeMillis())
+        tap = QuestionTap(notificationTag(noChat.key), System.currentTimeMillis())
         waitForText("Copy reference")
         assertEquals(Screen.SESSIONS, screen)
     }

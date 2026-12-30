@@ -13,7 +13,6 @@ import local.asb.companion.data.Thread
 import local.asb.companion.net.AnswerReply
 import local.asb.companion.net.Decision
 import local.asb.companion.net.REPLACED_REQUEST
-import local.asb.companion.notify.BIT_INPUT
 import local.asb.companion.notify.notificationTag
 import local.asb.companion.notify.notificationTitle
 import local.asb.companion.notify.update
@@ -281,10 +280,10 @@ class ApprovalCardTest {
         val asking = Thread(id = "r3", globalId = "pc:r3", question = question)
         val plain = Thread(id = "r2", globalId = "pc:r2")
         val rows = listOf(approving, plain, asking)
-        assertEquals(approving, answerRowToOpen(notificationTag(approving.key, BIT_INPUT), rows))
-        assertEquals(asking, answerRowToOpen(notificationTag(asking.key, BIT_INPUT), rows))
-        assertNull(answerRowToOpen(notificationTag(plain.key, BIT_INPUT), rows))
-        assertNull(answerRowToOpen(notificationTag("gone", BIT_INPUT), rows))
+        assertEquals(approving, answerRowToOpen(notificationTag(approving.key), rows))
+        assertEquals(asking, answerRowToOpen(notificationTag(asking.key), rows))
+        assertNull(answerRowToOpen(notificationTag(plain.key), rows))
+        assertNull(answerRowToOpen(notificationTag("gone"), rows))
         assertNull(answerRowToOpen("asb-status", rows))
     }
 }

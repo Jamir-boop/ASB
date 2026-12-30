@@ -11,6 +11,7 @@ import local.asb.companion.notify.ActiveChild
 import local.asb.companion.notify.BIT_DONE
 import local.asb.companion.notify.BIT_FAILED
 import local.asb.companion.notify.BIT_INPUT
+import local.asb.companion.notify.Event
 import local.asb.companion.notify.InputChange
 import local.asb.companion.notify.NotificationRow
 import local.asb.companion.notify.NotificationWords
@@ -46,22 +47,13 @@ class NotificationActionsTest {
         assertTrue(actionOpened(AsbJson.parseToJsonElement("{\"opened\":true}") as JsonObject))
     }
 
-    @Test fun actionReadKeepsOtherRowsAndAllowsTheNextCompletion() {
-        val old = mapOf("read" to Mark(BIT_DONE), "other" to Mark(BIT_FAILED))
+    @Test fun actionReadKeepsOtherRowsAndAllowsTheNextQuestion() {
+        val old = mapOf("read" to Mark(BIT_INPUT), "other" to Mark(BIT_FAILED))
         val baseline = mergeActionBaseline(old, Thread(id = "read"))!!
         assertEquals(mapOf("read" to Mark(0), "other" to Mark(BIT_FAILED)), baseline)
-        val completed = Thread(id = "read", completionAttention = true)
-        assertEquals(listOf(BIT_DONE), diff(baseline, listOf(completed)).map { it.kind })
-        assertNull(mergeActionBaseline(null, completed))
-    }
-
-    @Test fun actionReadOfALimitedRowClearsItsBitAndTheResetNotifiesNothing() {
-        val limited = Thread(id = "read", failedAttention = true, lastOutcome = "limit", limitResetsAtMs = 2000)
-        val before = update(null, listOf(limited, Thread(id = "other", failedAttention = true)))
-        val read = limited.copy(failedAttention = false)
-        val after = mergeActionBaseline(before, read)!!
-        assertEquals(mapOf("read" to Mark(0), "other" to Mark(BIT_FAILED)), after)
-        assertTrue(diff(after, listOf(read.copy(limitResetsAtMs = 0))).isEmpty())
+        val asks = Thread(id = "read", questionAttention = true)
+        assertEquals(listOf(Event(asks)), diff(baseline, listOf(asks)))
+        assertNull(mergeActionBaseline(null, asks))
     }
 
     @Test fun actionMergeNeverAddsABit() {
@@ -69,10 +61,8 @@ class NotificationActionsTest {
         val grown = Thread(id = "row", completionAttention = true, failedAttention = true, questionAttention = true)
         val merged = mergeActionBaseline(old, grown)!!
         assertEquals(BIT_DONE, merged["row"]?.bits)
-        assertEquals(listOf(BIT_INPUT, BIT_FAILED), diff(merged, listOf(grown)).map { it.kind })
+        assertEquals(listOf(Event(grown)), diff(merged, listOf(grown)))
         assertEquals(0, mergeActionBaseline(emptyMap(), grown)!!["row"]?.bits)
-        val limited = grown.copy(limitResetsAtMs = 2000)
-        assertEquals(BIT_DONE, mergeActionBaseline(old, limited)!!["row"]?.bits)
     }
 
     @Test fun manualCheckPostsWhileTheAppIsResumed() {
@@ -82,26 +72,23 @@ class NotificationActionsTest {
     }
 
     @Test fun stableIdsKeepHashCollisionsSeparateByTag() {
-        assertEquals("row:1".hashCode(), notificationId("row", BIT_DONE))
-        assertEquals("row:4", notificationTag("row", BIT_INPUT))
-        assertEquals(notificationId("Aa", BIT_DONE), notificationId("BB", BIT_DONE))
-        assertFalse(notificationTag("Aa", BIT_DONE) == notificationTag("BB", BIT_DONE))
+        assertEquals(notificationId("Aa"), notificationId("BB"))
+        assertFalse(notificationTag("Aa") == notificationTag("BB"))
     }
 
     @Test fun actionExtrasNameTheRowOnItsEngineAndTheKeyOnEveryEngine() {
         val row = Thread(id = "m:bbbbbbbbbbbbbbbb:codex:1", globalId = "aaaaaaaaaaaaaaaa:codex:1")
-        assertEquals(mapOf("id" to row.id, "key" to row.key, "engine" to "bbbbbbbbbbbbbbbb", "action" to "mark-read", "kind" to BIT_DONE,
-            "notificationId" to notificationId("aaaaaaaaaaaaaaaa:codex:1", BIT_DONE), "deviceId" to "012345abcdef"),
-            actionExtras(row, BIT_DONE, "mark-read", "bbbbbbbbbbbbbbbb", "012345abcdef"))
+        assertEquals(mapOf("id" to row.id, "key" to row.key, "engine" to "bbbbbbbbbbbbbbbb", "action" to "mark-read",
+            "notificationId" to notificationId("aaaaaaaaaaaaaaaa:codex:1"), "deviceId" to "012345abcdef"),
+            actionExtras(row, "mark-read", "bbbbbbbbbbbbbbbb", "012345abcdef"))
         assertEquals(NotificationRow(row.id, row.key, "bbbbbbbbbbbbbbbb"), notificationRow(row.id, row.key, "bbbbbbbbbbbbbbbb"))
         assertEquals(NotificationRow("codex:1", "codex:1", ""), notificationRow("codex:1", null, null))
         assertNull(notificationRow("", "key", ""))
     }
 
-    @Test fun actionMergeKeepsTheOldTimesAndRequestIds() {
-        val old = mapOf("row" to Mark(BIT_DONE or BIT_FAILED or BIT_INPUT, 100, 200, "approval", "question"))
-        val read = Thread(id = "row", completionAtMs = 300, failedAtMs = 400)
-        assertEquals(mapOf("row" to Mark(0, 100, 200, "approval", "question")), mergeActionBaseline(old, read))
+    @Test fun actionMergeKeepsTheOldRequestIds() {
+        val old = mapOf("row" to Mark(BIT_DONE or BIT_FAILED or BIT_INPUT, "approval", "question"))
+        assertEquals(mapOf("row" to Mark(0, "approval", "question")), mergeActionBaseline(old, Thread(id = "row")))
     }
 
     @Test fun actionBaselineMergesByKey() {
@@ -124,8 +111,8 @@ class NotificationActionsTest {
         for (secret in listOf(question, row.title, "checkout-flow", "studio-pc", "Claude")) assertFalse(secret in spec.public.toString())
         assertEquals(Notification.CATEGORY_REMINDER, spec.category)
         assertEquals("3 alerts: 3 needs input",
-            summaryText(listOf(notificationTag("a:b", BIT_INPUT), notificationTag("c", BIT_INPUT), notificationTag("d", BIT_INPUT))))
-        assertEquals("2 alerts: 1 needs input", summaryText(listOf("asb-status", notificationTag("c", BIT_INPUT))))
+            summaryText(listOf(notificationTag("a:b"), notificationTag("c"), notificationTag("d"))))
+        assertEquals("2 alerts: 1 needs input", summaryText(listOf("asb-status", notificationTag("c"))))
         val board = AsbJson.decodeFromString<Dashboard>(
             """{"threads":[{"id":"cl-1","questionAttention":true,"questionText":"$question"}]}""")
         val saved = AsbJson.encodeToString(update(null, board.threads))
@@ -138,7 +125,7 @@ class NotificationActionsTest {
             machineName = "studio-pc", sourceLabel = "Claude", canOpen = true, unread = true, questionAttention = true,
             questionText = question)
         val off = asking.copy(questionText = "")
-        val child = ActiveChild(notificationTag(asking.key, BIT_INPUT), notificationId(asking.key, BIT_INPUT), true, 1_700_000_000_000)
+        val child = ActiveChild(notificationTag(asking.key), notificationId(asking.key), true, 1_700_000_000_000)
         assertEquals(listOf(Repost(child, off)), textOffReposts(listOf(child), listOf(off), ""))
         val muted = asking.copy(muted = true, questionAttention = false, actionRequired = true, actionAttention = true)
         assertEquals(listOf(Repost(child, muted)), textOffReposts(listOf(child), listOf(muted), ""))
