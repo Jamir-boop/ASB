@@ -329,6 +329,10 @@ impl Processes {
         let child = command.spawn().unwrap();
         let id = child.id();
         lock(&self.0).push(child);
+        // Linux shows no environment while the kernel still loads the program, for example from a slow disk.
+        while fs::read(format!("/proc/{id}/environ")).unwrap().is_empty() {
+            std::thread::yield_now();
+        }
         (id, process_start(id).unwrap())
     }
 }
