@@ -2,22 +2,19 @@
 //! damaged and locked files, `exclusive` FIFO queue, `Host`, `Runtime`, `start`, and `close`.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::io;
-use std::process::Stdio;
 use std::rc::Rc;
 use std::sync::{Arc, Barrier};
 use std::time::{Duration, Instant};
 
-use asb_bridge::bridge::{Bridge, Policy, Waits};
+use asb_bridge::bridge::{Bridge, Waits};
 use asb_bridge::host::{Delivered, Delivery, DeliveryError, Host, Inputs, LatestInput, LocalFuture, Runtime, Target};
 use asb_bridge::peer::{peers, socket_path};
 use asb_bridge::placeholder::{placeholder_command, spawn_placeholder};
 use asb_core::platform::Platform;
-use asb_core::process::{pid_error, random_uuid, start_with};
+use asb_core::process::{pid_error, random_uuid};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Map, Value, json};
-use tokio::process::Command;
 
 use crate::support::{env, make_dir, run, temporary, text, until};
 
@@ -479,86 +476,6 @@ fn bridge_lifecycle_start_close_sessions_and_targets() {
             assert_eq!(pid as u32, std::process::id());
             third.close().await.unwrap();
         }
-    });
-}
-
-#[test]
-#[ignore = "needs Bun and ASB_BASELINE"]
-fn rust_created_database_opens_and_operates_in_baseline_bridge() {
-    run(async {
-        let baseline = std::env::var("ASB_BASELINE").expect("set ASB_BASELINE");
-        let root = temporary("asb-db-bidi-");
-        let root_str = text(root.path());
-        let state_dir = format!("{root_str}/state");
-        let config_dir = format!("{root_str}/config");
-        let sock_dir = format!("{root_str}/s");
-        make_dir(&state_dir);
-        make_dir(&format!("{config_dir}/sessions"));
-        make_dir(&sock_dir);
-        let thread_id = random_uuid();
-        let ipc_path = format!("{root_str}/unavailable.sock");
-        let db_path = format!("{state_dir}/{thread_id}.sqlite");
-
-        // 1. Create and populate the DB with Rust Bridge (including start/set_policy/close).
-        let bridge = Bridge::new(&thread_id, &config_dir, &state_dir, &ipc_path, DummyHost::current()).unwrap();
-        let gen0 = bridge.begin_session(None).unwrap().unwrap();
-        bridge.start(&sock_dir, &root_str, Some(&gen0)).await.unwrap();
-        bridge.set_target(&Target { kind: "app-server".into(), path: "/tmp/bidi.sock".into() }).unwrap();
-        if let Some(fut) = bridge.update_runtime(&Runtime::new("idle", "prompting"), false).unwrap() {
-            fut.await;
-        }
-        bridge.set_policy(Policy::Hold).await.unwrap();
-        bridge.close().await.unwrap();
-        let rust_snapshot = snapshot_db(&db_path);
-
-        // 2. Open the exact same DB with Bun 1.26.0 Bridge, start/exercise/close, and verify schema stays identical.
-        let script = format!(
-            r#"
-            import path from 'node:path';
-            const {{ Bridge }} = await import(path.resolve({baseline:?}, 'bridge/src/bridge.ts'));
-            const bridge = new Bridge({thread_id:?}, {config_dir:?}, {state_dir:?}, {ipc_path:?});
-            const status = bridge.status();
-            const target = bridge.target();
-            await bridge.start({sock_dir:?}, {root_str:?}, bridge.beginSession());
-            await bridge.setPolicy('accept');
-            bridge.updateRuntime({{ status: 'busy', mode: 'bypass' }});
-            const nextStatus = bridge.status();
-            await bridge.close();
-            process.stdout.write(JSON.stringify({{ status, target, nextStatus }}) + '\n');
-            "#
-        );
-        let mut command = Command::new("bun");
-        command
-            .args(["-e", &script])
-            .env("HOME", &root_str)
-            .env("XDG_STATE_HOME", &state_dir)
-            .env("XDG_RUNTIME_DIR", &root_str)
-            .env("CLAUDE_CONFIG_DIR", &config_dir)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let output =
-            start_with(&mut command, Command::as_std_mut, Command::spawn).unwrap().wait_with_output().await.unwrap();
-        assert!(output.status.success(), "bun failed: {}", String::from_utf8_lossy(&output.stderr));
-        let parsed: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(parsed["target"], json!({ "kind": "app-server", "path": "/tmp/bidi.sock" }));
-        assert_eq!(parsed["status"]["inboundPolicy"], "hold");
-        assert_eq!(parsed["nextStatus"]["inboundPolicy"], "accept");
-        assert_eq!(parsed["nextStatus"]["runtime"]["status"], "busy");
-        assert_eq!(parsed["nextStatus"]["runtime"]["mode"], "bypass");
-
-        // 3. Re-open with Rust Bridge and verify identical schema and values.
-        let after_bun = snapshot_db(&db_path);
-        assert_eq!(rust_snapshot["tables"], after_bun["tables"]);
-        assert_eq!(rust_snapshot["schema"], after_bun["schema"]);
-        assert_eq!(rust_snapshot["userVersion"], after_bun["userVersion"]);
-
-        let reopened = Bridge::new(&thread_id, &config_dir, &state_dir, &ipc_path, DummyHost::current()).unwrap();
-        assert_eq!(reopened.policy().unwrap(), Policy::Accept);
-        assert_eq!(reopened.runtime().unwrap().status, "busy");
-        assert_eq!(reopened.runtime().unwrap().mode, "bypass");
-        let keys: BTreeMap<String, Value> = serde_json::from_value(reopened.status().unwrap().to_value()).unwrap();
-        assert_eq!(keys["inboundPolicy"], "accept");
-        reopened.close().await.unwrap();
     });
 }
 

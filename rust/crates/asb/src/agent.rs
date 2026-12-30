@@ -301,7 +301,7 @@ fn engine_command(args: &[String], home: &str) -> i32 {
 mod tests {
     use super::*;
 
-    /// `make-agent-command.mjs letters`: the code points where the class of 1.26.0 changes. It is true at 0.
+    /// The code points where the class of 1.26.0 changes. It is true at 0.
     #[test]
     fn a_hidden_letter_is_the_same_as_in_node() {
         let changes: Vec<u32> =

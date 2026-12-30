@@ -1,6 +1,6 @@
 //! `toLocaleString()`, `toLocaleDateString()`, and `toLocaleTimeString()` of a Date, in the language of the process.
 //!
-//! No used crate has these forms, so the table is from Node.js itself: `tests/fixtures/make-locale-times.mjs` asks it for each locale that ICU knows.
+//! No used crate has these forms, so the table is from Node.js itself, for each locale that ICU knows.
 //! A locale fixes the form, the digits, the 12 or 24 hours, and the calendar (Buddhist in Thailand, Persian in Iran and Afghanistan).
 
 use asb_core::js::{self, LocalFields};

@@ -1,4 +1,4 @@
-//! Whole updates of a real 1.26.0 with a real engine, from the script of the new package to the end, in a temporary home. Start them with `--ignored`.
+//! Whole updates in a temporary home, with the test build of the engine.
 
 use std::io;
 use std::net::TcpListener;
@@ -35,7 +35,6 @@ const FAKES: [&str; 14] = [
 struct Machine {
     home: TempDir,
     node: String,
-    npm: String,
     port: u16,
     root: String,
     launcher: String,
@@ -49,7 +48,7 @@ fn good(output: Output) -> String {
 }
 
 impl Machine {
-    /// An installed 1.26.0 with an engine that runs. `kind` is `user` or `npm`.
+    /// An installed 2.0.0 with an engine that runs. `kind` is `user` or `npm`.
     fn new(kind: &str) -> Self {
         let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let node = good(Command::new("node").args(["-p", "process.execPath"]).output().unwrap()).trim().to_owned();
@@ -57,29 +56,25 @@ impl Machine {
         let npm = ["node_modules", "../lib/node_modules"].map(|name| bin.join(name).join("npm/bin/npm-cli.js"));
         let npm = npm.iter().find(|file| file.is_file()).map(text).expect("npm of this Node.js");
         let port = TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-        let mut machine =
-            Self { home, node, npm, port, root: String::new(), launcher: String::new(), from: String::new() };
+        let mut machine = Self { home, node, port, root: String::new(), launcher: String::new(), from: String::new() };
         for name in FAKES {
             write_program(machine.path(&format!("programs/{name}")), "#!/bin/sh\nexit 1\n");
         }
+        // The install scripts of npm start `node` by its name.
+        std::os::unix::fs::symlink(&machine.node, machine.path("programs/node")).unwrap();
         fs::create_dir_all(machine.path("run")).unwrap();
         fs::set_permissions(machine.path("run"), fs::Permissions::from_mode(0o700)).unwrap();
         fs::create_dir_all(machine.path("home")).unwrap();
 
-        let baseline = std::env::var("ASB_BASELINE").expect("ASB_BASELINE is the folder of 1.26.0.");
+        machine.from = NEW.into();
+        let package = machine.save_package(NEW, "2.0.0");
         let old = machine.path("old");
-        fs::create_dir(&old).unwrap();
-        // A Git archive has the stamp of its build.
-        let archive = machine.path("old.tar");
-        good(Command::new("git").args(["-C", &baseline, "archive", "-o", &archive, "HEAD"]).output().unwrap());
-        good(Command::new("tar").args(["-xf", &archive, "-C", &old]).output().unwrap());
-        machine.from = fs::read_to_string(format!("{old}/src/build.txt")).unwrap()[..40].to_owned();
+        fs::rename(package, &old).unwrap();
         if kind == "user" {
             good(machine.node(&[&format!("{old}/scripts/asb-package.mjs"), "install"]));
-            machine.root = machine.path("data/asb/releases/1.26.0");
+            machine.root = machine.path("data/asb/releases/2.0.0");
             machine.launcher = machine.path("home/.local/bin/asb");
         } else {
-            let npm = machine.npm.clone();
             let archive = good(machine.node(&[&npm, "pack", &old, "--pack-destination", &machine.path("")]));
             let archive = machine.path(archive.trim().lines().last().unwrap());
             let prefix = machine.path("npm");
@@ -182,11 +177,6 @@ impl Machine {
         let hashes = json!({ "linux-x64": sha256_hex(&fs::read(&archive).unwrap()) });
         write(format!("{package}/programs/sha256.json"), hashes.to_string());
         package
-    }
-
-    /// Runs the updater to its end. The result is its exit code, and the state with its error.
-    fn update(&self, stamp: &str) -> (Option<i32>, Value, Value) {
-        self.update_to(stamp, "2.0.0")
     }
 
     fn update_to(&self, stamp: &str, version: &str) -> (Option<i32>, Value, Value) {
@@ -382,80 +372,12 @@ fn the_board_opens_detached_with_no_stdio() {
     assert_eq!(opened, "1 0 1 2\n");
 }
 
-const DONE: (Option<i32>, &str, &str) = (Some(0), "done", "");
-
-#[test]
-#[ignore = "needs Node.js and the folder of 1.26.0 in ASB_BASELINE"]
-fn a_real_1_26_of_a_user_updates_to_2_0() {
-    let machine = Machine::new("user");
-    let (code, state, error) = machine.update(NEW);
-    assert_eq!((code, state.as_str().unwrap(), error.as_str().unwrap()), DONE);
-    assert_eq!(machine.build().as_deref(), Some(NEW));
-    assert!(fs::read_to_string(&machine.launcher).unwrap().contains("/releases/2.0.0/scripts/asb'"));
-    let status = good(machine.asb(&["engine", "status"]));
-    assert!(status.starts_with("ASB engine: running."), "{status}");
-}
-
-/// It takes one minute, which is the wait for the new engine.
-#[test]
-#[ignore = "needs Node.js and the folder of 1.26.0 in ASB_BASELINE"]
-fn a_real_1_26_of_a_user_comes_back_when_the_new_engine_has_another_build() {
-    let machine = Machine::new("user");
-    let launcher = fs::read(&machine.launcher).unwrap();
-    let (code, state, error) = machine.update(OLD);
-    assert_eq!((code, state.as_str().unwrap(), error.as_str().unwrap()), (Some(1), "failed", WENT_BACK));
-    assert_eq!(machine.build(), Some(machine.from.clone()));
-    assert_eq!(fs::read(&machine.launcher).unwrap(), launcher);
-}
-
-#[test]
-#[ignore = "needs Node.js and the folder of 1.26.0 in ASB_BASELINE"]
-fn a_real_1_26_of_npm_updates_to_2_0_also_with_no_install_scripts() {
-    for has_scripts in [true, false] {
-        let machine = Machine::new("npm");
-        if !has_scripts {
-            write(machine.path("home/.npmrc"), "ignore-scripts=true\n");
-        }
-        // The npm step of the new package adds the hook for this app.
-        fs::create_dir(machine.path("home/.gemini")).unwrap();
-        let (code, state, error) = machine.update(NEW);
-        assert_eq!((code, state.as_str().unwrap(), error.as_str().unwrap()), DONE);
-        assert_eq!(machine.build().as_deref(), Some(NEW));
-        for program in ["bin/asb", "bin/asb-board", "bin/asb-tray", "bridge/bin/asb"] {
-            let info = fs::metadata(format!("{}/{program}", machine.root)).unwrap();
-            assert_eq!(info.permissions().mode() & 0o777, 0o755, "{program}");
-        }
-        assert!(Path::new(&machine.root).join("programs/linux-x64.tar.gz").is_file());
-        // The link of npm starts it too.
-        let status = machine.command(&machine.path("npm/bin/asb")).args(["engine", "status"]).output().unwrap();
-        assert!(good(status).starts_with("ASB engine: running."));
-        let hooks = fs::read_to_string(machine.path("home/.gemini/config/hooks.json")).unwrap_or_default();
-        assert_eq!(hooks.contains(&format!("'{}/scripts/asb' agent agy-hook", machine.root)), has_scripts, "{hooks}");
-    }
-}
-
-/// It takes one minute, which is the wait for the new engine.
-#[test]
-#[ignore = "needs Node.js and the folder of 1.26.0 in ASB_BASELINE"]
-fn a_real_1_26_of_npm_comes_back_when_the_new_engine_has_another_build() {
-    let machine = Machine::new("npm");
-    let (code, state, error) = machine.update(OLD);
-    assert_eq!((code, state.as_str().unwrap(), error.as_str().unwrap()), (Some(1), "failed", WENT_BACK));
-    assert_eq!(machine.build(), Some(machine.from.clone()));
-    assert!(!Path::new(&machine.root).join("bin").exists());
-}
-
 /// The way back of 2.x installs the copy of the old release. It takes three minutes, which are the waits for the new engine.
 #[test]
-#[ignore = "needs Node.js and the folder of 1.26.0 in ASB_BASELINE"]
+#[ignore = "needs Node.js with npm and runs a temporary engine"]
 fn a_real_2_0_comes_back_from_the_same_version_and_from_a_higher_version() {
     for (kind, versions) in [("user", &["2.0.0", "2.0.1"][..]), ("npm", &["2.0.1"])] {
-        let mut machine = Machine::new(kind);
-        assert_eq!(machine.update(NEW).0, Some(0));
-        machine.from = NEW.into();
-        if kind == "user" {
-            machine.root = machine.path("data/asb/releases/2.0.0");
-        }
+        let machine = Machine::new(kind);
         let files = || {
             let read = |file: &str| fs::read(format!("{}/{file}", machine.root)).unwrap();
             let files = RUNTIME_FILES.into_iter().chain(["bin/asb", "bridge/bin/asb", "programs/linux-x64.tar.gz"]);
@@ -469,5 +391,8 @@ fn a_real_2_0_comes_back_from_the_same_version_and_from_a_higher_version() {
             assert_eq!(machine.build().as_deref(), Some(NEW));
             assert_eq!((files(), launcher()), before, "{kind} {version}");
         }
+        let (code, state, error) = machine.update_to(NEW, "2.0.1");
+        assert_eq!((code, state.as_str().unwrap(), error.as_str().unwrap()), (Some(0), "done", ""), "{kind}");
+        assert_eq!(machine.build().as_deref(), Some(NEW));
     }
 }

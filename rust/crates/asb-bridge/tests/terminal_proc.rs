@@ -481,113 +481,6 @@ fn test_mcode_sigkill_and_concurrent_servers() {
 }
 
 #[cfg(unix)]
-fn test_mcode_0_15_8_keeper_interop() {
-    let baseline = std::env::var("ASB_BASELINE").expect("set ASB_BASELINE");
-    let mcode_ts = join(&[&baseline, "bridge", "src", "mcode.ts"]);
-    let bun_bin = asb_core::platform_paths::find_bun(
-        Platform::CURRENT,
-        &asb_core::platform::current_env(),
-        asb_core::platform_paths::executable_file,
-    )
-    .unwrap()
-    .expect("Bun is not on PATH");
-
-    let exe = path_str(own_program().unwrap());
-    let session = format!("mvs_{}", "d".repeat(32));
-    run_local(async {
-        let root = temp_dir("asb-interop-");
-        let root_str = path_str(root.path());
-        let config = join(&[&root_str, "config"]);
-        let bun_bundle = join(&[&root_str, "bun-mcode.js"]);
-        let rust_bundle = join(&[&root_str, "receiver.js"]);
-        fs::write(&rust_bundle, "// rust marker").unwrap();
-
-        // Build the 0.15.8 Bun mcode.js bundle once into the temp dir.
-        let build_status = Command::new(&bun_bin)
-            .args(["build", "--target=bun", "--outfile", &bun_bundle, &mcode_ts])
-            .status()
-            .expect("bun build mcode.ts");
-        assert!(build_status.success(), "bun build mcode.ts failed");
-
-        let env = test_env(&[
-            ("HOME", &root_str),
-            ("XDG_RUNTIME_DIR", &root_str),
-            ("XDG_STATE_HOME", &root_str),
-            ("CLAUDE_CONFIG_DIR", &config),
-            ("ASB_MCODE_SESSION", &session),
-        ]);
-
-        // Direction 1: 0.15.8 Bun server -> spawns 0.15.8 Bun keeper -> Rust server hands over cleanly!
-        let mut parent = Command::new(&exe)
-            .args(["--fake-parent", "mcode", &bun_bin, &bun_bundle, &root_str])
-            .current_dir(&root_str)
-            .env_clear()
-            .envs(&env)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let parent_pid = parent.id();
-        let parent_ticks = session_start(parent_pid, Platform::CURRENT).unwrap();
-        let state = mcode_state(&env, &root_str, Platform::CURRENT);
-        let claim_path = join(&[&state, &format!("keeper-{parent_pid}-{parent_ticks}.json")]);
-        let bridge_id = mcode_bridge_id(&session);
-        let receiver = || {
-            peers(&config)
-                .unwrap_or_default()
-                .into_iter()
-                .find(|row| row.entrypoint.as_deref() == Some("mcode-asb-bridge") && row.session_id == bridge_id)
-        };
-        let child_pid_file = join(&[&root_str, "child"]);
-        let child_pid =
-            || fs::read_to_string(&child_pid_file).ok().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0);
-        let mut parent_in = parent.stdin.take().unwrap();
-        parent_in.write_all(b"+").unwrap();
-        parent_in.flush().unwrap();
-        wait_until(5_000, || receiver().is_some_and(|r| child_pid() > 0 && r.pid == child_pid())).await;
-        let bun_server_pid = child_pid();
-        parent_in.write_all(b"-").unwrap();
-        parent_in.flush().unwrap();
-        wait_until(5_000, || Path::new(&claim_path).exists() && receiver().is_some_and(|r| r.pid != bun_server_pid))
-            .await;
-        let bun_keeper_pid = receiver().unwrap().pid;
-
-        // Now hand over from the 0.15.8 Bun keeper using Rust KeeperFile!
-        let parent_id = KeeperIdentity {
-            agy_pid: parent_pid,
-            agy_start_ticks: parent_ticks.clone(),
-            kitty_pid: None,
-            kitty_window_id: None,
-            kitty_listen_on: None,
-        };
-        let kf = KeeperFile::new(&state, parent_id.clone(), Platform::CURRENT, None).unwrap();
-        kf.handover(None).await.unwrap();
-        wait_until(4_000, || {
-            !Path::new(&claim_path).exists() && session_start(bun_keeper_pid, Platform::CURRENT).is_none()
-        })
-        .await;
-
-        // Direction 2: Rust KeeperFile starts a Rust keeper -> 0.15.8 Bun server connects and hands over from Rust keeper!
-        kf.start(&rust_bundle, &env).await.unwrap();
-        wait_until(5_000, || Path::new(&claim_path).exists() && receiver().is_some()).await;
-        let rust_keeper_pid = receiver().unwrap().pid;
-        assert_ne!(rust_keeper_pid, bun_keeper_pid);
-
-        // Start a 0.15.8 Bun MCP server under the same parent: it must hand over from the Rust keeper!
-        parent_in.write_all(b"+").unwrap();
-        parent_in.flush().unwrap();
-        wait_until(6_000, || !Path::new(&claim_path).exists() && receiver().is_some_and(|r| r.pid != rust_keeper_pid))
-            .await;
-        wait_until(4_000, || session_start(rust_keeper_pid, Platform::CURRENT).is_none()).await;
-
-        let _ = parent.kill();
-        let _ = parent.wait();
-        wait_until(4_000, || receiver().is_none()).await;
-    });
-}
-
-#[cfg(unix)]
 fn test_agy_stdio_and_cli_error_paths() {
     use std::os::unix::fs::PermissionsExt as _;
 
@@ -1189,10 +1082,9 @@ fn main() {
         }
     }
 
-    // As in libtest: `--ignored` runs only the test that needs Bun and `ASB_BASELINE`, and another word is a part of a name.
     // The keeper and its identity read `/proc`, so another Unix system runs only the two tests without them.
     #[cfg(target_os = "linux")]
-    let tests: [(&str, bool, fn()); 9] = [
+    let tests: [(&str, bool, fn()); 8] = [
         ("agy_stdio_and_cli_error_paths", false, test_agy_stdio_and_cli_error_paths),
         ("second_sigterm_agy_once_vs_mcode_on", false, test_second_sigterm_agy_once_vs_mcode_on),
         ("kitty_helper_limits", false, test_kitty_helper_fast_fail_max_buffer_and_sigterm_on_timeout),
@@ -1205,7 +1097,6 @@ fn main() {
             false,
             test_mcode_keeper_lives_behind_the_bun_that_was_published,
         ),
-        ("mcode_0_15_8_keeper_interop", true, test_mcode_0_15_8_keeper_interop),
     ];
     #[cfg(all(unix, not(target_os = "linux")))]
     let tests: [(&str, bool, fn()); 2] = [

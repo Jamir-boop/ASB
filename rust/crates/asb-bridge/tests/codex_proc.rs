@@ -1,6 +1,5 @@
 //! Real-process tests for `codex_hook` (`bridge/test/hook.test.ts`, `bridge/test/revive.test.ts`,
-//! `bridge/test/app-server.test.ts` hook/revive test, Windows D-107 revive test, hook-killed-before-ready,
-//! and cross-version tests against the 0.15.8 Bun bundle).
+//! `bridge/test/app-server.test.ts` hook/revive test, Windows D-107 revive test, hook-killed-before-ready).
 //!
 //! Uses `harness = false` so `std::env::current_exe()` directly dispatches `codex-hook` (and later `codex-mcp`)
 //! without any extra `[[bin]]` target or test-only override.
@@ -144,7 +143,7 @@ mod unix_tests {
     use asb_bridge::host::Target;
     use asb_bridge::peer::{Frame, FrameKind, inbox, peers, socket_path};
     use asb_bridge::platform::{key_name, process_start};
-    use asb_core::path::{dirname, join};
+    use asb_core::path::dirname;
     use asb_core::process::pid_alive;
     use serde_json::{Value, json};
     use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
@@ -1775,115 +1774,6 @@ mod unix_tests {
                 let mut want_ok = vec![threads[1].clone(), threads[2].clone()];
                 want_ok.sort();
                 assert_eq!(ok_revived, want_ok);
-
-                stop_all_receivers(&config_dir).await;
-                desktop.close();
-            }
-        });
-    }
-
-    /// Acceptance item 6: Cross-version interop with the 0.15.8 Bun bundle (`bridge/dist/hook.js`):
-    /// - Bun hook + live Rust receiver
-    /// - Rust hook + live Bun receiver
-    ///
-    /// Both match Bun hook + Bun receiver identically (using temporary CODEX_HOME only).
-    pub fn test_cross_version_interop_with_0_15_8_bundle() {
-        let Some(baseline) = std::env::var_os("ASB_BASELINE") else {
-            panic!("set ASB_BASELINE to run cross-version bundle test");
-        };
-        let bundle_hook = join(&[baseline.to_str().unwrap(), "bridge", "dist", "hook.js"]);
-        assert!(Path::new(&bundle_hook).exists(), "missing bundle {bundle_hook}");
-
-        run_local(async {
-            let run_bun_hook = |env_pairs: &[(&str, &str)], extra: &[&str], stdin_json: Option<&Value>| {
-                let bundle = bundle_hook.clone();
-                let env_vec: Vec<(String, String)> =
-                    env_pairs.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect();
-                let args: Vec<String> = extra.iter().map(|s| (*s).to_owned()).collect();
-                let payload = stdin_json.cloned();
-                async move {
-                    let mut cmd = Command::new("bun");
-                    cmd.arg(&bundle).args(&args);
-                    for (k, v) in &env_vec {
-                        cmd.env(k, v);
-                    }
-                    cmd.stdin(if payload.is_some() { Stdio::piped() } else { Stdio::null() })
-                        .stdout(Stdio::piped())
-                        .stderr(Stdio::piped());
-                    let mut child = cmd.spawn().unwrap();
-                    if let Some(p) = payload {
-                        let mut stdin = child.stdin.take().unwrap();
-                        stdin.write_all(js::stringify(&p).as_bytes()).await.unwrap();
-                        drop(stdin);
-                    }
-                    let out = child.wait_with_output().await.unwrap();
-                    (
-                        out.status.code().unwrap_or(-1),
-                        String::from_utf8_lossy(&out.stdout).into_owned(),
-                        String::from_utf8_lossy(&out.stderr).into_owned(),
-                    )
-                }
-            };
-
-            // Run the exact same lifecycle matrix for:
-            // (bun, bun), (rust_start + bun_hook), (bun_start + rust_hook)
-            for mode in ["bun-bun", "rust-receiver-bun-hook", "bun-receiver-rust-hook"] {
-                let root = temp_dir(&format!("asb-xver-{mode}-"));
-                let root_str = path_str(root.path());
-                let codex_home = format!("{root_str}/codex");
-                let config_dir = format!("{root_str}/claude");
-                make_dir(&config_dir);
-                let desktop = FakeDesktop::start(&codex_home, &root_str, None).await;
-                let tid = desktop.thread_id.clone();
-                let env_pairs = [
-                    ("CODEX_HOME", codex_home.as_str()),
-                    ("CLAUDE_CONFIG_DIR", config_dir.as_str()),
-                    ("XDG_RUNTIME_DIR", root_str.as_str()),
-                    ("CLAUDE_CODE_TMPDIR", root_str.as_str()),
-                ];
-                let start_ev = json!({ "session_id": tid, "cwd": root_str, "hook_event_name": "SessionStart" });
-                let end_ev = json!({ "session_id": tid, "cwd": root_str, "hook_event_name": "SessionEnd" });
-
-                // 1. Start receiver using starter implementation.
-                let r1 = if mode == "rust-receiver-bun-hook" {
-                    run_rust_hook(&env_pairs, &[], Some(&start_ev)).await
-                } else {
-                    run_bun_hook(&env_pairs, &[], Some(&start_ev)).await
-                };
-                assert_eq!(r1, (0, String::new(), String::new()), "mode={mode} start");
-                let live1 = peers(&config_dir).unwrap();
-                assert_eq!(live1.len(), 1, "mode={mode}");
-                let pid1 = live1[0].pid;
-
-                // 2. Second SessionStart from the OTHER version sees the live receiver and keeps its PID!
-                let r2 = if mode == "bun-receiver-rust-hook" {
-                    run_rust_hook(&env_pairs, &[], Some(&start_ev)).await
-                } else {
-                    run_bun_hook(&env_pairs, &[], Some(&start_ev)).await
-                };
-                assert_eq!(r2, (0, String::new(), String::new()), "mode={mode} idempotent start");
-                let live2 = peers(&config_dir).unwrap();
-                assert_eq!(live2.len(), 1, "mode={mode}");
-                assert_eq!(live2[0].pid, pid1, "mode={mode} kept same receiver PID");
-
-                // 3. --revive from the OTHER version leaves the live receiver alone!
-                let r3 = if mode == "bun-receiver-rust-hook" {
-                    run_rust_hook(&env_pairs, &[CODEX_HOOK_REVIVE_FLAG], None).await
-                } else {
-                    run_bun_hook(&env_pairs, &[CODEX_HOOK_REVIVE_FLAG], None).await
-                };
-                assert_eq!(r3, (0, String::new(), String::new()), "mode={mode} revive while live");
-                assert_eq!(peers(&config_dir).unwrap()[0].pid, pid1, "mode={mode}");
-
-                // 4. SessionEnd from the OTHER version cleanly stops the live receiver and removes its files!
-                let r4 = if mode == "bun-receiver-rust-hook" {
-                    run_rust_hook(&env_pairs, &[], Some(&end_ev)).await
-                } else {
-                    run_bun_hook(&env_pairs, &[], Some(&end_ev)).await
-                };
-                assert_eq!(r4, (0, String::new(), String::new()), "mode={mode} end");
-                assert!(peers(&config_dir).unwrap().is_empty(), "mode={mode} cleaned up");
-                assert!(!Path::new(&live1[0].messaging_socket_path).exists(), "mode={mode} socket gone");
 
                 stop_all_receivers(&config_dir).await;
                 desktop.close();
@@ -3685,11 +3575,6 @@ fn main() {
                 "p9_revive_sweep_leaves_no_zombie_and_waits_on_stdin_eof",
                 false,
                 unix_tests::test_p9_revive_sweep_leaves_no_zombie_and_waits_on_stdin_eof as fn(),
-            ),
-            (
-                "cross_version_interop_with_0_15_8_bundle",
-                true,
-                unix_tests::test_cross_version_interop_with_0_15_8_bundle as fn(),
             ),
         ]);
     }

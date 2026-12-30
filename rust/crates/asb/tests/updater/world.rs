@@ -1,4 +1,4 @@
-//! A made-up machine for the updater: a clock, `/proc`, programs, and an engine, as in `fixtures/make-package-update.mjs`. No program starts, and no process
+//! A made-up machine for the updater: a clock, `/proc`, programs, and an engine. No program starts, and no process
 //! gets a signal.
 
 use std::io;

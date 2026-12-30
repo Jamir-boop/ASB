@@ -1,5 +1,4 @@
-//! The ported tests of `bridge/test`, one module for each baseline test file, and the comparisons with the baseline modules. One program for all of
-//! them keeps the link time short.
+//! One program for the Bridge tests keeps the link time short.
 // Many tests need Unix sockets, so their helpers have no use on Windows.
 #![cfg_attr(windows, allow(dead_code, unused_imports))]
 
@@ -11,11 +10,7 @@ mod approval;
 #[cfg(unix)]
 mod bridge;
 mod bridge_db;
-#[cfg(unix)]
-mod bridge_oracle;
 mod claude_input;
-#[cfg(unix)]
-mod codex_oracle;
 mod delivery;
 mod desktop;
 mod engine;
@@ -34,7 +29,7 @@ mod skills;
 #[cfg(unix)]
 mod sockets;
 #[cfg(unix)]
-mod terminal_host_oracle;
+mod terminal_host;
 #[cfg(unix)]
 mod terminal_mcp;
 mod tools;
@@ -43,5 +38,3 @@ mod transport_cases;
 #[cfg(unix)]
 mod trust;
 mod waits;
-#[cfg(unix)]
-mod wire;

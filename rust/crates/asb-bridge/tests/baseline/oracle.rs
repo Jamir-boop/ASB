@@ -1,5 +1,4 @@
-//! The functions with no input or output against `fixtures/bridge-transport.json`, which `fixtures/make-bridge-transport.mjs` made with Bun and the
-//! baseline modules. The file has each JavaScript value as a JSON text, and `null` for `undefined`.
+//! Transport cases store JavaScript values as JSON text, with `null` for `undefined`.
 
 use std::sync::LazyLock;
 
