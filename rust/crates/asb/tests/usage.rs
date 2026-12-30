@@ -323,10 +323,10 @@ fn backup_commands_status_formatting_options_errors_and_null_made_bug() {
         assert_eq!(code, 0, "{err:?}");
         assert_eq!(out, vec!["Saved the usage of 1 machine (1,201 hours) to /cfg/backups/f.json."]);
 
-        // 4. Baseline bug #3 (`scripts/asb-usage.mjs:78-79`): `made: null` prints exact V8 TypeError text.
+        // 4. `made: null` is no backup.
         let (code, _, err) = engine.run(&["backup", "now"], Some(now_ms), None).await;
         assert_eq!(code, 1);
-        assert_eq!(err, vec!["asb usage: Cannot read properties of null (reading 'machines')"]);
+        assert_eq!(err, vec!["asb usage: ASB made no backup."]);
 
         // 5. CLI argument validation -> exit code 2 without hitting engine.
         for bad_args in [

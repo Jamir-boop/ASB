@@ -104,17 +104,9 @@ fn find_source<'a>(sources: &'a [Lossless], selector: &str) -> Result<Option<&'a
     Ok(with("name").next())
 }
 
-/// `path.resolve` of an absolute path, for a comparison. The rules of a path look only at ASCII characters, so a private character can stand for each
-/// surrogate. Both halves of a pair get one too: a real private character is then never equal to half an emoji.
 fn resolved(folder: &Units) -> String {
-    let letter = |unit: &u16| {
-        let unit = u32::from(*unit);
-        char::from_u32(unit)
-            .or_else(|| char::from_u32(0x10_0000 + unit - 0xd800))
-            .unwrap_or(char::REPLACEMENT_CHARACTER)
-    };
-    let text: String = folder.as_slice().iter().map(letter).collect();
-    path::resolve_here(&text).unwrap_or(text)
+    let folder = folder.to_string_lossy();
+    path::resolve_here(&folder).unwrap_or(folder)
 }
 
 fn is_equal_field(key: &Units, left: Option<&Lossless>, right: Option<&Lossless>) -> bool {
@@ -261,7 +253,7 @@ async fn save(
         }
         target = saved.get("savedRevision").cloned();
         if let (Some(next), Some(Lossless::Array(items))) = (next, saved.get("sources")) {
-            source = saved_source(&next, items, sources)?.cloned();
+            source = saved_source(&next, items, sources).cloned();
         }
     }
     let target = target.unwrap_or(Lossless::Null);
@@ -277,25 +269,12 @@ async fn save(
 }
 
 /// The saved source in the reply: the one with the same ID, or for a new one the first with an ID that was not there before.
-fn saved_source<'a>(
-    next: &Lossless,
-    items: &'a [Lossless],
-    old_sources: &[Lossless],
-) -> Result<Option<&'a Lossless>, Failure> {
+fn saved_source<'a>(next: &Lossless, items: &'a [Lossless], old_sources: &[Lossless]) -> Option<&'a Lossless> {
     let id = next.get("id").filter(|id| is_truthy(id));
-    for item in items {
-        if *item == Lossless::Null {
-            return Err(Failure::new("", "Cannot read properties of null (reading 'id')"));
-        }
-        let is_saved = match id {
-            Some(_) => is_same(item.get("id"), id),
-            None => !old_sources.iter().any(|old| is_same(old.get("id"), item.get("id"))),
-        };
-        if is_saved {
-            return Ok(Some(item));
-        }
-    }
-    Ok(None)
+    items.iter().find(|item| match id {
+        Some(_) => is_same(item.get("id"), id),
+        None => !old_sources.iter().any(|old| is_same(old.get("id"), item.get("id"))),
+    })
 }
 
 /// `{ saved, backend, ui, error }`: what the engine and its boards have now. An error stays in the result.

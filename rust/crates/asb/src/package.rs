@@ -241,7 +241,7 @@ pub(crate) fn unpack_programs(root: &str, system: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// `cp(from, to, { recursive: true })`: the files with their modes, and each link as a link to its full target. A pipe and a socket are an error.
+/// `cp(from, to, { recursive: true })`: the files with their modes, and each link as a link to its full target.
 pub(crate) fn copy_folder(from: &str, to: &str) -> io::Result<()> {
     create_dir(to, 0o777)?;
     // `cp` has the order of the disk, so the first error is the same.
@@ -257,8 +257,10 @@ pub(crate) fn copy_folder(from: &str, to: &str) -> io::Result<()> {
             copy_folder(&source, &target)?;
             continue;
         }
-        #[cfg(unix)]
-        refuse_pipe(file_type, &target)?;
+        if !file_type.is_file() && !file_type.is_symlink() {
+            // The read of a pipe can wait for ever.
+            return Err(failure(format!("ASB cannot copy {source}, because it is no file.")));
+        }
         remove_file(&target)?;
         #[cfg(unix)]
         if file_type.is_symlink() {
@@ -272,19 +274,6 @@ pub(crate) fn copy_folder(from: &str, to: &str) -> io::Result<()> {
     }
     let info = uninterrupted(|| fs::metadata(from)).with_path("stat", from)?;
     set_mode(to, mode(&info))
-}
-
-/// The error of `cp` for an entry that can keep a reader waiting for ever. Its text starts with the class of the error, which only this one has.
-#[cfg(unix)]
-fn refuse_pipe(file_type: fs::FileType, target: &str) -> io::Result<()> {
-    use std::os::unix::fs::FileTypeExt;
-    let (code, kind) = match file_type {
-        _ if file_type.is_fifo() => ("FIFO_PIPE", "FIFO pipe"),
-        _ if file_type.is_socket() => ("SOCKET", "socket file"),
-        _ => return Ok(()),
-    };
-    let reason = format!("cp returned EINVAL (cannot copy a {kind}: {target}) {target}");
-    Err(failure(format!("SystemError [ERR_FS_CP_{code}]: Cannot copy a {kind}: {reason}")))
 }
 
 /// Copies the runtime files and the packed programs to a folder, and unpacks the programs of one system there. `check` runs between the steps, and its error

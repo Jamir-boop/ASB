@@ -185,10 +185,7 @@ impl Updater<'_> {
     }
 
     fn log_error(&self, error: &io::Error) {
-        let text = error.to_string();
-        // This one has its class in its text (`refuse_pipe` of the package).
-        let class = if text.starts_with("SystemError [") { "" } else { "Error: " };
-        (self.tools.log)(&format!("{class}{text}"));
+        (self.tools.log)(&format!("Error: {error}"));
     }
 
     fn run(&self, command: &[&str], vars: &[(&str, &str)], limit: Duration) -> io::Result<String> {

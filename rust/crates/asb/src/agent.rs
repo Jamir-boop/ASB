@@ -272,11 +272,8 @@ fn engine_command(args: &[String], home: &str) -> i32 {
             ("error", failure.into_json("agent_error")),
         ])
     });
-    let mut output = if args.iter().any(|arg| arg == "--json") {
-        stringify_lossless(&result)
-    } else {
-        text::human(&result).unwrap_or_else(|message| uncaught("TypeError", &message))
-    };
+    let mut output =
+        if args.iter().any(|arg| arg == "--json") { stringify_lossless(&result) } else { text::human(&result) };
     if let Some(runtime) = runtime {
         output = output.replace(&runtime.source_token, "[redacted]");
     }
@@ -294,30 +291,5 @@ fn engine_command(args: &[String], home: &str) -> i32 {
         (true, _) => 0,
         (false, _) if is_text(result.get("error").and_then(|error| error.get("code")), "usage") => 2,
         (false, _) => 1,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The code points where the class of 1.26.0 changes. It is true at 0.
-    #[test]
-    fn a_hidden_letter_is_the_same_as_in_node() {
-        let changes: Vec<u32> =
-            serde_json::from_str(include_str!("../tests/fixtures/agent-command-letters.json")).unwrap();
-        let is_hidden =
-            |code: u32| char::from_u32(code).map(|letter| has_hidden_letter(&Units::from(&*letter.to_string())));
-        let ends = changes.iter().skip(1).copied().chain([0x11_0000]);
-        let mut expected = false;
-        assert_eq!(is_hidden(0), Some(true));
-        for (start, end) in changes.iter().copied().zip(ends) {
-            // Both ends of each range and some letters in it.
-            for code in (start..end).step_by(97).chain([end - 1]) {
-                assert!(is_hidden(code).is_none_or(|hidden| hidden == expected), "{code:x}");
-            }
-            expected = !expected;
-        }
-        assert!(has_hidden_letter(&Units::from(vec![0xd83d])));
     }
 }

@@ -14,6 +14,7 @@ use asb_core::safe_file::write_new_file;
 use asb_engine::instance::{RequestOptions, read_service_runtime, request_instance};
 use indexmap::IndexMap;
 
+const INVALID_REPLY: &str = "ASB sent an invalid reply.";
 const USAGE: &str = "Usage: asb usage export <file> | import <file> | backup [now | on | off] [--time HH:MM] [--keep N] [--folder <path>|default]";
 pub const MAX_BYTES: usize = 64 * 1024 * 1024;
 const MINUTE: Duration = Duration::from_secs(60);
@@ -126,12 +127,12 @@ async fn export_usage(file: &str, options: &UsageOptions<'_>) -> Result<(), Stri
     let document = request_json(options, "/api/usage/export", request).await?;
     write_new_file(file, js::stringify_lossless(&document).as_bytes(), 0o600).map_err(|error| error.to_string())?;
     let Some(Lossless::Array(machines)) = document.get("machines") else {
-        return Err("Cannot read properties of undefined (reading 'reduce')".into());
+        return Err(INVALID_REPLY.into());
     };
     let mut hours = 0;
     for machine in machines {
         let Some(Lossless::Array(records)) = machine.get("records") else {
-            return Err("Cannot read properties of undefined (reading 'length')".into());
+            return Err(INVALID_REPLY.into());
         };
         hours += records.len();
     }
@@ -154,19 +155,15 @@ async fn import_usage(file: &str, options: &UsageOptions<'_>) -> Result<(), Stri
     let request = RequestOptions { method: "POST", body: Some(document), timeout: MINUTE, ..RequestOptions::default() };
     let reply = request_json(options, "/api/usage/import", request).await?;
     let Some(Lossless::Array(machines)) = reply.get("machines") else {
-        return Err("Cannot read properties of undefined (reading 'length')".into());
+        return Err(INVALID_REPLY.into());
     };
     let mut parts = Vec::with_capacity(machines.len());
     for machine in machines {
-        let name = match machine.get("name") {
-            Some(Lossless::String(units)) => units.to_string_lossy(),
-            _ => String::new(),
-        };
-        let hours = match machine.get("hours") {
-            Some(Lossless::Number(value)) => *value,
-            _ => 0.0,
-        };
-        parts.push(format!("{name} ({})", plural(hours, "hour")));
+        parts.push(format!(
+            "{} ({})",
+            lossy_str(machine.get("name")),
+            plural(number_val(machine.get("hours")), "hour")
+        ));
     }
     (options.print)(&format!(
         "Imported the usage of {}: {}.",
@@ -191,13 +188,7 @@ fn number_val(value: Option<&Lossless>) -> f64 {
 }
 
 fn bool_val(value: Option<&Lossless>) -> bool {
-    match value {
-        Some(Lossless::Bool(value)) => *value,
-        Some(Lossless::Number(value)) => *value != 0.0 && !value.is_nan(),
-        Some(Lossless::String(units)) => !units.is_empty(),
-        Some(Lossless::Array(_) | Lossless::Object(_)) => true,
-        Some(Lossless::Null) | None => false,
-    }
+    value == Some(&Lossless::Bool(true))
 }
 
 fn print_status(status: &Lossless, now_ms: i64, print: &dyn Fn(&str)) {
@@ -300,12 +291,7 @@ async fn backup_command(
             },
         )
         .await?;
-        // Baseline bug (`scripts/asb-usage.mjs:78-79`): `made == null` prints V8's TypeError text.
-        let made = match reply.get("made") {
-            Some(Lossless::Null) => return Err("Cannot read properties of null (reading 'machines')".into()),
-            None => return Err("Cannot read properties of undefined (reading 'machines')".into()),
-            Some(value) => value,
-        };
+        let made = reply.get("made").filter(|made| **made != Lossless::Null).ok_or("ASB made no backup.")?;
         let machines = number_val(made.get("machines"));
         let hours = number_val(made.get("hours"));
         let saved_path = lossy_str(made.get("path"));
