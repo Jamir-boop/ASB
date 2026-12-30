@@ -4,7 +4,7 @@ import { engineRequest, type EngineRuntime } from './engine';
 
 // A copy of HIDDEN in scripts/asb-agent.mjs (a test compares the two): the controls but a tab and a newline (C0, DEL, C1), and the
 // invisible and direction marks that can make a command look like another one.
-export const HIDDEN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
+const HIDDEN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
 const cut = (value: string, max: number) => value.length > max ? `${value.slice(0, max - 1)}…` : value;
 // A display text that the phone may see in part: the hidden characters removed, then cut to its limit.
 export const shown = (value: unknown, max = 16_000) => cut(String(value).replace(new RegExp(HIDDEN, 'g'), ''), max);

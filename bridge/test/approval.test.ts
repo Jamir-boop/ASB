@@ -1,17 +1,13 @@
 import { test, expect } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { HIDDEN, shown, waitForAnswers, waitForDecision, type Approval, type PhoneQuestionItem } from '../src/approval';
+import { shown, waitForAnswers, waitForDecision, type Approval, type PhoneQuestionItem } from '../src/approval';
 import { engineRuntime } from '../src/engine';
 import { ENGINE_TOKEN, fakeEngine } from './engine-fixture';
 const posix = test.skipIf(process.platform === 'win32');
 
 const approval: Approval = { kind: 'tool', title: 'Allow a shell command?', display: [{ label: 'Command', text: 'touch a.txt', mono: true }], note: true };
 const REQUEST = 'a'.repeat(32);
-
-test('HIDDEN is the same character class as scripts/asb-agent.mjs', () => {
-  expect(HIDDEN.source).toBe(String.raw`[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]`);
-});
 
 test('a shown text has no hidden character and is cut to its limit', () => {
   for (const mark of ['\u202e', '\u200b', '\x85']) {

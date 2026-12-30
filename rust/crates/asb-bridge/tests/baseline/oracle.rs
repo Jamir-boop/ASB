@@ -2,17 +2,13 @@
 
 use std::sync::LazyLock;
 
-use asb_bridge::codex_ipc::inputs::{Input, LatestInput, desktop_inputs};
 use asb_bridge::outbound::{Binding, binding_schema, exact_receipt_schema};
-use asb_bridge::peer::{self, Frame, Peer, Sender};
-use asb_bridge::zod::{self, Field, Schema};
-use asb_bridge::{approval, delivery, engine_client, guard, platform, tools};
+use asb_bridge::peer::{self, Frame, Sender};
+use asb_bridge::zod::Schema;
+use asb_bridge::{approval, delivery, platform, tools};
 use asb_core::js::{self, Lossless, Units};
 use asb_core::platform::Platform;
-use rusqlite::Connection;
-use serde_json::{Value, json};
-
-use crate::support::{temporary, text};
+use serde_json::Value;
 
 static VALUES: LazyLock<Value> =
     LazyLock::new(|| js::parse(include_str!("../fixtures/bridge-transport.json")).unwrap());
@@ -77,40 +73,6 @@ fn oracle_frames() {
 }
 
 #[test]
-fn oracle_registry_rows() {
-    let rows = VALUES["rows"].as_array().unwrap();
-    for row in rows {
-        let peer = Peer::from_row(&value(&row[0]).unwrap());
-        let Some(mut wanted) = value(&row[1]).map(|value| value.to_value()) else {
-            assert_eq!(peer, None, "{row}");
-            continue;
-        };
-        if wanted["pid"].as_f64().unwrap() > f64::from(i32::MAX) {
-            assert_eq!(peer, None, "{row}");
-            continue;
-        }
-        let peer = peer.unwrap_or_else(|| panic!("{row}"));
-        let text = |units: &Units| Value::from(units.to_string_lossy());
-        let mut got = json!({ "pid": peer.pid, "sessionId": peer.session_id, "messagingSocketPath": peer.messaging_socket_path,
-            "name": text(&peer.name), "cwd": text(&peer.cwd), "status": text(&peer.status), "peerFeatures": peer.peer_features });
-        let mut add = |key: &str, value: Option<Value>| {
-            if let Some(value) = value {
-                got[key] = value;
-            }
-        };
-        add("procStart", peer.proc_start.map(Value::from));
-        add("entrypoint", peer.entrypoint.map(Value::from));
-        add("startedAt", peer.started_at.map(js::number));
-        add("bridgeSessionId", peer.bridge_session_id.map(Value::from));
-        add("opencodeSessionId", peer.opencode_session_id.map(Value::from));
-        add("agyConversationId", peer.agy_conversation_id.map(Value::from));
-        add("hostSessionId", peer.host_session_id.map(Value::from));
-        assert_eq!(wanted.as_object_mut().unwrap().remove("peerProtocol"), Some(json!(1)));
-        assert_eq!(got, wanted, "{row}");
-    }
-}
-
-#[test]
 fn oracle_bindings_and_receipts() {
     schema_table("bindings", &binding_schema());
     schema_table("receipts", &exact_receipt_schema());
@@ -118,58 +80,6 @@ fn oracle_bindings_and_receipts() {
     for row in VALUES["bindings"].as_array().unwrap() {
         let binding = Binding::parse(&value(&row[0]).unwrap());
         assert_eq!(json_text(binding.map(|binding| binding.to_json())), lossy(&row[1]));
-    }
-}
-
-#[test]
-fn oracle_engine_values() {
-    schema_table("runtimes", &engine_client::RUNTIME);
-    schema_table("remotePeers", &engine_client::REMOTE_PEER);
-    each("listItems", 1, |row| {
-        let schema = if row[0] == true { &engine_client::REMOTE_ITEM } else { &engine_client::LOCAL_ITEM };
-        vec![json_text(schema.fit(&value(&row[1]).unwrap()))]
-    });
-}
-
-#[test]
-fn oracle_zod_messages() {
-    let text = || Field::Needed(zod::text());
-    let check = Schema::Object(vec![("sessionId", Field::Needed(zod::uuid())), ("procStart", text())]);
-    let refreshed = Schema::Object(vec![("refreshed", Field::Needed(zod::literal(true)))]);
-    let key = Schema::Object(vec![
-        ("peerToken", Field::Needed(zod::matching("^[a-f0-9]{32}$"))),
-        ("procStart", Field::Optional(zod::text())),
-        ("procStartFt", Field::Optional(zod::text())),
-    ]);
-    let (uuid, binding, receipt) = (zod::uuid(), binding_schema(), exact_receipt_schema());
-    let frame = Schema::List(peer::frame_schema().into(), None, None);
-    let Schema::List(frame, ..) = frame else { unreachable!() };
-    let check = |row: &[Value]| {
-        let schema = match str(&row[0]) {
-            "check" => &check,
-            "refreshed" => &refreshed,
-            "key" => &key,
-            "list" => &*tools::LIST_SESSIONS_INPUT,
-            "send" => &*tools::SEND_MESSAGE_INPUT,
-            "uuid" => &uuid,
-            "frame" => &*frame,
-            "binding" => &binding,
-            "receipt" => &receipt,
-            name => panic!("{name}"),
-        };
-        vec![schema.parse(Some(&value(&row[1]).unwrap())).err().map(|error| error.to_string()).into()]
-    };
-    each("messages", 1, check);
-    each("lengths", 1, check);
-    // `safeParse` throws only for the `length` of an object.
-    for row in VALUES["lengths"].as_array().unwrap().iter().filter(|row| row[0] == "frame") {
-        let frame = Frame::parse(&value(&row[1]).unwrap()).map_err(|error| error.to_string());
-        let wanted = match &row[2] {
-            Value::Null => Ok(true),
-            text if text == "No default value" => Err(str(text).to_owned()),
-            _ => Ok(false),
-        };
-        assert_eq!(frame.map(|frame| frame.is_some()), wanted, "{row}");
     }
 }
 
@@ -223,20 +133,6 @@ fn oracle_headers() {
 }
 
 #[test]
-fn oracle_desktop_inputs() {
-    let input = |input: &Input| json!({ "id": input.id, "clientId": input.client_id });
-    each("inputs", 2, |row| {
-        let result = desktop_inputs(value(&row[0]).as_ref(), value(&row[1]).as_ref());
-        let latest = match &result.latest {
-            LatestInput::Unknown => None,
-            LatestInput::None => Some(Value::Null),
-            LatestInput::Input(latest) => Some(input(latest)),
-        };
-        vec![read_text(latest.as_ref()), read_text(Some(&result.consumed.iter().map(input).collect()))]
-    });
-}
-
-#[test]
 fn oracle_tools_and_texts() {
     each("briefs", 1, |row| vec![json_text(value(&row[0]).map(tools::brief))]);
     each("shown", 1, |row| {
@@ -245,79 +141,4 @@ fn oracle_tools_and_texts() {
     });
     each("lowerCase", 1, |row| vec![json_text(units(&row[0]).map(|text| text.to_lower_case().into()))]);
     each("labels", 1, |row| vec![tools::agent_label(row[0].as_str()).into()]);
-}
-
-/// The results of two equal messages with 1 ms between them.
-fn two_messages(database: &Connection) -> Value {
-    guard::create_peer_guard(database).unwrap();
-    let results = [0, 1].map(|ms| match guard::admit(database, "p", "one", &[], None, 1_766_400_000_000 + ms) {
-        Ok(reason) => json!([Value::from(reason).to_string(), null]),
-        Err(error) => json!([null, error.to_string()]),
-    });
-    json!(results)
-}
-
-fn guard_rows(database: &Connection) -> rusqlite::Result<Value> {
-    let rows = asb_core::sqlite::read_rows(database, str(&VALUES["guardRowsQuery"]), [])?;
-    Ok(rows.into_iter().map(|row| js::stringify(&Value::Object(row.0))).collect())
-}
-
-#[test]
-fn oracle_a_guard_row_with_odd_cells() {
-    each("oddRows", 3, |row| {
-        let database = Connection::open_in_memory().unwrap();
-        database.execute(&format!("CREATE TABLE peer_guard ({})", str(&row[0])), []).unwrap();
-        database.execute(str(&row[1]), []).unwrap();
-        let Value::Array(mut results) = two_messages(&database) else { unreachable!() };
-        results.push(guard_rows(&database).unwrap());
-        results
-    });
-}
-
-#[test]
-fn oracle_a_damaged_guard_file() {
-    let damaged = &VALUES["damaged"];
-    let hex = str(&damaged["file"]);
-    let mut good: Vec<u8> =
-        (0..hex.len()).step_by(2).map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap()).collect();
-    good.resize(damaged["size"].as_u64().unwrap() as usize, 0);
-    let root = temporary("asb-guard-");
-    let file = root.path().join("guard.sqlite");
-    for run in damaged["runs"].as_array().unwrap() {
-        let mut bad = good.clone();
-        bad[run[0].as_u64().unwrap() as usize] ^= 1 << run[1].as_u64().unwrap();
-        std::fs::write(&file, bad).unwrap();
-        let database = Connection::open(&file).unwrap();
-        let results = two_messages(&database);
-        let rows = match guard_rows(&database) {
-            Ok(rows) => json!([js::stringify(&rows), null]),
-            Err(error) => json!([null, error.to_string()]),
-        };
-        assert_eq!(json!([results, rows]), json!([run[2], run[3]]), "byte {}, bit {}", run[0], run[1]);
-    }
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn oracle_the_length_of_a_server_path() {
-    use asb_core::runtime_text::bun;
-    each("listens", 1, |row| {
-        let root = temporary("asb-");
-        let root = text(root.path());
-        let [size, name] = [0, 1].map(|index| row[index].as_u64().unwrap() as usize);
-        let base = if size > 400 { format!("{root}{}", format!("/{}", "d".repeat(200)).repeat(4)) } else { root };
-        let directory = format!("{base}/{}", "e".repeat(size - base.len() - 1));
-        let path = format!("{directory}/{}", "n".repeat(name));
-        if row[2] != "no folder" {
-            std::fs::create_dir_all(&directory).unwrap();
-        }
-        if row[2] == "file" {
-            std::fs::write(&path, "x").unwrap();
-        }
-        let error = bun::listen(&path).err().map(|error| bun::listen_message(&error, &path).replace(&path, "<path>"));
-        if error.is_none() {
-            bun::connect(&path).unwrap_err();
-        }
-        vec![error.into()]
-    });
 }

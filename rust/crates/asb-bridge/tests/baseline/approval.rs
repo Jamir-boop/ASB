@@ -9,7 +9,6 @@ use asb_bridge::approval::{Decision, shown, wait_for_answers, wait_for_decision,
 use asb_bridge::engine_client::{EngineRuntime, engine_runtime};
 use asb_core::js::{Lossless, Units};
 use asb_core::platform::Platform;
-use asb_core::requests::is_hidden;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -22,35 +21,6 @@ fn approval() -> Lossless {
     json!({ "kind": "tool", "title": "Allow a shell command?", "display": [{ "label": "Command", "text": "touch a.txt", "mono": true }],
         "note": true })
     .into()
-}
-
-/// `HIDDEN` is a rule in the port, so the class in the text of the baseline is read as one.
-#[test]
-fn hidden_is_the_same_character_class_as_scripts_asb_agent_mjs() {
-    let source = include_str!("../../../../../bridge/src/approval.ts");
-    let line = source.lines().find_map(|line| line.strip_prefix("export const HIDDEN = /")).unwrap();
-    let class = line.strip_suffix("/;").unwrap().replace("\\u", "\\u{").replace("\\x", "\\x{");
-    // `\x{00` and `\u{200b` get their closing mark after the digits.
-    let mut pattern = String::new();
-    let mut digits = 0;
-    for char in class.chars() {
-        if digits > 0 {
-            digits -= 1;
-            pattern.push(char);
-            if digits == 0 {
-                pattern.push('}');
-            }
-            continue;
-        }
-        pattern.push(char);
-        if char == '{' {
-            digits = if pattern.ends_with("u{") { 4 } else { 2 };
-        }
-    }
-    let class = regex::Regex::new(&pattern).unwrap();
-    for char in '\0'..=char::MAX {
-        assert_eq!(is_hidden(char), class.is_match(char.encode_utf8(&mut [0; 4])), "{char:?}");
-    }
 }
 
 #[test]

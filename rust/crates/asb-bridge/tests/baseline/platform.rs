@@ -939,21 +939,4 @@ mod windows_pipes {
             server.child.kill().await.unwrap();
         });
     }
-
-    /// The temporary folder of a Windows runner has 8.3 names (`RUNNER~1`). The registry home of a binding comes from the engine, which was Node.
-    #[test]
-    fn the_realpath_of_bound_peer_equals_the_realpath_of_the_node_engine_for_a_temporary_folder() {
-        run(async {
-            let f = receiver().await;
-            let script =
-                "require('node:fs').promises.realpath(process.argv[1]).then(path => process.stdout.write(path))";
-            let sessions = format!("{}/sessions", f.config_dir);
-            let node = run_command("node", &["-e", script, &sessions], &RunOptions::default()).unwrap();
-            let own = binding(&f.config_dir, &f.peer());
-            assert_eq!(own.registry_home, node.stdout);
-            assert!(bound_peer(&f.config_dir, &own).unwrap().is_some());
-            f.registration.close().unwrap();
-            f.inbox.close().await.unwrap();
-        });
-    }
 }

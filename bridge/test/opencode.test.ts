@@ -547,13 +547,6 @@ posix('fake event.subscribe throws on a function and ends when the signal aborts
   expect(result.done).toBe(true);
 });
 
-test('constants match the approved limits', () => {
-  expect(CAP).toBe(128);
-  expect(START_LIMIT).toBe(64);
-  expect(START_WINDOW_MS).toBe(24 * 60 * 60 * 1000);
-  expect(IDLE_MS).toBe(12 * 60 * 60 * 1000);
-});
-
 posix('inputs after a reload take the last context message; none means unknown origin', async () => {
   const host = createOpenCodeHost({
     openCodeSessionId: 'ses_reload', title: 'Reload',

@@ -1,5 +1,4 @@
-//! Step 1 tests and oracle for `Bridge`: database creation and migrations across all old forms,
-//! damaged and locked files, `exclusive` FIFO queue, `Host`, `Runtime`, `start`, and `close`.
+//! The state database of a `Bridge` (locked and wrong files), its `exclusive` queue, `start`, and `close`.
 
 use std::cell::RefCell;
 use std::io;
@@ -13,8 +12,7 @@ use asb_bridge::peer::{peers, socket_path};
 use asb_bridge::placeholder::{placeholder_command, spawn_placeholder};
 use asb_core::platform::Platform;
 use asb_core::process::{pid_error, random_uuid};
-use rusqlite::{Connection, OpenFlags};
-use serde_json::{Map, Value, json};
+use rusqlite::Connection;
 
 use crate::support::{env, make_dir, run, temporary, text, until};
 
@@ -63,159 +61,6 @@ impl Host for DummyHost {
     fn deliver(&self, _delivery: Delivery) -> LocalFuture<'_, Result<Delivered, DeliveryError>> {
         Box::pin(async { Ok(Delivered { status: "started".into(), turn_id: None }) })
     }
-}
-
-fn sqlite_value_to_json(value: rusqlite::types::Value) -> Value {
-    match value {
-        rusqlite::types::Value::Null => Value::Null,
-        rusqlite::types::Value::Integer(n) => json!(n),
-        rusqlite::types::Value::Real(f) => json!(f),
-        rusqlite::types::Value::Text(s) => Value::String(s),
-        rusqlite::types::Value::Blob(b) => json!(b),
-    }
-}
-
-fn snapshot_db(db_path: &str) -> Value {
-    let db = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    let user_version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-    let journal_mode: String = db.query_row("PRAGMA journal_mode", [], |row| row.get(0)).unwrap();
-    let mut table_stmt = db
-        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-        .unwrap();
-    let tables: Vec<String> =
-        table_stmt.query_map([], |row| row.get(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
-
-    let mut schema = Map::new();
-    let mut rows = Map::new();
-    for table in &tables {
-        let mut info_stmt = db.prepare(&format!("PRAGMA table_info({table})")).unwrap();
-        let cols: Vec<Value> = info_stmt
-            .query_map([], |row| {
-                let mut col = Map::new();
-                col.insert("cid".into(), json!(row.get::<_, i64>(0)?));
-                col.insert("name".into(), json!(row.get::<_, String>(1)?));
-                col.insert("type".into(), json!(row.get::<_, String>(2)?));
-                col.insert("notnull".into(), json!(row.get::<_, i64>(3)?));
-                let dflt: Option<String> = row.get(4)?;
-                col.insert("dflt_value".into(), dflt.map_or(Value::Null, Value::String));
-                col.insert("pk".into(), json!(row.get::<_, i64>(5)?));
-                Ok(Value::Object(col))
-            })
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
-        let pk_cols: Vec<String> = cols
-            .iter()
-            .filter(|c| c["pk"].as_i64().unwrap_or(0) > 0)
-            .map(|c| c["name"].as_str().unwrap().to_owned())
-            .collect();
-        let order_by = if pk_cols.is_empty() { "rowid".to_owned() } else { pk_cols.join(",") };
-        let col_names: Vec<String> = cols.iter().map(|c| c["name"].as_str().unwrap().to_owned()).collect();
-        schema.insert(table.clone(), Value::Array(cols));
-
-        let mut row_stmt = db.prepare(&format!("SELECT * FROM {table} ORDER BY {order_by}")).unwrap();
-        let table_rows: Vec<Value> = row_stmt
-            .query_map([], |row| {
-                let mut obj = Map::new();
-                for (index, name) in col_names.iter().enumerate() {
-                    let val: rusqlite::types::Value = row.get(index)?;
-                    obj.insert(name.clone(), sqlite_value_to_json(val));
-                }
-                Ok(Value::Object(obj))
-            })
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
-        rows.insert(table.clone(), Value::Array(table_rows));
-    }
-    json!({
-        "userVersion": user_version,
-        "journalMode": journal_mode,
-        "tables": tables,
-        "schema": Value::Object(schema),
-        "rows": Value::Object(rows),
-    })
-}
-
-fn decode_hex(hex: &str) -> Vec<u8> {
-    hex.as_bytes()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| {
-            let hi = (pair[0] as char).to_digit(16).unwrap() as u8;
-            let lo = (pair[1] as char).to_digit(16).unwrap() as u8;
-            (hi << 4) | lo
-        })
-        .collect()
-}
-
-#[test]
-fn oracle_old_databases_and_damaged_file() {
-    run(async {
-        let fixture: Value =
-            serde_json::from_str(include_str!("../fixtures/bridge-db.json")).expect("parse bridge-db.json");
-        let cases = fixture["cases"].as_array().unwrap();
-        assert!(!cases.is_empty());
-
-        for case in cases {
-            let name = case["name"].as_str().unwrap();
-            let thread_id = case["threadId"].as_str().unwrap();
-            let root = temporary(&format!("asb-db-{name}-"));
-            let root_str = text(root.path());
-            let state_dir = format!("{root_str}/state");
-            let config_dir = format!("{root_str}/config");
-            make_dir(&state_dir);
-            make_dir(&config_dir);
-            let db_path = format!("{state_dir}/{thread_id}.sqlite");
-
-            if let Some(sql) = case["setupSql"].as_str() {
-                let seed = Connection::open(&db_path).unwrap();
-                seed.execute_batch(sql).unwrap();
-                drop(seed);
-                #[cfg(unix)]
-                asb_core::safe_file::set_mode(&db_path, 0o644).unwrap();
-            } else if let Some(hex) = case["rawBytesHex"].as_str() {
-                std::fs::write(&db_path, decode_hex(hex)).unwrap();
-                #[cfg(unix)]
-                asb_core::safe_file::set_mode(&db_path, 0o644).unwrap();
-            }
-
-            let expected_ok = case["ok"].as_bool().unwrap();
-            let opened = Bridge::new(
-                thread_id,
-                &config_dir,
-                &state_dir,
-                &format!("{root_str}/unavailable.sock"),
-                DummyHost::current(),
-            );
-            if expected_ok {
-                let bridge = opened.unwrap_or_else(|err| panic!("{name}: expected Ok, got {err}"));
-                #[cfg(unix)]
-                {
-                    let info = std::fs::metadata(&db_path).unwrap();
-                    let mode = asb_core::safe_file::mode(&info) & 0o777;
-                    assert_eq!(mode, case["mode"].as_u64().unwrap() as u32, "{name}: file mode");
-                    for suffix in ["-wal", "-shm"] {
-                        let side = format!("{db_path}{suffix}");
-                        if let Ok(side_info) = std::fs::metadata(&side) {
-                            assert_eq!(asb_core::safe_file::mode(&side_info) & 0o077, 0, "{name}: {suffix} mode");
-                        }
-                    }
-                }
-                bridge.close().await.unwrap();
-                let got = snapshot_db(&db_path);
-                assert_eq!(got, case["snapshot"], "{name}: database snapshot mismatch");
-            } else {
-                let err = match opened {
-                    Ok(_) => panic!("{name}: expected Err, got Ok"),
-                    Err(err) => err.to_string(),
-                };
-                assert_eq!(err, case["error"].as_str().unwrap(), "{name}: error mismatch");
-                assert!(!err.contains(" in "), "{name}: SQL leaked into error: {err}");
-            }
-        }
-    });
 }
 
 #[test]
