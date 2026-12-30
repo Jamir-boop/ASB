@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use asb_core::claude::desktop::{ClaudeReader, DesktopLoad};
 use asb_core::codex::signals::{RolloutSignals, parse_rollout_signals};
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::reader::{FileScan, ReaderSource};
 use asb_core::row::{DiscardTask, Row, key};
 use asb_core::thread::{Thread, Threads};

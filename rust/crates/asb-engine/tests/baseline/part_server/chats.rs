@@ -62,7 +62,7 @@ impl Engine {
         let answer = self.chat(row, query).await;
         assert_eq!(answer.status, 200, "{answer:?}");
         let body = answer.json();
-        assert!(valid_chat_reply(&body.clone().into()), "{body}");
+        assert!(valid_chat_reply(&body), "{body}");
         assert_eq!((&body["api"], &body["threadId"]), (&json!(1), &json!(row)));
         body
     }

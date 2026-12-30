@@ -536,7 +536,7 @@ fn mark_open_code_terminals(threads: &Threads, scan: &TerminalSessions, in_app: 
     let mut by_folder: HashMap<(&str, String), Option<usize>> = HashMap::new();
     // An ambiguous key never selects a session.
     for (index, thread) in threads.iter().enumerate().filter(|(_, thread)| is_local(thread)) {
-        let title = open_code_window_title(&thread.title).to_string_lossy();
+        let title = open_code_window_title(&thread.title);
         by_folder.entry((&thread.cwd, title.clone())).and_modify(|found| *found = None).or_insert(Some(index));
         by_title.entry(title).and_modify(|found| *found = None).or_insert(Some(index));
     }

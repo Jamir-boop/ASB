@@ -708,7 +708,7 @@ pub async fn member_target(
 ) -> Result<MemberTarget, Refusal> {
     let identity = member_identity(reference, context, io)?;
     let record = caller_record(caller, io).await?.record;
-    let name = caller_name(&record.name.to_string_lossy());
+    let name = caller_name(&record.name);
     let app_name = match entrypoint(&record) {
         "opencode-asb-bridge" => "OpenCode",
         "agy-asb-bridge" => "Antigravity CLI",

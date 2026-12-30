@@ -8,7 +8,6 @@ use std::time::Duration;
 use asb_core::agy::records::{AgyRecord, agy_record};
 use asb_core::agy::request::{AnswerItem, Approval, DisplayItem, Question};
 use asb_core::agy::screen::KittyTools;
-use asb_core::js::Units;
 use asb_core::process::RunError;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -122,20 +121,20 @@ pub fn keys(calls: &[Vec<String>]) -> Vec<String> {
 }
 
 pub fn question(text: &str, labels: &[&str], multi_select: bool) -> Question {
-    let options = labels.iter().map(|label| Units::from(*label)).collect();
-    Question { question: Units::from(text), options, multi_select }
+    let options = labels.iter().map(|label| label.to_string()).collect();
+    Question { question: text.to_owned(), options, multi_select }
 }
 
 pub fn selected(labels: &[&str]) -> AnswerItem {
-    AnswerItem { selected: labels.iter().map(|label| Units::from(*label)).collect(), other: None }
+    AnswerItem { selected: labels.iter().map(|label| label.to_string()).collect(), other: None }
 }
 
 pub fn other(text: &str) -> AnswerItem {
-    AnswerItem { selected: Vec::new(), other: Some(Units::from(text)) }
+    AnswerItem { selected: Vec::new(), other: Some(text.to_owned()) }
 }
 
 pub fn display(label: &str, text: &str) -> DisplayItem {
-    DisplayItem { label: label.to_owned(), text: Units::from(text) }
+    DisplayItem { label: label.to_owned(), text: text.to_owned() }
 }
 
 pub fn approval(title: &str, items: &[(&str, &str)]) -> Approval {

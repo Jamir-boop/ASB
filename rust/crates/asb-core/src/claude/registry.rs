@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::{lock, pattern};
 use crate::data_cache::{StatSignature, path_signature, stat_signature};
 use crate::folder::read_dir_sorted;
-use crate::js::{self, Lossless, Units};
+use crate::js;
 use crate::path;
 use crate::platform::Platform;
 use crate::platform_paths::strip_windows_verbatim_path;
@@ -61,8 +61,8 @@ pub struct LiveRecord {
     pub proc_start: String,
     pub session_id: String,
     pub host_session_id: Option<String>,
-    /// Free text that Claude Code can cut inside an emoji. A test for `\p{C}` needs the lone surrogate (C-12), so convert only after it.
-    pub name: Units,
+    /// Free text. Claude Code can cut it inside an emoji: the half is then U+FFFD, and the name is no address of a peer.
+    pub name: String,
     pub status: Option<String>,
     pub waiting_for: Option<String>,
     pub status_updated_at: f64,
@@ -113,14 +113,8 @@ impl Pipes {
 #[derive(Clone)]
 struct ParsedRecord {
     signature: StatSignature,
-    record: Arc<RegistryRecord>,
+    record: Arc<Value>,
     settled: bool,
-}
-
-struct RegistryRecord {
-    value: Value,
-    /// The `name` with its lone surrogates; `None` when it is no text.
-    name: Option<Units>,
 }
 
 /// A registry folder and whether its records have the Windows rules.
@@ -310,31 +304,19 @@ impl ClaudeRegistry {
 }
 
 /// `readRecord`
-fn read_record(file_path: &str, platform: Platform, link_info: &Metadata) -> Option<RegistryRecord> {
+fn read_record(file_path: &str, platform: Platform, link_info: &Metadata) -> Option<Value> {
     let (handle, size) = open_record(file_path, platform, MAX_RECORD_BYTES, Some(link_info))?;
     read_sized(handle, size)
 }
 
 /// A file that has more than `size` bytes now grew after its `stat` and is refused.
-fn read_sized(handle: File, size: u64) -> Option<RegistryRecord> {
+fn read_sized(handle: File, size: u64) -> Option<Value> {
     let mut bytes = Vec::with_capacity(size as usize + 1);
     handle.take(size + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() as u64 > size {
         return None;
     }
-    let text = String::from_utf8_lossy(&bytes);
-    let value = js::parse(&text).ok().filter(js::truthy)?;
-    let name = value.get("name").and_then(Value::as_str).map(|name| exact_name(&text, name));
-    Some(RegistryRecord { value, name })
-}
-
-/// Only a name with U+FFFD can have had a lone surrogate, so only its record is parsed again.
-fn exact_name(record: &str, name: &str) -> Units {
-    let exact = name.contains(char::REPLACEMENT_CHARACTER).then(|| js::parse_lossless(record).ok()).flatten();
-    match exact.as_ref().and_then(|record| record.get("name")) {
-        Some(Lossless::String(name)) => name.clone(),
-        _ => name.into(),
-    }
+    js::parse(&String::from_utf8_lossy(&bytes)).ok().filter(js::truthy)
 }
 
 fn real_path(folder: &str) -> io::Result<String> {
@@ -353,12 +335,11 @@ fn file_pid(file: &str) -> Option<u32> {
     RECORD_NAME.captures(file)?[1].parse().ok()
 }
 
-fn live_record(record: &RegistryRecord, pid: u32, windows: bool, io: &RegistryIo, pipes: &Pipes) -> Option<LiveRecord> {
-    let (record, name) = (&record.value, &record.name);
+fn live_record(record: &Value, pid: u32, windows: bool, io: &RegistryIo, pipes: &Pipes) -> Option<LiveRecord> {
     let text = |key: &str| record.get(key).and_then(Value::as_str);
     let own_text = |key: &str| text(key).map(str::to_owned);
     let time = |key: &str| record.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-    let (Some(name), Some(session_id)) = (name, text("sessionId")) else { return None };
+    let (Some(name), Some(session_id)) = (text("name"), text("sessionId")) else { return None };
     let proc_start = record.get("procStart").filter(|start| !start.is_null())?;
     if record.get("pid").and_then(Value::as_f64) != Some(f64::from(pid)) {
         return None;
@@ -383,7 +364,7 @@ fn live_record(record: &RegistryRecord, pid: u32, windows: bool, io: &RegistryIo
         proc_start,
         session_id: session_id.to_owned(),
         host_session_id: own_text("hostSessionId"),
-        name: name.clone(),
+        name: name.to_owned(),
         status: own_text("status"),
         waiting_for: own_text("waitingFor").filter(|text| js::utf16_len(text) <= 64),
         status_updated_at: time("statusUpdatedAt"),
@@ -426,7 +407,7 @@ mod tests {
         fs::write(&file, r#"{"pid":101,"sessionId":"session","name":"synthetic","procStart":"1"}"#).unwrap();
         let open = || open_record(&file, Platform::Windows, MAX_RECORD_BYTES, None).unwrap();
         let (handle, size) = open();
-        assert_eq!(read_sized(handle, size).unwrap().value["pid"], 101);
+        assert_eq!(read_sized(handle, size).unwrap()["pid"], 101);
         let (handle, size) = open();
         fs::OpenOptions::new().append(true).open(&file).unwrap().write_all(b" ").unwrap();
         assert!(read_sized(handle, size).is_none());

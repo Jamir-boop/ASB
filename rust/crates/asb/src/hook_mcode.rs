@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use asb_core::agy::mailbox::StopHook;
 use asb_core::focus::ProcessIdentity;
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::mcode::live::{
     McodeProcess, is_mcode_session_id, mcode_ask_file, mcode_process, mcode_records_dir, mcode_windows_process,
     mcode_wt_file,
@@ -144,7 +144,7 @@ pub fn mcode_question_body(hook: &Value) -> Option<Value> {
         Some(shown)
     };
     let questions: Value = input["steps"].as_array()?.iter().map(question).collect::<Option<_>>()?;
-    checked_questions(&Lossless::from(questions.clone()))?;
+    checked_questions(&questions)?;
     request_body(hook, "question", json!({ "questions": questions }))
 }
 
@@ -174,8 +174,8 @@ pub fn mcode_approval_body(hook: &Value) -> Option<Value> {
         "allowLabel": "Allow",
         "allowAlwaysLabel": "Always allow matching actions"
     });
-    let approval = checked_approval(&Lossless::from(approval))?;
-    request_body(hook, "approval", approval.to_json().to_value())
+    let approval = checked_approval(&approval)?;
+    request_body(hook, "approval", json!(approval))
 }
 
 /// The output of the hook; `None` for no output at all, for an input that is too large or does not fit the event. `write` and `post` are
@@ -236,7 +236,7 @@ fn run(
         let id = hook["session_id"].as_str().unwrap_or_default();
         let continuation_active = hook["continuationActive"] == true;
         if let Some(text) = take_mcode_mailbox(&StopHook { conversation_id: id, continuation_active }, tools.env)? {
-            return Ok(Some(js::stringify(&json!({ "decision": "block", "reason": text.to_string_lossy() }))));
+            return Ok(Some(js::stringify(&json!({ "decision": "block", "reason": text }))));
         }
     }
     neutral

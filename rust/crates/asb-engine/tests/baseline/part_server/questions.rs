@@ -2,7 +2,6 @@
 
 use std::pin::pin;
 
-use asb_core::js::Lossless;
 use asb_core::requests::{
     CODEX_FIRST_MS, RequestKind, answers_for, checked_approval, checked_decision, checked_questions,
 };
@@ -83,8 +82,8 @@ impl Engine {
 }
 
 fn decision() -> RequestAnswer {
-    let approval = checked_approval(&Lossless::from(approval())).unwrap();
-    RequestAnswer::Decision(checked_decision(&approval, &Lossless::from(json!({ "decision": "allow" }))).unwrap())
+    let approval = checked_approval(&approval()).unwrap();
+    RequestAnswer::Decision(checked_decision(&approval, &json!({ "decision": "allow" })).unwrap())
 }
 
 #[test]
@@ -147,8 +146,8 @@ fn the_wait_routes_check_the_caller_and_the_body_and_open_even_with_switches_off
         assert_eq!(engine.wait_on(&poll).await, json!({ "state": "open" }));
         let (answered, ()) = tokio::join!(engine.wait_on(&poll), async {
             settle_files().await;
-            let picked = Lossless::from(json!([{ "selected": ["A"] }]));
-            let answers = answers_for(&checked_questions(&Lossless::from(questions())).unwrap(), &picked).unwrap();
+            let picked = json!([{ "selected": ["A"] }]);
+            let answers = answers_for(&checked_questions(&questions()).unwrap(), &picked).unwrap();
             assert!(engine.requests().answer(&id, RequestAnswer::Answers(answers)));
         });
         let wanted = json!({ "state": "answered", "answers": { "Synthetic question?": "A" }, "answerItems": [{ "selected": ["A"] }] });

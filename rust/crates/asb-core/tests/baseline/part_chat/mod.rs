@@ -13,7 +13,7 @@ use std::fs;
 use std::path::Path;
 
 use asb_core::chat::page::{ChatOptions, ChatPage, valid_chat_reply};
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use serde_json::Value;
 
 /// A time in the made-up minute.
@@ -52,7 +52,7 @@ fn before(page: &ChatPage) -> ChatOptions<'_> {
 /// The page, which must pass the check of a member reply.
 #[track_caller]
 fn valid(page: ChatPage) -> ChatPage {
-    assert!(valid_chat_reply(&Lossless::from(page.reply("codex-thread-1"))));
+    assert!(valid_chat_reply(&page.reply("codex-thread-1")));
     page
 }
 

@@ -4,13 +4,13 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use indexmap::{IndexMap, IndexSet};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::lifecycle::MAX_ENTRIES;
 use super::lock;
 use crate::data_cache::remember_bounded;
-use crate::js::{self, Lossless, Units};
+use crate::js;
 use crate::thread::Thread;
 
 /// The Claude Desktop card "Start this in its own session?": with `initiation: 'offer'` the tool result comes only after the user clicks a
@@ -30,11 +30,10 @@ pub fn is_claude_question_tool(tool: &str) -> bool {
     tool == QUESTION_TOOL || tool == OFFER_TOOL
 }
 
-/// The ask of a wrap-up, its reply labels, and the labels of its app actions. Only the ask keeps a lone surrogate: the baseline makes a flat
-/// copy of each label through UTF-8 (`flatId`), so a label has U+FFFD there, and two labels can become one.
+/// The ask of a wrap-up, its reply labels, and the labels of its app actions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct WrapUpText {
-    ask: Units,
+    ask: String,
     replies: Vec<String>,
     app_actions: Vec<String>,
 }
@@ -74,7 +73,7 @@ impl QuestionText {
         if !self.is_kept() {
             return;
         }
-        let text = js::parse_lossless(line).ok().and_then(|event| wrap_up_text(&event, index));
+        let text = js::parse(line).ok().and_then(|event| wrap_up_text(&event, index));
         let mut wrap_ups = lock(&self.wrap_ups);
         // The switch can change during the parse.
         if !self.is_kept() {
@@ -115,7 +114,7 @@ impl QuestionText {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NextStep {
     pub request_id: String,
-    pub ask: Units,
+    pub ask: String,
     /// The labels of the replies that the phone offers. The user can also write another text.
     pub replies: Vec<String>,
     /// The labels of the buttons that only the app can do.
@@ -124,29 +123,19 @@ pub struct NextStep {
 
 impl NextStep {
     /// The question record of the phone routes.
-    pub fn to_json(&self) -> Lossless {
-        let text = |text: &str| Lossless::String(text.into());
-        let ask = || Lossless::from(self.ask.clone());
-        let option = |label: &String| object([("label", text(label)), ("description", text(""))]);
-        let question = object([
-            ("question", ask()),
-            ("header", text("")),
-            ("options", Lossless::Array(self.replies.iter().map(option).collect())),
-            ("multiSelect", Lossless::Bool(false)),
-            ("allowOther", Lossless::Bool(true)),
-        ]);
-        object([
-            ("requestId", text(&self.request_id)),
-            ("kind", text("next-step")),
-            ("appActions", Lossless::Array(self.app_actions.iter().map(|label| text(label)).collect())),
-            ("ask", ask()),
-            ("questions", Lossless::Array(vec![question])),
-        ])
+    pub fn to_json(&self) -> Value {
+        let options: Vec<Value> =
+            self.replies.iter().map(|label| json!({ "label": label, "description": "" })).collect();
+        json!({
+            "requestId": self.request_id,
+            "kind": "next-step",
+            "appActions": self.app_actions,
+            "ask": self.ask,
+            "questions": [{
+                "question": self.ask, "header": "", "options": options, "multiSelect": false, "allowOther": true,
+            }],
+        })
     }
-}
-
-fn object<const N: usize>(entries: [(&str, Lossless); N]) -> Lossless {
-    Lossless::Object(entries.into_iter().map(|(key, value)| (key.into(), value)).collect())
 }
 
 /// The first question (an offer: its card text and title), trimmed, at most 300 characters (cut at a word, with `...`). Nothing else from
@@ -184,33 +173,23 @@ fn pending_question_text(tool: &Value) -> Option<String> {
 
 /// The ask cut to 2000 code points, the reply labels of `actions` items with no `action`, and the app action labels of items with one.
 /// Nothing else of the input is kept.
-fn wrap_up_text(event: &Lossless, index: usize) -> Option<WrapUpText> {
-    let input = items(event.get("message")?.get("content")).get(index)?.get("input")?;
-    let ask = trimmed_text(input.get("ask"))?;
-    let length = ask.to_string_lossy().chars().take(WRAP_UP_ASK_CHARS).map(char::len_utf16).sum::<usize>();
-    let ask = ask.slice(0, Some(length as isize));
+fn wrap_up_text(event: &Value, index: usize) -> Option<WrapUpText> {
+    let input = &event["message"]["content"][index]["input"];
+    let ask: String = js::trim(input["ask"].as_str()?).chars().take(WRAP_UP_ASK_CHARS).collect();
     if ask.is_empty() {
         return None;
     }
-    let actions = items(input.get("actions"));
+    let actions = input["actions"].as_array().map_or(&[][..], Vec::as_slice);
     Some(WrapUpText { ask, replies: labels(actions, false), app_actions: labels(actions, true) })
 }
 
-fn items(value: Option<&Lossless>) -> &[Lossless] {
-    if let Some(Lossless::Array(items)) = value { items } else { &[] }
-}
-
-fn trimmed_text(value: Option<&Lossless>) -> Option<Units> {
-    if let Some(Lossless::String(text)) = value { Some(text.trim()) } else { None }
-}
-
 /// The same limits as for a question: labels of 1 to 200 code points after the trim, each one once, at most 8.
-fn labels(actions: &[Lossless], with_action: bool) -> Vec<String> {
-    let labels: IndexSet<String> = actions
+fn labels(actions: &[Value], with_action: bool) -> Vec<String> {
+    let labels: IndexSet<&str> = actions
         .iter()
         .filter(|item| item.get("action").is_some() == with_action)
-        .filter_map(|item| Some(trimmed_text(item.get("label"))?.to_string_lossy()))
+        .filter_map(|item| Some(js::trim(item.get("label")?.as_str()?)))
         .filter(|label| (1..=200).contains(&label.chars().count()))
         .collect();
-    labels.into_iter().take(WRAP_UP_LABELS).collect()
+    labels.into_iter().take(WRAP_UP_LABELS).map(str::to_owned).collect()
 }

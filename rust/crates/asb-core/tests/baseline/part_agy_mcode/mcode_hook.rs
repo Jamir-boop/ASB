@@ -102,7 +102,7 @@ fn the_mcode_stop_hook_takes_a_bridge_message_with_a_uuid_id_once_names_it_in_ta
     };
     let stop = || {
         let hook = StopHook { conversation_id: ID, continuation_active: false };
-        take_mcode_mailbox(&hook, &env).unwrap().map(|text| text.to_string_lossy())
+        take_mcode_mailbox(&hook, &env).unwrap()
     };
     put(input);
     assert_eq!(stop().as_deref(), Some(text));

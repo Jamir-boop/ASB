@@ -569,22 +569,22 @@ fn answer(
 }
 
 fn form(number: usize, total: usize, question: &Question) -> String {
-    let label = |at: usize| question.options[at].to_string_lossy();
+    let label = |at: usize| &question.options[at];
     format!(
         "Question {number}/{total}: {}\n\n> 1. {}\n  2. {}\n  3. Write-in...\n\n  ↑/↓ Navigate · enter Select · esc Skip",
-        question.question.to_string_lossy(),
+        question.question,
         label(0),
         label(1)
     )
 }
 
 fn toppings_form(question: &Question, checked: &[usize]) -> String {
-    let row = |(at, label): (usize, &asb_core::js::Units)| {
+    let row = |(at, label): (usize, &String)| {
         let (cursor, mark) = (if at == 0 { "> " } else { "  " }, if checked.contains(&(at + 1)) { "x" } else { " " });
-        format!("{cursor}{}. [{mark}] {}\n", at + 1, label.to_string_lossy())
+        format!("{cursor}{}. [{mark}] {}\n", at + 1, label)
     };
     let rows: String = question.options.iter().enumerate().map(row).collect();
-    let text = question.question.to_string_lossy();
+    let text = &question.question;
     format!("Question 1/1: {text}\n\n{rows}  4. Write-in...\n\n  ↑/↓ Navigate · space Toggle · enter Submit")
 }
 

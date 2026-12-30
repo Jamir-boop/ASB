@@ -6,8 +6,7 @@ use std::collections::{HashMap, HashSet};
 use crate::tasks::{scan_work, spawn_blocking};
 use asb_core::agy::records::AgyState;
 use asb_core::claude::rows::CLAUDE_APPROVAL_GRACE_MS;
-use asb_core::js::{self, Lossless, truthy};
-use asb_core::machine_group::text;
+use asb_core::js::{self, truthy};
 use asb_core::mcode::rows::McodeOpenCheck;
 use asb_core::platform::Platform;
 use asb_core::process::random_uuid;
@@ -312,9 +311,9 @@ impl Switchboard {
                 self.bind_member(&wish, &context.with(&board.threads)).await.ok()
             };
             let has_target = matches!(reach, Some(Reach::Bound(_) | Reach::WakeReady));
-            if let Some(Lossless::Object(card)) = &mut board.threads[index].hidden.next_step {
-                card.insert("live".into(), Lossless::Bool(has_target && has_relay));
-                card.insert("unavailable".into(), text(if has_target { RELAY_OFF } else { SESSION_CLOSED }));
+            if let Some(card) = &mut board.threads[index].hidden.next_step {
+                card["live"] = (has_target && has_relay).into();
+                card["unavailable"] = if has_target { RELAY_OFF } else { SESSION_CLOSED }.into();
             }
         }
         Ok(())

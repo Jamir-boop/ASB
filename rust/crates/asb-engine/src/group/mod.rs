@@ -1506,7 +1506,7 @@ impl MachineGroup {
             }
             // A card whose session asks a real question stays out, as on the local list.
             if let Some(card) = row.hidden.next_step.as_ref().filter(|_| can_answer && !row.hidden.real_question) {
-                cards.insert(id, card.to_value());
+                cards.insert(id, card.clone());
             }
             // Boards use the local reader and inbox state. Phone rights travel separately in `phoneMessages`.
             if has_member_chat(row) && (row.can_message().is_some() || row.flag(key::CHAT)) {

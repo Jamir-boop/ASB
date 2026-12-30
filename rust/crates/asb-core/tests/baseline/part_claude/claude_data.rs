@@ -140,7 +140,7 @@ fn a_wrap_up_ask_and_an_offer_card_in_one_claude_chat_both_count_as_questions() 
     let thread = offer_thread(signals);
     assert!(thread.awaiting_user_input);
     assert_eq!(thread.latest_user_question_at_ms, ms(120_100));
-    assert_eq!(reader.next_step_question(&thread).unwrap().ask.to_string_lossy(), "SYNTHETIC_ASK?");
+    assert_eq!(reader.next_step_question(&thread).unwrap().ask, "SYNTHETIC_ASK?");
 }
 
 #[test]
@@ -808,7 +808,7 @@ fn a_claude_wrap_up_with_a_question_waits_for_the_answer_and_the_next_prompt_cle
 
 #[test]
 fn a_claude_wrap_up_ask_keeps_its_card_while_a_linked_child_works_and_asks_for_attention_with_or_without_blocked() {
-    let ask = |fixture: &Fixture| fixture.reader.next_step_question(&fixture.load()).unwrap().ask.to_string_lossy();
+    let ask = |fixture: &Fixture| fixture.reader.next_step_question(&fixture.load()).unwrap().ask;
     // A linked child works through the end of the root turn.
     for blocked in [false, true] {
         let child = json!([message(-48_900), work(-48_500)]);
@@ -957,7 +957,7 @@ fn a_kept_ask_on_a_peer_turn_keeps_its_card_while_the_turn_works_and_after_it() 
     fixture.append_records(ROOT, &json!([wrap_up_ask(-40_000, "wrap"), peer(-30_000, "assistant", "Hello.")]));
     let observed = fixture.load();
     assert_eq!((observed.lifecycle_running, observed.question_non_blocking), (WORKING, true));
-    assert_eq!(fixture.reader.next_step_question(&observed).unwrap().ask.to_string_lossy(), "SYNTHETIC_ASK?");
+    assert_eq!(fixture.reader.next_step_question(&observed).unwrap().ask, "SYNTHETIC_ASK?");
     // The turn ends with no wrap_up: the row waits again with the same ask, of the same time.
     fixture.append_records(ROOT, &end(-25_000));
     let ended = fixture.load();

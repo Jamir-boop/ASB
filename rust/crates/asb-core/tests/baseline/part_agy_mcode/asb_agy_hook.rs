@@ -8,7 +8,6 @@ use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::time::UNIX_EPOCH;
 
 use asb_core::agy::mailbox::{AGY_MAILBOX_TTL_MS, StopHook, take_agy_mailbox};
-use asb_core::js::Units;
 use asb_core::platform::Env;
 use asb_core::safe_file::{mode, set_mode};
 use serde_json::{Value, json};
@@ -49,7 +48,7 @@ impl Mailbox {
     }
 
     fn take(&self, hook: &StopHook) -> io::Result<Option<String>> {
-        Ok(take_agy_mailbox(hook, &self.env)?.map(|text: Units| text.to_string_lossy()))
+        take_agy_mailbox(hook, &self.env)
     }
 
     /// A Stop of the session. The hook gives its neutral reply for an error.

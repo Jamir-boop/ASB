@@ -186,7 +186,7 @@ fn a_kept_ask_on_a_peer_turn_keeps_its_attention_while_the_turn_works_with_one_s
         assert_eq!(fields(&observed, &names), json!(["working", true, true, true]));
         assert_eq!(sounds_of(&observed), [question]);
         assert_eq!(*played.borrow(), [question]);
-        assert_eq!(home.reader.next_step_question(&thread).unwrap().ask.to_string_lossy(), "SYNTHETIC_ASK?");
+        assert_eq!(home.reader.next_step_question(&thread).unwrap().ask, "SYNTHETIC_ASK?");
         // The turn ends with no wrap-up: the row is Waiting again with the same ask, and the ask does not sound again.
         home.append_root(&[end(-25_000)]);
         let (_, ended) = scan(0).await;

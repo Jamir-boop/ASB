@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
-use crate::js::{self, Lossless};
+use crate::js;
 use crate::limits::TITLE_LIMIT;
 use crate::thread::Field;
 
@@ -165,7 +165,7 @@ pub struct RowHidden {
     /// `NEXT_STEP`: the open next-step card, as it goes to the phone. The engine sets its `live` and `unavailable` at each scan, so a thread that
     /// has a card now gets a new row. A kept row can still have an old card: while the phone text switch is off, the thread has none, and the
     /// row cache gives the last row again. A lone surrogate stays in the export to group members (C-13).
-    pub next_step: Option<Lossless>,
+    pub next_step: Option<Value>,
     /// `REAL_QUESTION`: the session also has a pending question that is not a next-step card, so the card is held.
     pub real_question: bool,
     /// `QUESTION_SESSIONS`, `APPROVAL_SESSIONS`, `QUESTION_WAIT_SESSIONS`: the CLI session IDs with an open question, an open permission
@@ -181,7 +181,7 @@ pub struct RowHidden {
     pub member_phone_message: bool,
     /// `CLAUDE_QUESTION` of a member row: its open requests. A local row has a getter that reads the store of open requests at each use, so
     /// for a local row ask that store. The labels keep a lone surrogate: the answer of a phone must have the same label (C-13).
-    pub member_requests: Vec<Lossless>,
+    pub member_requests: Vec<Value>,
     /// `canMessage` and `messageReason` while no phone can send messages: not enumerable then, but the group export reads them. They are
     /// no Symbols, so `hiddenFields` does not copy them. Read them with `Row::can_message` and `Row::message_reason`.
     pub can_message: Option<bool>,

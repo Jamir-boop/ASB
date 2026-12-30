@@ -215,7 +215,7 @@ impl Inner {
         match reply {
             Some(reply) if !is_phone && reply.status == 404 => no_chat(),
             Some(reply) if query.before.is_some() && reply.status == 400 => invalid_cursor(),
-            Some(reply) if reply.status == 200 && valid_chat_reply(&reply.body.clone().into()) => reply,
+            Some(reply) if reply.status == 200 && valid_chat_reply(&reply.body) => reply,
             _ => refusal(503, "Cannot load the chat. Retrying."),
         }
     }

@@ -392,7 +392,7 @@ fn a_scan_reads_the_next_step_card_of_a_row_again() {
         let options = BuildOptions { next_step: &next_step, ..options(&machine, NOW) };
         let mut board = build_switchboard_dashboard(&threads_of(&json!([thread])), vec![], &options, &mut state);
         let hidden = board.threads.remove(0).hidden;
-        (hidden.next_step.map(|card| card.to_value()["ask"].clone()), hidden.real_question)
+        (hidden.next_step.map(|card| card["ask"].clone()), hidden.real_question)
     };
     assert_eq!(scan(&thread, Some("One?")), (Some("One?".into()), true));
     assert_eq!(scan(&thread, Some("Two?")), (Some("Two?".into()), true));

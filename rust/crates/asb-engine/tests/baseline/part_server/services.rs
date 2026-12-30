@@ -7,7 +7,6 @@ use std::io;
 use asb_core::activity::messages::ThreadFilter;
 use asb_core::agy::request::{Decision, KeyOutcome};
 use asb_core::hook_install::HookResult;
-use asb_core::js::Units;
 use asb_core::phone_files::{ClaimedFile, PhoneFiles, PhoneFilesOptions};
 use asb_core::platform::Env;
 use asb_core::sources::{AppSource, SourceError};
@@ -352,22 +351,15 @@ impl Services {
     }
 
     fn type_answer(&self, row: &Row, answer: TypedAnswer, at_ms: i64) -> LocalFuture<io::Result<KeyOutcome>> {
-        let text = |units: &Units| units.to_string_lossy();
         let content = match answer {
             TypedAnswer::Items(questions, items) => {
-                let labels = |list: &[Units]| list.iter().map(text).collect::<Vec<_>>();
-                let questions: Vec<Value> = questions
-                    .iter()
-                    .map(|item| json!([text(&item.question), labels(&item.options), item.multi_select]))
-                    .collect();
-                let item = |item: &asb_core::agy::request::AnswerItem| {
-                    json!([labels(&item.selected), item.other.as_ref().map(text)])
-                };
+                let questions: Vec<Value> =
+                    questions.iter().map(|item| json!([item.question, item.options, item.multi_select])).collect();
+                let item = |item: &asb_core::agy::request::AnswerItem| json!([item.selected, item.other]);
                 json!([questions, items.iter().map(item).collect::<Vec<_>>()])
             }
             TypedAnswer::Decision(approval, decision) => {
-                let display: Vec<Value> =
-                    approval.display.iter().map(|item| json!([item.label, text(&item.text)])).collect();
+                let display: Vec<Value> = approval.display.iter().map(|item| json!([item.label, item.text])).collect();
                 let decision = match decision {
                     Decision::Allow => "allow",
                     Decision::AllowAlways => "allow_always",

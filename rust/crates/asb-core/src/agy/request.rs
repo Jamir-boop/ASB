@@ -1,35 +1,37 @@
-//! The questions, answers, and approvals that ASB types into agy and mcode. The texts of the app keep each lone surrogate: a terminal shows
-//! U+FFFD in its place, so such a text matches no screen, and ASB types nothing.
+//! The questions, answers, and approvals that ASB types into agy and mcode.
 
-use crate::js::{self, Units};
+use serde::Serialize;
+
+use crate::js;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Question {
-    pub question: Units,
+    pub question: String,
     /// The labels.
-    pub options: Vec<Units>,
+    pub options: Vec<String>,
     pub multi_select: bool,
 }
 
 impl Question {
     /// The number of an option from 1, or 0 for a label that is not there.
-    pub(crate) fn number_of(&self, label: &Units) -> usize {
+    pub(crate) fn number_of(&self, label: &str) -> usize {
         self.options.iter().position(|option| option == label).map_or(0, |index| index + 1)
     }
 }
 
 /// The answer to one question.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct AnswerItem {
-    pub selected: Vec<Units>,
-    pub other: Option<Units>,
+    pub selected: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other: Option<String>,
 }
 
 /// A labeled text of an approval card.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DisplayItem {
     pub label: String,
-    pub text: Units,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -45,7 +47,8 @@ impl Approval {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Decision {
     Allow,
     AllowAlways,
@@ -67,34 +70,14 @@ pub enum KeyOutcome {
     Unknown,
 }
 
-/// The text for a compare with a terminal screen. A lone surrogate is U+FFFF, which no app writes in its place: the same size, and never equal
-/// to the U+FFFD of the screen.
-pub(crate) fn screen_text(text: &Units) -> String {
-    char::decode_utf16(text.as_slice().iter().copied()).map(|char| char.unwrap_or('\u{ffff}')).collect()
-}
-
 /// The text with no white space.
 pub(crate) fn compact(text: &str) -> String {
     text.chars().filter(|char| !js::is_white_space(*char)).collect()
 }
 
-/// `compact` for a cut in the middle of an emoji.
-pub(crate) fn compact_units(text: &Units) -> Vec<u16> {
-    text.as_slice()
-        .iter()
-        .copied()
-        .filter(|unit| !char::from_u32(u32::from(*unit)).is_some_and(js::is_white_space))
-        .collect()
-}
-
-/// `text.indexOf(part)`
-pub(crate) fn position_of(text: &[u16], part: &[u16]) -> Option<usize> {
-    if part.is_empty() { Some(0) } else { text.windows(part.len()).position(|units| units == part) }
-}
-
-/// `compact(text).includes(compact(part))`. The part can end with the half of an emoji that the text has complete.
-pub(crate) fn compact_includes(text: &str, part: &Units) -> bool {
-    position_of(&compact_units(&Units::from(text)), &compact_units(part)).is_some()
+/// `compact(text).includes(compact(part))`
+pub(crate) fn compact_includes(text: &str, part: &str) -> bool {
+    compact(text).contains(&compact(part))
 }
 
 pub(crate) fn trim_end(text: &str) -> &str {

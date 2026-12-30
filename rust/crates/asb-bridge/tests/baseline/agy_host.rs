@@ -482,9 +482,7 @@ mod unix_agy {
         }
 
         fn run_stop(&self) -> Option<String> {
-            take_agy_mailbox(&StopHook { conversation_id: &self.id, continuation_active: false }, &self.env)
-                .unwrap()
-                .map(|text| text.to_string_lossy())
+            take_agy_mailbox(&StopHook { conversation_id: &self.id, continuation_active: false }, &self.env).unwrap()
         }
 
         fn call_actions(&self) -> Vec<String> {
@@ -1540,7 +1538,7 @@ mod unix_agy {
             assert_eq!(text.chars().count(), 2922);
             assert_eq!(zone.len(), 11);
             let zone_refs: Vec<&str> = zone.iter().map(String::as_str).collect();
-            assert!(!typed_as_one(text.as_str(), &zone_refs));
+            assert!(!typed_as_one(&text, &zone_refs));
 
             let f = Fixture::new(true, "unix:/fake/kitty.sock", Provider::Mcode);
             let id = random_uuid();
@@ -3028,8 +3026,7 @@ mod unix_agy {
                 }
                 let taken = take_agy_mailbox(&StopHook { conversation_id: &id, continuation_active: false }, &env)
                     .unwrap()
-                    .unwrap()
-                    .to_string_lossy();
+                    .unwrap();
                 assert!(taken.ends_with(&text), "taken={taken}");
                 let mut pre = root;
                 pre.event = Some("PreInvocation".into());

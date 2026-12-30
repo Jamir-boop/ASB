@@ -99,24 +99,25 @@ fn a_tui_with_the_session_argument_matches_with_each_accepted_form() {
 fn rule_2_matches_by_folder_and_window_title_with_the_40_character_cut() {
     let long = "x".repeat(50);
     let proc_dir = with_chain(&[tui(400, &[], 200, "7", "/work/a")]);
-    let title_of = |title: &str| open_code_window_title(title).to_string_lossy();
     let exec = |title: String| {
         move |args: &[&str]| {
             assert_eq!(args, ["@", "--to", "unix:@kitty-200", "ls", "--match", "id:7"]);
             Ok(ls(&[(7, &title)]))
         }
     };
-    let window_id =
-        |session, title: &str| find(&proc_dir, session, exec(title_of(title))).map(|found| found.target.window_id);
+    let window_id = |session, title: &str| {
+        find(&proc_dir, session, exec(open_code_window_title(title))).map(|found| found.target.window_id)
+    };
     assert_eq!(window_id(("ses_a", "Fix the parser", "/work/a"), "Fix the parser").as_deref(), Some("7"));
     assert_eq!(window_id(("ses_a", "Another title", "/work/a"), "Fix the parser"), None);
     assert_eq!(window_id(("ses_a", "Fix the parser", "/work/b"), "Fix the parser"), None);
     assert_eq!(window_id(("ses_a", "", "/work/a"), "Fix the parser"), None);
-    assert_eq!(title_of(&long), format!("OC | {}…", "x".repeat(37)));
+    assert_eq!(open_code_window_title(&long), format!("OC | {}…", "x".repeat(37)));
     assert_eq!(window_id(("ses_a", &long, "/work/a"), &long).as_deref(), Some("7"));
-    // The cut splits the emoji: the title of the TUI has half of it, so not even a window title with a replacement character is equal.
+    // OpenCode cuts through the emoji, and kitty shows U+FFFD for its half.
     let emoji = format!("{}😀{}", "x".repeat(36), "y".repeat(9));
-    assert_eq!(window_id(("ses_a", &emoji, "/work/a"), &emoji), None);
+    assert_eq!(open_code_window_title(&emoji), format!("OC | {}\u{fffd}…", "x".repeat(36)));
+    assert_eq!(window_id(("ses_a", &emoji, "/work/a"), &emoji).as_deref(), Some("7"));
 }
 
 #[test]

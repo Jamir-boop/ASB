@@ -4,7 +4,7 @@ use asb_core::chat::ChatError;
 use asb_core::chat::claude::{claude_chat_file, read_claude_chat};
 use asb_core::chat::page::{ChatOptions, ChatPage, valid_chat_reply};
 use asb_core::claude::desktop::ClaudeReader;
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::limits::{MAX_CHAT_REPLY_BYTES, MESSAGE_TEXT_LIMIT};
 use serde_json::{Value, json};
 
@@ -548,7 +548,7 @@ fn the_256_kib_cap_drops_tool_items_first_then_the_oldest_text_turns() {
 /// Two machines can have different ASB versions.
 #[test]
 fn a_chat_reply_with_unknown_parts_is_good_and_one_with_no_list_of_turns_is_not() {
-    let is_valid = |value: Value| valid_chat_reply(&Lossless::from(value));
+    let is_valid = |value: Value| valid_chat_reply(&value);
     let turns = json!([
         { "role": "user", "text": "a", "atMs": 1, "cut": false, "new": { "a": 1 } },
         { "role": "tool", "name": "Bash", "label": "l", "state": "paused", "atMs": 1 },

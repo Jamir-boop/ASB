@@ -41,8 +41,8 @@ fn approval(extra: Value) -> Value {
 }
 
 fn answer_a() -> RequestAnswer {
-    let questions = checked_questions(&Lossless::from(json!([question(json!({}))]))).unwrap();
-    RequestAnswer::Answers(answers_for(&questions, &Lossless::from(json!([{ "selected": ["A"] }]))).unwrap())
+    let questions = checked_questions(&json!([question(json!({}))])).unwrap();
+    RequestAnswer::Answers(answers_for(&questions, &json!([{ "selected": ["A"] }])).unwrap())
 }
 
 fn decide(decision: Decision) -> RequestAnswer {
@@ -175,7 +175,7 @@ fn the_store_checks_each_limit_of_a_question() {
         assert_eq!(request.request_id, id);
         let RequestContent::Questions(questions) = &request.content else { panic!("no question") };
         assert_eq!(
-            questions[0].to_json().to_value(),
+            json!(questions[0]),
             json!({ "question": "Synthetic question?", "header": "Pick", "options": [{ "label": "A" }],
                 "multiSelect": false })
         );
@@ -281,9 +281,9 @@ fn reconcile_sweep_and_the_drop_follow_their_times() {
 #[test]
 fn a_question_text_that_is_an_object_key_name_keeps_its_answer() {
     let questions = json!([{ "question": "__proto__", "options": [{ "label": "A" }], "multiSelect": false }]);
-    let questions = checked_questions(&Lossless::from(questions)).unwrap();
-    let answers = answers_for(&questions, &Lossless::from(json!([{ "selected": ["A"] }]))).unwrap();
-    assert_eq!(answers.to_json().to_value()["answers"], json!({ "__proto__": "A" }));
+    let questions = checked_questions(&questions).unwrap();
+    let answers = answers_for(&questions, &json!([{ "selected": ["A"] }])).unwrap();
+    assert_eq!(json!(answers)["answers"], json!({ "__proto__": "A" }));
 }
 
 #[test]
@@ -325,8 +325,8 @@ fn always_allow_is_accepted_for_any_provider_that_offers_it_and_refused_without_
         let store = Phone::new();
         let always = || approval(json!({ "note": false, "allowAlwaysLabel": "Always allow" }));
         let decide_always = |approval: Value| {
-            let approval = checked_approval(&Lossless::from(approval)).unwrap();
-            checked_decision(&approval, &Lossless::from(json!({ "decision": "allow_always" })))
+            let approval = checked_approval(&approval).unwrap();
+            checked_decision(&approval, &json!({ "decision": "allow_always" }))
         };
         let decision = decide_always(always()).unwrap();
         for provider in [CLAUDE, "codex", "mcode", "opencode", "antigravity"] {
@@ -434,7 +434,7 @@ fn the_store_keeps_one_open_request_per_session_and_kind_and_replaces_only_that_
         assert_eq!([shown(APPROVAL), shown(QUESTION)], [asked.clone(), question.clone()]);
         let request = store.for_session(CLAUDE, "s", Some(APPROVAL)).unwrap();
         let RequestContent::Approval(content) = &request.content else { panic!("no approval") };
-        assert_eq!(content.to_json().to_value(), approval(json!({})));
+        assert_eq!(json!(content), approval(json!({})));
         assert_eq!(store.open_requests().len(), 3);
         // A newer request replaces only the open one of its own kind, and the store keeps the mark for the answer route.
         let newer = store.try_hold(CLAUDE, "s", approval(json!({ "title": "Allow Edit?" }))).unwrap();
@@ -474,9 +474,9 @@ fn an_approval_answer_gives_the_decision_to_its_wait_and_reconcile_closes_it_by_
         assert!(store.answer(&allow, decide(Decision::Allow)));
         assert_eq!(held.await.to_json(), json!({ "state": "answered", "decision": "allow" }));
         let deny = store.hold(CLAUDE, "s1");
-        let content = checked_approval(&Lossless::from(approval(json!({})))).unwrap();
+        let content = checked_approval(&approval(json!({}))).unwrap();
         let body = json!({ "decision": "deny", "note": "Synthetic note" });
-        store.answer(&deny, RequestAnswer::Decision(checked_decision(&content, &Lossless::from(body)).unwrap()));
+        store.answer(&deny, RequestAnswer::Decision(checked_decision(&content, &body).unwrap()));
         assert_eq!(
             store.poll(&deny, 0).await.unwrap().to_json(),
             json!({ "state": "answered", "decision": "deny", "note": "Synthetic note" })

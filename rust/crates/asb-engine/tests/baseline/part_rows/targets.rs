@@ -4,7 +4,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use asb_core::claude::registry::LiveRecord;
-use asb_core::js::Units;
 use asb_core::mcode::live::mcode_bridge_id;
 use asb_core::opencode::rows::open_code_bridge_id;
 use asb_core::platform::Platform::{Linux, MacOs, Windows};
@@ -461,7 +460,7 @@ fn record(pid: u32, session_id: &str, entrypoint: &str) -> LiveRecord {
         proc_start: (pid * 10).to_string(),
         session_id: session_id.to_owned(),
         host_session_id: None,
-        name: Units::from(TITLE),
+        name: TITLE.to_owned(),
         status: None,
         waiting_for: None,
         status_updated_at: 0.0,

@@ -89,15 +89,13 @@ impl WaitReply {
     /// `{ state, ...answer }`
     pub fn to_json(&self) -> Value {
         let (state, answer) = match self {
-            Self::Open => ("open", None),
-            Self::Closed => ("closed", None),
-            Self::Answered(RequestAnswer::Answers(answers)) => ("answered", Some(answers.to_json())),
-            Self::Answered(RequestAnswer::Decision(decision)) => ("answered", Some(decision.to_json())),
+            Self::Open => ("open", json!({})),
+            Self::Closed => ("closed", json!({})),
+            Self::Answered(RequestAnswer::Answers(answers)) => ("answered", json!(answers)),
+            Self::Answered(RequestAnswer::Decision(decision)) => ("answered", json!(decision)),
         };
         let mut reply = json!({ "state": state });
-        if let (Value::Object(reply), Some(Value::Object(answer))) =
-            (&mut reply, answer.map(|answer| answer.to_value()))
-        {
+        if let (Value::Object(reply), Value::Object(answer)) = (&mut reply, answer) {
             reply.extend(answer);
         }
         reply
@@ -308,11 +306,9 @@ impl RequestStore {
             return Err(fail(400, "Invalid request."));
         }
         let content = match approval {
-            None => questions
-                .and_then(|questions| checked_questions(&questions.clone().into()))
-                .map(RequestContent::Questions),
+            None => questions.and_then(checked_questions).map(RequestContent::Questions),
             Some(approval) => {
-                let approval = questions.is_none().then(|| checked_approval(&approval.clone().into())).flatten();
+                let approval = questions.is_none().then(|| checked_approval(approval)).flatten();
                 approval.map(RequestContent::Approval)
             }
         };

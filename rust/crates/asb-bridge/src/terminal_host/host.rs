@@ -13,7 +13,7 @@ use asb_core::agy::mailbox::{
 use asb_core::agy::records::{AgyRecord, AgyState};
 use asb_core::focus::{KittyTarget, is_kitty_listen_on};
 use asb_core::folder::read_dir_sorted;
-use asb_core::js::{self, Units};
+use asb_core::js;
 use asb_core::kitty_paste::{collapse, typed_as_one};
 use asb_core::mcode::console::{HelperOutcome, mcode_console_text};
 use asb_core::path::join;
@@ -493,7 +493,7 @@ impl TerminalHost {
                 continue;
             }
             let zone_refs: Vec<&str> = zone.iter().map(String::as_str).collect();
-            let as_one = typed_as_one(typed.as_str(), &zone_refs);
+            let as_one = typed_as_one(&typed, &zone_refs);
             let matches = (closing_file_list || (equal_reads >= 2 && same_above))
                 && same_above_tail(above, &layout.above)
                 && as_one;
@@ -966,13 +966,13 @@ impl Host for TerminalHost {
                 .into());
             }
             if self.0.console_input.is_some() {
-                let Some(line) = mcode_console_text(&Units::from(clean.as_str())) else {
+                let Some(line) = mcode_console_text(&clean) else {
                     return Err(DeliveryRefused(
                         "MiniMax Code on Windows takes one line of text with no emoji.".into(),
                     )
                     .into());
                 };
-                clean = line.to_string_lossy();
+                clean = line;
             }
             self.0.known.borrow_mut().insert(delivery.input_id.clone());
             let now = self.now();

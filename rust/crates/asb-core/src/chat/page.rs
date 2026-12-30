@@ -16,7 +16,7 @@ use crate::agy::screen::pattern;
 use crate::claude::envelope::is_phone_peer;
 use crate::data_cache::{StatSignature, path_signature};
 use crate::folder::is_file;
-use crate::js::{self, Lossless};
+use crate::js;
 use crate::limits::{CHAT_HISTORY_LIMIT, MAX_CHAT_REPLY_BYTES, MESSAGE_TEXT_LIMIT};
 use crate::message_text::cut_text;
 use crate::path;
@@ -627,7 +627,6 @@ pub(super) fn own_jsonl_file(file: &str) -> Result<StatSignature, ChatError> {
 
 /// A chat reply of another machine that the home can pass on: a list of turns below the size limit. Its other parts can come from another ASB version,
 /// and each reader passes over what it does not know.
-pub fn valid_chat_reply(value: &Lossless) -> bool {
-    matches!(value.get("turns"), Some(Lossless::Array(_)))
-        && js::stringify_lossless(value).len() <= MAX_CHAT_REPLY_BYTES
+pub fn valid_chat_reply(value: &Value) -> bool {
+    value["turns"].is_array() && js::stringify(value).len() <= MAX_CHAT_REPLY_BYTES
 }

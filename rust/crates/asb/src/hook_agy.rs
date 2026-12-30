@@ -261,7 +261,7 @@ pub fn agy_hook(
             let id = hook["conversationId"].as_str().unwrap_or_default();
             let continuation_active = hook["continuationActive"] == true;
             if let Some(text) = take_agy_mailbox(&StopHook { conversation_id: id, continuation_active }, tools.env)? {
-                let answer = json!({ "decision": "continue", "reason": text.to_string_lossy() });
+                let answer = json!({ "decision": "continue", "reason": text });
                 reply.give(&js::stringify(&answer));
             }
         }

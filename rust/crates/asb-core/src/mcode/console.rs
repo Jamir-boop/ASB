@@ -18,8 +18,8 @@ use super::kitty::{
 };
 use super::live::{is_mcode_session_id, read_mcode_ask_at_ms};
 use crate::agy::records::{AgyRecord, read_agy_record};
-use crate::agy::request::{AnswerItem, Approval, Decision, DisplayItem, KeyOutcome, Question, compact_units};
-use crate::js::{self, Lossless, Units};
+use crate::agy::request::{AnswerItem, Approval, Decision, DisplayItem, KeyOutcome, Question, compact};
+use crate::js;
 use crate::platform::{Platform, current_env};
 use crate::process::{end_process, start, wait_until};
 
@@ -31,29 +31,10 @@ pub const PROMPT_BORDER_ROW: &str = r"(?=[^\n]*[─━═])[─━═╭╮╰�
 const FRAME_SPLIT: &str = r"\s*├─+┤";
 const BOTTOM: &str = r"\s*╰─+╯";
 
-fn text(value: &str) -> Lossless {
-    Lossless::String(Units::from(value))
-}
-
-fn object(entries: Vec<(&str, Lossless)>) -> Lossless {
-    Lossless::Object(entries.into_iter().map(|(key, value)| (Units::from(key), value)).collect())
-}
-
-/// The characters of a text, each with its escape, and `between` between them. A lone surrogate is one character.
-fn escaped(units: &[u16], special: &str, between: &str) -> Units {
-    let is_special = |unit: u16| char::from_u32(u32::from(unit)).is_some_and(|char| special.contains(char));
-    let is_pair = |index: usize| index > 0 && matches!(units[index - 1..=index], [0xd800..0xdc00, 0xdc00..0xe000]);
-    let mut result = Vec::new();
-    for (index, unit) in units.iter().enumerate() {
-        if index > 0 && !is_pair(index) {
-            result.extend(between.encode_utf16());
-        }
-        if is_special(*unit) {
-            result.push(u16::from(b'\\'));
-        }
-        result.push(*unit);
-    }
-    Units::from(result)
+/// The characters of a text, each with its escape, and `between` between them.
+fn escaped(text: &str, special: &str, between: &str) -> String {
+    let escape = |char: char| if special.contains(char) { format!(r"\{char}") } else { char.to_string() };
+    text.chars().map(escape).collect::<Vec<_>>().join(between)
 }
 
 const SPECIAL: &str = r"\*+?|{}[]()^$.";
@@ -61,12 +42,12 @@ const SPECIAL: &str = r"\*+?|{}[]()^$.";
 const SPANNED_SPECIAL: &str = r"\*+?|{}[]()^$./-";
 
 /// The characters of a text without white space, each escaped, with any white space or frame border between them: the text can wrap.
-fn spanned(value: &Units) -> Units {
-    escaped(&compact_units(value), SPANNED_SPECIAL, r"[\s│]*")
+fn spanned(value: &str) -> String {
+    escaped(&compact(value), SPANNED_SPECIAL, r"[\s│]*")
 }
 
-fn escape(value: &Units) -> Units {
-    escaped(value.as_slice(), SPECIAL, "")
+fn escape(value: &str) -> String {
+    escaped(value, SPECIAL, "")
 }
 
 fn row(content: &str) -> String {
@@ -74,26 +55,26 @@ fn row(content: &str) -> String {
 }
 
 /// The Ask panel of step `index`; a multiple choice step shows the options in `marks` as marked (●) and the others as open (○).
-pub fn mcode_ask_expect(questions: &[Question], index: usize, marks: &BTreeSet<usize>) -> Lossless {
+pub fn mcode_ask_expect(questions: &[Question], index: usize, marks: &BTreeSet<usize>) -> Value {
     let (question, total) = (&questions[index], questions.len());
     let multi = question.multi_select;
-    let option = |(at, label): (usize, &Units)| {
+    let option = |(at, label): (usize, &String)| {
         let number = at + 1;
         let start = match (multi, marks.contains(&number)) {
             (true, true) => "(?:→| ) ● ",
             (true, false) => "(?:→| ) ○ ",
             (false, _) => "(?:›| ) ",
         };
-        Lossless::String(escape(label).between(&format!(r"\s*│ {start}{number}  "), r"(?:  .*?)?\s*│"))
+        format!(r"\s*│ {start}{number}  {}(?:  .*?)?\s*│", escape(label)).into()
     };
     let steps = if total == 1 { "1 of 1".to_owned() } else { format!(r"\d+/{total} answered") };
     let mut lines = vec![
-        text(&format!(r"\s*╭─ Ask ─+ {steps} ─╮")),
-        Lossless::Null,
-        Lossless::String(spanned(&question.question).between(r"[^\n]*", r"[^\n]*")),
+        format!(r"\s*╭─ Ask ─+ {steps} ─╮").into(),
+        Value::Null,
+        format!(r"[^\n]*{}[^\n]*", spanned(&question.question)).into(),
     ];
     for option in question.options.iter().enumerate().map(option) {
-        lines.extend([Lossless::Null, option]);
+        lines.extend([Value::Null, option]);
     }
     let (other, keys) = if multi {
         ("(?:→| )   o  Other….*?".to_owned(), ".*Space toggle.*?")
@@ -101,21 +82,10 @@ pub fn mcode_ask_expect(questions: &[Question], index: usize, marks: &BTreeSet<u
         (format!("(?:›| ) {}  Other….*?", question.options.len() + 1), ".* select .*?")
     };
     if question.options.is_empty() {
-        lines.push(Lossless::Null);
+        lines.push(Value::Null);
     }
-    lines.extend([
-        Lossless::Null,
-        text(&row(&other)),
-        Lossless::Null,
-        text(FRAME_SPLIT),
-        text(&row(keys)),
-        text(BOTTOM),
-    ]);
-    object(vec![
-        ("region", text("bottom")),
-        ("absent", Lossless::Array(vec![text(".*(?:Auto-continue in |Time is up).*")])),
-        ("lines", Lossless::Array(lines)),
-    ])
+    lines.extend([Value::Null, row(&other).into(), Value::Null, FRAME_SPLIT.into(), row(keys).into(), BOTTOM.into()]);
+    json!({ "region": "bottom", "absent": [".*(?:Auto-continue in |Time is up).*"], "lines": lines })
 }
 
 /// The pattern of the Command or File text block of an approval, as the kitty rule reads it: from the first marker row, the whole block, its
@@ -123,13 +93,13 @@ pub fn mcode_ask_expect(questions: &[Question], index: usize, marks: &BTreeSet<u
 /// longer than `MCODE_TEXT_PREFIX` characters, also the block that mcode cut, in the group `cut`, with the `Zk` status line below it (a command)
 /// or `…` at the end of the row (a file): the helper then checks `cutOf`, so the shown part must start the card text, with at least
 /// `MCODE_TEXT_PREFIX` characters.
-fn approval_text_rows(item: Option<&DisplayItem>) -> Option<(Units, Option<Lossless>)> {
+fn approval_text_rows(item: Option<&DisplayItem>) -> Option<(String, Option<Value>)> {
     let item = item?;
-    let units = squeezed_units(&item.text);
+    let text = mcode_squeeze(&item.text);
     let is_file = item.label == "File";
     // A file path with the ` · ` separator of the header cannot be read back.
-    if units.is_empty() || (is_file && units.contains(&0xb7)) {
-        return Some((Units::from("(?!)"), None));
+    if text.is_empty() || (is_file && text.contains('·')) {
+        return Some(("(?!)".to_owned(), None));
     }
     // Between two characters: spaces, and for a command the end of a row and the four spaces of its next wrapped row.
     const WRAPPED: &str = r"[ ]*│\n[ ]*│ {5}(?= *[^ │\n])";
@@ -139,10 +109,9 @@ fn approval_text_rows(item: Option<&DisplayItem>) -> Option<(Units, Option<Lossl
     let start = format!(r"(?:(?!{marker})[^\n]*\n)*?{marker}");
     // The block ends: the next row is not a wrapped row of it.
     const END: &str = r"[ ]*│(?=\n(?![ ]*│ {5} *[^ │\n]))";
-    let characters = escaped(&units, SPANNED_SPECIAL, &between);
-    let whole = characters.between(&start, if is_file { r" · [^\n]*" } else { END });
-    let count = char::decode_utf16(units.iter().copied()).count();
-    if count <= MCODE_TEXT_PREFIX {
+    let characters = escaped(&text, SPANNED_SPECIAL, &between);
+    let whole = format!("{start}{characters}{}", if is_file { r" · [^\n]*" } else { END });
+    if text.chars().count() <= MCODE_TEXT_PREFIX {
         return Some((whole, None));
     }
     let cut = if is_file {
@@ -150,26 +119,15 @@ fn approval_text_rows(item: Option<&DisplayItem>) -> Option<(Units, Option<Lossl
     } else {
         format!(r"{start}(?<cut>[^\n│]*(?:{WRAPPED}[^\n│]*)*){END}\n(?:[^\n]*\n)*?[ ]*│ {MCODE_DETAILS}")
     };
-    let cut_of = object(vec![
-        ("text", Lossless::String(Units::from(units))),
-        ("min", Lossless::Number(MCODE_TEXT_PREFIX as f64)),
-    ]);
-    Some((whole.between("(?:", &format!("|{cut})")), Some(cut_of)))
+    Some((format!("(?:{whole}|{cut})"), Some(json!({ "text": text, "min": MCODE_TEXT_PREFIX }))))
 }
 
-/// `mcode_squeeze` with each lone surrogate.
-fn squeezed_units(value: &Units) -> Vec<u16> {
-    let kept =
-        |unit: &u16| char::from_u32(u32::from(*unit)).is_none_or(|char| !mcode_squeeze(&char.to_string()).is_empty());
-    value.as_slice().iter().copied().filter(kept).collect()
-}
-
-fn frame_title(title: &str, tool: &Units) -> Lossless {
-    Lossless::String(escape(&mcode_tool_label(tool)).between(&format!(r"\s*╭─ {title} ─+ "), " ─╮"))
+fn frame_title(title: &str, tool: &str) -> Value {
+    format!(r"\s*╭─ {title} ─+ {} ─╮", escape(&mcode_tool_label(tool))).into()
 }
 
 /// The approval list of this tool with optional Command or File text: the allow row `1`, the optional always-allow row `2`, and the Deny row.
-pub fn mcode_approval_expect(tool: &Units, item: Option<&DisplayItem>, always: bool) -> Lossless {
+pub fn mcode_approval_expect(tool: &str, item: Option<&DisplayItem>, always: bool) -> Value {
     const TAIL: &str = r"(?:\s{2,}\S.*?)?";
     let text_rows = approval_text_rows(item);
     let allow = row(&format!("(?:› |  )1 Allow(?: for this conversation| this conversation| conversation)?{TAIL}"));
@@ -178,111 +136,75 @@ pub fn mcode_approval_expect(tool: &Units, item: Option<&DisplayItem>, always: b
     let with_always = format!("{allow}\n{always_row}\n{}", deny(3));
     let list = if always { with_always } else { format!("(?:{with_always}|{allow}\n{})", deny(2)) };
     let mut lines = vec![frame_title("◆ Approval required", tool)];
-    let cut_of = if let Some((pattern, cut_of)) = text_rows {
-        lines.push(Lossless::String(pattern));
-        cut_of
-    } else {
-        None
-    };
+    let mut expect = json!({ "region": "bottom" });
+    if let Some((pattern, cut_of)) = text_rows {
+        lines.push(pattern.into());
+        if let Some(cut_of) = cut_of {
+            expect["cutOf"] = cut_of;
+        }
+    }
     lines.extend([
-        Lossless::Null,
-        text(&list),
-        Lossless::Null,
-        text(FRAME_SPLIT),
-        text(&row(".*Esc deny.*?")),
-        text(BOTTOM),
+        Value::Null,
+        list.into(),
+        Value::Null,
+        FRAME_SPLIT.into(),
+        row(".*Esc deny.*?").into(),
+        BOTTOM.into(),
     ]);
-    let mut entries = vec![("region", text("bottom"))];
-    entries.extend(cut_of.map(|cut_of| ("cutOf", cut_of)));
-    entries.push(("lines", Lossless::Array(lines)));
-    object(entries)
+    expect["lines"] = lines.into();
+    expect
 }
 
 /// The confirm step of `2 Always allow` for this tool.
-pub fn mcode_save_rule_expect(tool: &Units) -> Lossless {
-    let lines = vec![
-        frame_title("◆ Save permission rule", tool),
-        Lossless::Null,
-        text(&row(r"Always allow matching actions\?")),
-        Lossless::Null,
-        text(FRAME_SPLIT),
-        text(&row(".*Enter save.*?")),
-        text(BOTTOM),
-    ];
-    object(vec![("region", text("bottom")), ("lines", Lossless::Array(lines))])
+pub fn mcode_save_rule_expect(tool: &str) -> Value {
+    let title = frame_title("◆ Save permission rule", tool);
+    let (question, keys) = (row(r"Always allow matching actions\?"), row(".*Enter save.*?"));
+    json!({ "region": "bottom", "lines": [title, null, question, null, FRAME_SPLIT, keys, BOTTOM] })
 }
 
 /// No panel that takes a decision key on the visible window (`◌ Applying permission…` can show).
-fn no_choice_panel() -> Lossless {
-    json!({ "lines": [".*"], "absent": [MCODE_CHOICE_PANEL_ROW] }).into()
+fn no_choice_panel() -> Value {
+    json!({ "lines": [".*"], "absent": [MCODE_CHOICE_PANEL_ROW] })
 }
 
 /// The empty mcode prompt (the placeholder between the two borders) at the bottom, with no panel that takes keys.
-pub fn mcode_prompt_expect() -> Lossless {
+pub fn mcode_prompt_expect() -> Value {
     let lines = [PROMPT_BORDER_ROW, "[ │┃>›❯]*Ask Mcode to do anything[ │┃]*", PROMPT_BORDER_ROW];
-    json!({ "region": "bottom", "absent": [MCODE_KEY_PANEL_ROW], "lines": lines }).into()
+    json!({ "region": "bottom", "absent": [MCODE_KEY_PANEL_ROW], "lines": lines })
 }
 
 /// The prompt after the text keys: the last characters of the text (without spaces, which a wrap can move) right above the border.
-pub fn mcode_typed_expect(value: &Units) -> Lossless {
-    let units = compact_units(value);
-    let mut start = units.len();
-    for char in char::decode_utf16(units.iter().copied()).collect::<Vec<_>>().iter().rev().take(TYPED_TAIL) {
-        start -= char.as_ref().map_or(1, |char| char.len_utf16());
-    }
-    let tail = escaped(&units[start..], SPECIAL, r"[\s│┃>›❯]*").between(r"[^\n]*", "[ │┃]*");
-    object(vec![
-        ("region", text("bottom")),
-        ("absent", Lossless::Array(vec![text(MCODE_KEY_PANEL_ROW)])),
-        ("lines", Lossless::Array(vec![Lossless::String(tail), text(PROMPT_BORDER_ROW)])),
-    ])
+pub fn mcode_typed_expect(value: &str) -> Value {
+    let text = compact(value);
+    let start = text.char_indices().rev().take(TYPED_TAIL).last().map_or(0, |(start, _)| start);
+    let tail = format!(r"[^\n]*{}[ │┃]*", escaped(&text[start..], SPECIAL, r"[\s│┃>›❯]*"));
+    json!({ "region": "bottom", "absent": [MCODE_KEY_PANEL_ROW], "lines": [tail, PROMPT_BORDER_ROW] })
 }
 
 /// A message that the console can type: one line, and no character that the screen read shows as U+FFFD. Tabs become spaces.
-pub fn mcode_console_text(value: &Units) -> Option<Units> {
-    let units: Vec<u16> = value
-        .as_slice()
-        .iter()
-        .flat_map(|&unit| if unit == 9 { vec![u16::from(b' '); 4] } else { vec![unit] })
-        .collect();
-    let typed = Units::from(units);
+pub fn mcode_console_text(value: &str) -> Option<String> {
+    let typed = value.replace('\t', "    ");
     let refused = |char: char| matches!(char, '\n' | '\r' | '\u{10000}'..);
-    (!typed.trim().is_empty() && !typed.to_string_lossy().contains(refused)).then_some(typed)
-}
-
-fn key_text(keys: &str) -> Lossless {
-    object(vec![("text", text(keys))])
-}
-
-fn key(name: &str) -> Lossless {
-    object(vec![("key", text(name))])
-}
-
-fn check(expect: Lossless) -> Lossless {
-    object(vec![("check", expect)])
+    (!js::trim(&typed).is_empty() && !typed.contains(refused)).then_some(typed)
 }
 
 /// The helper input: the process that must have the console, the rows to expect before the first key, and the keys.
-fn helper_input(record: &AgyRecord, expect: Lossless, keys: Vec<Lossless>) -> Lossless {
+fn helper_input(record: &AgyRecord, expect: Value, keys: Vec<Value>) -> Value {
     let process =
         record.process.clone().unwrap_or(crate::focus::ProcessIdentity { pid: 0, start_ticks: String::new() });
-    object(vec![
-        ("pid", Lossless::Number(f64::from(process.pid))),
-        ("startTicks", text(&process.start_ticks)),
-        ("expect", expect),
-        ("keys", Lossless::Array(keys)),
-    ])
+    json!({ "pid": process.pid, "startTicks": process.start_ticks, "expect": expect, "keys": keys })
 }
 
 /// The helper input of a message to an idle session: the empty prompt, the text, the text on screen, then Enter.
-pub fn mcode_message_input(record: &AgyRecord, message: &Units) -> Lossless {
-    let typed = object(vec![("text", Lossless::String(message.clone()))]);
-    helper_input(record, mcode_prompt_expect(), vec![typed, check(mcode_typed_expect(message)), key("enter")])
+pub fn mcode_message_input(record: &AgyRecord, message: &str) -> Value {
+    let typed = json!({ "text": message });
+    let check = json!({ "check": mcode_typed_expect(message) });
+    helper_input(record, mcode_prompt_expect(), vec![typed, check, json!({ "key": "enter" })])
 }
 
 /// The helper input of a question answer: per step its one digit, or the marks, a check of them, and Enter; the next step is checked before its
 /// keys. The Other text is not typed on Windows.
-pub fn mcode_answer_input(record: &AgyRecord, questions: &[Question], items: &[AnswerItem]) -> Option<Lossless> {
+pub fn mcode_answer_input(record: &AgyRecord, questions: &[Question], items: &[AnswerItem]) -> Option<Value> {
     if !mcode_answer_fits(questions, items) || items.iter().any(|item| item.other.is_some() || item.selected.is_empty())
     {
         return None;
@@ -291,21 +213,21 @@ pub fn mcode_answer_input(record: &AgyRecord, questions: &[Question], items: &[A
     let mut keys = Vec::new();
     for (index, (question, item)) in questions.iter().zip(items).enumerate() {
         if index > 0 {
-            keys.push(check(mcode_ask_expect(questions, index, &open)));
+            keys.push(json!({ "check": mcode_ask_expect(questions, index, &open) }));
         }
         let numbers = item.selected.iter().map(|label| question.number_of(label));
         if !question.multi_select {
             if item.selected.len() != 1 {
                 return None;
             }
-            keys.extend(numbers.map(|number| key_text(&number.to_string())));
+            keys.extend(numbers.map(|number| json!({ "text": number.to_string() })));
             continue;
         }
         let wanted: BTreeSet<usize> = numbers.collect();
         // `sort()` of the baseline has the order of the texts.
         let digits: BTreeSet<String> = wanted.iter().map(usize::to_string).collect();
-        keys.extend(digits.iter().map(|digit| key_text(digit)));
-        keys.extend([check(mcode_ask_expect(questions, index, &wanted)), key("enter")]);
+        keys.extend(digits.iter().map(|digit| json!({ "text": digit })));
+        keys.extend([json!({ "check": mcode_ask_expect(questions, index, &wanted) }), json!({ "key": "enter" })]);
     }
     Some(helper_input(record, mcode_ask_expect(questions, 0, &open), keys))
 }
@@ -313,17 +235,17 @@ pub fn mcode_answer_input(record: &AgyRecord, questions: &[Question], items: &[A
 /// `Allow` is `1` (`Allow for this conversation`), `AllowAlways` is `2` (`Always allow matching actions`) + Enter on confirm, `Deny` is Esc.
 pub fn mcode_approval_decision_input(
     record: &AgyRecord,
-    tool: &Units,
+    tool: &str,
     item: Option<&DisplayItem>,
     decision: Decision,
-) -> Lossless {
+) -> Value {
     let (always, keys) = match decision {
-        Decision::Allow => (false, vec![key_text("1")]),
+        Decision::Allow => (false, vec![json!({ "text": "1" })]),
         Decision::AllowAlways => {
-            let confirm = object(vec![("check", mcode_save_rule_expect(tool)), ("done", no_choice_panel())]);
-            (true, vec![key_text("2"), confirm, key("enter")])
+            let confirm = json!({ "check": mcode_save_rule_expect(tool), "done": no_choice_panel() });
+            (true, vec![json!({ "text": "2" }), confirm, json!({ "key": "enter" })])
         }
-        Decision::Deny => (false, vec![key("escape")]),
+        Decision::Deny => (false, vec![json!({ "key": "escape" })]),
     };
     helper_input(record, mcode_approval_expect(tool, item, always), keys)
 }
@@ -362,7 +284,7 @@ impl HelperOutcome {
 /// One run of the helper script: PowerShell 7 when found, else Windows PowerShell 5.1. The input goes on stdin, never in argv or a file. Outside
 /// tests, `run` is `run_helper_program` and `timeout` is `HELPER_TIMEOUT`.
 pub fn run_console_helper(
-    input: &Lossless,
+    input: &Value,
     helper: &str,
     find_executable: impl FnOnce(&str) -> io::Result<Option<String>>,
     run: impl FnOnce(&str, &[&str], &str, Duration) -> io::Result<Option<String>>,
@@ -370,7 +292,7 @@ pub fn run_console_helper(
 ) -> io::Result<HelperOutcome> {
     let shell = find_executable("pwsh")?.unwrap_or_else(|| "powershell.exe".to_owned());
     let args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", helper];
-    Ok(match run(&shell, &args, &js::stringify_lossless(input), timeout) {
+    Ok(match run(&shell, &args, &js::stringify(input), timeout) {
         Ok(stdout) => stdout.as_deref().and_then(HelperOutcome::from_output).unwrap_or_else(HelperOutcome::unsure),
         Err(_) => HelperOutcome { typed: false, ..HelperOutcome::unsure() },
     })
@@ -452,7 +374,7 @@ pub fn answer_mcode_in_console(
     items: &[AnswerItem],
     request_at_ms: Option<f64>,
     home: &str,
-    run: impl FnOnce(&Lossless) -> io::Result<HelperOutcome>,
+    run: impl FnOnce(&Value) -> io::Result<HelperOutcome>,
 ) -> io::Result<KeyOutcome> {
     let Some(record) = live_record(records_dir, id, home) else { return Ok(KeyOutcome::Failed) };
     // The hook saves the time of each `ask_user` call before its POST.
@@ -472,12 +394,12 @@ pub fn approve_mcode_in_console(
     decision: Decision,
     request_at_ms: Option<f64>,
     home: &str,
-    run: impl FnOnce(&Lossless) -> io::Result<HelperOutcome>,
+    run: impl FnOnce(&Value) -> io::Result<HelperOutcome>,
 ) -> io::Result<KeyOutcome> {
     let Some(tool) = approval.item(&["Tool"]) else {
         return Ok(KeyOutcome::Failed);
     };
-    let item = mcode_approval_item(approval).filter(|item| !item.text.trim().is_empty());
+    let item = mcode_approval_item(approval).filter(|item| !js::trim(&item.text).is_empty());
     let Some(record) = live_record(records_dir, id, home) else { return Ok(KeyOutcome::Failed) };
     if !waits_for_decision(&record, request_at_ms) {
         return Ok(KeyOutcome::Closed);

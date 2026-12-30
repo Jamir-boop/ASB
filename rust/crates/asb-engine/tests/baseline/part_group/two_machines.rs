@@ -133,8 +133,7 @@ impl Port {
                 let board = self.server.scan();
                 let mut value = js::parse(&board.to_json()).unwrap();
                 let rows = board.threads.iter().map(|row| {
-                    let requests = row.hidden.member_requests.iter().map(|request| request.to_value());
-                    with(&Value::Object(row.fields.clone()), json!({ "requests": requests.collect::<Value>() }))
+                    with(&Value::Object(row.fields.clone()), json!({ "requests": row.hidden.member_requests }))
                 });
                 value["rows"] = rows.collect();
                 value

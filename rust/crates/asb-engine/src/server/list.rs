@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::local_http::{GzipHead, accepts_gzip, gzip_head, gzip_with_tail, parse_boolean_search_param};
-use asb_core::requests::{PhoneQuestion, RequestKind};
+use asb_core::requests::RequestKind;
 use asb_core::row::{Row, key};
 use serde_json::{Map, Value, json};
 use tokio::sync::OnceCell;
@@ -133,12 +133,10 @@ fn is_approval(request: &Value) -> bool {
 /// `{ kind, requestId, ... }` of an open request of this machine.
 fn request_json(request: &OpenRequest) -> Value {
     let (kind, name, content) = match &request.content {
-        RequestContent::Approval(approval) => ("approval", "approval", approval.to_json()),
-        RequestContent::Questions(questions) => {
-            ("question", "questions", Lossless::Array(questions.iter().map(PhoneQuestion::to_json).collect()))
-        }
+        RequestContent::Approval(approval) => ("approval", "approval", json!(approval)),
+        RequestContent::Questions(questions) => ("question", "questions", json!(questions)),
     };
-    json!({ "kind": kind, "requestId": request.request_id, name: content.to_value(),
+    json!({ "kind": kind, "requestId": request.request_id, name: content,
         "createdAtMs": request.created_at_ms })
 }
 
@@ -269,7 +267,7 @@ pub(super) fn device_id(exchange: &Exchange) -> String {
 impl Inner {
     pub(super) fn open_requests(&self, row: &Row) -> Vec<Value> {
         if is_on(row, key::REMOTE) {
-            return row.hidden.member_requests.iter().map(Lossless::to_value).collect();
+            return row.hidden.member_requests.clone();
         }
         let requests = [RequestKind::Approval, RequestKind::Question].map(|kind| self.local_request(row, kind));
         requests.into_iter().flatten().map(|request| request_json(&request)).collect()
@@ -297,7 +295,7 @@ impl Inner {
             return requests;
         }
         // A next-step card of a local row, from the build; the card of a member row is one of its requests above.
-        let card = row.hidden.next_step.as_ref().map(Lossless::to_value).filter(|card| {
+        let card = row.hidden.next_step.clone().filter(|card| {
             card["kind"] == "next-step" && !row.hidden.real_question && (is_board || (self.options.answer_ready)())
         });
         card.into_iter().collect()

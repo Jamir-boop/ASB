@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use asb_core::agy::request::KeyOutcome;
 use asb_core::agy::screen::AGY_NO_FORM;
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::local_http::exact_keys;
 use asb_core::process::random_uuid;
 use asb_core::requests::{
@@ -67,13 +67,11 @@ fn next_step_reply<'a>(card: &Value, answers: &'a Value) -> Option<&'a str> {
 /// The checked answer for a request; `None` for a body that does not fit it.
 fn answer_of(content: &RequestContent, body: &Value) -> Option<RequestAnswer> {
     match content {
-        RequestContent::Questions(questions) => {
-            answers_for(questions, &body["answers"].clone().into()).map(RequestAnswer::Answers)
-        }
+        RequestContent::Questions(questions) => answers_for(questions, &body["answers"]).map(RequestAnswer::Answers),
         RequestContent::Approval(approval) => {
             let mut decision = body.clone();
             decision.as_object_mut()?.shift_remove("requestId");
-            checked_decision(approval, &decision.into()).map(RequestAnswer::Decision)
+            checked_decision(approval, &decision).map(RequestAnswer::Decision)
         }
     }
 }
@@ -81,8 +79,8 @@ fn answer_of(content: &RequestContent, body: &Value) -> Option<RequestAnswer> {
 /// The content of an open request of another machine.
 fn member_content(request: &Value) -> Option<RequestContent> {
     match request.get("approval") {
-        Some(approval) => checked_approval(&approval.clone().into()).map(RequestContent::Approval),
-        None => checked_questions(&request["questions"].clone().into()).map(RequestContent::Questions),
+        Some(approval) => checked_approval(approval).map(RequestContent::Approval),
+        None => checked_questions(&request["questions"]).map(RequestContent::Questions),
     }
 }
 
@@ -160,7 +158,7 @@ impl Inner {
         let is_switch_on = caller == Caller::Board || self.is_ready_for(kind);
         if is_question
             && row.hidden.real_question
-            && row.hidden.next_step.as_ref().is_some_and(|card| card.to_value()["requestId"] == request_id)
+            && row.hidden.next_step.as_ref().is_some_and(|card| card["requestId"] == request_id)
         {
             return Ok(refusal(409, "The session asks another question. Answer that one first."));
         }
@@ -209,7 +207,7 @@ impl Inner {
         if requests.iter().any(|request| request["kind"] != "next-step") {
             return None;
         }
-        let card = row.hidden.next_step.as_ref().map(Lossless::to_value).or_else(|| requests.into_iter().next());
+        let card = row.hidden.next_step.clone().or_else(|| requests.into_iter().next());
         card.filter(|card| card["kind"] == "next-step")
     }
 

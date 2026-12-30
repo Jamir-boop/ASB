@@ -4,7 +4,6 @@ use std::io;
 
 use super::live::is_mcode_session_id;
 use crate::agy::mailbox::{StopHook, runtime_mailbox, take_mailbox};
-use crate::js::Units;
 use crate::platform::Env;
 
 /// mcode strips XDG variables from hook environments, so Linux falls back to the standard runtime folder.
@@ -24,6 +23,6 @@ fn standard_runtime_dir() -> Option<String> {
 }
 
 /// The mcode hook names its session `session_id`: the caller gives it as the conversation ID.
-pub fn take_mcode_mailbox(hook: &StopHook, env: &Env) -> io::Result<Option<Units>> {
+pub fn take_mcode_mailbox(hook: &StopHook, env: &Env) -> io::Result<Option<String>> {
     take_mailbox(hook, mcode_mailbox_dir(env).as_deref(), is_mcode_session_id)
 }

@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use asb_core::agy::request::{AnswerItem, Approval, Decision, KeyOutcome, Question};
-use asb_core::js::Units;
 use asb_core::mcode::kitty::{
     AskView, answer_mcode_in_kitty, approve_mcode_in_kitty, mcode_approval_view, mcode_ask_view,
 };
@@ -447,7 +446,7 @@ fn the_screen_matchers_read_the_frames_of_the_panels() {
     assert_eq!(mcode_ask_view(&shown(&ask_panel(&[fruit()], 0, Ask::default())), &[fruit(), size()], 0), None);
     let ls = display("Command", "ls -la");
     let view = |label: &str, rows: &[&str], tool: &str| {
-        mcode_approval_view(&shown(&approval_panel(label, rows)), &Units::from(tool), Some(&ls))
+        mcode_approval_view(&shown(&approval_panel(label, rows)), tool, Some(&ls))
     };
     assert_eq!(view("Mcp made up tool", &ROWS, "mcp__made_up"), None);
     assert_eq!(view("Mcp made up tool", &ROWS, "mcp__made_up_tool"), Some(true));

@@ -318,8 +318,7 @@ fn test_mcode_handover_all_four_modes() {
                 let taken =
                     take_mcode_mailbox(&StopHook { conversation_id: &session, continuation_active: false }, &env)
                         .unwrap()
-                        .expect("taken text")
-                        .to_string_lossy();
+                        .expect("taken text");
                 assert!(taken.contains("keeper delivery"));
                 assert_eq!(fs::read_to_string(format!("{mailbox}.taken")).unwrap(), input_id);
 

@@ -299,7 +299,7 @@ impl Switchboard {
         });
         let (record, None) = (records.next()?, records.next()) else { return None };
         let is_only = registry.records.iter().filter(|other| other.name == record.name).count() == 1;
-        let name = record.name.to_string_lossy();
+        let name = record.name.clone();
         let is_good = !name.is_empty() && !is_phone_name(js::trim(&name)) && is_only;
         is_good.then_some(name)
     }

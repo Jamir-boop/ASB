@@ -14,22 +14,21 @@ use crate::focus::{
     KittyFocus, KittyRecord, KittyTarget, focus_kitty_target, kitty_ancestor, kitty_focus_target, proc_info,
 };
 use crate::folder::read_dir_sorted;
-use crate::js::{self, Units};
+use crate::js;
 use crate::path;
 use crate::thread::Field;
 
 const MAX_CANDIDATES: usize = 64;
 const MAX_ENVIRON: u64 = 256 * 1024;
 
-/// The TUI title of a session title, as OpenCode sets it. The cut can split an emoji: such a title is equal to no window title that kitty writes,
-/// because kitty decodes the bytes of a title. The baseline finds it equal to a title with the same half emoji as an escape in the reply, and the
-/// port, which reads that escape as U+FFFD, does not (D-36).
-pub fn open_code_window_title(title: &str) -> Units {
-    if js::utf16_len(title) > 40 {
-        Units::from(title).slice(0, Some(37)).between("OC | ", "…")
-    } else {
-        Units::from(title).between("OC | ", "")
+/// The TUI title of a session title, as OpenCode sets it. Its cut can split an emoji, and the window title then has U+FFFD for the half.
+pub fn open_code_window_title(title: &str) -> String {
+    if js::utf16_len(title) <= 40 {
+        return format!("OC | {title}");
     }
+    let start = js::utf16_slice(title, 0, Some(37));
+    let half = if js::utf16_len(start) < 37 { "\u{fffd}" } else { "" };
+    format!("OC | {start}{half}…")
 }
 
 /// A live OpenCode TUI in a kitty window that takes remote control.
@@ -217,7 +216,7 @@ pub fn find_open_code_kitty_window<E>(
         let window = format!("id:{}", target.window_id);
         let reply = exec(&["@", "--to", &target.listen_on, "ls", "--match", &window]).ok();
         let titles = reply.and_then(|reply| window_titles(&reply)).unwrap_or_default();
-        titles.get(&target.window_id).is_some_and(|title| Units::from(title.as_str()) == expected)
+        titles.get(&target.window_id).is_some_and(|title| *title == expected)
     })
 }
 

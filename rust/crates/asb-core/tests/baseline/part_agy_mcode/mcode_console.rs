@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use asb_core::agy::records::AgyRecord;
 use asb_core::agy::request::{AnswerItem, Approval, Decision, DisplayItem, KeyOutcome, Question};
-use asb_core::js::{Lossless, Units};
+use asb_core::js;
 use asb_core::mcode::console::{
     HELPER_TIMEOUT, HelperOutcome, answer_mcode_in_console, approve_mcode_in_console, mcode_answer_input,
     mcode_approval_decision_input, mcode_approval_expect, mcode_ask_expect, mcode_console_text, mcode_message_input,
@@ -46,8 +46,7 @@ fn record() -> AgyRecord {
 
 /// The match rule of the helper (see its header): the visible rows without trailing spaces, the `lines` on consecutive rows (null: up to 12
 /// other rows), region "bottom", no row that matches an `absent` pattern, and `cutOf`.
-fn helper_match(expect: &Lossless, screen: &str) -> bool {
-    let expect = expect.to_value();
+fn helper_match(expect: &Value, screen: &str) -> bool {
     let text: String = screen.split('\n').map(|line| format!("{}\n", line.trim_end_matches(' '))).collect();
     let pattern = |text: String| RegexBuilder::new(&text).backtrack_limit(100_000_000).build().unwrap();
     let is_absent =
@@ -69,7 +68,7 @@ fn helper_match(expect: &Lossless, screen: &str) -> bool {
     shown.len() as u64 >= cut_of["min"].as_u64().unwrap() && shown.len() < text.len() && text.starts_with(&shown)
 }
 
-fn ask_expect(questions: &[Question], index: usize, marks: &[usize]) -> Lossless {
+fn ask_expect(questions: &[Question], index: usize, marks: &[usize]) -> Value {
     mcode_ask_expect(questions, index, &marks.iter().copied().collect())
 }
 
@@ -77,8 +76,8 @@ fn command(text: &str) -> DisplayItem {
     display("Command", text)
 }
 
-fn approval_expect(tool: &str, item: &DisplayItem, always: bool) -> Lossless {
-    mcode_approval_expect(&Units::from(tool), Some(item), always)
+fn approval_expect(tool: &str, item: &DisplayItem, always: bool) -> Value {
+    mcode_approval_expect(tool, Some(item), always)
 }
 
 #[test]
@@ -159,7 +158,7 @@ fn the_approval_rows_match_where_the_kitty_rules_see_the_list_of_that_tool_and_t
     for (tool, text) in commands {
         let item = command(text);
         for screen in &screens {
-            let view = mcode_approval_view(screen, &Units::from(tool), Some(&item));
+            let view = mcode_approval_view(screen, tool, Some(&item));
             assert_eq!(
                 helper_match(&approval_expect(tool, &item, true), screen),
                 view == Some(true),
@@ -179,19 +178,17 @@ fn the_approval_rows_match_where_the_kitty_rules_see_the_list_of_that_tool_and_t
     assert!(!helper_match(&ls, &shown(&approval_panel("Bash", &NO_ALWAYS_ROWS))));
     assert!(!helper_match(&ls, &shown(&command_panel(&["$ rm -rf build"], &[]))));
     // The confirm step of that tool only.
-    let save = mcode_save_rule_expect(&Units::from("bash"));
+    let save = mcode_save_rule_expect("bash");
     assert!(helper_match(&save, &shown(&save_rule_panel("Bash"))));
     assert!(!helper_match(&save, &shown(&save_rule_panel("Write"))));
     assert!(!helper_match(&save, &shown(&approval_panel("Bash", &ROWS))));
     // The end of the run without the confirm step: no panel that takes a decision key.
-    let input =
-        mcode_approval_decision_input(&record(), &Units::from("bash"), Some(&command("ls -la")), Decision::AllowAlways)
-            .to_value();
-    let done = Lossless::from(input["keys"][1]["done"].clone());
-    assert!(helper_match(&done, &screen_of(None)));
-    assert!(helper_match(&done, &shown(&applying_panel())));
+    let input = mcode_approval_decision_input(&record(), "bash", Some(&command("ls -la")), Decision::AllowAlways);
+    let done = &input["keys"][1]["done"];
+    assert!(helper_match(done, &screen_of(None)));
+    assert!(helper_match(done, &shown(&applying_panel())));
     for panel in [save_rule_panel("Bash"), approval_panel("Bash", &ROWS), ask_panel(&[fruit()], 0, Ask::default())] {
-        assert!(!helper_match(&done, &shown(&panel)));
+        assert!(!helper_match(done, &shown(&panel)));
     }
 }
 
@@ -242,7 +239,7 @@ fn a_message_needs_the_empty_prompt_with_no_key_panel_on_screen_and_its_text_bef
     assert!(!helper_match(&expect, "case output\nno prompt box here"), "no prompt is never OK");
     let draft_below = format!("{}\n{border}\n │ draft below │\n{border}", screen_of(None));
     assert!(!helper_match(&expect, &draft_below), "not the last prompt box");
-    let shows = |text: &str, screen: &str| helper_match(&mcode_typed_expect(&Units::from(text)), screen);
+    let shows = |text: &str, screen: &str| helper_match(&mcode_typed_expect(text), screen);
     assert!(shows("hello world (1+1)?", &typed("hello world (1+1)?")));
     assert!(!shows("hello world (1+1)?", &typed("hello world (1+2)?")));
     let long = format!("{}end.", "word ".repeat(30));
@@ -253,26 +250,23 @@ fn a_message_needs_the_empty_prompt_with_no_key_panel_on_screen_and_its_text_bef
 
 #[test]
 fn message_text_one_line_no_emoji_tabs_as_spaces_and_the_input_has_the_pid_the_prompt_the_text_check_then_enter() {
-    let typed = |text: &str| mcode_console_text(&Units::from(text)).map(|text| text.to_string_lossy());
+    let typed = |text: &str| mcode_console_text(text);
     assert_eq!(typed("a\tb").as_deref(), Some("a    b"));
     for text in ["a\nb", "a\rb", "cake 🎂", "   "] {
         assert_eq!(typed(text), None, "{text:?}");
     }
     assert_eq!(typed("ñandú – 日本").as_deref(), Some("ñandú – 日本"));
-    let hi = Units::from("hi");
     let wanted = json!({
-        "pid": 4100, "startTicks": "134085888000000001", "expect": mcode_prompt_expect().to_value(),
-        "keys": [{ "text": "hi" }, { "check": mcode_typed_expect(&hi).to_value() }, { "key": "enter" }],
+        "pid": 4100, "startTicks": "134085888000000001", "expect": mcode_prompt_expect(),
+        "keys": [{ "text": "hi" }, { "check": mcode_typed_expect("hi") }, { "key": "enter" }],
     });
-    assert_eq!(mcode_message_input(&record(), &hi).to_value(), wanted);
+    assert_eq!(mcode_message_input(&record(), "hi"), wanted);
 }
 
 #[test]
 fn answer_keys_one_digit_per_single_step_the_marks_then_a_check_then_enter_the_next_step_checked_first_no_other_text() {
-    let input = |questions: &[Question], items: &[AnswerItem]| {
-        mcode_answer_input(&record(), questions, items).map(|input| input.to_value())
-    };
-    let expect = |questions: &[Question], index, marks: &[usize]| ask_expect(questions, index, marks).to_value();
+    let input = |questions: &[Question], items: &[AnswerItem]| mcode_answer_input(&record(), questions, items);
+    let expect = |questions: &[Question], index, marks: &[usize]| ask_expect(questions, index, marks);
     assert_eq!(
         input(&[fruit()], &[selected(&["Plum"])]).unwrap(),
         json!({ "pid": 4100, "startTicks": "134085888000000001", "expect": expect(&[fruit()], 0, &[]), "keys": [{ "text": "2" }] })
@@ -323,7 +317,7 @@ fn good() -> Value {
 
 /// The inputs that a fake helper got.
 #[derive(Default)]
-struct Helper(Mutex<Vec<Lossless>>);
+struct Helper(Mutex<Vec<Value>>);
 
 impl Helper {
     fn count(&self) -> usize {
@@ -331,7 +325,7 @@ impl Helper {
     }
 
     fn answer(&self, dir: &str, items: &[AnswerItem], at_ms: Option<f64>, result: Value) -> KeyOutcome {
-        let run = |input: &Lossless| {
+        let run = |input: &Value| {
             self.0.lock().unwrap().push(input.clone());
             Ok(outcome(result))
         };
@@ -339,7 +333,7 @@ impl Helper {
     }
 
     fn approve(&self, dir: &str, card: &Approval, decision: Decision, at_ms: Option<f64>, result: Value) -> KeyOutcome {
-        let run = |input: &Lossless| {
+        let run = |input: &Value| {
             self.0.lock().unwrap().push(input.clone());
             Ok(outcome(result))
         };
@@ -390,14 +384,14 @@ fn an_approval_allows_with_1_allow_always_with_2_and_enter_or_denies_with_esc_an
     assert_eq!(approve(Decision::Allow, good()), KeyOutcome::Done);
     assert_eq!(approve(Decision::AllowAlways, good()), KeyOutcome::Done);
     assert_eq!(approve(Decision::Deny, good()), KeyOutcome::Done);
-    let inputs: Vec<Value> = helper.0.lock().unwrap().iter().map(Lossless::to_value).collect();
+    let inputs: Vec<Value> = helper.0.lock().unwrap().clone();
     let done = &inputs[1]["keys"][1]["done"];
-    let save = mcode_save_rule_expect(&Units::from("bash")).to_value();
+    let save = mcode_save_rule_expect("bash");
     assert_eq!(inputs[0]["keys"], json!([{ "text": "1" }]));
     assert_eq!(inputs[1]["keys"], json!([{ "text": "2" }, { "check": save, "done": done }, { "key": "enter" }]));
     assert_eq!(inputs[2]["keys"], json!([{ "key": "escape" }]));
     for (input, always) in inputs.iter().zip([false, true, false]) {
-        assert_eq!(input["expect"], approval_expect("bash", &command("ls -la"), always).to_value());
+        assert_eq!(input["expect"], approval_expect("bash", &command("ls -la"), always));
     }
     // The confirm step did not show after 2 and the dialog did not leave: a key went out, so unknown.
     assert_eq!(approve(Decision::AllowAlways, json!({ "typed": true, "reason": "check" })), KeyOutcome::Unknown);
@@ -414,13 +408,13 @@ fn an_approval_allows_with_1_allow_always_with_2_and_enter_or_denies_with_esc_an
         assert_eq!(helper.approve(&place.records, &tool_only, decision, at_ms, good()), KeyOutcome::Done);
     }
     assert_eq!(helper.count(), 9);
-    let tool_only_inputs: Vec<Value> = helper.0.lock().unwrap()[6..9].iter().map(Lossless::to_value).collect();
+    let tool_only_inputs: Vec<Value> = helper.0.lock().unwrap()[6..9].to_vec();
     assert_eq!(tool_only_inputs[0]["keys"], json!([{ "text": "1" }]));
     assert_eq!(tool_only_inputs[1]["keys"][0], json!({ "text": "2" }));
     assert_eq!(tool_only_inputs[1]["keys"][2], json!({ "key": "enter" }));
     assert_eq!(tool_only_inputs[2]["keys"], json!([{ "key": "escape" }]));
     for (input, always) in tool_only_inputs.iter().zip([false, true, false]) {
-        assert_eq!(input["expect"], mcode_approval_expect(&Units::from("bash"), None, always).to_value());
+        assert_eq!(input["expect"], mcode_approval_expect("bash", None, always));
         assert!(!input["expect"].to_string().contains("(?!)"));
     }
 }
@@ -458,12 +452,12 @@ fn second_approval_same_tool_wait_post_lost_the_allow_of_the_first_card_runs_no_
 fn the_helper_run_uses_pwsh_when_found_else_windows_powershell_the_input_goes_only_on_stdin_a_bad_output_counts_as_typed()
  {
     let calls = Mutex::new(Vec::new());
-    let input = mcode_message_input(&record(), &Units::from("secret words"));
+    let input = mcode_message_input(&record(), "secret words");
     let run_with = |found: Option<&str>, result: io::Result<Option<&str>>| {
         let run = |program: &str, args: &[&str], text: &str, timeout: Duration| {
             assert_eq!(timeout, HELPER_TIMEOUT);
             assert!(!args.join(" ").contains("secret"));
-            assert_eq!(asb_core::js::parse(text).unwrap(), input.to_value());
+            assert_eq!(js::parse(text).unwrap(), input);
             calls.lock().unwrap().push((program.to_owned(), args.join(" ")));
             result.map(|stdout| stdout.map(str::to_owned))
         };
@@ -497,7 +491,7 @@ fn no_output_of_the_helper_program_ends_it_and_only_the_start_of_its_stdout_coun
     let folder = tempfile::tempdir().unwrap();
     let ended = crate::support::at(&folder, "ended");
     let good_line = "echo '{\"ok\":true,\"reason\":\"\",\"typed\":true,\"complete\":true,\"after\":\"gone\"}'";
-    let big_input = Lossless::String(Units::from("x".repeat(300_000).as_str()));
+    let big_input = json!("x".repeat(300_000));
     let run = |script: &str, timeout| {
         let _ = std::fs::remove_file(&ended);
         // `sh -c <script> <folder>/ended <the arguments of PowerShell>`: the script has the first one as `$0`.
@@ -536,6 +530,6 @@ fn the_helper_rows_allow_at_most_12_rows_between_the_command_and_the_list() {
         let more = vec!["  made-up note"; rows - 1];
         let screen = shown(&command_panel(&["$ ls -la"], &more));
         assert_eq!(helper_match(&approval_expect("bash", &command("ls -la"), true), &screen), matched, "{rows}");
-        assert_eq!(mcode_approval_view(&screen, &Units::from("bash"), Some(&command("ls -la"))), Some(true));
+        assert_eq!(mcode_approval_view(&screen, "bash", Some(&command("ls -la"))), Some(true));
     }
 }

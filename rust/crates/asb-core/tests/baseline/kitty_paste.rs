@@ -24,6 +24,6 @@ fn typed_as_one_accepts_the_agy_and_mcode_paste_markers_only_when_the_count_and_
         ("empty field", answer, &[""], false),
     ];
     for (name, text, zone, expected) in cases {
-        assert_eq!(typed_as_one(text.as_str(), zone), expected, "{name}");
+        assert_eq!(typed_as_one(&text, zone), expected, "{name}");
     }
 }

@@ -125,12 +125,7 @@ fn a_registry_record_with_the_same_file_stat_is_parsed_once_and_its_process_chec
     let later = || asb_core::js::now_ms() as f64 + 2_100.0;
     let io = RegistryIo { now_ms: &later, ..RegistryIo::system() };
     let names = || -> Vec<String> {
-        registry
-            .read_live(&[&folder], false, &io)
-            .unwrap()
-            .into_iter()
-            .map(|record| record.name.to_string_lossy())
-            .collect()
+        registry.read_live(&[&folder], false, &io).unwrap().into_iter().map(|record| record.name.clone()).collect()
     };
     assert_eq!(names(), ["made-up-a"]);
     assert_eq!(names(), ["made-up-a"]);

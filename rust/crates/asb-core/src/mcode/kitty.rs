@@ -11,12 +11,11 @@ use regex::Regex;
 use super::live::{is_mcode_session_id, read_mcode_ask_at_ms};
 use crate::agy::records::{AgyRecord, AgyState, read_agy_record};
 use crate::agy::request::{
-    AnswerItem, Approval, Decision, DisplayItem, KeyOutcome, Question, compact_includes, compact_units, position_of,
-    screen_text, trim_end, trim_start,
+    AnswerItem, Approval, Decision, DisplayItem, KeyOutcome, Question, compact, compact_includes, trim_end, trim_start,
 };
 use crate::agy::screen::{KittyTools, KittyWindow, pattern};
 use crate::focus::KittyTarget;
-use crate::js::{self, Units};
+use crate::js;
 use crate::kitty_paste::typed_as_one;
 use crate::platform::Platform;
 use crate::process::RunError;
@@ -57,8 +56,8 @@ impl Frame {
     }
 
     /// The title ends with exactly this tool label: ` Bash ─╮` of `Mcp x Bash` is another tool.
-    fn is_of_tool(&self, tool: &Units) -> bool {
-        trim_end(&self.title).ends_with(&format!("─ {} ─╮", screen_text(&mcode_tool_label(tool))))
+    fn is_of_tool(&self, tool: &str) -> bool {
+        trim_end(&self.title).ends_with(&format!("─ {} ─╮", mcode_tool_label(tool)))
     }
 }
 
@@ -75,7 +74,7 @@ pub enum AskView {
     List(BTreeSet<usize>),
     /// The text field of Other: the compacted text after the question, and the field rows without the `›` marker, so that a folded paste
     /// (`[paste #1 +24 lines]`) can be checked.
-    Text { typed: Units, lines: Vec<String> },
+    Text { typed: String, lines: Vec<String> },
 }
 
 /// An option row: its mark (a multiple choice), its digit, and the text after it.
@@ -117,9 +116,8 @@ pub fn mcode_ask_view(screen: &str, questions: &[Question], index: usize) -> Opt
 }
 
 /// In the text field mode the body shows the typed text after the question.
-fn text_view(body: &[String], asked: &Units) -> Option<AskView> {
-    let (text, asked_units) = (compact_units(&Units::from(body.concat().as_str())), compact_units(asked));
-    let typed = Units::from(text[position_of(&text, &asked_units)? + asked_units.len()..].to_vec());
+fn text_view(body: &[String], asked: &str) -> Option<AskView> {
+    let typed = compact(&body.concat()).split_once(&compact(asked))?.1.to_owned();
     let asked_rows = (1..=body.len()).find(|rows| compact_includes(&body[..*rows].concat(), asked)).unwrap_or(0);
     let field = body[asked_rows..].iter().map(|line| line.trim_start_matches([' ', '│', '┃', '>', '›', '❯']));
     Some(AskView::Text { typed, lines: field.filter(|line| !line.is_empty()).map(str::to_owned).collect() })
@@ -132,7 +130,7 @@ fn list_view(frame: &Frame, question: &Question, first: usize) -> Option<AskView
     for (index, label) in question.options.iter().enumerate() {
         let found = next + frame.body[next..].iter().position(row)?;
         let (marked, digit, text) = option_row(&frame.body[found], question.multi_select)?;
-        let rest = text.strip_prefix(&screen_text(label))?;
+        let rest = text.strip_prefix(label.as_str())?;
         if digit != index + 1 || !(rest.is_empty() || rest.starts_with("  ")) {
             return None;
         }
@@ -157,30 +155,13 @@ fn list_view(frame: &Frame, question: &Question, first: usize) -> Option<AskView
 }
 
 /// The mcode tool label of the approval title: `-` and `_` become spaces, then the first letter is upper case (`$K`).
-pub fn mcode_tool_label(name: &Units) -> Units {
-    static LOWER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{Ll}").expect("a constant pattern"));
-    let is_mark = |unit: u16| unit == u16::from(b'-') || unit == u16::from(b'_');
-    let mut units = Vec::new();
-    let mut after_mark = false;
-    for &unit in name.as_slice() {
-        if !is_mark(unit) {
-            units.push(unit);
-        } else if !after_mark {
-            units.push(u16::from(b' '));
-        }
-        after_mark = is_mark(unit);
-    }
-    let text = Units::from(units).trim();
-    let units = text.as_slice();
-    if units.is_empty() {
-        return Units::from("Unknown");
-    }
-    match char::decode_utf16(units.iter().copied()).next() {
-        Some(Ok(first)) if LOWER.is_match(first.encode_utf8(&mut [0; 4])) => {
-            let upper = first.to_uppercase().flat_map(|char| char.encode_utf16(&mut [0; 2]).to_vec());
-            Units::from(upper.chain(units[first.len_utf16()..].iter().copied()).collect::<Vec<_>>())
-        }
-        _ => text,
+pub fn mcode_tool_label(name: &str) -> String {
+    static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new("[-_]+").expect("a constant pattern"));
+    let text = MARKS.replace_all(name, " ");
+    let mut chars = js::trim(&text).chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => "Unknown".to_owned(),
     }
 }
 
@@ -239,7 +220,7 @@ fn dialog_text(rows: &[String], is_file: bool) -> Option<(String, bool)> {
 fn text_shown(rows: &[String], item: Option<&DisplayItem>) -> bool {
     let Some(item) = item else { return true };
     let shown = || {
-        let want = mcode_squeeze(&screen_text(&item.text));
+        let want = mcode_squeeze(&item.text);
         if want.is_empty() {
             return Some(true);
         }
@@ -256,7 +237,7 @@ const APPROVAL: &str = "◆ Approval required";
 /// The approval list of this tool and this Command or File text: the `◆ Approval required` title with exactly the tool label, the text in the
 /// body above the rows, the last rows `1 Allow…`, an optional `2 Always allow…`, and the Deny row with the next number, and `Esc deny` in the
 /// footer. The result tells if the list has the `2 Always allow…` row.
-pub fn mcode_approval_view(screen: &str, tool: &Units, item: Option<&DisplayItem>) -> Option<bool> {
+pub fn mcode_approval_view(screen: &str, tool: &str, item: Option<&DisplayItem>) -> Option<bool> {
     let Frame { body, footer, .. } = Frame::last(screen, APPROVAL).filter(|frame| frame.is_of_tool(tool))?;
     if !footer.contains("Esc deny") {
         return None;
@@ -269,7 +250,7 @@ pub fn mcode_approval_view(screen: &str, tool: &Units, item: Option<&DisplayItem
 }
 
 /// The confirm step of `2 Always allow` for this tool: `◆ Save permission rule`, `Always allow matching actions?`, `Enter save…`.
-pub fn mcode_save_rule_view(screen: &str, tool: &Units) -> bool {
+pub fn mcode_save_rule_view(screen: &str, tool: &str) -> bool {
     Frame::last(screen, "◆ Save permission rule").is_some_and(|frame| {
         frame.is_of_tool(tool)
             && frame.body.iter().any(|line| js::trim(line) == "Always allow matching actions?")
@@ -290,22 +271,21 @@ pub fn mcode_target(records_dir: &str, id: &str, tools: &KittyTools) -> Option<(
 }
 
 /// mcode reads an Other text that is an option number, label, or a comma list of them as those options (`Z3`): such a text is refused.
-fn is_other_text(value: &Units, question: &Question) -> bool {
-    let text = screen_text(value);
-    if js::trim(&text).is_empty() || value.len() > MAX_OTHER || text.chars().any(char::is_control) {
+fn is_other_text(text: &str, question: &Question) -> bool {
+    if js::trim(text).is_empty() || js::utf16_len(text) > MAX_OTHER || text.chars().any(char::is_control) {
         return false;
     }
     let count = question.options.len() as f64;
     let is_option = |part: &str| {
         let number = js::parse_number(part);
         let lower = part.to_lowercase();
-        let is_label = |label| js::trim(&screen_text(label)).to_lowercase() == lower;
+        let is_label = |label: &String| js::trim(label).to_lowercase() == lower;
         (number.fract() == 0.0 && (1.0..=count).contains(&number)) || question.options.iter().any(is_label)
     };
     if question.multi_select {
         !text.split([',', '，', '、']).map(js::trim).filter(|part| !part.is_empty()).all(is_option)
     } else {
-        !is_option(js::trim(&text))
+        !is_option(js::trim(text))
     }
 }
 
@@ -419,13 +399,13 @@ fn type_step(
         if !matches!(mcode_ask_view(&keys.settled_screen()?, questions, index), Some(AskView::Text { .. })) {
             return Ok(false);
         }
-        keys.paste(&other.to_string_lossy())?;
+        keys.paste(other)?;
         let Some(AskView::Text { typed, lines }) = mcode_ask_view(&keys.settled_screen()?, questions, index) else {
             return Ok(false);
         };
-        let shown = position_of(typed.as_slice(), &compact_units(other)).is_some();
+        let shown = typed.contains(&compact(other));
         let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-        if !shown && !typed_as_one(other.clone(), &lines) {
+        if !shown && !typed_as_one(other, &lines) {
             return Ok(false);
         }
         return keys.press("enter").map(|()| true);
@@ -479,7 +459,7 @@ pub(super) fn waits_for_decision(record: &AgyRecord, request_at_ms: Option<f64>)
 
 fn type_decision(
     keys: &mut Keys,
-    tool: &Units,
+    tool: &str,
     item: Option<&DisplayItem>,
     decision: Decision,
 ) -> Result<KeyOutcome, RunError> {

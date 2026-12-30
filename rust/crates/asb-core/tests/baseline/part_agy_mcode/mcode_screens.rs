@@ -62,7 +62,7 @@ pub fn ask_panel(questions: &[Question], index: usize, ask: Ask) -> String {
     } else {
         body.push("Fruit".to_owned());
     }
-    body.push(question.question.to_string_lossy());
+    body.push(question.question.clone());
     if ask.countdown {
         body.push("◷ Auto-continue in 0:42 with the recommended option".to_owned());
     }
@@ -74,7 +74,7 @@ pub fn ask_panel(questions: &[Question], index: usize, ask: Ask) -> String {
         format!("Type your answer · Enter {enter} · Esc back")
     } else {
         for (at, label) in question.options.iter().enumerate() {
-            let (first, label) = (at == 0, label.to_string_lossy());
+            let first = at == 0;
             let mark = if ask.marks.contains(&(at + 1)) { "●" } else { "○" };
             body.push(if question.multi_select {
                 format!("{} {mark} {}  {label}", if first { "→" } else { " " }, at + 1)

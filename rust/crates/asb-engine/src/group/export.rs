@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::limits::MAX_MEMBER_REPLY_BYTES;
 use asb_core::local_http::exact_keys;
 use asb_core::machine_group::Own;
@@ -348,8 +348,7 @@ pub struct MemberSessions {
 }
 
 fn questions_json(value: &Value) -> Option<Value> {
-    let questions = checked_questions(&Lossless::from(value["questions"].clone()))?;
-    Some(questions.iter().map(|question| question.to_json().to_value()).collect())
+    Some(json!(checked_questions(&value["questions"])?))
 }
 
 /// The next-step card of a member row: the same fields as a local card, strict. A bad field drops only the card.
@@ -374,8 +373,8 @@ fn checked_phone_request(value: &Value) -> Option<Value> {
     match value["kind"].as_str()? {
         "question" => Some(json!({ "kind": "question", "requestId": id, "questions": questions_json(value)? })),
         "approval" => {
-            let approval = checked_approval(&Lossless::from(value["approval"].clone()))?;
-            Some(json!({ "kind": "approval", "requestId": id, "approval": approval.to_json().to_value() }))
+            let approval = checked_approval(&value["approval"])?;
+            Some(json!({ "kind": "approval", "requestId": id, "approval": approval }))
         }
         // The request ID of a card must be the next-step ID of a card, not any 32 hexadecimal characters.
         "next-step" => checked_next_step(value, id),

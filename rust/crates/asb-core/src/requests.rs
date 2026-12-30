@@ -1,12 +1,14 @@
 //! The questions and approvals that an agent holds for the phone, with the checks of their values. The store of the open
-//! ones is `asb_engine::questions`. The texts keep a lone surrogate: the answer of a phone must have the same label (C-13).
+//! ones is `asb_engine::questions`.
 
 use std::collections::HashSet;
 
-use indexmap::IndexMap;
+use serde::Serialize;
+use serde_json::{Map, Value};
 
 use crate::agy::request::{self, AnswerItem, Decision};
-use crate::js::{Lossless, Units};
+use crate::js;
+use crate::local_http::exact_keys;
 
 /// The longest held wait of a client.
 pub const MAX_WAIT_MS: i64 = 25_000;
@@ -42,84 +44,70 @@ impl RequestKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PhoneOption {
-    pub label: Units,
-    pub description: Option<Units>,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PhoneQuestion {
-    pub question: Units,
-    pub header: Option<Units>,
+    pub question: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
     pub options: Vec<PhoneOption>,
     pub multi_select: bool,
     /// `false`: the question takes no text of the user.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_other: Option<bool>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ApprovalKind {
     Tool,
     Plan,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PhoneDisplay {
-    pub label: Units,
-    pub text: Units,
+    pub label: String,
+    pub text: String,
     pub mono: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PhoneApproval {
     pub kind: ApprovalKind,
-    pub title: Units,
+    pub title: String,
     pub display: Vec<PhoneDisplay>,
     /// A deny can have a note.
     pub note: bool,
     /// The app's own allow button when it is not "Allow once" (mcode only).
-    pub allow_label: Option<Units>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_label: Option<String>,
     /// A second, always-allow choice for a supporting agent (OpenCode, or an agy shell command).
-    pub allow_always_label: Option<Units>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_always_label: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PhoneDecision {
     pub decision: Decision,
-    pub note: Option<Units>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PhoneAnswers {
     /// The legacy text-to-answer map for Claude. It joins labels and Other with `, `. Two equal questions have one entry, with the last answer.
-    answers: IndexMap<Units, Units>,
+    answers: Map<String, Value>,
     /// The checked items in question order.
+    #[serde(rename = "answerItems")]
     pub items: Vec<AnswerItem>,
-}
-
-/// A JSON object without the entries that are `undefined`.
-fn object<const N: usize>(entries: [(&str, Option<Lossless>); N]) -> Lossless {
-    Lossless::Object(entries.into_iter().filter_map(|(key, value)| Some((key.into(), value?))).collect())
-}
-
-fn text(units: &Units) -> Option<Lossless> {
-    Some(Lossless::String(units.clone()))
-}
-
-impl PhoneQuestion {
-    pub fn to_json(&self) -> Lossless {
-        let option = |option: &PhoneOption| {
-            object([("label", text(&option.label)), ("description", option.description.as_ref().and_then(text))])
-        };
-        object([
-            ("question", text(&self.question)),
-            ("header", self.header.as_ref().and_then(text)),
-            ("options", Some(Lossless::Array(self.options.iter().map(option).collect()))),
-            ("multiSelect", Some(Lossless::Bool(self.multi_select))),
-            ("allowOther", self.allow_other.map(Lossless::Bool)),
-        ])
-    }
 }
 
 /// For the keys that ASB types into the app.
@@ -133,61 +121,11 @@ impl From<&PhoneQuestion> for request::Question {
     }
 }
 
-impl PhoneApproval {
-    pub fn to_json(&self) -> Lossless {
-        let item = |item: &PhoneDisplay| {
-            object([
-                ("label", text(&item.label)),
-                ("text", text(&item.text)),
-                ("mono", Some(Lossless::Bool(item.mono))),
-            ])
-        };
-        let kind = match self.kind {
-            ApprovalKind::Tool => "tool",
-            ApprovalKind::Plan => "plan",
-        };
-        object([
-            ("kind", text(&kind.into())),
-            ("title", text(&self.title)),
-            ("display", Some(Lossless::Array(self.display.iter().map(item).collect()))),
-            ("note", Some(Lossless::Bool(self.note))),
-            ("allowLabel", self.allow_label.as_ref().and_then(text)),
-            ("allowAlwaysLabel", self.allow_always_label.as_ref().and_then(text)),
-        ])
-    }
-}
-
 /// For the keys that ASB types into the app.
 impl From<&PhoneApproval> for request::Approval {
     fn from(approval: &PhoneApproval) -> Self {
-        let item =
-            |item: &PhoneDisplay| request::DisplayItem { label: item.label.to_string_lossy(), text: item.text.clone() };
-        Self { title: approval.title.to_string_lossy(), display: approval.display.iter().map(item).collect() }
-    }
-}
-
-impl PhoneDecision {
-    pub fn to_json(&self) -> Lossless {
-        let decision = match self.decision {
-            Decision::Allow => "allow",
-            Decision::AllowAlways => "allow_always",
-            Decision::Deny => "deny",
-        };
-        object([("decision", text(&decision.into())), ("note", self.note.as_ref().and_then(text))])
-    }
-}
-
-impl PhoneAnswers {
-    pub fn to_json(&self) -> Lossless {
-        let answers = self.answers.iter().map(|(question, answer)| (question.clone(), Lossless::from(answer.clone())));
-        let item = |item: &AnswerItem| {
-            let selected = item.selected.iter().cloned().map(Lossless::from).collect();
-            object([("selected", Some(Lossless::Array(selected))), ("other", item.other.as_ref().and_then(text))])
-        };
-        object([
-            ("answers", Some(Lossless::Object(answers.collect()))),
-            ("answerItems", Some(Lossless::Array(self.items.iter().map(item).collect()))),
-        ])
+        let item = |item: &PhoneDisplay| request::DisplayItem { label: item.label.clone(), text: item.text.clone() };
+        Self { title: approval.title.clone(), display: approval.display.iter().map(item).collect() }
     }
 }
 
@@ -199,45 +137,28 @@ enum Lines {
 }
 
 /// The text of a value whose size in UTF-16 units is in the limits, without the control characters U+0000 to U+001F and U+007F.
-fn checked_text(value: Option<&Lossless>, min: usize, max: usize, lines: Lines) -> Option<Units> {
-    let Some(Lossless::String(units)) = value else { return None };
-    let is_control = |unit: &u16| match unit {
-        0x09 | 0x0a => lines == Lines::One,
-        _ => *unit < 0x20 || *unit == 0x7f,
+fn checked_text(value: Option<&Value>, min: usize, max: usize, lines: Lines) -> Option<String> {
+    let text = value?.as_str()?;
+    let is_control = |char: char| match char {
+        '\t' | '\n' => lines == Lines::One,
+        _ => char.is_ascii_control(),
     };
-    let is_good = (min..=max).contains(&units.len()) && !units.as_slice().iter().any(is_control);
-    is_good.then(|| units.clone())
+    ((min..=max).contains(&js::utf16_len(text)) && !text.contains(is_control)).then(|| text.to_owned())
 }
 
 /// `None` for a value that is there and not good; `Some(None)` for a value that is not there.
-fn optional<T>(value: Option<&Lossless>, check: impl FnOnce(&Lossless) -> Option<T>) -> Option<Option<T>> {
+fn optional<T>(value: Option<&Value>, check: impl FnOnce(&Value) -> Option<T>) -> Option<Option<T>> {
     value.map_or(Some(None), |value| check(value).map(Some))
 }
 
-fn flag(value: &Lossless) -> Option<bool> {
-    if let Lossless::Bool(value) = value { Some(*value) } else { None }
-}
-
-fn items(value: &Lossless) -> Option<&[Lossless]> {
-    if let Lossless::Array(items) = value { Some(items) } else { None }
-}
-
-/// The value is an object with each of these keys, some of the `optional` ones, and no other.
-fn has_keys(value: &Lossless, needed: &[&str], optional: &[&str]) -> bool {
-    let Lossless::Object(entries) = value else { return false };
-    let count = needed.iter().filter(|key| value.get(key).is_some()).count();
-    let known = count + optional.iter().filter(|key| value.get(key).is_some()).count();
-    count == needed.len() && known == entries.len()
-}
-
 /// A copy with only the known keys, or `None` when a value is outside the limits.
-pub fn checked_questions(questions: &Lossless) -> Option<Vec<PhoneQuestion>> {
-    let questions = items(questions).filter(|questions| (1..=4).contains(&questions.len()))?;
+pub fn checked_questions(questions: &Value) -> Option<Vec<PhoneQuestion>> {
+    let questions = questions.as_array().filter(|questions| (1..=4).contains(&questions.len()))?;
     questions.iter().map(checked_question).collect()
 }
 
-fn checked_question(item: &Lossless) -> Option<PhoneQuestion> {
-    let list = items(item.get("options")?).filter(|options| (1..=8).contains(&options.len()))?;
+fn checked_question(item: &Value) -> Option<PhoneQuestion> {
+    let list = item.get("options")?.as_array().filter(|options| (1..=8).contains(&options.len()))?;
     let mut options: Vec<PhoneOption> = Vec::with_capacity(list.len());
     for option in list {
         let label = checked_text(option.get("label"), 1, 200, Lines::One)?;
@@ -252,52 +173,51 @@ fn checked_question(item: &Lossless) -> Option<PhoneQuestion> {
         question: checked_text(item.get("question"), 1, 2_000, Lines::Many)?,
         header: optional(item.get("header"), |value| checked_text(Some(value), 0, 100, Lines::One))?,
         options,
-        multi_select: optional(item.get("multiSelect"), flag)?.unwrap_or(false),
-        allow_other: optional(item.get("allowOther"), flag)?,
+        multi_select: optional(item.get("multiSelect"), Value::as_bool)?.unwrap_or(false),
+        allow_other: optional(item.get("allowOther"), Value::as_bool)?,
     })
 }
 
 /// A copy of an approval (`{ kind, title, display, note, allowLabel?, allowAlwaysLabel? }`, exact keys), or `None` outside the limits.
-pub fn checked_approval(approval: &Lossless) -> Option<PhoneApproval> {
-    if !has_keys(approval, &["display", "kind", "note", "title"], &["allowLabel", "allowAlwaysLabel"]) {
+pub fn checked_approval(approval: &Value) -> Option<PhoneApproval> {
+    if !exact_keys(approval, &["display", "kind", "note", "title"], &["allowLabel", "allowAlwaysLabel"]) {
         return None;
     }
-    let button = |value: &Lossless| checked_text(Some(value), 1, 64, Lines::One).filter(|label| label.trim() == *label);
-    let kind = match approval.get("kind")? {
-        Lossless::String(kind) if *kind == Units::from("tool") => ApprovalKind::Tool,
-        Lossless::String(kind) if *kind == Units::from("plan") => ApprovalKind::Plan,
+    let button = |value: &Value| checked_text(Some(value), 1, 64, Lines::One).filter(|label| js::trim(label) == label);
+    let kind = match approval.get("kind")?.as_str()? {
+        "tool" => ApprovalKind::Tool,
+        "plan" => ApprovalKind::Plan,
         _ => return None,
     };
-    let list = items(approval.get("display")?).filter(|display| display.len() <= 8)?;
+    let list = approval.get("display")?.as_array().filter(|display| display.len() <= 8)?;
     let mut display: Vec<PhoneDisplay> = Vec::with_capacity(list.len());
     for item in list {
-        if !has_keys(item, &["label", "mono", "text"], &[]) {
+        if !exact_keys(item, &["label", "mono", "text"], &[]) {
             return None;
         }
         let label = checked_text(item.get("label"), 1, 40, Lines::One)?;
         let text = checked_text(item.get("text"), 0, MAX_DISPLAY_TEXT, Lines::Many)?;
-        display.push(PhoneDisplay { label, text, mono: flag(item.get("mono")?)? });
+        display.push(PhoneDisplay { label, text, mono: item.get("mono")?.as_bool()? });
     }
-    if display.iter().map(|item| item.text.len()).sum::<usize>() > MAX_DISPLAY {
+    if display.iter().map(|item| js::utf16_len(&item.text)).sum::<usize>() > MAX_DISPLAY {
         return None;
     }
     Some(PhoneApproval {
         kind,
         title: checked_text(approval.get("title"), 1, 300, Lines::One)?,
         display,
-        note: flag(approval.get("note")?)?,
+        note: approval.get("note")?.as_bool()?,
         allow_label: optional(approval.get("allowLabel"), button)?,
         allow_always_label: optional(approval.get("allowAlwaysLabel"), button)?,
     })
 }
 
 /// A phone decision on an approval (`{ decision, note? }`, exact keys). A note goes only with a deny of an approval that takes one.
-pub fn checked_decision(approval: &PhoneApproval, value: &Lossless) -> Option<PhoneDecision> {
-    if !has_keys(value, &["decision"], &["note"]) {
+pub fn checked_decision(approval: &PhoneApproval, value: &Value) -> Option<PhoneDecision> {
+    if !exact_keys(value, &["decision"], &["note"]) {
         return None;
     }
-    let Some(Lossless::String(name)) = value.get("decision") else { return None };
-    let decision = match name.to_string_lossy().as_str() {
+    let decision = match value.get("decision")?.as_str()? {
         // The baseline drops a note here, and does not refuse it.
         "allow_always" => {
             return approval
@@ -317,29 +237,29 @@ pub fn checked_decision(approval: &PhoneApproval, value: &Lossless) -> Option<Ph
 }
 
 /// The answers of a phone (`[{ selected, other? }]`), one for each question.
-pub fn answers_for(questions: &[PhoneQuestion], answers: &Lossless) -> Option<PhoneAnswers> {
-    let list = items(answers).filter(|items| items.len() == questions.len())?;
-    let mut result = PhoneAnswers { answers: IndexMap::new(), items: Vec::with_capacity(list.len()) };
+pub fn answers_for(questions: &[PhoneQuestion], answers: &Value) -> Option<PhoneAnswers> {
+    let list = answers.as_array().filter(|items| items.len() == questions.len())?;
+    let mut result = PhoneAnswers { answers: Map::new(), items: Vec::with_capacity(list.len()) };
     for (question, item) in questions.iter().zip(list) {
         let item = answer_for(question, item)?;
-        let parts: Vec<&[u16]> = item.selected.iter().chain(&item.other).map(Units::as_slice).collect();
-        result.answers.insert(question.question.clone(), parts.join(Units::from(", ").as_slice()).into());
+        let parts: Vec<&str> = item.selected.iter().chain(&item.other).map(String::as_str).collect();
+        result.answers.insert(question.question.clone(), parts.join(", ").into());
         result.items.push(item);
     }
     Some(result)
 }
 
-fn answer_for(question: &PhoneQuestion, item: &Lossless) -> Option<AnswerItem> {
-    if !has_keys(item, &["selected"], &["other"]) {
+fn answer_for(question: &PhoneQuestion, item: &Value) -> Option<AnswerItem> {
+    if !exact_keys(item, &["selected"], &["other"]) {
         return None;
     }
     let mut selected = Vec::new();
-    for label in items(item.get("selected")?)? {
-        let Lossless::String(label) = label else { return None };
-        if !question.options.iter().any(|option| option.label == *label) {
+    for label in item.get("selected")?.as_array()? {
+        let label = label.as_str()?;
+        if !question.options.iter().any(|option| option.label == label) {
             return None;
         }
-        selected.push(label.clone());
+        selected.push(label.to_owned());
     }
     if selected.iter().collect::<HashSet<_>>().len() != selected.len() {
         return None;

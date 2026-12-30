@@ -8,12 +8,9 @@ use std::time::Duration;
 use regex::Regex;
 
 use super::records::{AgyRecord, AgyState, read_agy_record};
-use super::request::{
-    AnswerItem, Approval, Decision, KeyOutcome, Question, compact, compact_includes, compact_units, position_of,
-    screen_text, trim_end,
-};
+use super::request::{AnswerItem, Approval, Decision, KeyOutcome, Question, compact, compact_includes, trim_end};
 use crate::focus::KittyTarget;
-use crate::js::{self, Units};
+use crate::js;
 use crate::kitty_paste::typed_as_one;
 use crate::path;
 use crate::platform::{Env, Platform, env_text};
@@ -160,8 +157,7 @@ fn form_lines(form: &str) -> Vec<&str> {
 
 fn valid_agy_other(item: &AnswerItem) -> bool {
     item.other.as_ref().is_none_or(|text| {
-        (1..=MAX_AGY_OTHER_CHARS).contains(&text.len())
-            && !text.to_string_lossy().chars().any(|char| char.is_ascii_control())
+        (1..=MAX_AGY_OTHER_CHARS).contains(&js::utf16_len(text)) && !text.contains(|char: char| char.is_ascii_control())
     })
 }
 
@@ -235,18 +231,16 @@ impl AgyForm<'_> {
 
     /// The form shows the start of this question, then its options and the Write-in row in their order.
     fn shows(&self, form: &str, number: usize, question: &Question) -> bool {
-        // The cut can be in the middle of an emoji, so the compare is by UTF-16 units.
-        let text = compact_units(&question.question);
-        let start = &text[..text.len().min(60)];
-        let shown: Vec<u16> = compact(form).encode_utf16().collect();
-        let header: Vec<u16> = compact(&self.header(number)).encode_utf16().collect();
-        if start.is_empty() || !shown.strip_prefix(header.as_slice()).is_some_and(|rest| rest.starts_with(start)) {
+        let text = compact(&question.question);
+        let start = js::utf16_slice(&text, 0, Some(60));
+        let (shown, header) = (compact(form), compact(&self.header(number)));
+        if start.is_empty() || !shown.strip_prefix(&header).is_some_and(|rest| rest.starts_with(start)) {
             return false;
         }
         let lines = form_lines(form);
         let mut rest = lines.iter();
         let options_shown = question.options.iter().enumerate().all(|(index, label)| {
-            let (digit, label) = (index + 1, screen_text(label));
+            let digit = index + 1;
             if question.multi_select {
                 let (open, marked) = (format!("{digit}. [ ] {label}"), format!("{digit}. [x] {label}"));
                 rest.any(|line| *line == open || *line == marked)
@@ -279,7 +273,7 @@ impl AgyForm<'_> {
             }
             self.window.type_keys(&digit.to_string())?;
             let after = self.settled_screen()?;
-            let marked = format!("{digit}. [x] {}", screen_text(label));
+            let marked = format!("{digit}. [x] {label}");
             let form = after.rfind(&self.header(number)).map(|start| form_lines(&after[start..]));
             if !form.is_some_and(|lines| lines.contains(&marked.as_str())) {
                 return Ok(false);
@@ -291,13 +285,13 @@ impl AgyForm<'_> {
         }
     }
 
-    fn write_in(&self, text: &Units, digit: usize) -> Result<bool, RunError> {
+    fn write_in(&self, text: &str, digit: usize) -> Result<bool, RunError> {
         const FIELD: &str = "Your answer:";
         self.window.type_keys(&digit.to_string())?;
         if !self.settled_screen()?.contains(FIELD) {
             return Ok(false);
         }
-        self.window.call("send-text", &["--bracketed-paste=enable", "--", &text.to_string_lossy()], None)?;
+        self.window.call("send-text", &["--bracketed-paste=enable", "--", text], None)?;
         let typed = self.settled_screen()?;
         // agy can fold the paste into `[Pasted text #1 N chars]`: check the rows after the last `Your answer:` too. Without that text, the
         // baseline cuts after 11 characters.
@@ -310,7 +304,7 @@ impl AgyForm<'_> {
             .map(|line| trim_end(line.trim_start_matches([' ', '│', '┃', '>', '›', '❯'])))
             .filter(|line| !line.is_empty())
             .collect();
-        if !compact_includes(&typed, text) && !typed_as_one(text.clone(), &rows) {
+        if !compact_includes(&typed, text) && !typed_as_one(text, &rows) {
             return Ok(false);
         }
         self.window.press("enter")?;
@@ -386,9 +380,9 @@ fn is_yes_row(line: &str) -> bool {
     YES.is_match(line)
 }
 
-fn command_prompt(lines: &[&str], command: &Units) -> Option<usize> {
-    let command_units = compact_units(command);
-    if command_units.is_empty() {
+fn command_prompt(lines: &[&str], command: &str) -> Option<usize> {
+    let command = compact(command);
+    if command.is_empty() {
         return None;
     }
     let first = lines.iter().rposition(|line| js::trim(line) == "Requesting permission for:")? + 1;
@@ -398,17 +392,13 @@ fn command_prompt(lines: &[&str], command: &Units) -> Option<usize> {
     if shown.is_empty() {
         return None;
     }
-    // agy can show more than the card command (`rtk ls` for `ls`): its last 40 UTF-16 units decide, and the cut can be in the middle of an
-    // emoji.
-    let tail = &command_units[command_units.len().saturating_sub(40)..];
-    let shown: Vec<u16> = shown.encode_utf16().collect();
-    (position_of(&shown, tail).is_some() || position_of(&command_units, &shown).is_some()).then_some(end)
+    // agy can show more than the card command (`rtk ls` for `ls`): its last 40 UTF-16 units decide.
+    (shown.contains(js::utf16_slice(&command, -40, None)) || command.contains(&shown)).then_some(end)
 }
 
-fn file_prompt(lines: &[&str], question: &str, file_path: &Units) -> Option<usize> {
-    let file_path = screen_text(file_path);
+fn file_prompt(lines: &[&str], question: &str, file_path: &str) -> Option<usize> {
     let prompt = lines.iter().rposition(|line| js::trim(line) == question)?;
-    let named = |line: &&str| file_line_matches(line, &file_path);
+    let named = |line: &&str| file_line_matches(line, file_path);
     (!file_path.is_empty() && lines[prompt.saturating_sub(30)..prompt].iter().any(named)).then_some(prompt)
 }
 

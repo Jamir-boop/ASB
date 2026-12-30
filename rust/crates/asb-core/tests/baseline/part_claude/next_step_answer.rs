@@ -22,7 +22,7 @@ fn card(records: &Value, is_on: bool) -> (Option<Value>, String) {
     let signals = reader.parse_signals(&jsonl(records));
     let text = format!("{signals:?}");
     let thread = Thread { cli_session_id: CLI.into(), pending_tools: signals.pending_tools, ..Thread::default() };
-    (reader.next_step_question(&thread).map(|question| question.to_json().to_value()), text)
+    (reader.next_step_question(&thread).map(|question| question.to_json()), text)
 }
 
 #[test]
@@ -68,10 +68,9 @@ fn a_wrap_up_with_no_ask_gives_no_card_a_later_user_turn_clears_it_and_the_ask_a
     assert_eq!(question(ASK, json!([])).unwrap()["questions"][0]["options"], json!([]));
 }
 
-/// No baseline test has this: the ask keeps a lone surrogate, and a label has U+FFFD in its place, so two labels can become one. The phone sends
-/// U+FFFD back, and an answer must have the same label.
+/// Two labels that differ only in half an emoji become one.
 #[test]
-fn a_next_step_question_keeps_the_lone_surrogate_of_its_ask_and_not_of_its_labels() {
+fn a_next_step_question_has_a_replacement_character_for_half_an_emoji() {
     let reader = ClaudeReader::default();
     reader.use_question_text(true);
     let actions = json!([{ "label": "ONE" }, { "label": "TWO" }, { "label": "ONE" }, { "label": "ONE", "action": 1 }, { "label": "x" }]);
@@ -79,11 +78,11 @@ fn a_next_step_question_keeps_the_lone_surrogate_of_its_ask_and_not_of_its_label
     let text = text.replace("ASK", r"\ud83d").replace("ONE", r"x\ud83d").replace("TWO", r"x\ud83e");
     let signals = reader.parse_signals(&text);
     let thread = Thread { cli_session_id: CLI.into(), pending_tools: signals.pending_tools, ..Thread::default() };
-    let ask = format!(r#""\ud83d{}""#, "x".repeat(WRAP_UP_ASK_CHARS - 1));
+    let ask = format!("\"\u{fffd}{}\"", "x".repeat(WRAP_UP_ASK_CHARS - 1));
     let option = |label: &str| format!(r#"{{"label":"{label}","description":""}}"#);
     let options = format!("[{},{}]", option("x\u{fffd}"), option("x"));
     let wanted = format!(
         r#"{{"requestId":"{REQUEST_ID}","kind":"next-step","appActions":["x�"],"ask":{ask},"questions":[{{"question":{ask},"header":"","options":{options},"multiSelect":false,"allowOther":true}}]}}"#
     );
-    assert_eq!(js::stringify_lossless(&reader.next_step_question(&thread).unwrap().to_json()), wanted);
+    assert_eq!(js::stringify(&reader.next_step_question(&thread).unwrap().to_json()), wanted);
 }

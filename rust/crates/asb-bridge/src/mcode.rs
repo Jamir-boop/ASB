@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use asb_core::agy::records::{AgyRecord, AgyState};
 use asb_core::focus::{ProcessIdentity, read_proc};
-use asb_core::js::{self, Units};
+use asb_core::js;
 use asb_core::mcode::console::{
     HELPER_TIMEOUT, HelperOutcome, mcode_message_input, run_console_helper, run_helper_program,
 };
@@ -118,7 +118,7 @@ pub fn default_console_input(bundle_path: &str, env: Env) -> ConsoleInputFn {
         let helper = helper.clone();
         let env = env.clone();
         Box::pin(async move {
-            let input = mcode_message_input(&record, &Units::from(text.as_str()));
+            let input = mcode_message_input(&record, &text);
             tokio::task::spawn_blocking(move || {
                 run_console_helper(
                     &input,

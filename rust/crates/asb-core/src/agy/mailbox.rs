@@ -7,10 +7,9 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::request::screen_text;
 use super::screen::pattern;
 use crate::data_cache::mtime_ms;
-use crate::js::{self, Lossless, Units};
+use crate::js;
 use crate::path;
 use crate::platform::{Env, Platform, env_text};
 use crate::process::random_uuid;
@@ -90,14 +89,14 @@ pub struct StopHook<'a> {
     pub continuation_active: bool,
 }
 
-pub fn take_agy_mailbox(hook: &StopHook, env: &Env) -> io::Result<Option<Units>> {
+pub fn take_agy_mailbox(hook: &StopHook, env: &Env) -> io::Result<Option<String>> {
     take_mailbox(hook, agy_mailbox_dir(env).as_deref(), is_uuid)
 }
 
 /// Takes the message for a session from `<dir>/<id>.msg`, writes its ID to `<id>.taken`, and gives its text. `is_id` is the format of a session
 /// ID; the message ID is always a Bridge input UUID. The rename is the claim: if the host withdrew first, the hook cannot read or continue the
 /// message.
-pub fn take_mailbox(hook: &StopHook, dir: Option<&str>, is_id: fn(&str) -> bool) -> io::Result<Option<Units>> {
+pub fn take_mailbox(hook: &StopHook, dir: Option<&str>, is_id: fn(&str) -> bool) -> io::Result<Option<String>> {
     let Some(dir) = dir.filter(|dir| is_id(hook.conversation_id) && private_agy_mailbox(dir)) else { return Ok(None) };
     let base = path::join(&[dir, &hook.conversation_id.to_lowercase()]);
     let guard = format!("{base}.continued");
@@ -130,17 +129,14 @@ pub fn take_mailbox(hook: &StopHook, dir: Option<&str>, is_id: fn(&str) -> bool)
 }
 
 /// The ID and the text of a claimed message; `None` for one that is not private, too old, or not safe.
-fn read_message(claim: &str) -> io::Result<Option<(String, Units)>> {
+fn read_message(claim: &str) -> io::Result<Option<(String, String)>> {
     let Some(file) = read_agy_mailbox_file(claim) else { return Ok(None) };
     if js::now_ms() as f64 - file.at_ms >= AGY_MAILBOX_TTL_MS {
         return Ok(None);
     }
-    let value = js::parse_lossless(&file.text).map_err(io::Error::other)?;
-    let (Some(Lossless::String(id)), Some(Lossless::String(text))) = (value.get("id"), value.get("text")) else {
-        return Ok(None);
-    };
-    let id = id.to_string_lossy();
-    Ok((is_uuid(&id) && safe_agy_text(&screen_text(text))).then(|| (id, text.clone())))
+    let value = js::parse(&file.text).map_err(io::Error::other)?;
+    let (Some(id), Some(text)) = (value["id"].as_str(), value["text"].as_str()) else { return Ok(None) };
+    Ok((is_uuid(id) && safe_agy_text(text)).then(|| (id.to_owned(), text.to_owned())))
 }
 
 /// An empty file that must not exist (flag `wx`).

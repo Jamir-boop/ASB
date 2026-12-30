@@ -162,7 +162,7 @@ fn permission_suggestions_add_allow_always_label() {
     let with =
         approval_of("Bash", json!({ "command": "ls" }), json!({ "permission_suggestions": suggestions })).unwrap();
     assert_eq!(with["allowAlwaysLabel"], "Always allow");
-    assert!(checked_approval(&with.into()).is_some());
+    assert!(checked_approval(&with).is_some());
     for extra in [json!({}), json!({ "permission_suggestions": [] }), json!({ "permission_suggestions": null })] {
         let without = approval_of("Bash", json!({ "command": "ls" }), extra).unwrap();
         assert_eq!(without.get("allowAlwaysLabel"), None);
@@ -178,6 +178,6 @@ fn the_engine_takes_each_approval_of_the_client() {
         ("WebFetch", json!({ "url": "https://example.com/x" })),
         ("ExitPlanMode", json!({ "plan": "p".repeat(MAX_DISPLAY_TEXT) })),
     ] {
-        assert!(checked_approval(&approval(tool, input).unwrap().into()).is_some(), "{tool}");
+        assert!(checked_approval(&approval(tool, input).unwrap()).is_some(), "{tool}");
     }
 }

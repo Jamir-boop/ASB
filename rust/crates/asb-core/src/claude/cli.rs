@@ -198,11 +198,10 @@ fn cli_thread(session: &CliSession, record: Option<&LiveRecord>, now_ms: f64) ->
     let signals = &root_signals.signals;
     let started_at_ms = record.map_or(0.0, |record| record.started_at);
     let cwd = record.and_then(|record| record.cwd.as_deref()).filter(|cwd| !cwd.is_empty()).unwrap_or(&signals.cwd);
-    // The name can have a lone surrogate, which a text of the row cannot.
-    let name = record.map(|record| record.name.to_string_lossy()).unwrap_or_default();
+    let name = record.map(|record| record.name.as_str()).unwrap_or_default();
     let fallback = format!("Claude Code session {}", js::utf16_slice(session_id, 0, Some(8)));
-    let titles = [&name, &signals.custom_title, &signals.agent_name, &fallback];
-    let title = titles.into_iter().find(|title| !title.is_empty()).map_or("", String::as_str);
+    let titles = [name, &signals.custom_title, &signals.agent_name, &fallback];
+    let title = titles.into_iter().find(|title| !title.is_empty()).unwrap_or_default();
     // A resume writes records with no turn, so the file time and the process start are only fallbacks.
     let updated_at_ms = [signals.latest_event_at_ms.unwrap_or(0.0), mtime_ms.max(started_at_ms), now_ms];
     let created_at_ms = [signals.oldest_event_at_ms.unwrap_or(0.0), started_at_ms, now_ms];

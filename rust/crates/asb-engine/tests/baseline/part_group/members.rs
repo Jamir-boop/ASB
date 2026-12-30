@@ -504,7 +504,7 @@ fn a_phone_pc_gets_the_open_requests_and_the_card_of_a_member_under_the_switches
             let mut own = board("b", &[claude(1, json!({})), claude(2, json!({}))]);
             if shows_card.get() {
                 for row in &mut own.threads {
-                    row.hidden.next_step = Some(card().into());
+                    row.hidden.next_step = Some(card());
                 }
                 // This session asks a real question.
                 own.threads[1].hidden.real_question = true;
@@ -542,8 +542,7 @@ fn a_phone_pc_gets_the_open_requests_and_the_card_of_a_member_under_the_switches
         let poll = async || home.timers.fire_all(&[2000, 5000]).await;
         let shown = |row_id: &str| -> Value {
             let board = server.scan();
-            let requests = &row(&board, row_id).hidden.member_requests;
-            requests.iter().map(|request| request.to_value()).collect()
+            json!(row(&board, row_id).hidden.member_requests)
         };
         let remote_id = member_row_id(1);
         for name in ["old-row", "bad-record"] {

@@ -109,7 +109,7 @@ impl PeerRows<'_> {
         row.hidden.member_phone_message = takes_phone_messages;
         if self.is_online {
             row.hidden.member_requests =
-                [&own.phone_request, &own.phone_question].into_iter().flatten().cloned().map(Into::into).collect();
+                [&own.phone_request, &own.phone_question].into_iter().flatten().cloned().collect();
         }
     }
 }

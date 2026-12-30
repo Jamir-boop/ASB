@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::opener::OpenError;
 use asb_core::platform::Platform;
 use asb_core::reader::LoadError;
@@ -120,7 +120,7 @@ pub(crate) fn row(fields: &Value) -> Row {
     let Some(hidden) = row.fields.shift_remove("hidden") else { return row };
     let to = &mut row.hidden;
     to.question_text = hidden["questionText"].as_str().map(str::to_owned);
-    to.next_step = hidden.get("nextStep").map(|card| card.clone().into());
+    to.next_step = hidden.get("nextStep").cloned();
     to.real_question = hidden["realQuestion"] == true;
     to.shared_cli = hidden["sharedCli"] == true;
     to.cli_session_ids =
@@ -136,8 +136,7 @@ pub(crate) fn row(fields: &Value) -> Row {
     to.offline_member = hidden["offlineMember"] == true;
     to.member_phone_chat = hidden["memberPhoneChat"] == true;
     to.member_phone_message = hidden["memberPhoneMessage"] == true;
-    let requests = hidden["memberRequests"].as_array().cloned().unwrap_or_default();
-    to.member_requests = requests.into_iter().map(Lossless::from).collect();
+    to.member_requests = hidden["memberRequests"].as_array().cloned().unwrap_or_default();
     row
 }
 

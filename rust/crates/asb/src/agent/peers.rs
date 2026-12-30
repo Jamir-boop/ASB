@@ -32,7 +32,7 @@ impl Peer {
     fn to_json(&self, is_duplicate: bool) -> Value {
         let Self { record, instance, address } = self;
         let mut peer = json!({
-            "name": record.name.to_string_lossy(),
+            "name": record.name,
             "address": address,
             "sessionId": record.session_id,
             "pid": record.pid,
@@ -118,7 +118,7 @@ fn peer_of(
         }
     }
     let shown = instance.as_ref().map_or("undefined".into(), js::string_of);
-    let address = format!("{shown}/{}", record.name.to_string_lossy());
+    let address = format!("{shown}/{}", record.name);
     Ok((Peer { record, instance, address }, other_home))
 }
 
