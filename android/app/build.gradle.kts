@@ -116,6 +116,22 @@ dependencies {
     debugImplementation(libs.compose.ui.test.manifest)
 }
 
+abstract class CopyPetAssets : DefaultTask() {
+    @get:InputFile abstract val sprites: RegularFileProperty
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction fun copySprites() {
+        sprites.get().asFile.copyTo(outputDirectory.file("pets/pets.json").get().asFile, overwrite = true)
+    }
+}
+
+androidComponents.onVariants { variant ->
+    val copyPets = tasks.register<CopyPetAssets>("copy${variant.name.replaceFirstChar(Char::uppercase)}PetAssets") {
+        sprites.set(rootProject.file("../assets/pets/pets.json"))
+    }
+    variant.sources.assets!!.addGeneratedSourceDirectory(copyPets, CopyPetAssets::outputDirectory)
+}
+
 androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
     val manifest = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST)
     val seeds = layout.buildDirectory.file("outputs/mapping/release/seeds.txt")

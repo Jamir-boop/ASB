@@ -42,9 +42,8 @@ fn release_runtime_includes_the_confirmed_filled_background_glyphs_with_matching
 }
 
 #[test]
-fn release_runtime_includes_the_board_pets_byte_for_byte_as_shipped_on_android() {
+fn release_runtime_includes_the_board_pets() {
     assert!(RUNTIME_FILES.contains(&"assets/pets/pets.json") && RUNTIME_FILES.contains(&"assets/pets/README.md"));
-    assert_eq!(repository("android/app/src/main/assets/pets/pets.json"), repository("assets/pets/pets.json"));
 }
 
 /// The stamp of a build from a checkout has its test in `program.rs`.

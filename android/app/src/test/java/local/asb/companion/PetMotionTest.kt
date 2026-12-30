@@ -8,7 +8,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PetMotionTest {
-    private val pets = parsePets(File("src/main/assets/pets/pets.json").readText())
+    private val pets = parsePets(File("../../assets/pets/pets.json").readText())
     private var compared = 0
 
     private fun sha(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
@@ -105,7 +105,7 @@ class PetMotionTest {
     }
 
     @Test fun invalidAssetsAreRejected() {
-        val text = File("src/main/assets/pets/pets.json").readText()
+        val text = File("../../assets/pets/pets.json").readText()
         val data = Json.parseToJsonElement(text).jsonObject
         val cat = data.getValue("pets").jsonObject.getValue("cat").jsonObject
         val variants = listOf("{", JsonObject(data + ("version" to JsonPrimitive(2))).toString(),
