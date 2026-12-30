@@ -57,7 +57,7 @@ impl Port {
         let variables = home_of(folder);
         let variables: Vec<(&str, &str)> = variables.iter().map(|(name, value)| (*name, &**value)).collect();
         let (env, home) = (env(&variables), folder.path().to_str().unwrap());
-        let timers = TestTimers::new(&Arc::new(AtomicI64::new(js::now_ms())));
+        let timers = Rc::<TestTimers>::default();
         let logs: Rc<RefCell<Vec<String>>> = Rc::default();
         let lines = logs.clone();
         let version = AsbVersion { version: VERSION.into(), ..AsbVersion::default() };
@@ -562,8 +562,11 @@ fn a_group_phone_token_works_on_the_phone_routes_and_pairing_and_revoking_follow
         machine.machine.group.invite().await.unwrap();
         assert_eq!(names().await, json!(["Before"]));
         let token = "a".repeat(43);
-        let shared =
-            PairedPhone { id: "abcdefabcdef".into(), name: "Shared".into(), token_hash: super::oracle::sha256(&token) };
+        let shared = PairedPhone {
+            id: "abcdefabcdef".into(),
+            name: "Shared".into(),
+            token_hash: asb_core::machine_update::sha256_hex(token.as_bytes()),
+        };
         machine.machine.group.phone_paired(shared).await;
         let (status, hello) = machine.phone_hello(&token).await;
         assert_eq!((status, &hello["deviceId"]), (200, &json!("abcdefabcdef")));

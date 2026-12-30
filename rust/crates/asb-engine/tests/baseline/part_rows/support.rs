@@ -1,4 +1,4 @@
-//! Threads from the JSON objects of the baseline tests and of `fixtures/make-board-rows.mjs`: a key of JavaScript, or `@name` for a Symbol.
+//! Threads from the JSON objects of the named tests: a key of JavaScript, or `@name` for a Symbol.
 
 use asb_core::thread::{Field, IncomingMessage, PendingTool, Thread, ThreadStatus};
 use serde_json::Value;

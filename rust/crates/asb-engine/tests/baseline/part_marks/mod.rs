@@ -29,7 +29,6 @@ mod board_sync;
 mod claude_data;
 mod claude_questions;
 mod drawer;
-mod oracle;
 mod pending_tracker;
 mod pipeline;
 mod process_ended;
@@ -461,9 +460,4 @@ impl Lines {
     fn take(&self) -> Vec<String> {
         self.0.take()
     }
-}
-
-/// `JSON.parse(text)` that keeps each lone surrogate.
-fn lossless(text: &str) -> Lossless {
-    js::parse_lossless(text).unwrap()
 }

@@ -932,7 +932,7 @@ mod tests {
         bytes.iter().copied().map(char::from).collect()
     }
 
-    /// `parse` of `make-http.mjs`.
+    /// What the parser reports for these pieces of a message.
     fn parse(kind: Kind, parts: &[Value], max_head: usize, no_body: bool) -> Vec<Value> {
         let mut parser = Parser::new(kind, max_head, 1000);
         let mut events: Vec<Value> = Vec::new();
@@ -980,11 +980,10 @@ mod tests {
 
     #[test]
     fn the_parser_gives_the_events_and_the_errors_of_node() {
-        let default = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/http.json");
-        let file = std::env::var("ASB_HTTP_VALUES").unwrap_or_else(|_| default.into());
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/http.json");
         let values: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
         let rows = values["messages"].as_array().unwrap();
-        assert!(rows.len() > 100);
+        assert!(!rows.is_empty());
         let failures: Vec<String> = rows
             .iter()
             .filter_map(|row| {

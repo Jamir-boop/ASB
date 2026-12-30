@@ -419,3 +419,41 @@ fn after_a_409_the_next_online_member_with_the_same_version_and_build_gets_the_p
         fleet.machine.stop().await;
     });
 }
+
+#[test]
+fn saved_member_versions_ignore_invalid_machine_ids_and_malformed_lists() {
+    use asb_core::machine_group::{load_member_versions, save_group};
+    let folder = TempDir::new().unwrap();
+    let file = at(&folder, "group.json");
+    for (members, expected) in [
+        (json!({(id("a")): {}}), vec![id("a")]),
+        (json!({"short": {}, (id("b")): {}}), vec![id("b")]),
+        (json!({(id("g")): {}}), vec![]),
+        (json!([]), vec![]),
+        (Value::Null, vec![]),
+    ] {
+        save_group(&member_versions_path(&file), &json!({"schema":1,"members":members}).into()).unwrap();
+        let ids: Vec<_> = load_member_versions(&file).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, expected);
+    }
+}
+
+#[test]
+fn an_update_of_a_member_that_cannot_install_or_does_not_confirm_the_start_is_refused() {
+    run(async {
+        let old = asb("1.26.0", &build("c"), 500);
+        let fleet = Fleet::new([("b", hello_of(&old, json!({ "canUpdate": false })))], "").await.started().await;
+        fleet.set_online("b", true).await;
+        fleet.requests();
+        assert_eq!(refused(fleet.update("b").await), refusal(409, "homeLP cannot install an update from here."));
+        assert_eq!(fleet.requests(), []);
+        fleet.says("b", hello_of(&old, json!({ "canUpdate": true })));
+        fleet.hello().await;
+        for answer in [(200, json!({})), (200, json!({ "started": false })), (500, json!({ "error": "no" }))] {
+            fleet.answer.replace(Some(answer));
+            assert_eq!(refused(fleet.update("b").await), refusal(409, "homeLP did not start the update."));
+            assert_ne!(fleet.view("b").await["update"]["state"], "running");
+        }
+        fleet.machine.stop().await;
+    });
+}

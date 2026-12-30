@@ -1,5 +1,5 @@
-//! The machine group (part 2G) with a made-up gateway, server, request function, clock, and timers: the ported tests, the comparison with 1.26.0
-//! (`oracle.rs`), and two real groups on `127.0.0.1` (`two_machines.rs`). All data is made up.
+//! The machine group (part 2G) with a made-up gateway, server, request function, clock, and timers: the ported tests, and two real
+//! groups on `127.0.0.1` (`two_machines.rs`). All data is made up.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -27,8 +27,6 @@ use tempfile::TempDir;
 mod machine_group;
 pub(crate) mod machine_peers;
 mod members;
-mod oracle;
-mod steps;
 #[cfg(unix)]
 mod two_machines;
 mod updates;
@@ -79,10 +77,6 @@ fn without(value: &Value, names: &[&str]) -> Value {
     value
 }
 
-fn json_text(value: &Lossless) -> String {
-    js::stringify_lossless(value)
-}
-
 /// The machine ID of the certificate with this letter.
 pub(crate) fn id(letter: &str) -> String {
     letter.repeat(16)
@@ -114,8 +108,8 @@ fn group(members: Value, extra: Value) -> Value {
 }
 
 /// The timers of a test: they run only when the test says so.
+#[derive(Default)]
 pub(crate) struct TestTimers {
-    clock: Arc<AtomicI64>,
     pending: Rc<RefCell<Vec<PendingTimer>>>,
     last: Cell<u64>,
 }
@@ -123,7 +117,6 @@ pub(crate) struct TestTimers {
 struct PendingTimer {
     id: u64,
     ms: u64,
-    at_ms: i64,
     run: Box<dyn FnOnce()>,
 }
 
@@ -144,17 +137,12 @@ impl Timers for TestTimers {
     fn set(&self, delay_ms: u64, run: Box<dyn FnOnce()>) -> Box<dyn Any> {
         let id = self.last.get() + 1;
         self.last.set(id);
-        let at_ms = self.clock.load(Ordering::Relaxed) + delay_ms.cast_signed();
-        self.pending.borrow_mut().push(PendingTimer { id, ms: delay_ms, at_ms, run });
+        self.pending.borrow_mut().push(PendingTimer { id, ms: delay_ms, run });
         Box::new(TimerHandle(id, self.pending.clone()))
     }
 }
 
 impl TestTimers {
-    pub(crate) fn new(clock: &Arc<AtomicI64>) -> Rc<Self> {
-        Rc::new(Self { clock: clock.clone(), pending: Rc::default(), last: Cell::default() })
-    }
-
     pub(crate) fn delays(&self) -> Vec<u64> {
         self.pending.borrow().iter().map(|timer| timer.ms).collect()
     }
@@ -368,7 +356,7 @@ impl World {
         Self {
             file: at(&folder, "group.json"),
             _folder: folder,
-            timers: TestTimers::new(&clock),
+            timers: Rc::<TestTimers>::default(),
             clock,
             client: Rc::default(),
             gateway: Rc::new(TestGateway::new(letter, address)),

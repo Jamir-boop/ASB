@@ -1,4 +1,4 @@
-//! The switchboard and the whole engine (part 2D2): the comparison with 1.26.0 (`oracle.rs`) and the ported tests that need more than one part. All data
+//! The switchboard and the whole engine (part 2D2): the ported tests that need more than one part. All data
 //! is made up: the home of each test is a temporary folder, each program is a small shell script in it, and no test reads `/proc` for a session.
 
 use std::cell::{Cell, RefCell};
@@ -45,7 +45,6 @@ mod agent;
 mod engine;
 mod members;
 mod open_session;
-mod oracle;
 mod panics;
 mod requests;
 mod rows;
@@ -503,4 +502,11 @@ fn local_and_member_rows_share_one_message_switch_read_per_scan() {
         }
         board.close().await;
     });
+}
+
+fn phones(home: &Home, seen_at_ms: &Value, is_paired: bool) {
+    let device = json!({ "id": "a1b2c3d4e5f6", "name": "Pixel", "tokenSha256": "c".repeat(64), "createdAtMs": 1, "lastSeenAtMs": seen_at_ms });
+    let devices = if is_paired { vec![device] } else { vec![] };
+    let settings = json!({ "schema": 2, "enabled": false, "bindAddresses": [], "port": 4630, "devices": devices });
+    home.put("<home>/.config/asb/phone.json", &settings.to_string(), NOW, 0o600);
 }

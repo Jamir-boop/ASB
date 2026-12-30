@@ -646,7 +646,7 @@ fn codex_approvals_open_without_requiring_a_phone_seen_in_the_last_60_s() {
             (true, Some(59_000)),
         ] {
             can_approve.set(is_on);
-            super::oracle::phones(&world.home, &(NOW - seen_ago_ms.unwrap_or(0)).into(), seen_ago_ms.is_some());
+            super::phones(&world.home, &(NOW - seen_ago_ms.unwrap_or(0)).into(), seen_ago_ms.is_some());
             for provider in asb_core::requests::PROVIDERS {
                 let body = json!({ "provider": provider, "sessionKey": SESSION, "approval": approval() });
                 let (status, reply) = world.post("/api/agent/wait", &body).await;

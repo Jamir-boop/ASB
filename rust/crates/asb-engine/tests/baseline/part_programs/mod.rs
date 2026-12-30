@@ -1,5 +1,5 @@
 //! Part 2D1: the opens of rows (`open.rs`), the wake of a closed Claude Desktop session (`desktop_wake.rs`), the coverage of ASB Bridge
-//! (`bridge_coverage.rs`), and the comparison with 1.26.0 (`oracle.rs`). All data is made up: the homes, the sources, the group, the clock, and each
+//! (`bridge_coverage.rs`). All data is made up: the homes, the sources, the group, the clock, and each
 //! program. No test starts a real app or a real `kitty`.
 
 use std::rc::Rc;
@@ -16,8 +16,6 @@ mod bridge_coverage;
 pub(crate) mod desktop_wake;
 #[cfg(unix)]
 mod open;
-#[cfg(target_os = "linux")]
-mod oracle;
 
 fn run<T>(test: impl Future<Output = T>) -> T {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();

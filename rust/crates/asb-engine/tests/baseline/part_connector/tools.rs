@@ -600,3 +600,37 @@ fn ack_inbox_rejects_string_null_and_two_to_the_53() {
         assert_eq!(ok_reply, (false, "Removed 1 message(s). 0 message(s) wait.".to_owned()));
     });
 }
+
+#[test]
+fn a_request_from_another_origin_or_with_headers_that_do_not_match_its_body_runs_no_tool() {
+    limited(async {
+        const META: &str = "io.modelcontextprotocol/protocolVersion";
+        let world = World::new(three_accounts());
+        let service = world.serve(None).await;
+        let call = |version: &str| {
+            let params = json!({ "name": "board", "arguments": {}, "_meta": { META: version } });
+            js::stringify(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params }))
+        };
+        let (new, old) = (call("2026-07-28"), call("2020-01-01"));
+        let version = ("mcp-protocol-version", "2026-07-28");
+        let (method, name) = (("mcp-method", "tools/call"), ("mcp-name", "board"));
+        let large = " ".repeat(256 * 1024 + 1);
+        for (headers, body, status) in [
+            (vec![("origin", "https://evil.example"), version, method, name], &new, 403),
+            (vec![("origin", "https://claude.ai.evil.example"), version, method, name], &new, 403),
+            (vec![method, name], &new, 400),
+            (vec![version, name], &new, 400),
+            (vec![version, method, ("mcp-name", "inbox")], &new, 400),
+            (vec![("mcp-protocol-version", "2020-01-01"), method, name], &old, 400),
+            (vec![], &large, 413),
+        ] {
+            assert_eq!(service.post("a", &headers, body).await.status, status, "{headers:?}");
+            assert!(routes(&world).is_empty(), "{headers:?}");
+        }
+        for origin in ["https://claude.ai", "https://claude.com", ""] {
+            let headers = [("origin", origin), version, method, name];
+            assert_eq!(service.post("a", &headers, &new).await.status, 200, "{origin}");
+        }
+        service.close().await;
+    });
+}

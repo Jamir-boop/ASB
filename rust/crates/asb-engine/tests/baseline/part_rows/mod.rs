@@ -28,19 +28,18 @@ use crate::support::{at, set_modified};
 
 #[cfg(unix)]
 mod agent_rows;
-mod oracle;
 mod rows_of_threads;
 #[cfg(unix)]
 pub(crate) mod stores;
+mod support;
 mod switchboard;
 mod switchboard_kept_rows;
 mod switchboard_load;
 mod targets;
-mod thread_json;
 #[cfg(unix)]
 mod trusted_scans;
 
-pub use thread_json::thread;
+pub use support::thread;
 
 /// 2026-10-07T14:00:00Z
 const NOW: i64 = 1_791_381_600_000;

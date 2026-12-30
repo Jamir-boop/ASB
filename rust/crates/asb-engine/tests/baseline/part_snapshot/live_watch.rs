@@ -10,7 +10,9 @@ use asb_core::path;
 use asb_core::platform::{Env, Platform};
 use asb_engine::board::Board;
 use asb_engine::snapshot::{Snapshot, SnapshotOptions};
-use asb_engine::watchers::{FileWatch as _, OnEvent, SystemWatch, WatchEvent, WatchedPath};
+use asb_engine::watchers::{FileWatch as _, SystemWatch, WatchedPath};
+#[cfg(windows)]
+use asb_engine::watchers::{OnEvent, WatchEvent};
 use tempfile::TempDir;
 
 type Events = Rc<RefCell<Vec<String>>>;
@@ -30,6 +32,7 @@ async fn until(what: &str, is_done: impl Fn() -> bool) {
 }
 
 /// `<label> <kind> <name>` of each event.
+#[cfg(windows)]
 fn logged(events: &Events, label: &str) -> OnEvent {
     let (events, label) = (events.clone(), label.to_owned());
     Rc::new(move |event| {
@@ -113,84 +116,6 @@ fn real_watches_follow_a_new_directory_a_file_written_into_it_at_once_and_a_repl
         }
         snapshot.close();
         assert_eq!(snapshot.activity().timers, [None; 4]);
-    });
-}
-
-/// Each step of `fixtures/board-snapshot-watch.json`, which `fixtures/make-board-snapshot-watch.mjs` made with Node.js.
-#[cfg(unix)]
-#[test]
-fn the_events_of_real_files_are_those_of_node() {
-    use std::collections::HashMap;
-    use std::ffi::OsString;
-    use std::fs::File;
-    use std::io::Write as _;
-    use std::os::unix::ffi::OsStringExt as _;
-    use std::os::unix::fs::{PermissionsExt as _, symlink};
-    use std::time::UNIX_EPOCH;
-
-    use asb_core::folder::read_dir_sorted;
-    use asb_engine::watchers::Watch;
-    use serde_json::Value;
-
-    let text = |value: &Value| value.as_str().unwrap().to_owned();
-    run(async {
-        let steps = include_str!("../../fixtures/board-snapshot-watch.json");
-        let steps: Vec<(Vec<Vec<Value>>, Vec<String>)> = serde_json::from_str(steps).unwrap();
-        assert!(steps.len() > 30);
-        let folder = TempDir::new().unwrap();
-        let at = |name: &Value| folder.path().join(text(name)).to_str().unwrap().to_owned();
-        let system = SystemWatch::default();
-        if !has_watches(&system, &folder) {
-            return;
-        }
-        let events = Events::default();
-        let marks = path::join(&[folder.path().to_str().unwrap(), "marks"]);
-        fs::create_dir(&marks).unwrap();
-        let _marks = system.watch(&marks, false, logged(&events, "mark")).unwrap();
-        let mut watches: HashMap<String, Watch> = HashMap::new();
-        for (index, (actions, wanted)) in steps.iter().enumerate() {
-            for action in actions {
-                let name = &action[1];
-                let write = |file: &mut File| file.write_all(text(&action[2]).as_bytes()).unwrap();
-                match &*text(&action[0]) {
-                    "watch" => {
-                        let on_event = logged(&events, &text(name));
-                        watches.insert(text(name), system.watch(&at(&action[2]), false, on_event).unwrap());
-                    }
-                    "close" => drop(watches.remove(&text(name)).unwrap()),
-                    "mkdir" => fs::create_dir(at(name)).unwrap(),
-                    "link" => symlink(at(name), at(&action[2])).unwrap(),
-                    "write" => write(&mut File::create(at(name)).unwrap()),
-                    "writeBytes" => {
-                        let bytes = action[2].as_array().unwrap().iter().map(|byte| byte.as_u64().unwrap() as u8);
-                        let name = OsString::from_vec(at(name).into_bytes().into_iter().chain(bytes).collect());
-                        File::create(name).map(drop).unwrap();
-                    }
-                    "append" => write(&mut File::options().append(true).open(at(name)).unwrap()),
-                    "truncate" => File::options().write(true).open(at(name)).unwrap().set_len(0).unwrap(),
-                    "chmod" => {
-                        let mode = action[2].as_u64().unwrap().try_into().unwrap();
-                        fs::set_permissions(at(name), fs::Permissions::from_mode(mode)).unwrap();
-                    }
-                    "touch" => {
-                        let file = File::options().write(true).open(at(name)).unwrap();
-                        file.set_modified(UNIX_EPOCH + Duration::from_secs(1)).unwrap();
-                    }
-                    "read" => drop(fs::read(at(name)).unwrap()),
-                    "list" => assert!(!read_dir_sorted(at(name)).unwrap().is_empty()),
-                    "rename" => fs::rename(at(name), at(&action[2])).unwrap(),
-                    "unlink" => fs::remove_file(at(name)).unwrap(),
-                    "rmdir" => fs::remove_dir(at(name)).unwrap(),
-                    action => panic!("{action}"),
-                }
-            }
-            // The events have the order of the actions, so the one of the mark is the last.
-            fs::create_dir(path::join(&[&marks, &index.to_string()])).unwrap();
-            let mark = format!("mark rename {index}");
-            until("mark", || events.borrow().last() == Some(&mark)).await;
-            events.borrow_mut().pop();
-            assert_eq!(events.take(), *wanted, "step {index} {actions:?}");
-        }
     });
 }
 

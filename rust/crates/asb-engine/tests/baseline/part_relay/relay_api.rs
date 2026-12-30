@@ -1368,3 +1368,81 @@ fn open_session_and_a_send_to_a_member_whose_wake_is_too_slow_for_the_first_writ
         assert_eq!(js::parse(&server.last().body).unwrap()["message"], message);
     });
 }
+
+#[test]
+fn resolve_and_deliver_require_a_v2_target_and_delivery_has_a_bounded_deadline() {
+    let resolve = json!({"api":2,"target":target()});
+    for (path, value, valid) in [
+        ("/api", json!(2), true),
+        ("/api", json!(1), false),
+        ("/extra", json!(1), false),
+        ("/target/appId", Value::Null, false),
+        ("/target/sourceId", json!("a/b"), false),
+    ] {
+        assert_eq!(valid_resolve_request(&edited(&resolve, path, value.clone()).into(), A), valid, "{path}");
+        assert_eq!(valid_deliver_request(&edited(&deliver_body(), path, value).into(), A), valid, "{path}");
+    }
+    for (ms, valid) in [(0., true), (10000., true), (-1., false), (10001., false), (0.5, false)] {
+        assert_eq!(valid_deliver_request(&with(&deliver_body(), "remainingMs", ms).into(), A), valid);
+    }
+}
+
+#[test]
+fn receipts_carry_only_status_control_and_the_local_or_peer_envelope() {
+    for (path, value, valid) in [
+        ("/status", json!("held"), true),
+        ("/status", json!("dropped"), true),
+        ("/status", json!("sent"), false),
+        ("/orig_msg_id", json!("bad"), false),
+        ("/text", json!("hidden"), false),
+        ("/reason", json!("x".repeat(1001)), false),
+    ] {
+        let control = edited(&control()["control"], path, value);
+        let local = json!({"machineId":A,"control":control}).into();
+        let peer = json!({"api":2,"control":control}).into();
+        assert_eq!(valid_receipt_body(&local), valid);
+        assert_eq!(valid_receipt_request(&peer), valid);
+        assert!(!valid_receipt_body(&peer));
+        assert!(!valid_receipt_request(&local));
+    }
+}
+
+#[test]
+fn exact_replies_distinguish_refusals_from_invalid_replies() {
+    for (body, expected) in [
+        (json!({"api":2,"outcome":"ready"}), Some(Ok(()))),
+        (json!({"api":2,"outcome":"unavailable","reason":"not-live"}), Some(Err("not-live"))),
+        (json!({"api":2,"outcome":"ready","reason":"not-live"}), None),
+        (json!({"api":2,"outcome":"unavailable","reason":"bad"}), None),
+        (json!({"api":1,"outcome":"ready"}), None),
+    ] {
+        assert_eq!(resolve_reply(&body.into()), expected);
+    }
+    for (id, outcome, reason, expected) in [
+        (ID, "submitted", "", Some(Outcome::Submitted)),
+        (ID, "unknown", "", Some(Outcome::Unknown)),
+        (ID, "not-sent", "not-live", Some(Outcome::NotSent("not-live"))),
+        (ID, "not-sent", "bad", None),
+        (ID, "submitted", "not-live", None),
+        ("bad", "submitted", "", None),
+    ] {
+        let body = exact_reply(id, outcome, reason)[1].clone();
+        assert_eq!(deliver_reply(&body.into()), expected.map(|outcome| (outcome, ID.to_owned())));
+    }
+}
+
+#[test]
+fn a_member_refusal_is_unknown_unless_the_reply_proves_nothing_was_sent() {
+    for (status, reason, expected) in [
+        (200, "too-large", "too-large"),
+        (200, "rate-limited", "rate-limited"),
+        (200, "refused", "unknown"),
+        (200, "machine-offline", "unknown"),
+        (403, "bad", "refused"),
+        (410, "bad", "refused"),
+        (500, "too-large", "unknown"),
+    ] {
+        let response = reply(status, json!({"ok":false,"reason":reason})).unwrap();
+        assert_eq!(member_outcome(response).to_value(), json!({"ok":false,"reason":expected}));
+    }
+}

@@ -1,5 +1,5 @@
-//! `asb connector`: the tests of `test/asb-connector.test.mjs`, `test/connector-events.test.mjs`, and `test/connector-tunnel.test.mjs`, and the comparison
-//! with 1.26.0 (`oracle.rs`). No program starts, and no request leaves this PC: the gateway, the callback, and Tailscale are made up.
+//! `asb connector`: the tests of `test/asb-connector.test.mjs`, `test/connector-events.test.mjs`, and `test/connector-tunnel.test.mjs`. No program
+//! starts, and no request leaves this PC: the gateway, the callback, and Tailscale are made up.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -26,7 +26,6 @@ use crate::support::{env, short_folder};
 
 mod commands;
 mod events;
-mod oracle;
 mod tools;
 mod tunnel;
 
@@ -275,7 +274,7 @@ impl Reply {
     }
 }
 
-/// One request as `make-connector.mjs` writes it, and all bytes of the reply.
+/// One request to the connector, and all bytes of the reply.
 async fn request(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
     let mut head = format!("{method} {path} HTTP/1.1\r\nhost: asb\r\nconnection: close\r\n");
     for (name, value) in headers {

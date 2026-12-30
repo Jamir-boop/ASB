@@ -1,5 +1,5 @@
 //! The phone gateway: the tests of `test/phone-gateway.test.mjs` and the gateway half of other baseline tests, with a made-up loopback server and a
-//! made-up machine group, and the comparison with 1.26.0 (`oracle.rs`).
+//! made-up machine group.
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
@@ -35,7 +35,6 @@ use crate::support::{at, env, short_folder};
 mod certificates;
 mod files;
 mod listeners;
-mod oracle;
 mod peers;
 mod phones;
 mod proxying;

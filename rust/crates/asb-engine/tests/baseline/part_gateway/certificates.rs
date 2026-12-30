@@ -1,4 +1,4 @@
-//! The certificate files of this machine, and the keys that come from them. `oracle.rs` has the damaged files and the PFX files of Node.js.
+//! The certificate files of this machine, and the keys that come from them.
 
 use asb_core::process::{RunError, RunOptions, RunOutput};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
@@ -86,7 +86,7 @@ fn on_windows_the_certificate_comes_from_powershell_with_the_folder_and_passphra
         #[cfg(unix)]
         assert_eq!(mode(&format!("{}/pfx-pass", store.tls)), 0o600);
         assert_eq!(gateway.reader_positions_key().await, reader_positions_key(passphrase.as_bytes()));
-        // The credentials have the bytes of the made-up file. `oracle.rs` has the files that this passphrase opens.
+        // The credentials have the bytes of the made-up file.
         assert_eq!(credentials.identity().err().as_deref(), Some("not enough data"));
     });
 }

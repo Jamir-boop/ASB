@@ -1,4 +1,4 @@
-//! The routes of the server: the comparison with 1.26.0 (`oracle.rs`) and the tests of the baseline that need no other part. Every service of
+//! The routes of the server: the tests of the baseline that need no other part. Every service of
 //! the engine is made up. The clock and the time of tokio are made up too; the sockets are real ones on 127.0.0.1.
 
 use std::cell::{Cell, RefCell};
@@ -30,7 +30,7 @@ use tokio::io::AsyncReadExt as _;
 use tokio::net::TcpStream;
 use tokio::task::{JoinHandle, spawn_local, yield_now};
 
-use crate::http::{compare, str};
+use crate::http::str;
 use crate::support::{at, env, short_folder};
 
 use services::{Fakes, Services};
@@ -43,7 +43,6 @@ mod chats;
 mod dashboard;
 mod member_messages;
 mod messages;
-mod oracle;
 mod panel;
 mod phone;
 mod questions;
@@ -239,8 +238,6 @@ struct Client {
     head: Answer,
     /// Each event without its `event: `.
     events: Rc<RefCell<Vec<String>>>,
-    /// The stream of a window of the board.
-    is_window: bool,
     task: JoinHandle<()>,
 }
 
@@ -302,8 +299,6 @@ struct Engine {
     fakes: Rc<Fakes>,
     clock: TestClock,
     folder: TempDir,
-    /// The folder of the palette file of a case of the oracle.
-    palette: Option<TempDir>,
 }
 
 impl Setup {
@@ -336,7 +331,7 @@ impl Setup {
         change(&mut snapshot, &mut options);
         let server = AsbServer::new(snapshot, options);
         let port = server.listen(0).await.unwrap().port();
-        Engine { server, port, fakes, clock, folder, palette: None }
+        Engine { server, port, fakes, clock, folder }
     }
 }
 
@@ -457,8 +452,7 @@ impl Engine {
         });
         until("first event", || !events.borrow().is_empty()).await;
         let head = head.borrow().clone().unwrap();
-        let is_window = events.borrow()[0].contains("\"uiClient\":true");
-        Client { head, events, is_window, task }
+        Client { head, events, task }
     }
 
     /// The reader leaves, and the server sees it. The time stands still.

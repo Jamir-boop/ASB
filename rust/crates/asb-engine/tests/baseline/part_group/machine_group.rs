@@ -445,3 +445,46 @@ fn board_sync_is_on_by_default_no_settings_file_or_a_file_without_the_key() {
         }
     });
 }
+
+#[test]
+fn a_refused_join_tells_why_and_leaves_both_machines_as_they_were() {
+    run(async {
+        let (desk, laptop) = (World::of("a", "10.0.0.1"), World::of("b", "10.0.0.2"));
+        let (inviter, joiner) = (desk.group(), laptop.group());
+        inviter.start().await.unwrap();
+        joiner.start().await.unwrap();
+        let link = inviter.invite().await.unwrap().link;
+        for (status_code, body, wanted, text) in [
+            (401, json!({}), 409, "The join code is not valid or has expired. Make a new invite on the other machine."),
+            (429, json!({}), 409, "The other machine refused too many attempts. Wait one minute."),
+            (409, json!({ "error": "The group is full." }), 409, "The group is full."),
+            (200, json!({}), 502, "The other machine sent an invalid reply."),
+            (500, json!({ "error": "secret" }), 502, "The other machine sent an invalid reply."),
+        ] {
+            laptop.client.answers(move |_| Some(reply(status_code, body.clone())));
+            let error = joiner.join_group(&link, "laptop").await.unwrap_err();
+            assert_eq!(error, GroupError::from(HttpError::new(wanted, text)));
+            assert!(!laptop.has_file());
+        }
+        // The same certificate as the inviter, and no group of its own.
+        let own = World::of("a", "10.0.0.1").group();
+        let error = own.join_group(&link, "desk").await.unwrap_err();
+        assert_eq!(error, GroupError::from(HttpError::new(409, "This link is from this machine.")));
+
+        let code = link_values(&link).code;
+        let lan = json!([{ "kind": "lan", "address": "10.0.0.2" }]);
+        for (change, status_code, text) in [
+            (json!({ "name": "bad name!" }), 409, "This machine name is not valid."),
+            (json!({ "addresses": [] }), 400, "Invalid join request."),
+            (json!({ "port": 0 }), 400, "Invalid join request."),
+            (json!({ "code": "wrong" }), 401, "This join code is not valid. Make a new invite."),
+        ] {
+            let body = with(&json!({ "code": code, "name": "laptop", "addresses": lan, "port": 4630 }), change);
+            let answer = inviter.join(body.into(), pin("b")).await.unwrap();
+            assert_eq!((answer.status, &answer.body.to_value()["error"]), (status_code, &json!(text)));
+            assert_eq!(desk.saved()["members"].as_array().unwrap().len(), 1);
+        }
+        inviter.stop().await;
+        joiner.stop().await;
+    });
+}

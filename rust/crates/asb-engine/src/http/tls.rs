@@ -450,7 +450,6 @@ mod tests {
 
     fn table() -> Value {
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/http.json");
-        let file = std::env::var("ASB_HTTP_VALUES").unwrap_or_else(|_| file.into());
         serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
     }
 

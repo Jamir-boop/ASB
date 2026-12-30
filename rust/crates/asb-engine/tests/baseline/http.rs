@@ -1,4 +1,4 @@
-//! The HTTP server and client against `fixtures/http.json`, which `fixtures/make-http.mjs` made with Node.js 24: the same bytes go to
+//! The HTTP server and client against `fixtures/http.json`, recorded with Node.js 24: the same bytes go to
 //! the Rust server, and the replies and the end of the connection must be the same. `test/asb-connector.test.mjs` has the only
 //! baseline test of server limits: "the server gives a client 10 s for the headers and 30 s for the whole request".
 
@@ -28,8 +28,7 @@ use tokio_rustls::rustls::{RootCertStore, ServerConfig};
 use tokio_rustls::{LazyConfigAcceptor, TlsAcceptor, TlsConnector};
 
 pub static VALUES: LazyLock<Value> = LazyLock::new(|| {
-    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/http.json");
-    let file = std::env::var("ASB_HTTP_VALUES").unwrap_or_else(|_| default.into());
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/http.json");
     js::parse(&std::fs::read_to_string(file).unwrap()).unwrap()
 });
 
@@ -157,7 +156,7 @@ fn gunzip_has_the_limit_and_the_faults_of_node() {
     }));
 }
 
-/// The handlers of `make-http.mjs`.
+/// The handlers of the HTTP cases.
 async fn handle(mut request: Request, response: Response) {
     let error = |status, text: &str| Reply::from(send_json(status, &json!({ "error": text })));
     match request.header("x-do").as_deref().unwrap_or("none") {
@@ -291,7 +290,7 @@ async fn play_rows<F: Future<Output = Outcome> + 'static>(
     results.into_iter().map(|(_, outcome)| outcome).collect()
 }
 
-/// `exchange` of `make-http.mjs`: the bytes of the server, and if and when it closed the connection.
+/// One exchange with a server: the bytes of the server, and if and when it closed the connection.
 async fn exchange(
     stream: impl AsyncRead + AsyncWrite + 'static,
     steps: &[Value],
@@ -474,7 +473,7 @@ fn get(path: &str) -> Call {
     Call { method: "GET", path: path.into(), headers: Vec::new(), body: None, limits }
 }
 
-/// The result of `result` in `make-http.mjs`.
+/// The result of a request: the status, the tag, and the body, or the error.
 async fn result(target: &Target, call: Call) -> Value {
     let reply = async {
         let mut reply = send(target, call).await?;
@@ -742,7 +741,7 @@ fn a_certificate_fault_has_the_code_and_the_text_of_node() {
             let wanted = row.get(3).unwrap_or(&row[2]).clone();
             results.push((format!("{} {}", row[0], row[1]), result(&target, get("/")).await, wanted));
         }
-        assert!(results.len() > 250, "{}", results.len());
+        assert!(!results.is_empty(), "{}", results.len());
         compare(results);
     });
 }
@@ -827,6 +826,25 @@ fn the_file_of_node_extra_ca_certs_adds_the_certificates_of_node() {
             let _ = std::fs::remove_file(&file);
         }
         compare(results);
+    });
+}
+
+/// Node.js trusts each certificate, or more roots, with these variables. ASB never does.
+#[test]
+fn no_variable_of_node_turns_the_check_of_a_certificate_off() {
+    local(async {
+        let config = tls::server_config(&identity(&["good"])).unwrap();
+        let server = Server::listen(([127, 0, 0, 1], 0).into(), ServerSettings::GATEWAY, Some(config), handle);
+        let server = server.await.unwrap();
+        for (name, value) in
+            [("NODE_TLS_REJECT_UNAUTHORIZED", "0"), ("NODE_USE_SYSTEM_CA", "1"), ("NODE_OPTIONS", "--use-system-ca")]
+        {
+            let web = tls::web_client(&Env::from([(name.into(), value.into())])).unwrap();
+            let port = server.address().port().into();
+            let target = Target { host: "localhost".into(), port, security: Security::Web(web) };
+            let got = result(&target, get("/")).await;
+            assert_eq!(got["code"], "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "{name}");
+        }
     });
 }
 

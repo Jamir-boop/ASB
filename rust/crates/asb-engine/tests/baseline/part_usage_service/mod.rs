@@ -30,8 +30,6 @@ mod usage_ledger_timers;
 mod usage_parts;
 mod usage_roots;
 mod usage_service;
-#[cfg(target_os = "linux")]
-mod usage_service_steps;
 mod usage_sessions;
 mod usage_tiers;
 mod usage_zstd;

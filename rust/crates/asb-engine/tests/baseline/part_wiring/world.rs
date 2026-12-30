@@ -38,7 +38,7 @@ pub fn built(threads: &Rows, clock: &TestClock) -> LoadRows {
 
 /// All phone switches are on, and one phone is paired.
 pub fn with_phone(home: &Home, options: &mut SwitchboardOptions) {
-    super::oracle::phones(home, &NOW.into(), true);
+    super::phones(home, &NOW.into(), true);
     let (env, folder) = (home.env(), home.path().to_owned());
     options.devices = Rc::new(move || {
         let phone = Gateway::new(GatewayOptions::new(9, "1.26.0", "desk", env.clone(), &folder)).unwrap();
@@ -200,7 +200,7 @@ impl Members {
         let settings = json!({ "schema": 1, "groupId": "0123456789abcdef", "self": { "machineId": id("a"), "name": "desk" },
             "members": list, "removed": [], "phones": [], "removedPhones": [] });
         home.put("<home>/group.json", &js::stringify(&settings), NOW, 0o600);
-        let (client, timers) = (Rc::<TestClient>::default(), TestTimers::new(&clock.0));
+        let (client, timers) = (Rc::<TestClient>::default(), Rc::<TestTimers>::default());
         let lists: Rc<RefCell<HashMap<String, Option<Value>>>> = Rc::default();
         let activity = Rc::<RefCell<Option<Value>>>::default();
         let (answers, file, sent) = (lists.clone(), home.at("group.json"), activity.clone());

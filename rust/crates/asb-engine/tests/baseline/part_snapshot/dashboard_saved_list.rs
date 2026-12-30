@@ -1,4 +1,4 @@
-//! `dashboard-saved-list.test.mjs`: the last list of the board on the disk. `oracle.rs` has the comparison with files of the baseline.
+//! `dashboard-saved-list.test.mjs`: the last list of the board on the disk.
 
 #[cfg(unix)]
 use std::os::unix::fs::{PermissionsExt as _, symlink};

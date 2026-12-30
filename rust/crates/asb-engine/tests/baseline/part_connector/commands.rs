@@ -1,13 +1,13 @@
-//! The commands of `test/asb-connector.test.mjs` that need no certificate, and `run`, whose oracle row ends before it listens.
+//! The commands of `test/asb-connector.test.mjs` that need no certificate, and `run`.
 
 use asb_engine::connector::cli::LOCAL_CHECK_MS;
 use asb_engine::http::{Request, Response, ServerSettings};
 use tokio::net::TcpListener;
 
-use super::oracle::write_service_file;
 use super::*;
 #[cfg(unix)]
 use crate::support::in_own_process;
+use asb_core::safe_file::set_mode;
 
 const PAIRED: &str = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
 
@@ -650,4 +650,14 @@ fn unpair_json_prints_nothing_when_engine_refuses_one_device_and_keeps_that_labe
         assert_eq!(cli.out.all(), ["Removed the connector \"second\". Its URL no longer works."]);
         assert_eq!(cli.err.all(), ["asb connector: ASB cannot save phone settings."]);
     });
+}
+
+fn write_service_file(home: &str, port: u16) {
+    let file = at(home, "runtime/asb/service.json");
+    let folder = at(home, "runtime/asb");
+    std::fs::create_dir_all(&folder).unwrap();
+    let value = json!({ "schema": 1, "pid": std::process::id(), "port": port, "sourceToken": "c".repeat(64) });
+    std::fs::write(&file, js::stringify(&value)).unwrap();
+    set_mode(folder, 0o700).unwrap();
+    set_mode(file, 0o600).unwrap();
 }

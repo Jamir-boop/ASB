@@ -666,3 +666,24 @@ fn a_stop_waits_for_an_open_post_and_not_for_a_retry() {
         assert_eq!(world.store()["notified"]["work"], 1);
     });
 }
+
+#[test]
+fn webhooks_require_an_allowed_https_host_and_a_secret_of_24_to_64_bytes() {
+    use asb_engine::connector::{callback_allowed, valid_webhook_secret};
+    let hosts = ["events.test".to_owned()];
+    for (url, valid) in [
+        ("https://events.test/send", true),
+        ("https://EVENTS.test:443/", true),
+        ("http://events.test/", false),
+        ("https://events.test:123/", false),
+        ("https://events.test.example/", false),
+        ("https://user@events.test/", false),
+        ("", false),
+    ] {
+        assert_eq!(callback_allowed(url, &hosts), valid, "{url}");
+    }
+    for (length, valid) in [(0, false), (23, false), (24, true), (64, true), (65, false)] {
+        assert_eq!(valid_webhook_secret(&whsec(length, 7)), valid);
+    }
+    assert!(!valid_webhook_secret(&whsec(32, 7)[6..]));
+}

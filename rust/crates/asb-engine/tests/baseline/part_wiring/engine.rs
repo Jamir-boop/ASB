@@ -87,7 +87,7 @@ impl Whole {
         let submitted = json!({ "outcome": "submitted" });
         let relay =
             FakeRelay::new(&[("*", 200, json!({ "peers": [] })), ("POST /deliver-bound", 200, submitted)]).await;
-        let timers = TestTimers::new(&Arc::new(AtomicI64::new(js::now_ms())));
+        let timers = Rc::<TestTimers>::default();
         let (relay_starts, sounds, logs) = (Rc::<Cell<usize>>::default(), Rc::default(), Rc::default());
         // Something else can take a free port.
         for _ in 0..5 {
@@ -545,7 +545,7 @@ fn the_approve_switch_off_closes_the_open_approvals_only() {
     const SESSION: &str = "33333333-3333-4333-8333-333333333333";
     run(async {
         let home = Home::new();
-        super::oracle::phones(&home, &js::now_ms().into(), true);
+        super::phones(&home, &js::now_ms().into(), true);
         let whole = Whole::new("desk", home, |_| {}).await.listening(json!({})).await;
         let approval = || {
             json!({ "provider": "claude", "sessionKey": SESSION, "approval": { "kind": "tool", "title": "Allow Bash?",
@@ -623,7 +623,7 @@ fn a_phone_answers_a_request_after_the_listener_got_another_port_and_no_text_of_
     run(async {
         let switches = json!({ "sendText": true, "answer": true, "approve": true });
         let home = with_session();
-        super::oracle::phones(&home, &js::now_ms().into(), true);
+        super::phones(&home, &js::now_ms().into(), true);
         let paired = home.read(".config/asb/phone.json").replace(&"c".repeat(64), &token_hash(PHONE));
         home.put("<home>/.config/asb/phone.json", &paired, js::now_ms(), 0o600);
         home.put("<home>/.local/state/asb/palette.json", "{", js::now_ms(), 0o600);

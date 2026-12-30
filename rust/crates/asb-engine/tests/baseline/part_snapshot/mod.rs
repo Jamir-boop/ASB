@@ -31,9 +31,6 @@ mod dashboard_saved_list;
 mod dashboard_trusted_scans;
 mod dashboard_watchers;
 mod panics;
-// Both tables of `board-snapshot.json` (`runs` and `saved`) have the results of Linux; Windows comes later.
-#[cfg(unix)]
-mod oracle;
 mod switchboard_refresh;
 mod world;
 

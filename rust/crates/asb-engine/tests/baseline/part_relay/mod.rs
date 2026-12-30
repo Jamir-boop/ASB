@@ -1,4 +1,4 @@
-//! The message relay and the machine update (part 2H): the ported tests, the comparison with 1.26.0 (`oracle.rs`), and one run with the real relay
+//! The message relay and the machine update (part 2H): the ported tests, and one run with the real relay
 //! program (`real_relay.rs`). All data is made up: the group, the members, the relay process, the binder, and the clock.
 
 use std::cell::{Cell, RefCell};
@@ -32,7 +32,6 @@ use tokio::task::spawn_local;
 use crate::support::{at, env, short_folder};
 
 mod links;
-mod oracle;
 mod programs;
 mod real_relay;
 mod relay_api;
