@@ -83,26 +83,27 @@ Use these in place of the usual Rust functions, because the results differ:
 | `js::utf16_slice` for a cut that is compared, searched, a key, or sent in JSON; `encodeURIComponent` | `js::Units` |
 | `\s`, `\d`, `\w`, `\b` in a pattern | `[\s\u{feff}--\u{85}]`, `[0-9]`, `[A-Za-z0-9_]`, `(?-u:\b)` |
 | `.` in a pattern | `[^\n\r\u{2028}\u{2029}]` |
-| `std::fs::read`, `read_to_string` for a file that another program can write | `runtime_text::read_file`, `read_text`, with the limits of Node.js: a regular file of 2 GiB or more is an error at once, and more than 512 MiB (0x1fffffe8 UTF-16 units for a text) or a file with no end is the error `Invalid string length` |
+| `std::fs::read`, `read_to_string` for a file that another program can write | `runtime_text::read_file`, `read_text`: a file of more than 2 GiB, or one with no known size and more than 512 MiB (`/dev/zero`), is the error `The file is too large.` |
 | `std::fs::read_dir` | `folder::read_dir_sorted`, `read_dir_entries`, `read_dir_recursive` |
 | `Metadata::modified` for a saved or compared time | `data_cache::mtime_ms` |
 | `dev`, `ino`, `ctime` of a `Metadata` (not on Windows) | `data_cache::path_signature`, `file_signature` |
-| `std::process::Command` for a program with output | `process::run_command` |
-| `Command::spawn`, `status`, `output`, also of tokio, for a program that starts in another way | `process::start`, or `process::start_with` for a `Command` of another type, with `platform::current_env` as the environment. A start without them can hold the output of another program open |
+| `std::process::Command` for a program with output | `process::run_command`. A program that ends with exit code 0 after the time limit is a success. `RunError::end` (`RunEnd`) says how another one ended, and its text has no argument and no input |
+| `Command::spawn`, `status`, `output`, also of tokio, for a program that starts in another way | `process::start`, or `process::start_with` for a `Command` of another type, with `platform::current_env` as the environment. A program that starts without them can get the open files, the ignored signals, and the blocked signals of ASB |
 | `rusqlite::Connection::open` for a read | `sqlite::open_read_only`, `with_sqlite_database`, or `query_sqlite_json`: only one thread at a time opens or closes a database |
 | `rusqlite::Statement::query` | `sqlite::read_rows`, with each JavaScript number bound as `f64`; `sqlite::node_error` for the text of an error of an own statement |
 | `MemoryTrim::default` in the engine | `MemoryTrim::of_system(system_trim())` |
-| the text of an `io::Error` that ASB can show | `runtime_text`: `.with_path("open", file)?` at the call, `read_file`, `connect_message` or `connect_at_once_message`, `listen_message`, `sqlite_message`; in a Bridge process first `runtime_text::bun` |
-| `UnixStream::connect` of std or tokio, which wait with no limit for a server with a full queue | `unix_socket::connect`, `runtime_text::bun::connect` in a Bridge process |
+| the text of an `io::Error` that ASB can show | `runtime_text::SystemCall`: `.with_path("open", file)?` at the call gives `open /x/a.json: Permission denied (os error 13)`. An error that has its own text already keeps it. `read_file` and `read_text` do this. `sqlite_message` is for SQLite |
+| `UnixStream::connect` of std or tokio, which wait with no limit for a server with a full queue | `unix_socket::connect`, which also takes a path of more than 107 bytes on Linux |
 | `fs::write`, `fs::copy`, and a written `File` that is only dropped, which loses the error of the close (a full disk on NFS, SMB, or FUSE) | `safe_file::write_atomic` or `write_private_file`; `TemporaryFile::create` for `writeFile` with a step before the rename, `create_with_handle` for a file that the baseline closes in a `finally`; `close_file` for a file that a part writes itself |
 | `fs::create_dir_all` for a private folder | `safe_file::create_private_dir` |
-| `println!`, `eprintln!`; `panic!` in a program | `program::log`, `log_error`, `write_stdout`, `write_stderr` (`runtime_text::bun::write_stdout` in a Bridge process, but `program::write_or_else` in `pi-host`: there a closed stdout is the shutdown, with exit code 0 after its cleanup). A full pipe does not stop the program, and an error of a write can come later in another thread |
+| `fs::remove_file` | `runtime_text::remove_file`, where a file that is gone is no error, or `remove_known_file`, where it is one |
+| `println!`, `eprintln!`; `panic!` in a program | `program::log`, `log_error`, `write_stdout`, `write_stderr` (but `program::write_or_else` in `pi-host`: there a closed stdout is the shutdown, with exit code 0 after its cleanup). A full pipe does not stop the program, and an error of a write can come later in another thread |
 | a print directly before an exit | `program::log` or `log_error` for a `console.log` or `console.error`, in Node.js and in a Bridge process; `program::write` for a `process.stdout.write` |
 | `std::process::exit` | `program::exit`, which waits for no reader; `program::finish` as the last call of `main` for a normal end (`process.exitCode`), which waits for the readers of stdout and stderr |
 | `std::env::current_exe` for a new start of ASB | `program::own_program`: its path stays right after an update replaced the file |
 | `std::thread::spawn`, `Scope::spawn`, which panic when the system gives no thread | `std::thread::Builder::spawn` or `spawn_scoped`, and go on without the thread, or do its work in this one |
 | `tokio::runtime::Builder`, `#[tokio::main]` in the engine and each command | `asb_engine::runtime()`: its threads for `spawn_blocking` start with the program and stay, because tokio panics when it has none and the system gives none |
-| `io::Error::kind` for an `error.code` that ASB shows or saves | `process::error_code` (an empty text is an error with no code); `process::pid_error` for `process.kill(pid, 0)` |
+| a comparison with an error code or an error text | `io::Error::kind`, `runtime_text::is_missing_path`, `RunError::end`, `process::pid_state`. `process::error_code` is only for JSON output, logs, and `ClientError` |
 
 ## The start of a program
 
@@ -110,10 +111,8 @@ Use these in place of the usual Rust functions, because the results differ:
 first line of a script:
 
 - The process folder: Node.js keeps the folder of its start. If that folder is gone and `HOME` is relative, the program ends with an uncaught error. In Bun, `process.cwd()` (`path::current_dir`) keeps the one of its first use, and `path.resolve` (`path::resolve_here`, `path::resolve_dir`) the one of the start. An absolute path needs no folder.
-- The signals: SIGPIPE and SIGXFSZ are ignored. In Node.js, the parent has no effect on the others. Bun keeps the signals that its parent ignored or blocked: a program that it starts also has the blocked ones, and with an
-  ignored SIGCHLD each wait for a program gives the error ECHILD (`runtime_text::bun::NO_EXIT_STATUS`).
+- The signals: SIGPIPE and SIGXFSZ are ignored. In Node.js, the parent has no effect on the others. A Bridge process keeps the signals that its parent ignored. A program that ASB starts gets the usual signals and only the files 0, 1, and 2.
 - The limit of open files becomes the hard limit.
-- The environment, the home folder, and the texts of system errors have the rules of the runtime.
 - A panic ends the process with the text and the exit code of an uncaught error.
 
 `program::finish()` is the last call of each `main` that starts with `Runtime::Node`. A Bridge process ends with `program::exit`.

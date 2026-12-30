@@ -29,6 +29,9 @@ ASB has its own release series.
 - Removed: the way back to ASB 1.26.0, the update from ASB 1.x inside the updater, and the search for Node.js in the launcher (`ASB_NODE`).
 - Removed: the QR code line of `asb doctor`.
 - Changed: the board shows shorter texts for errors of the system, and its search compares lower case letters: `ß` no longer finds `ss`.
+- Changed: an error of the system says what failed, the file, and the reason, for example `open /x/a.json: Permission denied (os error 13)`. Before, it had the codes and words of Node.js or Bun. The error codes in JSON output stay (`EACCES`, `ECONNREFUSED`), but a rare one is now `OS error <number>`, and a host name with no address is `no-address`.
+- Changed: an empty `HOME` counts as not set: ASB uses the home folder of the account.
+- Fixed: a terminal or an app that ASB opens gets none of the files that ASB has open from its own parent.
 
 **Android app:**
 

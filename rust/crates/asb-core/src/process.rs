@@ -407,20 +407,9 @@ pub(crate) fn wait_until(child: &mut Child, deadline: Instant) -> io::Result<Opt
     }
 }
 
-/// `error.code` of Node.js, and an empty text for an error that has none (`io::Error::other` with a text of ASB). An error of the system that libuv
-/// does not name gives `Unknown system error -122` (here EDQUOT). Bun has its name.
+/// The word for an error in JSON output, logs, and `ClientError`. It is empty for an own text of ASB. Code decides by `error.kind()`.
 pub fn error_code(error: &io::Error) -> String {
-    if let Some(number) = os_number(error) {
-        #[cfg(unix)]
-        return errno_name(number)
-            .or_else(|| bun_errno_name(number).filter(|_| crate::platform::runtime() == crate::platform::Runtime::Bun))
-            // An account or name service module can give each number: -5 is `Unknown system error 5`.
-            .map_or_else(|| format!("Unknown system error {}", -i64::from(number)), str::to_owned);
-        #[cfg(not(unix))]
-        return windows_error_name(number).into();
-    }
     use io::ErrorKind;
-    // An error that Rust code made.
     let code = match error.kind() {
         ErrorKind::NotFound => "ENOENT",
         ErrorKind::InvalidFilename => "ENAMETOOLONG",
@@ -433,170 +422,16 @@ pub fn error_code(error: &io::Error) -> String {
         ErrorKind::ReadOnlyFilesystem => "EROFS",
         ErrorKind::ConnectionRefused => "ECONNREFUSED",
         ErrorKind::ConnectionReset => "ECONNRESET",
+        ErrorKind::HostUnreachable => "EHOSTUNREACH",
+        ErrorKind::NetworkUnreachable => "ENETUNREACH",
         ErrorKind::AddrInUse => "EADDRINUSE",
         ErrorKind::BrokenPipe => "EPIPE",
         ErrorKind::TimedOut => "ETIMEDOUT",
         ErrorKind::WouldBlock => "EAGAIN",
-        // A socket path that is too long.
         ErrorKind::InvalidInput => "EINVAL",
-        _ if error.get_ref().is_some() => "",
-        _ => "UNKNOWN",
+        _ => return os_number(error).map_or_else(String::new, |number| format!("OS error {number}")),
     };
     code.into()
-}
-
-/// The names of libuv (`util.getSystemErrorName`).
-#[cfg(unix)]
-fn errno_name(number: i32) -> Option<&'static str> {
-    macro_rules! names {
-        ($($(#[$system:meta])* $errno:ident $name:literal,)*) => {
-            &[$($(#[$system])* (rustix::io::Errno::$errno, $name),)*]
-        };
-    }
-    const NAMES: &[(rustix::io::Errno, &str)] = names! {
-        TOOBIG "E2BIG",
-        ACCESS "EACCES",
-        ADDRINUSE "EADDRINUSE",
-        ADDRNOTAVAIL "EADDRNOTAVAIL",
-        AFNOSUPPORT "EAFNOSUPPORT",
-        AGAIN "EAGAIN",
-        ALREADY "EALREADY",
-        BADF "EBADF",
-        BUSY "EBUSY",
-        CANCELED "ECANCELED",
-        CONNABORTED "ECONNABORTED",
-        CONNREFUSED "ECONNREFUSED",
-        CONNRESET "ECONNRESET",
-        DESTADDRREQ "EDESTADDRREQ",
-        EXIST "EEXIST",
-        FAULT "EFAULT",
-        FBIG "EFBIG",
-        #[cfg(target_os = "macos")]
-        FTYPE "EFTYPE",
-        HOSTDOWN "EHOSTDOWN",
-        HOSTUNREACH "EHOSTUNREACH",
-        ILSEQ "EILSEQ",
-        INTR "EINTR",
-        INVAL "EINVAL",
-        IO "EIO",
-        ISCONN "EISCONN",
-        ISDIR "EISDIR",
-        LOOP "ELOOP",
-        MFILE "EMFILE",
-        MLINK "EMLINK",
-        MSGSIZE "EMSGSIZE",
-        NAMETOOLONG "ENAMETOOLONG",
-        NETDOWN "ENETDOWN",
-        NETUNREACH "ENETUNREACH",
-        NFILE "ENFILE",
-        NOBUFS "ENOBUFS",
-        NODATA "ENODATA",
-        NODEV "ENODEV",
-        NOENT "ENOENT",
-        NOEXEC "ENOEXEC",
-        NOMEM "ENOMEM",
-        #[cfg(target_os = "linux")]
-        NONET "ENONET",
-        NOPROTOOPT "ENOPROTOOPT",
-        NOSPC "ENOSPC",
-        NOSYS "ENOSYS",
-        NOTCONN "ENOTCONN",
-        NOTDIR "ENOTDIR",
-        NOTEMPTY "ENOTEMPTY",
-        NOTSOCK "ENOTSOCK",
-        NOTSUP "ENOTSUP",
-        NOTTY "ENOTTY",
-        NXIO "ENXIO",
-        OVERFLOW "EOVERFLOW",
-        PERM "EPERM",
-        PIPE "EPIPE",
-        PROTO "EPROTO",
-        PROTONOSUPPORT "EPROTONOSUPPORT",
-        PROTOTYPE "EPROTOTYPE",
-        RANGE "ERANGE",
-        #[cfg(target_os = "linux")]
-        REMOTEIO "EREMOTEIO",
-        ROFS "EROFS",
-        SHUTDOWN "ESHUTDOWN",
-        SOCKTNOSUPPORT "ESOCKTNOSUPPORT",
-        SPIPE "ESPIPE",
-        SRCH "ESRCH",
-        TIMEDOUT "ETIMEDOUT",
-        TXTBSY "ETXTBSY",
-        #[cfg(target_os = "linux")]
-        UNATCH "EUNATCH",
-        XDEV "EXDEV",
-    };
-    NAMES.iter().find(|(errno, _)| errno.raw_os_error() == number).map(|(_, name)| *name)
-}
-
-/// The names of Bun that libuv does not have, for the errors that a file call or a wait for a program can give.
-#[cfg(unix)]
-fn bun_errno_name(number: i32) -> Option<&'static str> {
-    use rustix::io::Errno;
-    // shortcut: Bun also names 64 errors that no file system and no wait gives; add one here if its number shows up.
-    match Errno::try_from_raw_os_error(number)? {
-        Errno::CHILD => Some("ECHILD"),
-        Errno::DQUOT => Some("EDQUOT"),
-        Errno::STALE => Some("ESTALE"),
-        #[cfg(target_os = "linux")]
-        Errno::UCLEAN => Some("EUCLEAN"),
-        _ => None,
-    }
-}
-
-/// The names of libuv for the error numbers of Windows (`uv_translate_sys_error`).
-#[cfg(any(windows, test))]
-fn windows_error_name(number: i32) -> &'static str {
-    match number {
-        208 => "E2BIG",
-        // An app execution alias, and a program that needs elevation.
-        740 | 1920 | 10013 => "EACCES",
-        1227 | 10048 => "EADDRINUSE",
-        10049 => "EADDRNOTAVAIL",
-        10047 => "EAFNOSUPPORT",
-        10035 => "EAGAIN",
-        10037 => "EALREADY",
-        6 | 1004 => "EBADF",
-        32 | 33 | 231 => "EBUSY",
-        995 | 10004 => "ECANCELED",
-        1113 => "ECHARSET",
-        1236 | 10053 => "ECONNABORTED",
-        1225 | 10061 => "ECONNREFUSED",
-        64 | 10054 => "ECONNRESET",
-        80 | 183 => "EEXIST",
-        998 | 10014 => "EFAULT",
-        193 => "EFTYPE",
-        1232 | 10065 => "EHOSTUNREACH",
-        13 | 87 | 122 | 10022 | 10046 => "EINVAL",
-        23 | 31 | 110 | 156 | 205 | 1101..=1104 | 1106 | 1111 | 1117 | 1129 | 1165 | 1166 | 1393 => "EIO",
-        10056 => "EISCONN",
-        1 => "EISDIR",
-        1921 => "ELOOP",
-        4 | 10024 => "EMFILE",
-        10040 => "EMSGSIZE",
-        206 => "ENAMETOOLONG",
-        1231 | 10051 => "ENETUNREACH",
-        10055 => "ENOBUFS",
-        2 | 3 | 15 | 123 | 126 | 161 | 203 | 4392 | 11001 | 11004 => "ENOENT",
-        8 | 14 => "ENOMEM",
-        39 | 82 | 112 | 277 | 1100 => "ENOSPC",
-        2250 | 10057 => "ENOTCONN",
-        // A folder read of a file, where libuv has its own check.
-        267 => "ENOTDIR",
-        145 => "ENOTEMPTY",
-        10038 => "ENOTSOCK",
-        50 | 10045 => "ENOTSUP",
-        109 => "EOF",
-        5 | 1314 => "EPERM",
-        230 | 232 | 233 | 10058 => "EPIPE",
-        10043 => "EPROTONOSUPPORT",
-        19 => "EROFS",
-        10044 => "ESOCKTNOSUPPORT",
-        121 | 10060 => "ETIMEDOUT",
-        17 => "EXDEV",
-        _ => "UNKNOWN",
-    }
 }
 
 /// The process exists and this user may signal it: `process.kill(pid, 0)` does not throw.
@@ -804,32 +639,4 @@ pub fn random_uuid() -> String {
     hex[16] = b"89ab"[usize::from(hex[16] % 4)];
     let hex = String::from_utf8_lossy(&hex);
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::windows_error_name;
-
-    /// No baseline test: some rows of the table of libuv that callers of the baseline compare.
-    #[test]
-    fn a_windows_error_has_the_name_of_libuv() {
-        for (number, name) in [
-            (2, "ENOENT"),
-            (3, "ENOENT"),
-            (5, "EPERM"),
-            // A PATH folder with a quote, and a network folder that is not there.
-            (123, "ENOENT"),
-            (161, "ENOENT"),
-            (53, "UNKNOWN"),
-            (67, "UNKNOWN"),
-            (32, "EBUSY"),
-            (145, "ENOTEMPTY"),
-            (183, "EEXIST"),
-            (1920, "EACCES"),
-            (10061, "ECONNREFUSED"),
-            (99_999, "UNKNOWN"),
-        ] {
-            assert_eq!(windows_error_name(number), name, "{number}");
-        }
-    }
 }
