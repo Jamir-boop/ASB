@@ -101,15 +101,6 @@ impl SendResult {
     }
 }
 
-/// Open approval and question wait counts and timestamps stored by `Bridge::set_waits`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Waits {
-    pub approvals: i64,
-    pub questions: i64,
-    pub approval_at: Option<i64>,
-    pub question_at: Option<i64>,
-}
-
 /// Pattern matching a single `<cross-session-message ...>\n...\n</cross-session-message>` envelope.
 pub(crate) static ENVELOPE_BODY: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"(?s)^<cross-session-message[\s\u{feff}--\u{85}][^>]*>\n(.*)\n</cross-session-message>$")
@@ -596,28 +587,9 @@ impl Bridge {
         Ok(None)
     }
 
-    /// Stores open approval and question counts and times (used by OpenCode host).
-    pub fn set_waits(&self, waits: Waits) -> io::Result<()> {
-        if self.0.closing.get() {
-            return Ok(());
-        }
-        let approval_at = if waits.approvals != 0 { waits.approval_at } else { None };
-        let question_at = if waits.questions != 0 { waits.question_at } else { None };
-        self.run(
-            "UPDATE runtime SET approvals=?,questions=?,approval_at=?,question_at=? WHERE singleton=1",
-            params![waits.approvals, waits.questions, approval_at, question_at],
-        )?;
-        Ok(())
-    }
-
     /// Reads the stored runtime row (`status`, `mode`, `updated_at`).
     pub fn runtime(&self) -> io::Result<StoredRuntime> {
         self.with_db(read_runtime)
-    }
-
-    /// Reads the live runtime directly from the host.
-    pub async fn host_runtime(&self) -> io::Result<Runtime> {
-        self.0.host.runtime().await
     }
 
     pub(super) fn own_hop(&self) -> io::Result<Option<String>> {

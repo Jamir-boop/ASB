@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Barrier};
 use std::time::{Duration, Instant};
 
-use asb_bridge::bridge::{Bridge, Waits};
+use asb_bridge::bridge::Bridge;
 use asb_bridge::host::{Delivered, Delivery, DeliveryError, Host, Inputs, LatestInput, LocalFuture, Runtime, Target};
 use asb_bridge::peer::{peers, socket_path};
 use asb_bridge::placeholder::{placeholder_command, spawn_placeholder};
@@ -316,18 +316,6 @@ fn bridge_lifecycle_start_close_sessions_and_targets() {
             "Receiver is already starting or running"
         );
         second.close().await.unwrap();
-
-        // Runtime updates and set_waits persist.
-        if let Some(fut) = bridge.update_runtime(&Runtime::with_approval("busy", "prompting", true), false).unwrap() {
-            fut.await;
-        }
-        bridge.set_waits(Waits { approvals: 2, questions: 1, approval_at: Some(100), question_at: Some(200) }).unwrap();
-        let waits: (i64, i64, Option<i64>, Option<i64>) = db
-            .query_row("SELECT approvals,questions,approval_at,question_at FROM runtime WHERE singleton=1", [], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-            })
-            .unwrap();
-        assert_eq!(waits, (2, 1, Some(100), Some(200)));
 
         // Close still removes the inbox socket even if the registry file was already removed.
         let reply_addr = bridge.status().unwrap().get("replyAddress").unwrap().to_value();

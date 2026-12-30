@@ -27,7 +27,7 @@ use tokio::time::sleep;
 
 use crate::codex_hook::kill_pid_term;
 use crate::host::LocalFuture;
-use crate::platform::{owned_json, private_directory, rename, unlink, user_id};
+use crate::platform::{owned_json, private_directory, rename, unlink};
 use crate::zod::{self, Field, NumberRule, Schema, TextRule, pattern, text_of};
 
 const CLAIM_TTL_MS: f64 = 10_000.0;
@@ -215,22 +215,6 @@ fn mtime_ms(info: &fs::Metadata) -> f64 {
     info.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64() * 1000.0)
 }
 
-fn owned_by(info: &fs::Metadata, platform: Platform, expected_uid: u32) -> bool {
-    if platform.is_windows() {
-        return true;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        info.uid() == expected_uid
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (info, expected_uid);
-        true
-    }
-}
-
 /// Claim file coordinator for one live mcode process (`keeper-<pid>-<ticks>.json`).
 #[derive(Clone)]
 pub struct KeeperFile {
@@ -238,7 +222,6 @@ pub struct KeeperFile {
     identity: KeeperIdentity,
     platform: Platform,
     start_of: StartOfFn,
-    expected_uid: u32,
 }
 
 impl KeeperFile {
@@ -252,19 +235,7 @@ impl KeeperFile {
         bun::create_private_dir(state)?;
         private_directory(state, platform)?;
         let file = join(&[state, &format!("keeper-{}-{}.json", identity.agy_pid, identity.agy_start_ticks)]);
-        Ok(Self {
-            file,
-            identity,
-            platform,
-            start_of: start_of.unwrap_or_else(|| default_start_of(platform)),
-            expected_uid: user_id(),
-        })
-    }
-
-    /// Overrides the expected file owner UID on Unix (used in unit tests to simulate another user).
-    pub fn with_expected_uid(mut self, uid: u32) -> Self {
-        self.expected_uid = uid;
-        self
+        Ok(Self { file, identity, platform, start_of: start_of.unwrap_or_else(|| default_start_of(platform)) })
     }
 
     pub fn path(&self) -> &str {
@@ -276,8 +247,8 @@ impl KeeperFile {
             return KeeperRead::None;
         };
         if !stat.is_file()
-            || (!self.platform.is_windows()
-                && (!owned_by(&stat, self.platform, self.expected_uid) || safe_file::mode(&stat) != 0o600))
+            || !safe_file::owned(&stat, self.platform)
+            || (!self.platform.is_windows() && safe_file::mode(&stat) != 0o600)
         {
             return KeeperRead::None;
         }

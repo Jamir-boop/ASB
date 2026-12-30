@@ -1,11 +1,10 @@
 //! `bridge/test/approval.test.ts`, and an engine that fails in the wait.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use asb_bridge::abort::AbortController;
-use asb_bridge::approval::{Decision, shown, wait_for_answers, wait_for_decision, wait_for_question};
+use asb_bridge::approval::{Decision, shown, wait_for_decision, wait_for_question};
 use asb_bridge::engine_client::{EngineRuntime, engine_runtime};
 use asb_core::js::{Lossless, Units};
 use asb_core::platform::Platform;
@@ -149,33 +148,6 @@ fn the_signal_ends_a_held_poll_at_once_with_none() {
     });
 }
 
-#[cfg(unix)]
-#[test]
-fn wait_for_answers_shares_the_poll_loop_and_returns_the_engine_answers_map() {
-    run(async {
-        let questions =
-            json!([{ "question": "Pick one", "options": [{ "label": "A" }, { "label": "B" }], "multiSelect": false }]);
-        let signal = AbortController::default().signal();
-        let ask = async |answers: Value| {
-            let polls = vec![
-                Reply::Json(json!({ "state": "open" })),
-                Reply::Json(json!({ "state": "answered", "answers": answers })),
-            ];
-            let (_root, engine, runtime) = engine_with(opened(), polls).await;
-            let result =
-                wait_for_answers(Some(&runtime), "opencode", "ses_one", questions.clone().into(), &signal).await;
-            (result, Rc::clone(&engine.calls))
-        };
-        let (result, calls) = ask(json!({ "Pick one": "B", "__proto__": "x" })).await;
-        let wanted = [("Pick one", "B"), ("__proto__", "x")].map(|(key, value)| (key.into(), value.into()));
-        assert_eq!(result, Some(wanted.into_iter().collect()));
-        let first = json!({ "provider": "opencode", "sessionKey": "ses_one", "question": { "questions": questions } });
-        assert_eq!((calls.borrow().len(), calls.borrow()[0].json()), (3, first));
-        assert_eq!(ask(json!({ "Pick one": 5 })).await.0, None);
-        assert_eq!(ask(json!(["x"])).await.0, None);
-    });
-}
-
 /// No baseline test in this file: the Codex questions have a list of answers.
 #[cfg(unix)]
 #[test]
@@ -183,10 +155,12 @@ fn wait_for_question_gives_only_a_checked_list_of_answers() {
     run(async {
         let ask = async |items: Value| {
             let polls = vec![Reply::Json(json!({ "state": "answered", "answerItems": items }))];
-            let (_root, _engine, runtime) = engine_with(opened(), polls).await;
+            let (_root, engine, runtime) = engine_with(opened(), polls).await;
             let signal = AbortController::default().signal();
-            let questions = json!([]).into();
-            wait_for_question(Some(&runtime), "codex", "one", questions, &signal).await.map(|items| items.to_value())
+            let result = wait_for_question(Some(&runtime), "codex", "one", json!([5]).into(), &signal).await;
+            let sent = json!({ "provider": "codex", "sessionKey": "one", "question": { "questions": [5] } });
+            assert_eq!(engine.calls.borrow()[0].json(), sent);
+            result.map(|items| items.to_value())
         };
         let good = json!([{ "selected": ["A"], "other": "x" }, { "selected": [] }]);
         assert_eq!(ask(good.clone()).await, Some(good));

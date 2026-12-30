@@ -154,21 +154,17 @@ fn handover_checks_owner_mode_and_start_ticks_before_sigterm_and_preserves_anoth
         fs::set_permissions(&claim_path, fs::Permissions::from_mode(0o644)).unwrap();
         file.handover(Some(make_signal(claim_path.clone(), Rc::clone(&signals)))).await.unwrap();
 
-        // 3. Wrong owner UID -> no SIGTERM.
-        fs::set_permissions(&claim_path, fs::Permissions::from_mode(0o600)).unwrap();
-        let wrong_uid = file.clone().with_expected_uid(rustix::process::getuid().as_raw() + 1);
-        wrong_uid.handover(Some(make_signal(claim_path.clone(), Rc::clone(&signals)))).await.unwrap();
-
-        // 4. remove() with mismatched owner preserves the file.
+        // 3. remove() with mismatched owner preserves the file.
         file.remove(&KeeperOwner { pid: 456, start_ticks: "43".into() }).unwrap();
         assert!(Path::new(&claim_path).exists());
         assert!(signals.borrow().is_empty());
 
-        // 5. Matching owner, mode, and startTicks -> sends SIGTERM.
+        // 4. Matching owner, mode, and startTicks -> sends SIGTERM.
+        fs::set_permissions(&claim_path, fs::Permissions::from_mode(0o600)).unwrap();
         file.handover(Some(make_signal(claim_path.clone(), Rc::clone(&signals)))).await.unwrap();
         assert_eq!(*signals.borrow(), vec![456]);
 
-        // 6. Corrupt non-empty file is never replaced by start().
+        // 5. Corrupt non-empty file is never replaced by start().
         fs::write(&claim_path, "not-valid-json").unwrap();
         fs::set_permissions(&claim_path, fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(file.read(), KeeperRead::None);
@@ -833,10 +829,7 @@ mod unix_mcode {
 
         async fn status(&self) -> String {
             self.binding.tick().await.unwrap();
-            let bridge = self.binding.current(None).unwrap().bridge;
-            let saved = runtime_status(&bridge);
-            assert_eq!(bridge.host_runtime().await.unwrap().status.as_str(), saved);
-            saved
+            runtime_status(&self.binding.current(None).unwrap().bridge)
         }
     }
 

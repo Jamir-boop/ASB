@@ -3,7 +3,7 @@
 use std::io;
 use std::rc::Rc;
 
-use asb_bridge::bridge::{Bridge, Waits};
+use asb_bridge::bridge::Bridge;
 use asb_bridge::host::{Delivered, Delivery, DeliveryError, Host, Inputs, LatestInput, LocalFuture, Runtime};
 use asb_core::js;
 use asb_core::process::random_uuid;
@@ -124,19 +124,15 @@ fn an_unknown_runtime_and_a_new_session_clear_the_waits() {
         )
         .unwrap();
 
-        bridge
-            .set_waits(Waits { approvals: 2, questions: 1, approval_at: Some(1000), question_at: Some(2000) })
-            .unwrap();
-        assert_eq!(read_waits(&file), (2, 1, Some(1000), Some(2000)));
-        // OpenCode has no approval field: its runtime updates keep the waits.
+        let waiting = Runtime::with_approval("busy", "prompting", true);
+        let _ = bridge.update_runtime(&waiting, false).unwrap();
+        // An update with no approval field keeps the waits.
         let _ = bridge.update_runtime(&Runtime::new("busy", "prompting"), false).unwrap();
-        assert_eq!(read_waits(&file).0, 2);
+        assert_eq!(read_waits(&file).0, 1);
         let _ = bridge.update_runtime(&Runtime::new("unknown", "unknown"), false).unwrap();
         assert_eq!(read_waits(&file), (0, 0, None, None));
-        bridge
-            .set_waits(Waits { approvals: 1, questions: 0, approval_at: Some(1000), question_at: Some(3000) })
-            .unwrap();
-        assert_eq!(read_waits(&file), (1, 0, Some(1000), None));
+        let _ = bridge.update_runtime(&waiting, false).unwrap();
+        assert_eq!(read_waits(&file).0, 1);
         let _ = bridge.begin_session(None).unwrap();
         assert_eq!(read_waits(&file), (0, 0, None, None));
         bridge.close().await.unwrap();

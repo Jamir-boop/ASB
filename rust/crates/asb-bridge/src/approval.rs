@@ -106,10 +106,6 @@ pub async fn wait_for_decision(
     }
 }
 
-fn questions_request(questions: Lossless) -> (&'static str, Lossless) {
-    ("question", Lossless::Object([("questions".into(), questions)].into_iter().collect()))
-}
-
 /// The answers of the phone user as a list of `{ selected, other? }`, one for each question.
 pub async fn wait_for_question(
     runtime: Option<&EngineRuntime>,
@@ -126,25 +122,7 @@ pub async fn wait_for_question(
         ]);
         Schema::List(item.into(), Some(1), Some(4))
     });
-    let request = questions_request(questions);
+    let request = ("question", Lossless::Object([("questions".into(), questions)].into_iter().collect()));
     let reply = wait_for_answer(runtime, provider, session_key, request, signal, RETRY_DELAY).await?;
     ITEMS.fit(reply.get("answerItems")?)
-}
-
-/// The older map from the text of a question to its answer, for the forms of OpenCode.
-pub async fn wait_for_answers(
-    runtime: Option<&EngineRuntime>,
-    provider: &str,
-    session_key: &str,
-    questions: Lossless,
-    signal: &AbortSignal,
-) -> Option<IndexMap<Units, Units>> {
-    let request = questions_request(questions);
-    let reply = wait_for_answer(runtime, provider, session_key, request, signal, RETRY_DELAY).await?;
-    let Some(Lossless::Object(answers)) = reply.get("answers") else { return None };
-    let answer = |(key, value): (&Units, &Lossless)| match value {
-        Lossless::String(value) => Some((key.clone(), value.clone())),
-        _ => None,
-    };
-    answers.iter().map(answer).collect()
 }
