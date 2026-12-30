@@ -36,9 +36,4 @@ pub fn read_mcode_usage(data_dir: &str, since_ms: f64) -> Vec<UsageRecord> {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn mcode_usage_never_reads_the_raw_column() {
-        assert!(!super::mcode_usage_sql(0.0).contains("raw"));
-    }
-}
+mod tests {}

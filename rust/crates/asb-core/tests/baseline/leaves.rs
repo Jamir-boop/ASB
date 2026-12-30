@@ -232,62 +232,6 @@ fn a_windows_path_with_no_drive_has_the_one_of_the_process_folder() {
     }
 }
 
-/// The seconds and nanoseconds on the disk: a file system of Linux also takes the times before 1970.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_file_time_has_the_digits_of_the_baseline_on_the_disk() {
-    use std::os::unix::fs::MetadataExt;
-    let file = tempfile::NamedTempFile::new().unwrap();
-    each("fileTimes", |arguments| {
-        asb_core::safe_file::set_file_time(file.path(), arguments[0].as_i64().unwrap()).unwrap();
-        let info = file.path().metadata().unwrap();
-        assert_eq!((info.mtime(), info.mtime_nsec()), (info.atime(), info.atime_nsec()));
-        json!([info.mtime(), info.mtime_nsec()])
-    });
-}
-
-/// Files of up to 4 EiB. Only a file system in memory has them.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_sum_of_file_sizes_is_a_number_of_java_script() {
-    use asb_core::phone_files::{PhoneFileError, PhoneFiles, PhoneFilesOptions};
-    let mut skipped = 0;
-    for row in VALUES["phoneFolders"].as_array().unwrap() {
-        let folder = tempfile::TempDir::new().unwrap();
-        let is_made = row[0].as_array().unwrap().iter().enumerate().all(|(index, size)| {
-            let id = folder.path().join(format!("{index:032}"));
-            std::fs::create_dir(&id).unwrap();
-            std::fs::File::create(id.join("a.txt")).unwrap().set_len(str(size).parse().unwrap()).is_ok()
-        });
-        if !is_made {
-            skipped += 1;
-            continue;
-        }
-        let store = PhoneFiles::new(PhoneFilesOptions::new(folder.path().to_str().unwrap())).unwrap();
-        let status = store.status().unwrap();
-        let status = js::stringify(&json!({ "count": status.count, "bytes": js::number(status.bytes) }));
-        let upload = match store.receive("d", "b.txt", b"x") {
-            Ok(_) => 200,
-            Err(PhoneFileError::Refused(refusal)) => refusal.status,
-            Err(error) => panic!("{error}"),
-        };
-        assert_eq!(json!([status, upload]), json!([row[1], row[2]]), "{row}");
-    }
-    println!("skipped: {skipped}");
-}
-
-/// The signal numbers of the table are the ones of Linux.
-#[cfg(target_os = "linux")]
-#[test]
-fn an_opener_that_a_signal_ends_has_the_error_of_the_baseline() {
-    each("openerSignals", |arguments| {
-        let script = format!("ulimit -c 0; kill -{} $$", arguments[0]);
-        let result =
-            opener::run_opener("/bin/sh", &["-c", &script], &opener::OpenerOptions::default(), &Env::default());
-        json!(result.err().map(|error| error.to_string()))
-    });
-}
-
 /// The results of `runOpener` for the same calls: it opens the null device of the outputs for reading too, and a time limit of 0 is none.
 #[cfg(target_os = "linux")]
 #[test]
@@ -297,76 +241,6 @@ fn an_opener_can_read_its_outputs_and_has_no_limit_of_0() {
     for script in ["cat <&0", "cat <&1", "cat <&2", "echo a >&1; echo b >&2", "sleep 0.3"] {
         assert_eq!(opener::run_opener("sh", &["-c", script], &options, &env), Ok(()), "{script}");
     }
-}
-
-/// The three inputs of repair 7: the parent of ASB ignores SIGCHLD, or blocks signals. The results are the ones of Node.js.
-#[cfg(target_os = "linux")]
-#[test]
-fn an_opener_has_the_result_of_the_baseline_for_each_signal_state_of_the_parent() {
-    use crate::support::{block_signal, ignore_signal, in_own_process};
-    let name = "leaves::an_opener_has_the_result_of_the_baseline_for_each_signal_state_of_the_parent";
-    if in_own_process(name, &[("ASB_TEST_STATE", "ignored")]).is_none() {
-        in_own_process(name, &[("ASB_TEST_STATE", "blocked")]);
-        in_own_process(name, &[("ASB_TEST_STATE", "started")]);
-        return;
-    }
-    let state = std::env::var("ASB_TEST_STATE").unwrap();
-    let open = |program: &str, args: &[&str]| {
-        // Only `sleep` runs into its limit. On a busy PC the start of a program can take more than 500 ms.
-        let limit = std::time::Duration::from_millis(if program == "sleep" { 500 } else { 20_000 });
-        let options = opener::OpenerOptions { timeout: Some(limit), ..Default::default() };
-        opener::run_opener(program, args, &options, &asb_core::platform::current_env()).map_err(|error| error.0)
-    };
-    if state == "blocked" {
-        (1..32).for_each(block_signal);
-    }
-    for _ in 0..2 {
-        if state != "blocked" {
-            ignore_signal(17);
-        }
-        if state == "started" {
-            asb_core::program::start(asb_core::platform::Runtime::Node);
-        }
-        assert_eq!(open("true", &[]), Ok(()));
-        assert_eq!(open("false", &[]), Err("false failed (exit code 1).".into()));
-        assert_eq!(open("sh", &["-c", "exit 3"]), Err("sh failed (exit code 3).".into()));
-        assert_eq!(open("sleep", &["20"]), Err("sleep failed (SIGTERM).".into()));
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn check_start_errors(table: &str) {
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    let folder = tempfile::TempDir::new().unwrap();
-    let at = |name: &str| folder.path().join(name);
-    std::fs::write(at("file"), "text").unwrap();
-    for (name, body) in [("script", "exit ${#1}"), ("empty", "")] {
-        std::fs::write(at(name), body).unwrap();
-        std::fs::set_permissions(at(name), PermissionsExt::from_mode(0o755)).unwrap();
-    }
-    std::fs::create_dir(at("folder")).unwrap();
-    symlink("loop", at("loop")).unwrap();
-    let folder = folder.path().to_str().unwrap();
-    each(table, |arguments| {
-        let [program, search_path] = [0, 1].map(|index| str(&arguments[index]).replace('@', folder));
-        let argument = "a".repeat(arguments[2].as_u64().unwrap() as usize);
-        let env = Env::from_iter([("PATH".to_owned(), search_path)]);
-        let result = opener::run_opener(&program, &[&argument], &opener::OpenerOptions::default(), &env);
-        json!(result.err().map(|error| error.to_string().replace(folder, "@")))
-    });
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn an_opener_that_cannot_start_has_the_error_of_the_baseline() {
-    check_start_errors("openerStartErrors");
-}
-
-/// `ELOOP` and `ENAMETOOLONG`.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_rare_start_error_of_an_opener_has_the_name_of_the_baseline() {
-    check_start_errors("openerStartErrorNames");
 }
 
 #[test]

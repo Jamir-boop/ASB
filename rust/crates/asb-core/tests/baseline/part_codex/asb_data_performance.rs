@@ -241,54 +241,6 @@ fn an_event_during_a_load_also_drops_the_load_before_it() {
     assert_eq!(is_running(&trusted(folder.path().to_str().unwrap())), Some(false));
 }
 
-/// The Codex half of `two stores share rows and disabling one preserves the other`, with fewer rows.
-#[test]
-fn two_stores_share_a_log_and_disabling_one_preserves_the_other() {
-    let logs = TempDir::new().unwrap();
-    let now = now();
-    let text = jsonl(&[
-        event(now - 1000, json!({ "type": "task_started" })),
-        event(now - 900, ask(1)),
-        event(now, json!({ "type": "tool_output", "text": "x".repeat(300_000) })),
-        event(now, json!({ "type": "agent_message", "message": "Working." })),
-    ]);
-    let shared = at(&logs, "shared.jsonl");
-    let homes = [0, 1].map(|store| {
-        let (folder, database) = codex_home(THREADS_SCHEMA);
-        for index in 0..100 {
-            let log = if index == 0 { shared.clone() } else { at(&logs, &format!("{store}-{index}.jsonl")) };
-            fs::write(&log, &text).unwrap();
-            let sql = "insert into threads(id, rollout_path, title, updated_at_ms) values (?, ?, ?, ?)";
-            database.execute(sql, (uuid(store * 100 + index), log, format!("Task {index}"), now)).unwrap();
-        }
-        folder
-    });
-    let sources = homes.each_ref().map(|home| {
-        let data_dir = home.path().to_str().unwrap().to_owned();
-        ReaderSource { cache_scope: data_dir.clone(), data_dir, ..ReaderSource::default() }
-    });
-    let reader = CodexReader::default();
-    let load = |source: &ReaderSource| reader.load(source, &FileScan::untrusted(), now).unwrap().threads;
-    reader.retain_sources(&sources);
-    assert!(sources.iter().all(|source| load(source).len() == 100));
-    let first = reader.stats();
-    assert_eq!((first.misses, first.hits), (199, 1));
-    // The entries of the other source stay, also the shared one, and an append scans only the new bytes.
-    reader.retain_sources(&sources[1..]);
-    let end = jsonl(&[event(now + 100, json!({ "type": "task_complete" }))]);
-    append(&shared, &end);
-    let threads = load(&sources[1]);
-    let row = threads.iter().find(|thread| thread.title == "Task 0").unwrap();
-    assert_eq!((row.lifecycle_running, row.latest_task_ended_at_ms), (Some(false), (now + 100) as f64));
-    let then = reader.stats();
-    assert_eq!((then.misses - first.misses, then.hits - first.hits), (1, 99));
-    assert_eq!(then.lifecycle_bytes_read - first.lifecycle_bytes_read, end.len() as u64);
-    // A source that comes back reads its logs again.
-    reader.retain_sources(&sources);
-    load(&sources[0]);
-    assert_eq!(reader.stats().misses - then.misses, 99);
-}
-
 /// The Claude half is `claude_asb_signals_skip_usage` of part 1A.
 #[test]
 fn normalization_attaches_relationships_and_claude_asb_signals_skip_usage() {

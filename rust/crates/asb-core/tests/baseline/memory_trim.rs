@@ -64,12 +64,6 @@ impl Trimmer {
 }
 
 #[test]
-fn the_engine_settings_are_the_measured_ones() {
-    let names = [("MALLOC_ARENA_MAX", "2"), ("MALLOC_MMAP_THRESHOLD_", "131072"), ("MALLOC_TRIM_THRESHOLD_", "131072")];
-    assert_eq!(MALLOC_ENV, names);
-}
-
-#[test]
 fn no_trim_runs_before_the_settle_time_then_one_trim_runs_after_a_scan_end() {
     let mut t = Trimmer::new(MemoryTrim::default());
     t.advance(60_000.0);

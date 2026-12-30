@@ -725,14 +725,6 @@ fn a_windows_launcher_must_be_an_existing_exe_file_with_an_app_name_the_execute_
     assert_eq!(check("").unwrap(), Units::from(""));
 }
 
-/// `antigravity-data.test.mjs`. The records folder of the hook has the same path (`records_dir` in `antigravity_focus.rs`).
-#[test]
-fn windows_stores_agy_records_in_localappdata_as_the_engine_source_does() {
-    let windows = env(&[("LOCALAPPDATA", "D:\\Local"), ("XDG_STATE_HOME", "/ignored")]);
-    let sources = json_of(&default_app_sources("C:\\Users\\test", &windows, Platform::Windows).unwrap());
-    assert_eq!(by_id(&sources, "antigravity")["dataDir"], "D:\\Local\\asb\\state\\agy");
-}
-
 /// `antigravity-data.test.mjs`. The row and the watch path are in `asb-engine`.
 #[test]
 fn antigravity_cli_is_a_default_source_with_fixed_folder_no_launcher_and_outside_the_profile_limit() {

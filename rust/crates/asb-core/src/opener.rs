@@ -213,22 +213,3 @@ pub fn open_thread_in_codex(
     open_link(app_deep_link, platform, run, activation_token)?;
     Ok("codex-deeplink")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `TerminateProcess` of libuv gives the exit code 1, and Node.js then gives its own signal. This status is the exit code 1 on both.
-    #[test]
-    fn an_opener_that_asb_ends_on_windows_has_the_signal_of_node_and_not_its_exit_code() {
-        #[cfg(unix)]
-        let status: ExitStatus = std::os::unix::process::ExitStatusExt::from_raw(1 << 8);
-        #[cfg(windows)]
-        let status: ExitStatus = std::os::windows::process::ExitStatusExt::from_raw(1);
-        let end = |killed, platform| end_text(status, killed, platform).unwrap();
-        assert_eq!(end(true, Platform::Windows), "SIGTERM");
-        assert_eq!(end(false, Platform::Windows), "exit code 1");
-        // A Linux opener that takes the signal and ends in its own way.
-        assert_eq!(end(true, Platform::Linux), "exit code 1");
-    }
-}

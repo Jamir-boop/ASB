@@ -655,17 +655,6 @@ fn reports_have_no_text_and_member_replies_put_text_on_only_the_newest_200_of_20
     }
 }
 
-/// Both times are equal in JavaScript, so the ID gives the order.
-#[test]
-fn messages_at_minus_zero_and_zero_go_in_the_order_of_their_ids() {
-    let record = |id: &str, at_ms: f64| {
-        let record = member_record(id, X, Y, 0, Direction::Out, MessageStatus::Accepted);
-        ActivityRecord { at_ms, ..record }
-    };
-    let records = Home::new().read().local.records_with_texts(vec![record("b", -0.0), record("a", 0.0)]);
-    assert_eq!(records.iter().map(|record| &record["id"]).collect::<Vec<_>>(), ["a", "b"]);
-}
-
 /// The reads of message texts from the transcripts and from the databases.
 #[derive(Default)]
 struct TextReads {

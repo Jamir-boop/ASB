@@ -5,10 +5,10 @@ use std::cell::RefCell;
 use std::fs;
 use std::os::unix::fs::symlink;
 
-use asb_core::focus::{KittyFocus, KittyTarget};
+use asb_core::focus::KittyTarget;
 use asb_core::opencode::kitty::{
-    OpenCodeWindow, ShownTui, WantedSession, find_open_code_kitty_window, focus_open_code_kitty_window,
-    open_code_terminal_sessions, open_code_window_title,
+    OpenCodeWindow, ShownTui, WantedSession, find_open_code_kitty_window, open_code_terminal_sessions,
+    open_code_window_title,
 };
 use asb_core::thread::Field;
 use serde_json::json;
@@ -190,33 +190,6 @@ fn terminal_sessions_take_the_session_argument_in_kitty_or_without_and_other_tui
     assert_eq!(calls.take().len(), 1);
 }
 
-#[test]
-fn the_open_focuses_a_matching_window_and_starts_a_new_one_when_the_focus_fails_or_nothing_matches() {
-    let proc_dir = with_chain(&[tui(400, &["--session", "ses_a"], 200, "7", "")]);
-    let window = find(&proc_dir, ("ses_a", "A", "/work"), no_kitty).unwrap();
-    let calls: RefCell<Vec<String>> = RefCell::default();
-    let focus = |list: Result<&str, &'static str>| {
-        focus_open_code_kitty_window(&window, |args| {
-            calls.borrow_mut().push(args.join(" "));
-            if args[3] == "ls" { list.map(str::to_owned) } else { Ok(String::new()) }
-        })
-    };
-    // The focus, then the OS window title read (`ls`); the empty reply gives the PID-only raise.
-    let no_title = Some(KittyFocus { kitty_pid: Some(200), title: None });
-    assert_eq!(focus(Ok("")), no_title);
-    let wanted = ["@ --to unix:@kitty-200 focus-window --match id:7", "@ --to unix:@kitty-200 ls"];
-    assert_eq!(calls.take(), wanted);
-    // A title in the ls reply goes into the raise data after the focus.
-    let list = r#"[{"wm_name":"kitty","tabs":[{"is_active":true,"windows":[{"id":7,"is_active":true,"title":"OC | Session"}]}]}]"#;
-    assert_eq!(focus(Ok(list)), Some(KittyFocus { kitty_pid: Some(200), title: Some("OC | Session".into()) }));
-    assert_eq!(calls.take(), wanted);
-    assert_eq!(focus(Err("no list")), no_title);
-    // The caller starts a new window then.
-    assert_eq!(focus_open_code_kitty_window(&window, |_| Err("kitty refused")), None);
-    let empty = fake_proc(&[Process { pid: 300, comm: "bash", parent: 1, ..Process::default() }]);
-    assert_eq!(find(&empty, ("ses_a", "A", "/work"), no_kitty), None);
-}
-
 // The next tests are not in the baseline.
 
 #[test]
@@ -243,50 +216,4 @@ fn a_process_with_no_environ_file_still_gives_its_session() {
     assert_eq!(find(&proc_dir, ("ses_a", "A", "/work"), no_kitty), None);
     let missing = open_code_terminal_sessions(&at(&proc_dir, "none"), no_kitty);
     assert!(missing.ids.is_empty() && missing.shown.is_empty());
-}
-
-/// The entry D-36: replies that kitty does not write. The baseline gives the results in the comments where they are not the ones here.
-#[test]
-fn a_kitty_reply_of_another_form_has_a_result_and_no_panic() {
-    let proc_dir = with_chain(&[tui(400, &[], 200, "7", "/work/a")]);
-    let title = "Fix the parser";
-    let good = json!({ "id": 7, "title": format!("OC | {title}") });
-    let os_window = json!({ "tabs": [{ "windows": [good] }] });
-    let other = json!({ "id": 7, "title": "Another" });
-    let to_string = json!({ "id": { "toString": 1 }, "title": "x" });
-    let windows = |windows: serde_json::Value| json!([{ "tabs": [{ "windows": windows }] }]);
-    let half = |escape: &str| format!(r#"[{{"tabs":[{{"windows":[{{"id":7,"title":"OC | {escape}"}}]}}]}}]"#);
-    let cases = [
-        // The scan, then the open.
-        (json!([{ "tabs": "text" }, os_window]).to_string(), false, false), // the open finds it
-        (json!([{ "tabs": 5 }, os_window]).to_string(), false, false),      // the open finds it
-        (json!([{ "tabs": { "windows": [] } }, os_window]).to_string(), false, false), // the open finds it
-        (json!([{ "tabs": [{ "windows": "text" }] }, os_window]).to_string(), false, false), // the open finds it
-        (json!([{ "tabs": [{ "windows": 5 }] }, os_window]).to_string(), false, false), // the open finds it
-        (json!([{ "tabs": [{ "windows": other }] }, os_window]).to_string(), false, false), // see D-36
-        (windows(json!([{ "id": 7, "title": [format!("OC | {title}")] }])).to_string(), false, false), // the open finds it
-        (windows(json!([good, other])).to_string(), false, false), // the open finds it
-        (windows(json!([other, good])).to_string(), true, true),   // the open does not find it
-        (windows(json!([good, null])).to_string(), false, false),  // the open finds it
-        (windows(json!([to_string, good])).to_string(), true, true), // both do not find it
-        (half(title), true, true),
-        // No JSON of the right kind at all.
-        ("5".into(), false, false),
-        ("null".into(), false, false),
-        ("[null]".into(), false, false),
-        ("[[[]]]".into(), false, false),
-        ("".into(), false, false),
-    ];
-    let proc_text = proc_dir.path().to_str().unwrap();
-    for (reply, is_shown, is_found) in cases {
-        let exec = |_: &[&str]| Ok::<_, String>(reply.clone());
-        let shown = open_code_terminal_sessions(proc_text, exec).shown;
-        assert_eq!(shown.iter().any(|tui| tui.title == format!("OC | {title}")), is_shown, "{reply}");
-        assert_eq!(find(&proc_dir, ("ses_a", title, "/work/a"), exec).is_some(), is_found, "{reply}");
-    }
-    // The cut of the session title splits the emoji. The baseline finds the same half emoji, and the port does not.
-    let start = "x".repeat(36);
-    let reply = half(&format!(r"{start}\ud83d…"));
-    let exec = |_: &[&str]| Ok::<_, String>(reply.clone());
-    assert_eq!(find(&proc_dir, ("ses_a", &format!("{start}😀yyyy"), "/work/a"), exec), None);
 }

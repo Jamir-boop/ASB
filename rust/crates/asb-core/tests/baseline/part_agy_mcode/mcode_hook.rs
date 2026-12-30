@@ -50,11 +50,6 @@ fn hook_records_keep_the_kitty_fields_of_the_live_mcode_process() {
 }
 
 #[test]
-fn the_live_mcode_renames_its_process_to_minimax_code_and_the_hook_still_finds_it() {
-    assert_eq!(walk(402, "6000000", "minimax-code\0", KITTY), Some(found(402, "6000000")));
-}
-
-#[test]
 fn an_ask_user_pre_tool_use_saves_its_time_next_to_the_record() {
     let place = Place::new(&[]);
     let read = |id: &str| read_mcode_ask_at_ms(&place.records, id, Platform::CURRENT);

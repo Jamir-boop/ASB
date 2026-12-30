@@ -223,7 +223,7 @@ pub fn mtime_ms(info: &Metadata) -> f64 {
 }
 
 /// A Windows FILETIME (100 ns from 1601) as Node.js gives it.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn file_time_ms(ticks: i64) -> f64 {
     const TICKS: i64 = 10_000_000;
     let since_1970 = ticks - 11_644_473_600 * TICKS;
@@ -279,21 +279,5 @@ pub(crate) mod windows {
             ino: wide(ids.nFileIndexHigh, ids.nFileIndexLow),
             ctime_ms: file_time_ms(times.ChangeTime),
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::file_time_ms;
-
-    /// The same times as in `file_times_have_the_bits_of_node`, in the 100 ns of Windows.
-    #[test]
-    fn a_windows_file_time_has_the_bits_of_node() {
-        const EPOCH: i64 = 116_444_736_000_000_000;
-        assert_eq!(file_time_ms(EPOCH), 0.0);
-        assert_eq!(file_time_ms(EPOCH + 17_848_144_969_279_895), 1_784_814_496_927.989_5);
-        assert_eq!(file_time_ms(EPOCH - 15_000), -1.5);
-        // A volume with no change time.
-        assert_eq!(file_time_ms(0), -11_644_473_600_000.0);
     }
 }

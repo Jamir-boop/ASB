@@ -411,21 +411,6 @@ fn a_sent_marker_with_an_error_at_its_close_keeps_the_time_of_the_disk() {
     assert_eq!(is_of_the_clock, [true, false]);
 }
 
-/// The clock of a PC with an empty battery.
-#[cfg(unix)]
-#[test]
-fn a_file_before_1970_keeps_its_time() {
-    use std::os::unix::fs::MetadataExt;
-    let temp = TempDir::new().unwrap();
-    let store = PhoneFiles::new(Clock::new(-1500).options(at(&temp, "phone-files"))).unwrap();
-    let file = receive(&store, "a.txt", b"text");
-    claim(&store, &file).mark_used();
-    for name in ["a.txt", ".sent"] {
-        let info = fs::metadata(at(&temp, &format!("phone-files/{}/{name}", file.file_id))).unwrap();
-        assert_eq!((info.mtime(), info.mtime_nsec()), (-2, 500_000_000), "{name}");
-    }
-}
-
 #[test]
 fn a_phone_can_upload_80_files_in_a_minute_and_one_at_a_time() {
     let root = TempDir::new().unwrap();

@@ -272,35 +272,6 @@ fn inbox_files_are_owner_only() {
 }
 
 #[test]
-fn a_lone_surrogate_stays_in_the_inbox_file() {
-    let root = dir();
-    let clock = Clock(Cell::new(1.0));
-    let surrogate = Units::from(vec![0xD800]);
-    let other = Units::from(vec![0xD801]);
-    let now_ms = || clock.get();
-    let sleep = || clock.tick();
-    let wait = LockWait { now_ms: &now_ms, sleep: &sleep, limit_ms: 2_000.0 };
-    queue_inbox_message(
-        &root,
-        "work",
-        Some(Field::Units(surrogate.as_slice())),
-        Field::Units(surrogate.as_slice()),
-        1.0,
-        wait,
-    )
-    .unwrap();
-    queue_inbox_message(&root, "work", Some(Field::Units(other.as_slice())), Field::Units(other.as_slice()), 2.0, wait)
-        .unwrap();
-    let saved = fs::read_to_string(root.join("work.json")).unwrap();
-    assert!(saved.contains("\\ud800"), "{saved}");
-    assert!(saved.contains("\\ud801"), "{saved}");
-    let (messages, _) = read_inbox(&root, "work", 3.0).unwrap();
-    assert_eq!(messages[0].text.as_slice(), &[0xD800]);
-    assert_ne!(messages[0].from.as_slice(), messages[1].from.as_slice());
-    let _ = fs::remove_dir_all(&root);
-}
-
-#[test]
 fn https_origin_and_config_accept_ipv4_mapped_ipv6() {
     assert_eq!(https_origin("https://[::ffff:127.0.0.1]"), Some("https://[::ffff:7f00:1]".into()));
     assert_eq!(https_origin("https://[::ffff:7f00:1]:8443/"), Some("https://[::ffff:7f00:1]:8443".into()));

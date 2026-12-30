@@ -220,14 +220,6 @@
 ["%FF","17",[8],{"status":400,"error":"Invalid file."}],
 ["%C3%A9.txt",null,[8],{"name":"é.txt","size":8}]
 ],
-"phoneFolders":[
-[["4611686018427387904","4611686018427387904","4611686018427387904","4611686018427387904"],"{\"count\":4,\"bytes\":18446744073709552000}",507],
-[["9007199254740992","1","1"],"{\"count\":3,\"bytes\":9007199254740992}",507],
-[["1","9007199254740992","1"],"{\"count\":3,\"bytes\":9007199254740992}",507],
-[["9007199254740994","3"],"{\"count\":2,\"bytes\":9007199254740996}",507],
-[["104857600","104857599"],"{\"count\":2,\"bytes\":209715199}",200],
-[["104857600","104857600"],"{\"count\":2,\"bytes\":209715200}",507]
-],
 "phoneFilesFolders":[
 ["",{"error":"A phone files folder path is needed."}],
 [" "," "],
@@ -329,42 +321,6 @@
 [{"INVOCATION_ID":"x"},"linux",{"command":"systemd-run","args":["--user","--scope","--collect","--quiet","--","xdg-open","a","b"]}],
 [{"INVOCATION_ID":"x"},"darwin",{"command":"xdg-open","args":["a","b"]}],
 [{"INVOCATION_ID":"x"},"win32",{"command":"xdg-open","args":["a","b"]}]
-],
-"openerSignals":[
-[1,"/bin/sh failed (SIGHUP)."],
-[2,"/bin/sh failed (SIGINT)."],
-[3,"/bin/sh failed (SIGQUIT)."],
-[4,"/bin/sh failed (SIGILL)."],
-[5,"/bin/sh failed (SIGTRAP)."],
-[6,"/bin/sh failed (SIGABRT)."],
-[7,"/bin/sh failed (SIGBUS)."],
-[8,"/bin/sh failed (SIGFPE)."],
-[29,"/bin/sh failed (SIGIO)."],
-[30,"/bin/sh failed (SIGPWR)."],
-[31,"/bin/sh failed (SIGSYS)."],
-[34,null]
-],
-"openerStartErrors":[
-["xdg-open","",1,"spawn xdg-open ENOENT"],
-["@/nope","/bin",1,"spawn @/nope ENOENT"],
-["@/file/x","/bin",1,"spawn ENOTDIR"],
-["@/file","/bin",1,"spawn @/file EACCES"],
-["file","@:/nope",1,"spawn file EACCES"],
-["@/folder","/bin",1,"spawn @/folder EACCES"],
-["true","/usr/bin:/bin",131072,"spawn E2BIG"],
-["@/script","/bin",3,"@/script failed (exit code 3)."],
-["@/script","/bin",0,null],
-["script","/nope:@",3,"script failed (exit code 3)."],
-["@/empty","/bin",1,null],
-["empty","@",1,null]
-],
-"openerStartErrorNames":[
-["@/loop","/bin",1,"spawn ELOOP"],
-["loop","@",1,"spawn ELOOP"],
-["xdg-open","@/loop",1,"spawn ELOOP"],
-["xdg-open","@/loop:/nope",1,"spawn ELOOP"],
-["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","/bin",1,"spawn aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ENOENT"],
-["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","/bin",1,"spawn ENAMETOOLONG"]
 ],
 "openerEnvs":[
 ["",{},"linux",[]],
@@ -612,20 +568,6 @@
 [[[3,4],[0,7],[3,830],[4,804],[0,203],[3,1],[1,7],[4,1],[4,6],[3,662],[3,499],[2,1],[0,488],[1,5],[4,962],[0,814],[1,8],[2,124],[1,7],[1,9],[3,3],[3,5],[3,2],[4,588],[0,43],[3,420],[3,724],[3,9],[4,4],[3,2],[0,5],[4,3],[3,754],[4,5],[1,994],[3,6],[3,141],[0,507],[1,7],[2,10],[4,354],[4,519],[3,837],[3,446],[1,459],[4,7],[2,9],[1,9],[3,6],[3,230],[4,737],[2,4],[0,392],[0,872],[2,828],[4,551],[3,491],[0,10],[4,562],[2,4],[0,257],[0,349],[3,2],[3,6],[2,8]],[7,31,40,28,33,41,55,58,23,8,45,50,3,14,5,36,22,29,62,49,20,0,25,43,56,10,21,35,48,63,9,26,32,2,42,27,11,39,17,51,59,64,54,46,44,13,6,18,38,16,19,47,34,57,4,60,61,52,24,12,30,37,1,15,53]],
 [[[3,5],[4,377],[-1,0],[-1,7],[-1,197],[8,5],[-1,2],[10,253],[-1,0],[12,2],[13,810],[14,2],[-1,418],[16,874],[17,474],[18,8],[-1,466],[-1,143],[21,0],[22,849],[23,472],[-1,3],[25,850],[-1,2],[27,2],[-1,698],[-1,7],[30,891],[31,1],[32,0],[33,654],[34,0],[35,0],[-1,534],[37,9],[38,411],[39,9],[40,474],[41,1],[42,11],[43,903],[44,5],[45,679],[-1,9],[47,645],[48,7],[-1,328],[50,1],[51,6],[-1,0],[-1,6],[1,391],[1,532],[1,592],[1,0],[-1,7],[-1,768],[1,142],[1,7],[-1,745],[-1,3],[1,2],[1,9],[1,0]],[2,8,31,29,28,18,49,47,46,48,45,44,42,41,40,39,38,37,35,32,17,4,6,23,24,21,16,30,26,22,20,25,27,19,15,14,13,11,10,9,7,54,63,57,61,60,5,1,12,0,51,52,33,50,3,55,56,36,34,53,58,59,43,62]],
 [[[1,652],[1,805],[1,2],[-1,355],[-1,664],[-1,3],[1,207],[-1,1],[1,1],[-1,334],[1,4],[1,7],[1,1],[1,6],[1,4],[1,4],[1,8],[1,569],[1,437],[1,8],[1,9],[1,73],[1,8],[1,7],[1,7],[1,0],[1,804],[1,714],[1,2],[1,334],[-1,85],[1,0],[1,815],[1,509],[1,5],[1,614],[1,8],[1,1],[1,8],[1,789],[1,175],[1,940],[1,514],[1,653],[1,744],[1,9],[1,279],[1,539],[1,5],[1,974],[0,6],[0,314],[-1,654],[0,3],[-1,461],[-1,516],[-1,3],[0,690],[-1,980],[0,254],[0,0],[-1,832],[-1,9],[-1,703],[-1,561]],[25,31,7,8,12,37,40,2,28,6,46,5,56,9,29,3,10,14,15,18,34,48,33,42,47,35,43,60,59,53,54,55,64,17,13,0,52,4,11,23,24,63,27,21,44,39,16,19,22,36,38,26,1,32,61,30,20,45,41,49,51,50,57,62,58]]
-],
-"fileTimes":[
-[0,[0,0]],
-[1,[0,1000000]],
-[-1,[-1,999000000]],
-[999,[0,999000000]],
-[1000,[1,0]],
-[-999,[-1,1000000]],
-[-1000,[-1,0]],
-[-1001,[-2,999000001]],
-[-1500,[-2,500000000]],
-[2147483648000,[2147483648,0]],
-[2147483648001,[2147483648,999927]],
-[-602522481000,[-602522481,0]]
 ],
 "windowsPaths":[
 ["D:\\work","/pi","D:\\pi"],

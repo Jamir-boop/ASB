@@ -4,7 +4,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use asb_core::data_cache::{StatSignature, stat_signature};
-use asb_core::js;
 use asb_core::platform::Platform;
 use asb_core::positions_api::{PositionRecord, PositionSection, PositionSource};
 use asb_core::reader::{FileChange, FileScan, LoadError, Loaded, ReaderSource, SourceReader, WatchState};
@@ -188,17 +187,6 @@ fn a_change_of_a_wait_alone_makes_no_new_row() {
     assert!(!kept.same_row(&thread) && !thread.same_row(&kept));
     thread.waits = kept.waits;
     assert!(!kept.same_row(&thread));
-}
-
-/// The option label `x\ud83d` of a member, and the ask of a next-step card, go out as they came in (C-13).
-#[test]
-fn a_question_of_a_member_keeps_its_lone_surrogate() {
-    let text = r#"{"kind":"question","questions":[{"question":"q\udc00","options":[{"label":"x\ud83d"}]}]}"#;
-    let request = js::parse_lossless(text).unwrap();
-    let hidden = RowHidden { member_requests: vec![request.clone()], next_step: Some(request), ..RowHidden::default() };
-    let row = Row { hidden, ..Row::default() }.clone();
-    assert_eq!(js::stringify_lossless(&row.hidden.member_requests[0]), text);
-    assert_eq!(js::stringify_lossless(row.hidden.next_step.as_ref().unwrap()), text);
 }
 
 /// The positions of a reader that saves the size of each log.

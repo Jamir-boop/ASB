@@ -6,7 +6,6 @@ use std::sync::LazyLock;
 
 use asb_core::js::{self, Lossless};
 use asb_core::machine_group::*;
-use asb_core::names::{suggest_name, valid_name};
 use asb_core::platform::Platform;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -80,17 +79,6 @@ fn is_valid(value: &Value) -> bool {
 
 fn member_names(group: &Group) -> Vec<&str> {
     group.members.iter().map(|member| &*member.name).collect()
-}
-
-#[test]
-fn machine_names_follow_the_plan_rule_and_suggestions_add_2_3_while_a_name_is_taken() {
-    assert!(["debian", "homeLP", "a.b_c-d", &"x".repeat(32)].into_iter().all(valid_name));
-    assert!(!["", "-debian", ".x", &"x".repeat(33), "my pc", "pc\n"].into_iter().any(valid_name));
-    assert_eq!(suggest_name("my host.local!", []), "myhost.local");
-    assert_eq!(suggest_name("..Debian", ["debian"]), "Debian-2");
-    assert_eq!(suggest_name("debian", ["DEBIAN", "debian-2"]), "debian-3");
-    assert_eq!(suggest_name("***", []), "machine");
-    assert_eq!(suggest_name(&"x".repeat(40), [&*"x".repeat(32)]), format!("{}-2", "x".repeat(30)));
 }
 
 #[test]

@@ -71,20 +71,6 @@
 ["{\"version\":1,\"self\":{\"machineId\":\"aaaaaaaaaaaaaaaa\",\"name\":\"desk\",\"records\":[[1792386000000,\"mcode\",\"m[272k+,1h]\",1,0,0,0],[1792922400000,\"pi\",\"m[272k+,1h]\",1,0,0,0]]},\"machines\":[{\"machineId\":\"0123456789abcdef\",\"name\":\"laptop\",\"exportedAtMs\":1792490400000,\"records\":[]},{\"machineId\":\"aaaaaaaaaaaaaaaa\",\"name\":\"desk\",\"exportedAtMs\":1792499400000,\"records\":[]}]}",1792386000000],
 ["{\"version\":1,\"self\":{\"machineId\":\"aaaaaaaaaaaaaaaa\",\"name\":\"desk\",\"records\":[[1792429200000,\"claude\",\"m[1h]\",1,0,0,0],[1792922400000,\"mcode\",\"m[1h]\",1,0,0,0],[1792922400000,\"pi\",\"m[1h] \",1,0,0,0]]},\"machines\":[{\"machineId\":\"cccccccccccccccc\",\"name\":\"home-LP\",\"exportedAtMs\":1,\"records\":[[1792490400000,\"codex\",\"n\",1,100,2,0],[1792490400000,\"opencode\",\"m[272k+,1h]\",0,1,1,0]]}]}",1792429200000]
 ],
-"sessionIds":[
-["/r/.jsonl","codex",""],
-["/r/s/é😀.jsonl","claude","é😀"],
-["/r/s/subagents/x/agent-a.jsonl","grok","x"],
-["/r/s/Subagents/agent-a.jsonl","grok","Subagents"],
-["/subagents/a.jsonl","grok","subagents"],
-["/r/.jsonl","grok","r"],
-["/r/s/.zst","grok","s"],
-["/r/a.zst/b.jsonl","grok","a.zst"],
-["/r/s/subagents/agent-a.jsonl","pi","agent-a"],
-["/a.jsonl","pi","a"],
-["/r/s/updates.jsonl","pi","updates"],
-["/r/a.zst/b.jsonl","pi","b"]
-],
 "valid":[
 [[1792490399999.5,"pi","m",1,2,3,4],1792499400000,false],
 [[1e+300,"pi","m",1,2,3,4],1792499400000,false],

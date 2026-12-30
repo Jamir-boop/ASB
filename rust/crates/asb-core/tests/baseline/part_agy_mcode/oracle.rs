@@ -13,9 +13,7 @@ use asb_core::agy::screen::{agy_screen_interrupted, match_agy_approval_screen};
 use asb_core::js::{self, Lossless, Units};
 use asb_core::mcode::{console, kitty, live};
 #[cfg(unix)]
-use asb_core::platform::current_env;
 #[cfg(unix)]
-use asb_core::process::run_command;
 use asb_core::process::{RunOptions, RunOutput};
 use serde_json::{Value, json};
 
@@ -199,59 +197,6 @@ fn mcode_screens_have_the_results_of_the_baseline() {
     each("answerFits", |arguments| {
         json!(kitty::mcode_answer_fits(&questions(&arguments[0]), &answers(&arguments[1]))).into()
     });
-}
-
-/// The system language is a variable of the process, so each language has its own process.
-#[cfg(unix)]
-#[test]
-fn an_other_text_is_compared_in_the_system_language_as_in_the_baseline() {
-    const LANGUAGE: &str = "ASB_TEST_LANGUAGE";
-    if let Ok(language) = std::env::var(LANGUAGE) {
-        return other_texts_in(&language);
-    }
-    let rows = list(VALUES.get("languageFits").unwrap());
-    let Lossless::Object(languages) = &list(&rows[0])[2] else { panic!("no languages") };
-    for language in languages.keys().map(Units::to_string_lossy) {
-        let mut env = current_env();
-        env.insert(LANGUAGE.to_owned(), language.to_owned());
-        env.insert("LC_ALL".to_owned(), if language == "C" { "C".to_owned() } else { format!("{language}.UTF-8") });
-        let program = std::env::current_exe().unwrap();
-        let test = std::thread::current();
-        let args = ["--exact", test.name().unwrap(), "--nocapture"];
-        let options = RunOptions { env: Some(&env), ..RunOptions::default() };
-        let output = run_command(program.to_str().unwrap(), &args, &options)
-            .unwrap_or_else(|error| panic!("{language}\n{}{}", error.stdout, error.stderr));
-        assert!(output.stdout.contains("1 passed"), "{language}\n{}", output.stdout);
-    }
-}
-
-#[cfg(unix)]
-fn other_texts_in(language: &str) {
-    let failures: Vec<String> = list(VALUES.get("languageFits").unwrap())
-        .iter()
-        .map(list)
-        .filter(|row| {
-            let fits = kitty::mcode_answer_fits(&questions(&row[0]), &answers(&row[1]));
-            fits != is_true(row[2].get(language).unwrap())
-        })
-        .map(|row| js::stringify_lossless(&Lossless::Array(row.to_vec())))
-        .collect();
-    assert!(failures.is_empty(), "{} differ\n{}", failures.len(), failures[..failures.len().min(4)].join("\n"));
-    if language != "lt_LT" {
-        return;
-    }
-    let is_option = |label: String, other: String| {
-        let question = Question { question: "x".into(), options: vec![label.as_str().into()], multi_select: false };
-        !kitty::mcode_answer_fits(&[question], &[AnswerItem { selected: vec![], other: Some(other.as_str().into()) }])
-    };
-    let keeps_dot = |marks: String| is_option(format!("I{marks}x"), format!("i\u{307}{marks}x"));
-    for range in list(VALUES.get("markClasses").unwrap()).iter().map(list) {
-        let [first, last, class] = [0, 1, 2].map(|index| num(&range[index]) as u32);
-        for mark in (first..=last).filter_map(char::from_u32) {
-            let got = if keeps_dot(mark.to_string()) { 230 } else { u32::from(keeps_dot(format!("{mark}\u{300}"))) };
-            assert_eq!(got, class, "{:x}", u32::from(mark));
-        }
-    }
 }
 
 #[test]

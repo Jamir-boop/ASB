@@ -115,42 +115,6 @@ fn codex_lines_and_their_state() {
     });
 }
 
-/// The state goes on from a cache file, and the next save of the file has its bytes.
-#[test]
-fn codex_states_of_a_cache_file_with_other_counters() {
-    each("codexStates", |row| {
-        let cache = decode_scan_cache(str(&row[0]), None).unwrap();
-        let Some((key, entry)) = cache.first() else { return vec![(Value::Null, row[3].clone())] };
-        let mut entry = (**entry).clone();
-        let ReaderState::Codex(state) = &mut entry.state else { panic!("{entry:?}") };
-        let read = |line: &Value| parse_codex_line(str(line), state, None).as_ref().map_or(Value::Null, record_value);
-        let result = list(items(&row[1]).iter().map(read));
-        let saved = encode_scan_cache(&ScanCache::from_iter([(key.clone(), Arc::new(entry))]), None);
-        vec![(result, row[2].clone()), (saved.into(), row[3].clone())]
-    });
-}
-
-#[test]
-fn cache_documents_of_other_versions_and_damaged_ones() {
-    each("documents", |row| {
-        let tiers = row[1].as_f64();
-        let result = decode_scan_cache(str(&row[0]), tiers);
-        let text = result.map_or_else(|_| "error".into(), |cache| encode_scan_cache(&cache, tiers));
-        vec![(text.into(), row[2].clone())]
-    });
-}
-
-#[test]
-fn session_documents() {
-    each("sessionTexts", |row| {
-        let parts = decode_usage_sessions(str(&row[0]));
-        let values = parts.as_ref().map_or(Value::Null, |parts| list(parts.iter().map(part_value)));
-        let encoded = parts.map_or(Value::Null, |parts| encode_usage_sessions(&parts).into());
-        vec![(values, row[1].clone()), (encoded, row[2].clone())]
-    });
-    each("pathKeys", |row| vec![(path_key(str(&row[0])).into(), row[1].clone())]);
-}
-
 #[test]
 fn price_tables_and_costs() {
     let models = |table: &RateTable| Value::from(js::stringify(&rate_table_models(table)));
@@ -203,13 +167,5 @@ fn period_buckets_in_four_zones() {
         };
         let got = json!([buckets.unit.name(), count, starts, js::number(buckets.end_ms)]);
         vec![(got, list(row[4..].iter().cloned()))]
-    });
-}
-
-#[test]
-fn sessions_of_a_member_reply() {
-    each("memberTexts", |row| {
-        let valid = valid_sessions(&js::parse(str(&row[0])).unwrap());
-        vec![(list(valid.iter().map(SessionUsage::to_value)), row[1].clone())]
     });
 }

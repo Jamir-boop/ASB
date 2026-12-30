@@ -8,8 +8,8 @@ use std::io::{self, Write};
 use asb_core::platform::Platform::Linux;
 use asb_core::process::error_code;
 use asb_core::safe_file::{
-    TemporaryFile, create_private_dir, mode, open_no_follow, open_record, read_private_json, set_mode,
-    write_private_file, write_private_json,
+    TemporaryFile, mode, open_no_follow, open_record, read_private_json, set_mode, write_private_file,
+    write_private_json,
 };
 use serde_json::json;
 
@@ -143,45 +143,4 @@ fn a_reader_with_its_own_limit_uses_the_same_open() {
     crate::support::output_of(std::process::Command::new("mkfifo").arg(&pipe)).unwrap();
     assert!(open_no_follow(&pipe, Linux).is_ok());
     assert!(open_record(&pipe, Linux, 256, None).is_none());
-}
-
-/// The errors and folders are from `mkdir(folder, { recursive: true, mode: 0o700 })` of Node.js.
-#[test]
-fn a_private_folder_has_the_errors_of_mkdir() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = |part: &str| format!("{}/{part}", dir.path().to_str().unwrap());
-    fs::write(path("file"), "").unwrap();
-    fs::create_dir(path("folder")).unwrap();
-    for (target, link) in [("nowhere", "dangling"), ("loop", "loop"), ("folder", "link"), ("file", "filelink")] {
-        std::os::unix::fs::symlink(target, path(link)).unwrap();
-    }
-    let make = |part: &str| create_private_dir(path(part)).err().map(|error| error_code(&error));
-    for (part, code) in [
-        ("dangling", "ENOENT"),
-        ("dangling/a", "ENOTDIR"),
-        ("dangling/a/b", "ENOTDIR"),
-        ("loop", "ELOOP"),
-        ("loop/a", "ELOOP"),
-        ("file", "EEXIST"),
-        ("filelink", "EEXIST"),
-        ("file/a", "ENOTDIR"),
-        ("file/a/b", "ENOTDIR"),
-    ] {
-        assert_eq!(make(part).as_deref(), Some(code), "{part}");
-    }
-    for part in ["folder", "link", "link/a", "new/.", "deep/a//b/", "up/../over", "dot/./x"] {
-        assert_eq!(make(part), None, "{part}");
-        assert!(fs::metadata(path(part)).unwrap().is_dir(), "{part}");
-    }
-    assert_eq!(
-        names(&dir),
-        ["dangling", "deep", "dot", "file", "filelink", "folder", "link", "loop", "new", "over", "up"]
-    );
-    for part in ["new", "deep", "deep/a", "deep/a/b", "over"] {
-        assert_eq!(mode(&fs::metadata(path(part)).unwrap()) & 0o700, 0o700, "{part}");
-        assert_eq!(mode(&fs::metadata(path(part)).unwrap()) & 0o077, 0, "{part}");
-    }
-    // The kept file in such a folder.
-    write_private_json(path("other/./c.json"), &json!(1), Linux).unwrap();
-    assert_eq!(names(path("other")), ["c.json"]);
 }

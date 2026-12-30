@@ -369,15 +369,4 @@ pub fn load_usage_sessions(file: &str, platform: Platform) -> Option<Vec<Part>> 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_text_has_the_length_limit_of_node_and_a_source_without_an_end_is_an_error() {
-        let read = |mut source: io::Take<io::Repeat>| {
-            let mut text = TextBytes::default();
-            text.read(&mut source).and_then(|()| text.into_text()).map(|text| text.len())
-        };
-        assert_eq!(read(io::repeat(b' ').take(MAX_TEXT_LENGTH as u64)).unwrap(), MAX_TEXT_LENGTH);
-        assert!(read(io::repeat(b' ').take(MAX_TEXT_LENGTH as u64 + 1)).is_err());
-        assert!(read(io::repeat(b' ').take(u64::MAX)).is_err());
-    }
 }

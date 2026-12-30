@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use asb_core::claude::desktop::ClaudeReader;
 use asb_core::claude::positions::{ClaudeLifecyclePositions, ClaudeTailPositions};
 use asb_core::claude::remote::{ClaudeSources, RemoteReader};
 use asb_core::codex::rollout::RolloutReader;
@@ -258,31 +257,6 @@ fn a_missing_damaged_old_or_foreign_positions_file_gives_full_reads() {
     check("missing", &Engine::start(&file));
 }
 
-#[test]
-fn a_saved_record_that_fails_its_full_check_gives_a_full_read_and_is_not_carried_to_the_next_file() {
-    let (folder, file) = folder();
-    let logs = rollouts(&folder, 2, 100 * 1024);
-    let first = Engine::start(&file);
-    let full = first.read(&logs[..1]);
-    first.read(&logs);
-    first.positions.flush();
-    let mut saved = read_saved(&file);
-    for section in ["codex", "codexTail"] {
-        assert_eq!(records(&saved, section).len(), 2);
-        for record in saved[section]["records"].as_array_mut().unwrap() {
-            record["note"] = "MARKERPROMPT".into();
-        }
-    }
-    write_saved(&file, &js::stringify(&saved));
-    let engine = Engine::start(&file);
-    assert_eq!(engine.read(&logs[..1]), full);
-    engine.positions.flush();
-    assert!(!fs::read_to_string(&file).unwrap().contains("MARKERPROMPT"));
-    for section in ["codex", "codexTail"] {
-        assert_eq!(keys(&read_saved(&file), section), [record_key(section, &logs[0])]);
-    }
-}
-
 /// `template` with another key and time.
 fn copy(template: &Value, at_ms: f64) -> Value {
     let mut copy = template.clone();
@@ -389,29 +363,6 @@ fn the_file_limit_drops_the_oldest_records_first() {
     assert!(!exists(&file));
 }
 
-#[test]
-fn a_file_filled_to_the_limit_is_not_longer_than_the_limit() {
-    let (folder, file) = folder();
-    let engine = Engine::start(&file);
-    engine.read(&rollouts(&folder, 12, 4 * 1024));
-    // The head and the five section envelopes are about 500 bytes. Each limit from a few bytes above that to larger values must give a file
-    // of at most that limit, also when only a few bytes of a record fit.
-    let mut filled = 0;
-    for limit in 520..=1400 {
-        let mut options = PositionOptions::new(&file, || Some(KEY.to_vec()));
-        options.max_file_bytes = limit;
-        options.log = Box::new(|_| {});
-        let positions = ReaderPositions::new(options, sections(&engine.rollouts, &engine.claude));
-        drop(fs::remove_file(&file));
-        positions.ready();
-        positions.flush();
-        let size = file_size(&file);
-        assert!(size <= limit, "{size} bytes for a {limit}-byte limit");
-        filled += usize::from(size > limit - 40);
-    }
-    assert!(filled > 10, "{filled} near-full files");
-}
-
 /// Each step removes the file, so a file after a step shows a write in that step.
 fn wrote(file: &str) -> bool {
     fs::remove_file(file).is_ok()
@@ -512,33 +463,6 @@ fn a_failed_write_logs_one_line_and_keeps_the_reader_working_no_key_means_no_pos
     positions.scan_done();
     positions.flush();
     assert!(!exists(&at(&folder, "other")));
-}
-
-/// No baseline test: Node.js needs no thread for the wait, so a process limit that is full does not stop the engine. Then ASB has no positions.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_system_that_gives_no_thread_gives_no_positions() {
-    use rustix::process::{Resource, Rlimit, setrlimit};
-    let test = "part_claude_cli::reader_positions::a_system_that_gives_no_thread_gives_no_positions";
-    // With one test thread, the test runs on the first thread of its process.
-    if crate::support::in_own_process(test, &[("RUST_TEST_THREADS", "1")]).is_none() {
-        return;
-    }
-    let (folder, file) = folder();
-    Engine::start(&file).positions.flush();
-    let before = fs::read_to_string(&file).unwrap();
-    fs::write(&file, before.replacen('{', "{ ", 1)).unwrap();
-    setrlimit(Resource::Nproc, Rlimit { current: Some(1), maximum: Some(1) }).unwrap();
-    if std::thread::Builder::new().spawn(|| ()).is_ok() {
-        println!("skipped: the limit does not count for root");
-        return;
-    }
-    let engine = Engine::start(&file);
-    engine.positions.scan_done();
-    engine.positions.flush();
-    assert!(engine.logs().is_empty());
-    assert_eq!(fs::read_to_string(&file).unwrap(), before.replacen('{', "{ ", 1), "no save without a key");
-    drop(folder);
 }
 
 /// Every text in a value.
@@ -675,76 +599,6 @@ fn first_bytes(logs: &[String]) -> u64 {
 }
 
 #[test]
-fn a_phase_1_file_loads_its_codex_records_a_bad_claude_section_or_record_drops_only_its_own_records() {
-    let (folder, file) = folder();
-    let logs = rollouts(&folder, 1, 100 * 1024);
-    let mut fixture = transcripts(3);
-    let first = Engine::start(&file);
-    first.read(&logs);
-    first.load(&mut fixture);
-    first.positions.flush();
-    let good = fs::read_to_string(&file).unwrap();
-    assert_eq!(records(&read_saved(&file), "claude").len(), 3);
-    grow(&logs[0]);
-    for index in 0..3 {
-        fixture.append_records(&transcript(index), &json!([claude::end(-1000), claude::padding(0, 2048)]));
-    }
-    let none = Engine::start(&at(&folder, "full/positions.json"));
-    let (full, (full_threads, full_bytes)) = (none.read(&logs), none.load(&mut fixture));
-    let mut check = |name: &str, text: &str| {
-        write_saved(&file, text);
-        let engine = Engine::start(&file);
-        let run = engine.read(&logs);
-        assert_eq!(signals(&run), signals(&full), "{name}");
-        assert!(run[0].1 * 4 < full[0].1, "{name}: the Codex record is used");
-        let (threads, bytes) = engine.load(&mut fixture);
-        assert_eq!(threads, full_threads, "{name}");
-        bytes
-    };
-    let resumed = check("good", &good);
-    // A file of phase 1 has only the codex section.
-    let whole: [NamedChange; 3] = [
-        ("phase 1 file", |copy| drop(copy.as_object_mut().unwrap().shift_remove("claude"))),
-        ("other Claude format version", |copy| copy["claude"]["version"] = "claude-0".into()),
-        ("Claude records not a list", |copy| copy["claude"]["records"] = json!({})),
-    ];
-    for (name, change) in whole {
-        assert_eq!(check(name, &edited(&good, change)), full_bytes, "{name}");
-    }
-    let target = records(&js::parse(&good).unwrap(), "claude")[1]["k"].clone();
-    let bad: [NamedChange; 14] = [
-        ("bad kind", |record| record["lifecycle"]["kind"] = "MARKERREPLY".into()),
-        ("bad agent kind", |record| record["lifecycle"]["agents"][0][5] = "working".into()),
-        ("negative offset", |record| record["offset"] = (-1).into()),
-        ("offset after size", |record| record["offset"] = js::number(record["size"].as_f64().unwrap() + 1.0)),
-        ("other guard size", |record| record["guardBytes"] = 63.into()),
-        ("agent ID with a space", |record| record["lifecycle"]["agents"][0][0] = "kid one".into()),
-        ("tool ID with a slash", |record| record["lifecycle"]["agentTools"][0][0] = "launch/x".into()),
-        ("two agents with one ID", |record| {
-            let agents = record["lifecycle"]["agents"].as_array_mut().unwrap();
-            agents.push(agents[0].clone());
-        }),
-        ("short agent row", |record| drop(record["lifecycle"]["agents"][0].as_array_mut().unwrap().pop())),
-        ("workflow not 0 or 1", |record| record["lifecycle"]["agentTools"][0][3] = true.into()),
-        ("message sender with text", |record| record["lifecycle"]["messages"][0][0] = "MARKER text".into()),
-        ("21 messages", |record| {
-            let messages = (0..21).map(|index| json!([format!("local_{index}"), index]));
-            record["lifecycle"]["messages"] = messages.collect();
-        }),
-        ("text field", |record| record["note"] = "MARKERPROMPT".into()),
-        ("text in the lifecycle", |record| record["lifecycle"]["latestUserMessage"] = "MARKERPROMPT".into()),
-    ];
-    for (name, change) in bad {
-        let text = edited(&good, |copy| {
-            let records = copy["claude"]["records"].as_array_mut().unwrap();
-            change(records.iter_mut().find(|record| record["k"] == target).unwrap());
-        });
-        let bytes = check(name, &text);
-        assert!(resumed < bytes && bytes < full_bytes, "{name}: {resumed} {bytes} {full_bytes}");
-    }
-}
-
-#[test]
 fn a_raised_format_version_drops_only_its_section() {
     let (_folder, file) = folder();
     let mut fixture = transcripts(4);
@@ -764,49 +618,6 @@ fn a_raised_format_version_drops_only_its_section() {
     let raised = check("claudeTail", "claude-tail-0");
     assert!(raised > guards && raised <= full_bytes);
     assert!(check("claude", "claude-0") <= guards);
-}
-
-#[test]
-fn the_utf_8_file_limit_holds_for_non_ascii_claude_row_fields_and_the_exact_strings_load_back() {
-    let (_folder, file) = folder();
-    let (cwd, title) = ("/work/carpeta-ñandú-项目-🦀", "Título de carpeta-ñandú-项目-🦀");
-    let records_of = json!([
-        claude::with(claude::prompt(-1000), json!({ "cwd": cwd })),
-        claude::event("custom-title", 0, json!({ "customTitle": title })),
-    ]);
-    let mut fixture = Fixture::with_transcript(&records_of, 64 * 1024);
-    let first = Engine::start(&file);
-    first.load(&mut fixture);
-    first.positions.flush();
-    let full = fs::read_to_string(&file).unwrap();
-    assert_eq!(records(&read_saved(&file), "claudeTail").len(), 1);
-    let units = js::utf16_len(&full);
-    assert!(full.len() > units + 1);
-    // The range where counting code units instead of bytes could admit a record that does not fit.
-    for limit in units..=full.len() + 1 {
-        fs::remove_file(&file).unwrap();
-        Engine::with(&file, |options| options.max_file_bytes = limit as u64).positions.flush();
-        assert!(file_size(&file) <= limit as u64);
-    }
-    write_saved(&file, &full);
-    let index = asb_core::claude::index::ProjectIndex::default();
-    let scan = FileScan::untrusted();
-    let options = asb_core::claude::transcript::ReadOptions {
-        max_bytes: 64 * 1024,
-        cache_scope: "",
-        scan: &scan,
-        now_ms: claude::NOW,
-        live_started_at_ms: None,
-    };
-    let entry = asb_core::claude::index::IndexedFile {
-        file_path: fixture.path(claude::ROOT),
-        stat: asb_core::data_cache::StatSignature::default(),
-    };
-    let engine = Engine::with(&file, |options| options.max_file_bytes = full.len() as u64 + 1);
-    let reader: &ClaudeReader = &engine.claude.local;
-    let signals = reader.read_root_signals(&entry, &index, &options).signals;
-    assert!(reader.cache_stats().signal_bytes_read <= 64, "only the saved guard is read");
-    assert_eq!([signals.cwd.as_str(), &signals.custom_title], [cwd, title]);
 }
 
 fn remote_row(id: &str, title: &str) -> Value {

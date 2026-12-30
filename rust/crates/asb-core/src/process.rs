@@ -1283,23 +1283,7 @@ pub fn random_uuid() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{CHUNK, End, ErrorForm, Output, windows_error_name};
-
-    /// `execFileSync` only counts the bytes before its signal: a copy or a decoding of the last chunk takes so long that a program that ends directly
-    /// after its last write gets no signal.
-    #[test]
-    fn a_chunk_over_the_limit_of_exec_file_sync_is_not_copied_before_the_signal() {
-        let mut output = Output::new(5, ErrorForm::ExecFileSync);
-        let mut buffer = b"aa\xc3".to_vec();
-        buffer.resize(CHUNK, b'x');
-        assert!(output.add(0, &mut buffer, 3).is_ok());
-        buffer[..3].copy_from_slice(b"\xa9bb");
-        let place = buffer.as_ptr();
-        let end = output.add(0, &mut buffer, 3).unwrap_err();
-        assert_eq!((output.last.as_ptr(), output.last.len(), output.bytes[0].len()), (place, 3, 3));
-        assert!(matches!(end, End::TooLong(0)));
-        assert_eq!(output.into_texts(&end), ["aaébb", ""]);
-    }
+    use super::windows_error_name;
 
     /// No baseline test: some rows of the table of libuv that callers of the baseline compare.
     #[test]

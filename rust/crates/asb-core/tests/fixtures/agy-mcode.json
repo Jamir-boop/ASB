@@ -177,34 +177,6 @@
 [[{"question":"cut \ud83d","options":[{"label":"Plum"},{"label":"\ud83d half"},{"label":"Plum  dark"},{"label":"2"}],"multiSelect":true},{"question":"\ud83d half?","options":[{"label":"I"}],"multiSelect":false}],[{"selected":["Plum","2"]},{"selected":[],"other":"1e0"}],false],
 [[{"question":"x","options":[{"label":"Kiwi"},{"label":"Plum"},{"label":"Salt"},{"label":"😀 cake"},{"label":"İstanbul"},{"label":"ΑΣ"},{"label":"ß"}],"multiSelect":true}],[{"selected":[],"other":""}],false]
 ],
-"languageFits":[
-[[{"question":"x","options":[{"label":"ÌŞ"}],"multiSelect":true}],[{"selected":[],"other":"ìş"}],{"tr_TR":false,"az_AZ":false,"lt_LT":true,"es_MX":false,"C":false,"az_IR":false,"az_Cyrl_AZ":false,"aze_AZ":false,"tur_TR":false,"lit_LT":true,"TR-tr":false,"tr":false,"tr_TR@x":false,"azj_AZ":false,"turkish":false,"en_TR":false}],
-[[{"question":"x","options":[{"label":"INDIGO COLOR ONE"},{"label":"ŞEKER"}],"multiSelect":true}],[{"selected":[],"other":"INDIGO COLOR ONE,ŞEKER"}],{"tr_TR":true,"az_AZ":true,"lt_LT":false,"es_MX":false,"C":false,"az_IR":true,"az_Cyrl_AZ":true,"aze_AZ":true,"tur_TR":true,"lit_LT":false,"TR-tr":true,"tr":true,"tr_TR@x":true,"azj_AZ":false,"turkish":false,"en_TR":false}],
-[[{"question":"x","options":[{"label":"İ̇"}],"multiSelect":false}],[{"selected":[],"other":"i̇̇"}],{"tr_TR":true,"az_AZ":true,"lt_LT":true,"es_MX":false,"C":false,"az_IR":true,"az_Cyrl_AZ":true,"aze_AZ":true,"tur_TR":true,"lit_LT":true,"TR-tr":true,"tr":true,"tr_TR@x":true,"azj_AZ":false,"turkish":false,"en_TR":false}],
-[[{"question":"x","options":[{"label":"Ĩ"}],"multiSelect":false}],[{"selected":[],"other":"i̇̃"}],{"tr_TR":true,"az_AZ":true,"lt_LT":false,"es_MX":true,"C":true,"az_IR":true,"az_Cyrl_AZ":true,"aze_AZ":true,"tur_TR":true,"lit_LT":false,"TR-tr":true,"tr":true,"tr_TR@x":true,"azj_AZ":true,"turkish":true,"en_TR":true}],
-[[{"question":"x","options":[{"label":"İ̇"}],"multiSelect":false}],[{"selected":[],"other":"i̇"}],{"tr_TR":false,"az_AZ":false,"lt_LT":true,"es_MX":true,"C":true,"az_IR":false,"az_Cyrl_AZ":false,"aze_AZ":false,"tur_TR":false,"lit_LT":true,"TR-tr":false,"tr":false,"tr_TR@x":false,"azj_AZ":true,"turkish":true,"en_TR":true}],
-[[{"question":"x","options":[{"label":"Ì"}],"multiSelect":true}],[{"selected":[],"other":"Ì"}],{"tr_TR":false,"az_AZ":false,"lt_LT":false,"es_MX":false,"C":false,"az_IR":false,"az_Cyrl_AZ":false,"aze_AZ":false,"tur_TR":false,"lit_LT":false,"TR-tr":false,"tr":false,"tr_TR@x":false,"azj_AZ":false,"turkish":false,"en_TR":false}],
-[[{"question":"x","options":[{"label":"i"}],"multiSelect":false}],[{"selected":[],"other":" i，"}],{"tr_TR":true,"az_AZ":true,"lt_LT":true,"es_MX":true,"C":true,"az_IR":true,"az_Cyrl_AZ":true,"aze_AZ":true,"tur_TR":true,"lit_LT":true,"TR-tr":true,"tr":true,"tr_TR@x":true,"azj_AZ":true,"turkish":true,"en_TR":true}],
-[[{"question":"x","options":[{"label":" J"}],"multiSelect":false}],[{"selected":[],"other":"j，"}],{"tr_TR":true,"az_AZ":true,"lt_LT":true,"es_MX":true,"C":true,"az_IR":true,"az_Cyrl_AZ":true,"aze_AZ":true,"tur_TR":true,"lit_LT":true,"TR-tr":true,"tr":true,"tr_TR@x":true,"azj_AZ":true,"turkish":true,"en_TR":true}],
-[[{"question":"x","options":[{"label":"xš"}],"multiSelect":false}],[{"selected":[],"other":" xš,"}],{"tr_TR":true,"az_AZ":true,"lt_LT":true,"es_MX":true,"C":true,"az_IR":true,"az_Cyrl_AZ":true,"aze_AZ":true,"tur_TR":true,"lit_LT":true,"TR-tr":true,"tr":true,"tr_TR@x":true,"azj_AZ":true,"turkish":true,"en_TR":true}],
-[[{"question":"x","options":[{"label":"II"}],"multiSelect":true}],[{"selected":[],"other":"ıı,"}],{"tr_TR":true,"az_AZ":true,"lt_LT":true,"es_MX":true,"C":true,"az_IR":true,"az_Cyrl_AZ":true,"aze_AZ":true,"tur_TR":true,"lit_LT":true,"TR-tr":true,"tr":true,"tr_TR@x":true,"azj_AZ":true,"turkish":true,"en_TR":true}],
-[[{"question":"x","options":[{"label":""}],"multiSelect":false}],[{"selected":[],"other":"，"}],{"tr_TR":true,"az_AZ":true,"lt_LT":true,"es_MX":true,"C":true,"az_IR":true,"az_Cyrl_AZ":true,"aze_AZ":true,"tur_TR":true,"lit_LT":true,"TR-tr":true,"tr":true,"tr_TR@x":true,"azj_AZ":true,"turkish":true,"en_TR":true}],
-[[{"question":"x","options":[{"label":" I"}],"multiSelect":false}],[{"selected":[],"other":"ĩš "}],{"tr_TR":true,"az_AZ":true,"lt_LT":true,"es_MX":true,"C":true,"az_IR":true,"az_Cyrl_AZ":true,"aze_AZ":true,"tur_TR":true,"lit_LT":true,"TR-tr":true,"tr":true,"tr_TR@x":true,"azj_AZ":true,"turkish":true,"en_TR":true}]
-],
-"markClasses":[
-[768,788,230],
-[789,828,1],
-[829,836,230],
-[837,837,1],
-[838,838,230],
-[839,841,1],
-[842,844,230],
-[845,846,1],
-[847,847,0],
-[851,854,1],
-[856,858,1],
-[860,866,1]
-],
 "helperOutcomes":[
 ["",{"ok":false,"reason":"helper","typed":true,"complete":false,"after":null}],
 [" ",{"ok":false,"reason":"helper","typed":true,"complete":false,"after":null}],

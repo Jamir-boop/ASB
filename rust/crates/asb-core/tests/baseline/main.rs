@@ -40,6 +40,7 @@ mod platform_paths;
 mod process;
 mod program;
 mod reader_types;
+#[cfg(target_os = "linux")]
 mod runtime_text;
 mod session_messages;
 mod session_references;

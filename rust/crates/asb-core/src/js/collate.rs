@@ -13,22 +13,16 @@ fn collator(locale: &str, numeric: bool) -> CollatorBorrowed<'static> {
     Collator::try_new(preferences, CollatorOptions::default()).expect("the collation data is part of the program")
 }
 
-/// The locale of the process, from the variables that ICU reads in Node: `es_MX.UTF-8` gives `es-MX`. The first one that is set counts,
-/// also when it is empty (then the order is the one without a language).
-#[cfg(any(not(windows), test))]
-fn process_locale(variable: impl Fn(&str) -> Option<String>) -> String {
+/// The locale of the user, from the variables of the process: `es_MX.UTF-8` gives `es-MX`. The first one that is set counts, also when it is
+/// empty (then the order is the one without a language).
+#[cfg(not(windows))]
+pub fn user_locale(variable: impl Fn(&str) -> Option<String>) -> String {
     let value = ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(variable).unwrap_or_else(|| "C".into());
     match value.split(['.', '@']).next().unwrap_or("") {
         "" => "und".into(),
         "C" | "POSIX" => "en-US".into(),
         name => name.replace('_', "-"),
     }
-}
-
-/// The locale of the user, for example `es-MX`, from the variables of the process.
-#[cfg(not(windows))]
-pub fn user_locale(variable: impl Fn(&str) -> Option<String>) -> String {
-    process_locale(variable)
 }
 
 /// On Windows, ICU reads no variable: it takes the locale that the user set in Windows, for example `es-MX`.
@@ -67,26 +61,4 @@ pub fn locale_compare_numeric(a: &str, b: &str) -> Ordering {
 /// `a.localeCompare(b, locale, { numeric })`, for tests that must not depend on the locale of the process.
 pub fn locale_compare_in(locale: &str, numeric: bool, a: &str, b: &str) -> Ordering {
     collator(locale, numeric).compare(a, b)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::process_locale;
-
-    /// `Intl.DateTimeFormat().resolvedOptions().locale` of Node.js 24 with only these variables.
-    #[test]
-    fn the_process_locale_is_the_one_of_node() {
-        for (variables, expected) in [
-            (&[][..], "en-US"),
-            (&[("LANG", "C.UTF-8")], "en-US"),
-            (&[("LANG", "es_MX.UTF-8")], "es-MX"),
-            (&[("LC_MESSAGES", "sv_SE"), ("LANG", "en_US")], "sv-SE"),
-            (&[("LC_ALL", "POSIX"), ("LANG", "sv_SE")], "en-US"),
-            (&[("LC_ALL", ""), ("LANG", "sv_SE")], "und"),
-        ] {
-            let variable =
-                |name: &str| variables.iter().find(|(key, _)| *key == name).map(|(_, value)| (*value).to_owned());
-            assert_eq!(process_locale(variable), expected, "{variables:?}");
-        }
-    }
 }

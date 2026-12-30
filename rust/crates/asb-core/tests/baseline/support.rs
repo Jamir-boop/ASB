@@ -66,26 +66,6 @@ pub fn names(folder: impl AsRef<Path>) -> Vec<String> {
     asb_core::folder::read_dir_sorted(folder).unwrap()
 }
 
-/// `in_own_process` where the process is root in its own namespace, after the shell commands of `setup`: for another `/etc/localtime` or account
-/// record. A system that does not allow this has no such test.
-#[cfg(target_os = "linux")]
-pub fn in_own_namespace(test: &str, setup: &str, variables: &[(&str, &str)]) -> Option<()> {
-    if std::env::var_os(MARK).is_some() {
-        return Some(());
-    }
-    let mut command = std::process::Command::new("unshare");
-    command.args(["--user", "--map-root-user", "--mount", "sh", "-c", &format!("{setup} && exec \"$0\" \"$@\"")]);
-    command.arg(std::env::current_exe().unwrap()).args(["--exact", test, "--nocapture"]);
-    let output = output_of(command.envs(variables.iter().copied()).env(MARK, "1")).ok()?;
-    let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-    if !text.contains("running 1 test") {
-        println!("skipped: {text}");
-        return None;
-    }
-    assert!(output.status.success() && text.contains("1 passed"), "{variables:?}\n{text}");
-    None
-}
-
 /// `Command::output` with the start of ASB: a start by std could hold a file of another test.
 pub fn output_of(command: &mut std::process::Command) -> std::io::Result<std::process::Output> {
     use std::process::Stdio;

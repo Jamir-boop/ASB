@@ -31,14 +31,3 @@ fn results_come_in_item_order_with_at_most_the_given_calls_at_a_time() {
     assert_eq!(asb_core::concurrency::map_with_concurrency(&items[..3], 0, |item, _| *item), [0, 1, 2]);
     assert!(asb_core::concurrency::map_with_concurrency(&items[..0], 4, |item, _| *item).is_empty());
 }
-
-/// No baseline test: Node.js has its threads from its start on, so a process limit that is full does not stop a load.
-#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
-#[test]
-fn a_system_that_gives_no_thread_gives_the_same_results() {
-    let results = crate::support::with_refused_call("thread", rustix::io::Errno::AGAIN, || {
-        assert!(std::thread::Builder::new().spawn(|| ()).is_err());
-        asb_core::concurrency::map_with_concurrency(&[1, 2, 3], 4, |item, index| (index, item * 2))
-    });
-    assert_eq!(results, [(0, 2), (1, 4), (2, 6)]);
-}

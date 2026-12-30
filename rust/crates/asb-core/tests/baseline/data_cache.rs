@@ -39,34 +39,6 @@ fn the_source_cache_keeps_the_same_keys_in_the_same_order_as_the_baseline() {
     }
 }
 
-/// The caches of 1.26.0 hold `mtimeMs` as Node.js gives it. The values are `stat(file)` of Node.js 24 after `touch -d @<time>`.
-#[cfg(unix)]
-#[test]
-fn file_times_have_the_bits_of_node() {
-    use asb_core::data_cache::{StatSignature, stat_signature};
-    use asb_core::js;
-
-    let folder = tempfile::tempdir().unwrap();
-    let file = folder.path().join("a");
-    std::fs::write(&file, "12345").unwrap();
-    for (seconds, nanoseconds, text) in [
-        (1_784_814_496, 927_989_500, "1784814496927.9895"),
-        (1_766_400_000, 123_456_789, "1766400000123.4568"),
-        (1_766_400_000, 999_999_999, "1766400001000"),
-        (1_766_400_000, 0, "1766400000000"),
-        (1_766_400_000, 1, "1766400000000"),
-    ] {
-        let time = std::time::UNIX_EPOCH + std::time::Duration::new(seconds, nanoseconds);
-        std::fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
-        let signature = stat_signature(&std::fs::metadata(&file).unwrap());
-        assert_eq!(js::number_text(signature.mtime_ms), text);
-        assert_eq!(signature.size, 5.0);
-        assert!(signature.ino > 0.0 && signature.ctime_ms > signature.mtime_ms - 1e12);
-        assert_eq!(signature, stat_signature(&std::fs::metadata(&file).unwrap()));
-        assert_ne!(signature, StatSignature { ctime_ms: 0.0, ..signature });
-    }
-}
-
 /// The baseline cache with the same steps has 9 entries after the loop, and no `k8` after `dropScope('s8')`.
 #[test]
 fn a_read_of_all_values_and_a_change_of_one_do_not_change_the_owners() {

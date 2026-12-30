@@ -11,7 +11,7 @@ use asb_core::codex::rollout::{RolloutOptions, RolloutReader};
 use asb_core::codex::rows::{CodexReader, DashboardOptions};
 use asb_core::codex::signals::{RolloutSignals, parse_rollout_signals};
 use asb_core::js;
-use asb_core::positions_api::{PositionRecord, PositionSection, PositionSource};
+use asb_core::positions_api::{PositionRecord, PositionSource};
 use asb_core::reader::{FileScan, Loaded, WatchState};
 use asb_core::thread::Thread;
 use rusqlite::Connection;
@@ -184,9 +184,4 @@ impl PositionSource for MemoryPositions {
     fn digest(&self, bytes: &[u8]) -> String {
         digest(bytes)
     }
-}
-
-/// The same as `Vec<PositionRecord>` of each section, for the checks of the records themselves.
-pub fn sections(reader: &Arc<RolloutReader>) -> [Arc<dyn PositionSection>; 2] {
-    reader.position_sections()
 }

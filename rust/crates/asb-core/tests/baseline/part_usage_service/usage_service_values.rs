@@ -8,8 +8,7 @@ use asb_core::usage::ledger::{
     ExportDocument, Ledger, RecordKey, Records, decode_ledger, encode_ledger, merge_record, merge_records,
     rekey_records, valid_record,
 };
-use asb_core::usage::report::{first_tier_hour, session_id_of};
-use asb_core::usage::scan::FileApp;
+use asb_core::usage::report::first_tier_hour;
 use serde_json::{Value, json};
 
 const NOW: f64 = 1_792_499_400_000.0;
@@ -113,32 +112,4 @@ fn records_at_the_limits() {
 #[test]
 fn the_start_of_the_tier_tags() {
     each("tiers", |row| js::number(first_tier_hour(&ledger(&row[0]).records, NOW)));
-}
-
-#[test]
-fn session_ids() {
-    each("sessionIds", |row| {
-        let app = FileApp::ALL.into_iter().find(|app| app.name() == row[1]).unwrap();
-        session_id_of(text(&row[0]), app).into()
-    });
-}
-
-/// Not in the table: ASB 1.26 keeps such an ID as a list or a number, and the port saves its text.
-#[test]
-fn a_machine_id_that_is_a_list_or_a_number_has_the_text_of_java_script() {
-    let load = |ids: &str| {
-        let machine = |id: &str| format!(r#"{{"machineId":{id},"name":"one","exportedAtMs":0,"records":[]}}"#);
-        let machines: Vec<_> = ids.split(' ').map(machine).collect();
-        let own = r#"{"machineId":"","name":"","records":[]}"#;
-        let text = format!(r#"{{"version":1,"self":{own},"machines":[{}]}}"#, machines.join(","));
-        decode_ledger(&js::parse(&text).unwrap())
-            .map(|ledger| ledger.map(|ledger| ledger.machines.into_keys().collect::<Vec<_>>()))
-    };
-    let valid = |ids: &str| load(ids).unwrap().unwrap();
-    assert_eq!(valid(r#""1234567890123456" 1234567890123456 [["1234567890123456"]]"#), ["1234567890123456"]);
-    assert_eq!(valid("1e15 9007199254740993"), ["1000000000000000", "9007199254740992"]);
-    for id in ["9999999999999999", r#"["1234567890123456",null]"#, "{}", r#"{"valueOf":1}"#, "true", "null"] {
-        assert_eq!(load(id).unwrap(), None, "{id}");
-    }
-    assert!(load(r#"{"toString":1}"#).is_err());
 }

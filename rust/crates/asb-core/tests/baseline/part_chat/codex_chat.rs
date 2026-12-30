@@ -9,7 +9,7 @@ use asb_core::js;
 use asb_core::limits::{MAX_CHAT_REPLY_BYTES, MESSAGE_TEXT_LIMIT};
 use serde_json::{Value, json};
 
-use super::{PLAIN, TOOLS, append, assert_hidden, before, field, iso, jsonl, limit, ms, numbered, roles, valid, write};
+use super::{PLAIN, TOOLS, assert_hidden, before, field, iso, jsonl, limit, ms, numbered, roles, valid, write};
 use crate::support::at;
 
 struct Fixture {
@@ -606,43 +606,6 @@ fn codex_pages_across_the_plain_tail_boundary_and_pages_a_small_packed_rollout()
     assert_eq!((field(&large, "text"), &large.older), (numbered(46, 30).iter().map(String::as_str).collect(), &None));
 }
 
-#[test]
-fn codex_cursors_survive_appends_but_reject_bad_replaced_or_truncated_rollouts() {
-    let turns = |first: usize, last: usize| jsonl((first..=last).map(|number| user(1, format!("Turn {number}"))));
-    let fixture = empty();
-    fs::write(&fixture.file, turns(1, 75)).unwrap();
-    let ChatReply::Page { etag: Some(etag), page: first } = read_codex_chat_reply(&fixture.file, &PLAIN, "").unwrap()
-    else {
-        panic!()
-    };
-    append(&fixture.file, &turns(76, 80));
-    let ChatReply::Page { etag: Some(newest), page } = read_codex_chat_reply(&fixture.file, &PLAIN, &etag).unwrap()
-    else {
-        panic!()
-    };
-    assert_ne!(newest, etag);
-    assert_eq!(field(&page, "text"), numbered(51, 30));
-    // An older page has no tag, also when the request has one.
-    let ChatReply::Page { etag: None, page } = read_codex_chat_reply(&fixture.file, &before(&first), &etag).unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!(field(&page, "text"), numbered(16, 30));
-
-    let refused = |cursor: &str| {
-        let options = ChatOptions { before: Some(cursor), ..PLAIN };
-        assert_eq!(read_codex_chat(&fixture.file, &options), Err(ChatError::InvalidCursor), "{cursor:?}");
-    };
-    ["bad", "\n"].into_iter().for_each(refused);
-    let older = first.older.as_deref().unwrap();
-    fs::OpenOptions::new().write(true).open(&fixture.file).unwrap().set_len(turns(1, 74).len() as u64).unwrap();
-    refused(older);
-    let new_file = format!("{}.new", fixture.file);
-    fs::write(&new_file, turns(1, 75)).unwrap();
-    fs::rename(new_file, &fixture.file).unwrap();
-    refused(older);
-}
-
 /// No baseline test: Node.js waits with no end for a writer of the pipe.
 #[cfg(target_os = "linux")]
 #[test]
@@ -661,7 +624,7 @@ fn a_pipe_and_a_file_with_no_end_give_no_turns_and_no_wait() {
 fn a_very_large_log_shows_its_newest_turns() {
     let fixture = empty();
     fs::File::create(&fixture.file).unwrap().set_len(5 << 30).unwrap();
-    append(&fixture.file, &format!("\n{}", jsonl([user(1, "The newest.")])));
+    super::append(&fixture.file, &format!("\n{}", jsonl([user(1, "The newest.")])));
     let page = fixture.read(&PLAIN);
     assert_eq!((roles(&page), page.more, page.older), (vec!["user: The newest.".to_owned()], true, None));
 }

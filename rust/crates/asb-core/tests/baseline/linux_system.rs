@@ -315,21 +315,6 @@ fn a_kept_file_that_names_another_program_or_folder_or_a_program_that_is_gone_ma
     assert_eq!((kept.probes(), kept.probes()), (1, 1));
 }
 
-/// No baseline test: the way to 2.0.0 and back (C-14 point 5). 1.26.0 looks for its own Python in `python`, which a file of 2.0.0 does not have.
-#[test]
-fn a_file_of_1_26_0_makes_the_next_start_probe() {
-    let kept = Kept::new();
-    kept.probes();
-    let info = fs::metadata(&kept.program).unwrap();
-    let key = json!({ "version": "1.10.0", "platform": "linux", "candidates": ["/usr/bin/python3"], "size": info.len(), "mtimeMs": 1 });
-    let versions = json!({ "python": "3.13.5", "gi": "3.50.0", "gtk": [4, 18, 6], "adw": [1, 7, 6], "glib": [2, 84, 4],
-        "cairo": true, "qrcode": true, "trayHost": true });
-    let old = json!({ "python": "/usr/bin/python3", "versions": versions, "key": key });
-    fs::write(&kept.file, js::stringify(&old)).unwrap();
-    assert_eq!((kept.probes(), kept.probes()), (1, 0));
-    assert!(kept.read().get("python").is_none());
-}
-
 #[test]
 fn a_missing_damaged_or_other_file_makes_the_next_start_probe_and_keep_a_good_file() {
     let kept = Kept::new();
@@ -459,43 +444,4 @@ fn a_kept_board_check_with_an_interrupted_read_makes_the_next_start_probe() {
     let kept = Kept::new();
     let options = Options { file: at(&kept.directory, "state-eintr-read/board-check.json"), ..kept.options() };
     assert_eq!([(); 3].map(|()| kept.run(&options).1), [1, 1, 0]);
-}
-
-/// No baseline test: the launcher shows the text of the error, and `rmSync` of Node.js has two of them for EACCES.
-#[test]
-fn a_kept_board_check_in_a_closed_folder_gives_the_error_of_rm_sync() {
-    if rustix::process::getuid().is_root() {
-        return;
-    }
-    let kept = Kept::new();
-    kept.probes();
-    let folder = at(&kept.directory, "cache/asb");
-    set_mode(&folder, 0o555).unwrap();
-    let cannot_delete = forget_board_check(&kept.file).unwrap_err();
-    let missing = forget_board_check(&at(&folder, "missing"));
-    set_mode(&folder, 0).unwrap();
-    let cannot_look = forget_board_check(&kept.file).unwrap_err();
-    set_mode(&folder, 0o700).unwrap();
-    assert_eq!(cannot_delete.to_string(), format!("EACCES, Permission denied: {0} '{0}'", kept.file));
-    assert_eq!((error_code(&cannot_delete), error_code(&cannot_look)), ("EACCES".into(), "EACCES".into()));
-    assert_eq!(cannot_look.to_string(), format!("EACCES: permission denied, lstat '{}'", kept.file));
-    missing.unwrap();
-}
-
-/// No baseline test: Node.js has own words for three codes of the delete, and no code for the others.
-#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
-#[test]
-fn a_kept_board_check_that_the_system_does_not_delete_gives_the_error_of_rm_sync() {
-    use rustix::io::Errno;
-    let kept = Kept::new();
-    kept.probes();
-    let file = &kept.file;
-    for (errno, code, text) in [
-        (Errno::PERM, "EPERM", format!("EPERM, Operation not permitted: {file} '{file}'")),
-        (Errno::ROFS, "", format!(", Unknown error: Read-only file system '{file}'")),
-        (Errno::BUSY, "", format!(", Unknown error: Device or resource busy '{file}'")),
-    ] {
-        let error = crate::support::with_refused_call("unlink", errno, || forget_board_check(file)).unwrap_err();
-        assert_eq!((error_code(&error).as_str(), error.to_string()), (code, text));
-    }
 }

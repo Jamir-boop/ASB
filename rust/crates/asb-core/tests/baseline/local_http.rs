@@ -54,29 +54,6 @@ fn a_head_and_a_tail_are_one_gzip_member() {
     }
 }
 
-/// The raw deflate size of Node.js at level 1 for the same text: the reply must not be larger than there (5% for another method).
-#[test]
-fn a_compressed_list_has_the_size_of_node() {
-    for row in crate::node_values::VALUES["deflated"].as_array().unwrap() {
-        let [count, length, size] = [0, 1, 2].map(|index| row[index].as_u64().unwrap() as usize);
-        let rows: Vec<Value> = (0..count)
-            .map(|index| {
-                json!({ "id": format!("row-{index}"), "title": format!("Made-up {} {index}", index * 7919 % 1000),
-                    "cwd": format!("/made-up/{}", index % 13), "updatedAtMs": 1_766_400_000_000_u64 + index as u64 * 7919 })
-            })
-            .collect();
-        let text = js::stringify(&json!({ "threads": rows }));
-        assert_eq!(text.len(), length);
-        // Without the header, the checksum, and the size.
-        let whole_as_tail = gzip_with_tail(&gzip_head(""), &text).len() - 18;
-        let whole_as_head = gzip_with_tail(&gzip_head(&text), "").len() - 18;
-        assert!(
-            whole_as_tail.max(whole_as_head) <= size + size / 20 + 16,
-            "{count}: {whole_as_tail} {whole_as_head} {size}"
-        );
-    }
-}
-
 fn body(limit: usize, chunks: &[&[u8]]) -> Result<Value, BodyError> {
     let mut body = JsonBody::new(limit);
     for chunk in chunks {

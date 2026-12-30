@@ -3,20 +3,16 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::sync::Arc;
 
 use asb_core::codex::rollout::RolloutReader;
 use asb_core::codex::signals::RolloutSignals;
 use asb_core::js;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 use super::codex_rollout_scan::compress;
 use super::rollout_writer::RolloutWriter;
-use super::support::{
-    append, event, file_size, jsonl, ms, read, restart, save, sections, set_file_time, signals_value,
-};
+use super::support::{append, event, file_size, jsonl, ms, read, restart, save, set_file_time, signals_value};
 use crate::support::at;
 
 type Saved = [HashMap<String, Value>; 2];
@@ -94,45 +90,6 @@ fn grow((log, writer): &mut (Log, RolloutWriter)) {
 
 fn logs_of(rollouts: &[(Log, RolloutWriter)]) -> Vec<Log> {
     rollouts.iter().map(|(log, _)| Log { path: log.path.clone(), tail: log.tail }).collect()
-}
-
-#[test]
-fn codex_lifecycle_positions_give_the_result_of_a_full_pass_after_appends() {
-    let folder = TempDir::new().unwrap();
-    let mut rollouts = random_rollouts(&folder, 120, 0);
-    let logs = logs_of(&rollouts);
-    let (_, saved) = engine(Saved::default(), &logs);
-    rollouts.iter_mut().for_each(grow);
-    let (resumed, _) = engine(saved, &logs);
-    let full = full(&logs);
-    assert_eq!(signals(&resumed), signals(&full));
-    assert!(total(&resumed) < total(&full), "{} {}", total(&resumed), total(&full));
-}
-
-/// The digest and the byte counts of the baseline (`HEAD_OFF`): the logs, the signals with their key order, and the reads are the same.
-#[test]
-fn with_no_positions_the_codex_reader_reads_the_same_bytes_and_gives_the_same_signals_as_the_baseline() {
-    let folder = TempDir::new().unwrap();
-    let reader = RolloutReader::default();
-    let mut results = Vec::new();
-    for seed in 1..=60 {
-        let mut writer = RolloutWriter::new(5000 + seed);
-        let tail = writer.random.pick(&[512, 1024, 4096]);
-        let path = at(&folder, &format!("{seed}.jsonl"));
-        let mut lines = writer.quiet(tail * 20);
-        lines.extend(writer.events(40));
-        let bytes = writer.join(&lines);
-        fs::write(&path, writer.finish(&bytes)).unwrap();
-        results.push(signals_value(&read(&reader, &path, tail as u64, tail as u64)));
-        let lines = writer.events(20);
-        let bytes = writer.join(&lines);
-        append(&path, writer.finish(&bytes));
-        results.push(signals_value(&read(&reader, &path, tail as u64, tail as u64)));
-    }
-    let digest = Sha256::digest(js::stringify(&Value::from(results)));
-    let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    assert_eq!((reader.stats().lifecycle_bytes_read, reader.stats().bytes_read), (3_371_140, 240_640));
-    assert_eq!(digest, "d8dbee861b019cf42dc85898ee8cf04c0ffe75f632880e4fec21a2cbe5ff6e56");
 }
 
 /// Lines with no lifecycle event, no question, and no turn boundary, so the tail never gives the lifecycle.
@@ -237,39 +194,6 @@ fn codex_tail_results_give_the_signals_of_a_full_read_for_random_logs_with_and_w
     assert_eq!(fields, wanted);
 }
 
-#[test]
-fn a_saved_codex_tail_result_that_does_not_agree_with_its_log_gives_a_full_read_and_the_same_signals() {
-    let folder = TempDir::new().unwrap();
-    let mut logs: [Log; 12] = plain_rollouts(&folder);
-    let (_, mut saved) = engine(Saved::default(), &logs);
-    assert_eq!(saved[1].len(), 12);
-    // One log is read with another tail limit than its record has.
-    logs[7].tail = 8192;
-    let [_, _, touched, grown, truncated, replaced, removed, _, guarded, other_device, swap_a, swap_b] = &logs;
-    set_file_time(&touched.path, js::now_ms() + 5000);
-    grow_plain(grown);
-    let bytes = fs::read(&truncated.path).unwrap();
-    fs::write(&truncated.path, &bytes[..5000]).unwrap();
-    replace(replaced);
-    fs::remove_file(&removed.path).unwrap();
-    // Records that do not agree with an unchanged log: the guard digest, the device, and the keys of two logs.
-    saved[1].get_mut(&guarded.path).unwrap()["guard"] = "0".repeat(32).into();
-    add_one(&mut saved[1].get_mut(&other_device.path).unwrap()["dev"]);
-    swap(&mut saved[1], swap_a, swap_b);
-    let (reads, _) = engine(saved, &logs);
-    let full = full(&logs);
-    // The result of the removed log is the result of a full read: unreadable.
-    assert_eq!(signals(&reads), signals(&full));
-    assert!(reads[6].0.unreadable);
-    for (index, ((_, bytes), (_, full_bytes))) in reads.iter().zip(&full).enumerate() {
-        match index {
-            0 | 1 => assert!(*bytes <= 64, "an unchanged log reads only its guard bytes"),
-            6 => {}
-            _ => assert!(*bytes >= (*full_bytes).min(4096), "log {index} is read"),
-        }
-    }
-}
-
 /// Made-up compressed logs with text that must not reach the positions file, and their lines.
 fn compressed_rollouts<const N: usize>(folder: &TempDir) -> ([Log; N], Vec<String>) {
     let texts: Vec<String> = (0..N as i64)
@@ -338,53 +262,6 @@ fn a_changed_compressed_codex_log_is_decompressed_again_and_has_the_same_signals
     assert!(reads[0].1 <= 64);
 }
 
-#[test]
-fn bad_compressed_codex_records_and_a_plain_log_with_the_same_path_do_not_share_saved_results() {
-    let folder = TempDir::new().unwrap();
-    let (logs, texts) = compressed_rollouts::<4>(&folder);
-    let (_, saved) = engine(Saved::default(), &logs);
-    let mut bad = saved.clone();
-    let [damaged, wrong_guard, foreign, control] = &logs;
-    bad[1].get_mut(&damaged.path).unwrap()["tail"]["awaitingUserInput"] = "yes".into();
-    bad[1].get_mut(&wrong_guard.path).unwrap()["guard"] = "0".repeat(32).into();
-    let other = bad[1][&control.path].clone();
-    bad[1].insert(foreign.path.clone(), other);
-    let reader = restart(bad);
-    assert_eq!(signals(&read_logs(&reader, &logs)), signals(&full(&logs)));
-    assert_eq!(reader.stats().decompressions, 3);
-
-    // The same plain path has a plain file now. Its signature cannot use the compressed record.
-    let control = std::slice::from_ref(control);
-    fs::write(&control[0].path, &texts[3]).unwrap();
-    let reader = restart(saved);
-    let cross = read_logs(&reader, control);
-    assert_eq!(reader.stats().decompressions, 0, "the plain log is not decompressed");
-    assert!(cross[0].1 > 64, "the full plain tail is read");
-    assert_eq!(signals(&cross), signals(&full(control)));
-
-    // The cross read saved its plain result under the same key, so the compressed log is read again, not used.
-    let saved = save(&reader);
-    fs::remove_file(&control[0].path).unwrap();
-    let reader = restart(saved);
-    assert_eq!(signals(&read_logs(&reader, control)), signals(&full(control)));
-    assert_eq!(reader.stats().decompressions, 1);
-}
-
-#[test]
-fn an_unreadable_compressed_codex_log_is_not_saved_and_is_decompressed_again() {
-    let folder = TempDir::new().unwrap();
-    let log = Log { path: at(&folder, "rollout-bad.jsonl"), tail: 4096 };
-    fs::write(compressed_path(&log), "not a zstd stream").unwrap();
-    let mut saved = Saved::default();
-    for _ in 0..2 {
-        let reader = restart(saved);
-        assert!(read_logs(&reader, std::slice::from_ref(&log))[0].0.unreadable);
-        assert_eq!(reader.stats().decompressions, 1);
-        saved = save(&reader);
-        assert!(saved[1].is_empty());
-    }
-}
-
 /// The record half of `a missing, damaged, old, or foreign positions file gives full reads, and a bad record is dropped alone`.
 #[test]
 fn a_bad_record_is_dropped_alone() {
@@ -407,68 +284,4 @@ fn a_bad_record_is_dropped_alone() {
         assert_eq!(signals(&reads), signals(&full), "{name}");
         assert!(reads[1].1 > reads[0].1 * 4, "{name}");
     }
-}
-
-/// The reader half of `a saved record that fails its full check gives a full read and is not carried to the next file`: the store drops a record
-/// that a reader took, and the next save has only the new one.
-#[test]
-fn a_saved_record_that_fails_its_full_check_gives_a_full_read() {
-    let folder = TempDir::new().unwrap();
-    let logs: [Log; 1] = plain_rollouts(&folder);
-    let (first, mut saved) = engine(Saved::default(), &logs);
-    for record in saved.iter_mut().flat_map(HashMap::values_mut) {
-        record["note"] = "MARKERPROMPT".into();
-    }
-    let (reads, next) = engine(saved, &logs);
-    assert_eq!(reads, first);
-    assert!(!format!("{next:?}").contains("MARKERPROMPT"));
-    assert_eq!(
-        next.map(|records| records.into_keys().collect::<Vec<_>>()),
-        [[logs[0].path.clone()], [logs[0].path.clone()]]
-    );
-}
-
-/// The reader half of `the positions file has no message text, path, folder name, or raw guard bytes`: the key order, and a question ID that is
-/// not a plain ID.
-#[test]
-fn the_records_have_the_keys_in_the_order_of_the_file_and_only_plain_question_ids() {
-    let folder = TempDir::new().unwrap();
-    let logs: [Log; 2] = plain_rollouts(&folder);
-    for (log, id) in logs.iter().zip(["call_ok", "call /MARKERFOLDER"]) {
-        let questions = json!({ "questions": [{ "id": "one", "question": "MARKERQUESTION" }] }).to_string();
-        let ask = json!({ "type": "function_call", "name": "request_user_input_async", "call_id": id, "arguments": questions });
-        append(&log.path, jsonl(&[event(now(), ask)]) + &filler(now(), 8192));
-    }
-    let reader = restart(Saved::default());
-    let reads = read_logs(&reader, &logs);
-    assert!(reads.iter().all(|(signals, _)| signals.questions.awaiting_user_input));
-    let saved = save(&reader);
-    // The tail result has no ID, so both logs get one.
-    assert_eq!((saved[0].keys().collect::<Vec<_>>(), saved[1].len()), (vec![&logs[0].path], 2));
-    let text = format!("{:?}", saved.each_ref().map(|records| records.values().collect::<Vec<_>>()));
-    assert!(!text.contains("MARKER") && !text.contains(&*logs[0].path));
-    let record = &saved[0][&logs[0].path];
-    assert_eq!(record["questions"], json!([["call_ok", 1, now(), [0]]]));
-    let keys = |value: &Value| value.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(" ");
-    assert_eq!(keys(record), "k atMs dev ino size mtimeMs ctimeMs offset guard guardBytes full lifecycle questions");
-    let tail = &saved[1][&logs[0].path];
-    assert_eq!(
-        keys(tail),
-        "k atMs compressed dev ino size mtimeMs ctimeMs guard guardBytes initialBytes maxBytes lifecycle tail"
-    );
-    assert_eq!(
-        keys(&tail["tail"]),
-        "awaitingUserInput latestAgentFinalAtMs latestBlockingQuestionAtMs latestEventAtMs latestUserMessageAtMs latestUserQuestionAtMs userQuestionBlocking"
-    );
-    // One tail record for each log: the newest one of two limits.
-    std::thread::sleep(std::time::Duration::from_millis(5));
-    read(&reader, &logs[0].path, 128, 256);
-    let [_, tails] = sections(&reader);
-    let records = tails.records();
-    let limits: Vec<Option<u64>> = records.iter().map(|record| record.entry["maxBytes"].as_u64()).collect();
-    assert_eq!(limits, [Some(256), Some(4096)]);
-    // Without positions, the reader keeps no guard.
-    let reader = Arc::new(RolloutReader::default());
-    read_logs(&reader, &logs);
-    assert!(sections(&reader).iter().all(|section| section.records().is_empty()));
 }

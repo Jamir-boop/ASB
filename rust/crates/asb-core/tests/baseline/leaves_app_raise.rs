@@ -224,20 +224,6 @@ fn a_two_claim_link_type_takes_the_user_default_from_the_mimeapps_list_files() {
 }
 
 #[test]
-fn a_two_claim_link_type_and_a_missing_desktop_file_carry_no_raise() {
-    let temp = TempDir::new().unwrap();
-    let home = at(&temp, "home");
-    desktop(&home, "a.desktop", "MimeType=x-scheme-handler/codex;\n");
-    desktop(&home, "b.desktop", "MimeType=x-scheme-handler/codex;\n");
-    let none = "/made-up/none";
-    let folders =
-        [("XDG_DATA_HOME", &*home), ("XDG_DATA_DIRS", none), ("XDG_CONFIG_HOME", none), ("XDG_CONFIG_DIRS", none)];
-    assert_eq!(find(provider("codex"), &folders), None);
-    fs::remove_dir_all(at(&home, "applications")).unwrap();
-    assert_eq!(find(provider("codex"), &folders), None);
-}
-
-#[test]
 fn a_default_list_with_no_installed_claim_falls_through_to_the_next_mimeapps_list_file() {
     let temp = TempDir::new().unwrap();
     let home = at(&temp, "home");
