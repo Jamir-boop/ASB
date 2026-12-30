@@ -535,9 +535,10 @@ impl Inner {
     /// The new board and the reason of its scan.
     async fn read_board(self: &Rc<Self>, force: bool, hints: Hints) -> Result<(Board, String), LoadError> {
         if self.state.borrow().is_dirty {
+            let was_reconciling = self.watchers.is_reconciling();
             self.reconcile_watches().await?;
-            // A reconcile in flight can predate the structure event that made this scan dirty.
-            if self.watchers.has_structure_events() {
+            // A reconcile in flight can predate the change that made this scan dirty, for example a new profile.
+            if was_reconciling || self.watchers.has_structure_events() {
                 self.reconcile_watches().await?;
             }
         }

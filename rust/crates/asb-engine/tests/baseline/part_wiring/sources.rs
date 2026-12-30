@@ -146,8 +146,7 @@ fn a_new_profile_has_a_watch_at_once_and_its_removal_closes_all_its_watches_and_
             sources.iter().find(|source| source["builtin"] != true).unwrap().clone()
         };
         let list = async || world.client.get("/api/dashboard").await.json()["threads"].as_array().unwrap().clone();
-        // The first scan of the engine has its own walk of the folders, and a save during this walk starts no second one.
-        list().await;
+        // The first walk of the folders can still run here, and it has the old list of the profiles.
         assert_eq!(watched(), [""; 0]);
         let added = save(&source).await;
         let names = ["sessionCount", "status", "sourceNumber", "sourceCount", "showMarker"];

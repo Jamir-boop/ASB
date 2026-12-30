@@ -296,6 +296,10 @@ impl Watchers {
         self.state.borrow().structure.len() > 0
     }
 
+    pub(crate) fn is_reconciling(&self) -> bool {
+        self.state.borrow().reconcile.is_some()
+    }
+
     pub(crate) fn retry_timer(&self) -> Option<Duration> {
         self.state.borrow().retry.as_ref().map(Timeout::remaining)
     }
