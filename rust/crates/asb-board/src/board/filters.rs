@@ -461,7 +461,11 @@ impl SwitchboardWindow {
         if chips.is_empty() {
             return;
         }
-        when_idle(self, Self::scroll_chip_into_view);
+        // The new chips have their places only after the next layout.
+        self.add_tick_callback(|window, _| {
+            when_idle(window, Self::scroll_chip_into_view);
+            glib::ControlFlow::Break
+        });
     }
 
     fn make_filter_chip(&self, chip: &FilterChip, has_animations: bool, after: Option<&gtk::Widget>) -> ChipWidgets {
