@@ -62,7 +62,6 @@ pub fn base_claude_thread(root: &RootSignals, thread: Thread) -> Thread {
         latest_agent_final_at_ms: root.latest_agent_final_at_ms,
         latest_user_message_at_ms: known(signals.latest_user_message_at_ms),
         lifecycle_running: root.lifecycle_running,
-        is_lifecycle_null: root.is_lifecycle_null,
         agent_running: root.lifecycle_running == Some(true),
         agent_started_at_ms: root.agent_started_at_ms,
         agent_activity_at_ms: Some(root.agent_activity_at_ms).filter(|at_ms| *at_ms != 0.0),

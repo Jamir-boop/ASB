@@ -217,11 +217,6 @@ impl Loader {
         self.rows.borrow()
     }
 
-    /// The next scan makes each row again.
-    pub fn forget_rows(&self) {
-        self.rows.borrow_mut().forget_rows();
-    }
-
     /// `kitty` and `opencode`, when both are on the PATH of this Linux system. One lookup for each engine, also when it fails.
     pub async fn open_code_programs(&self) -> Result<Option<Rc<OpenCodePrograms>>, LoadError> {
         if self.tools.platform != Platform::Linux {

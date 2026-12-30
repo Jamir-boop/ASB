@@ -66,7 +66,7 @@ fn set(thread: &mut Thread, key: &str, value: &Value) {
         "reasoningEffort" => thread.reasoning_effort = text(value),
         "canOpen" => thread.can_open = flag(value),
         "appDeepLink" => thread.app_deep_link = text(value),
-        "lifecycleRunning" => (thread.lifecycle_running, thread.is_lifecycle_null) = (value.as_bool(), value.is_null()),
+        "lifecycleRunning" => thread.lifecycle_running = value.as_bool(),
         "agentRunning" => thread.agent_running = flag(value),
         "agentStartedAtMs" => thread.agent_started_at_ms = ms(value),
         "agentActivityAtMs" => thread.agent_activity_at_ms = number(value),

@@ -80,26 +80,7 @@ fn a_limited_row_has_its_reset_and_adds_it_to_the_status_check() {
 fn the_rows_sort_by_their_real_time_also_when_it_is_not_finite() {
     let threads = [("low", json!("-Infinity")), ("zero", json!(0)), ("now", json!(NOW)), ("high", json!("Infinity"))]
         .map(|(id, at_ms)| json!({ "id": id, "externalId": id, "provider": "opencode", "updatedAtMs": at_ms }));
-    let (threads, mut state) = (json!(threads), RowState::default());
-    // The second scan has the kept rows.
-    for _ in 0..2 {
-        assert_eq!(ids(&scan(&threads, NOW, &mut state)), ["high", "now", "zero", "low"]);
-    }
-}
-
-#[test]
-fn only_the_last_of_two_rows_with_one_id_gives_the_next_status_check() {
-    let thread = |reset: i64| {
-        json!({ "id": ID, "externalId": ID, "provider": "codex", "updatedAtMs": NOW - 60_000, "lifecycleRunning": false,
-            "latestLifecycleKind": "task_complete", "latestLifecycleAtMs": NOW - 60_000, "limitResetsAtMs": reset })
-    };
-    for resets in [[HOUR, 2 * HOUR], [2 * HOUR, HOUR]] {
-        let (threads, mut state) = (json!(resets.map(|reset| thread(NOW + reset))), RowState::default());
-        for _ in 0..2 {
-            let board = scan(&threads, NOW, &mut state);
-            assert_eq!((board.threads.len(), next_check(&board)), (2, resets[1] as f64));
-        }
-    }
+    assert_eq!(ids(&board(&json!(threads), NOW)), ["high", "now", "zero", "low"]);
 }
 
 #[test]
@@ -382,9 +363,8 @@ fn rows_sort_by_time_and_then_by_id() {
     assert_eq!(ids(&board), ["c", "a", "b"]);
 }
 
-/// A card holds a live flag that a scan reads again, so its row is made at each scan. While the thread has no card, the last row stays.
 #[test]
-fn a_row_with_a_next_step_card_is_made_at_each_scan() {
+fn a_scan_reads_the_next_step_card_of_a_row_again() {
     let thread = json!({ "id": "c", "externalId": LOCAL_ID, "provider": "claude-desktop-code", "source": "claude-desktop-code",
         "awaitingUserInput": true, "pendingToolAtMs": NOW,
         "pendingTools": [{ "id": "wrap-up:w", "tool": "AskUserQuestion" }, { "id": "q", "tool": "AskUserQuestion" }] });
@@ -406,7 +386,7 @@ fn a_row_with_a_next_step_card_is_made_at_each_scan() {
     };
     assert_eq!(scan(&thread, Some("One?")), (Some("One?".into()), true));
     assert_eq!(scan(&thread, Some("Two?")), (Some("Two?".into()), true));
-    assert_eq!(scan(&thread, None), (Some("Two?".into()), true));
+    assert_eq!(scan(&thread, None), (None, false));
     // A CLI session and a session of the claude.ai cache have no card.
     for extra in
         [json!({ "surface": "cli" }), json!({ "source": "claude-remote-cache" }), json!({ "awaitingUserInput": false })]

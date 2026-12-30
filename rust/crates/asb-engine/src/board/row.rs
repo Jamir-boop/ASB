@@ -252,7 +252,6 @@ fn discard_task(
 }
 
 /// A row with what the build needs of it.
-#[derive(Clone)]
 pub(super) struct NewRow {
     pub row: Row,
     pub status_times: StatusTimes,

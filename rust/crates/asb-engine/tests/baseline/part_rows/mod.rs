@@ -33,7 +33,6 @@ mod rows_of_threads;
 pub(crate) mod stores;
 mod support;
 mod switchboard;
-mod switchboard_kept_rows;
 mod switchboard_load;
 mod targets;
 #[cfg(unix)]

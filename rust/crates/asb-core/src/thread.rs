@@ -45,7 +45,7 @@ pub struct IncomingMessage {
     pub at_ms: f64,
 }
 
-/// The waits that are Symbols in the baseline. `sameRowThread` does not compare them: see `Thread::same_row`.
+/// The waits of a session that a reader or ASB Bridge sees now.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ThreadWaits {
     /// `PERMISSION_WAIT`: a permission dialog is open now, with no grace time. Claude.
@@ -90,8 +90,6 @@ pub struct Thread {
     // The last turn.
     /// A turn runs (`true`), the last one ended (`false`), or there is no signal (`undefined` and `null`). All but remote.
     pub lifecycle_running: Option<bool>,
-    /// The missing `lifecycle_running` is `null` in the baseline and not `undefined`: the transcript has no turn. Only `same_row` needs it. Claude.
-    pub is_lifecycle_null: bool,
     /// Codex and Claude.
     pub agent_running: bool,
     /// The start of the current turn. Codex, Claude, OpenCode, Pi, mcode.
@@ -285,14 +283,6 @@ pub struct Thread {
     /// Set only by tests of the baseline: a row of another machine, and a cached row.
     pub remote: bool,
     pub remote_cache: bool,
-}
-
-impl Thread {
-    /// `sameRowThread`: the row cache gives the row of `other` again. A change of a wait alone makes no new row, as in the baseline: when the
-    /// registry record of a session gets `waitingFor: permission prompt` with no other change, the row stays. `==` also compares the waits.
-    pub fn same_row(&self, other: &Self) -> bool {
-        if self.waits == other.waits { self == other } else { Self { waits: other.waits, ..self.clone() } == *other }
-    }
 }
 
 /// The threads of one load. A kept load is given again, so nobody changes a thread in place: copy it first.

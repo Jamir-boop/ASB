@@ -33,8 +33,6 @@ pub struct RootSignals {
     pub signals: Arc<Signals>,
     pub question_non_blocking: bool,
     pub lifecycle_running: Option<bool>,
-    /// See `Thread::is_lifecycle_null`. A session with no transcript has `false`.
-    pub is_lifecycle_null: bool,
     pub child_work_unknown: bool,
     pub child_end_grace_at_ms: f64,
     /// The oldest last activity of a running child: a child that wrote nothing since can wait for an approval.
@@ -350,7 +348,6 @@ impl GroupRead<'_> {
         RootSignals {
             question_non_blocking: is_question_non_blocking(&signals, has_recent_child, is_running),
             lifecycle_running,
-            is_lifecycle_null: lifecycle_running.is_none() && !self.is_unknown,
             child_work_unknown: self.is_unknown,
             child_end_grace_at_ms: self.child_end_grace_at_ms,
             child_wait_at_ms: self.child_wait_at_ms,

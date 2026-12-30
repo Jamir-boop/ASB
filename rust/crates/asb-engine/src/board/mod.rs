@@ -24,7 +24,7 @@ pub(crate) use messages::json_number;
 pub use messages::{
     KeyLookup, MessageKeys, RowKeys, SessionMessage, key_lookup, resolve_session_messages, sort_session_messages,
 };
-use row::{NewRow, StatusTimes, build_row};
+use row::build_row;
 
 use crate::load::SourceCheck;
 use crate::status::{CLAUDE, REMOTE_CACHE, codex_group, has_row, is_pending_tool_stale, or, time};
@@ -167,8 +167,11 @@ impl SessionTitles {
 
 /// The time between two scans: shorter while a row works.
 pub fn switchboard_refresh_interval(rows: &[Row]) -> u32 {
-    let is_working = |row: &Row| !row.flag(key::ARCHIVED) && row.text(key::STATE) == "working";
-    if rows.iter().any(is_working) { 2_000 } else { 5_000 }
+    if rows.iter().any(works_now) { 2_000 } else { 5_000 }
+}
+
+fn works_now(row: &Row) -> bool {
+    !row.flag(key::ARCHIVED) && row.text(key::STATE) == "working"
 }
 
 /// What a row depends on besides its thread.
@@ -183,71 +186,18 @@ pub struct BuildOptions<'a> {
     pub next_step: &'a dyn Fn(&Thread) -> Option<NextStep>,
 }
 
-/// A row of the last scan with what it was made of.
-struct KeptRow {
-    thread: Thread,
-    new: NewRow,
-    built_at_ms: f64,
-    valid_until_ms: f64,
-    machine: Machine,
-    rune_scheme: Option<String>,
-}
-
-impl KeptRow {
-    /// The same row comes out of a build now. A remote cache row has a clock skew rule with no status time, so it is always built. The copy ends 1 ms before
-    /// the earliest status time, so a time with a fraction of a millisecond cannot keep a row past a rule change.
-    fn is_current(&self, thread: &Thread, options: &BuildOptions) -> bool {
-        thread.source != REMOTE_CACHE
-            && options.now_ms >= self.built_at_ms
-            && options.now_ms + 1.0 < self.valid_until_ms
-            && self.machine == *options.machine
-            && self.rune_scheme.as_deref() == options.rune_scheme
-            && self.thread.same_row(thread)
-    }
-}
-
 /// What the engine keeps of the rows from one scan to the next.
 #[derive(Default)]
 pub struct RowState {
     /// The row time of the first scan in which a row was Working, while it works.
     working_starts: HashMap<String, f64>,
-    /// The last built rows: a row whose thread and machine are the same, and whose status times did not pass, is a copy of that row. A kept Working
-    /// row keeps its entry in `working_starts`, because each scan since its build kept it Working.
-    rows: HashMap<String, KeptRow>,
+    is_working: bool,
 }
 
 impl RowState {
     /// A local session works (`busy` of the engine).
     pub fn is_working(&self) -> bool {
-        let mut rows = self.rows.values().map(|kept| &kept.new.row);
-        rows.any(|row| !row.flag(key::ARCHIVED) && row.text(key::STATE) == "working")
-    }
-
-    /// The next build makes each row again.
-    pub fn forget_rows(&mut self) {
-        self.rows.clear();
-    }
-}
-
-/// A row that a build made, with the thread of its group when that is not the one of the reader.
-struct BuiltRow {
-    index: usize,
-    group: Option<Thread>,
-    new: NewRow,
-}
-
-/// The last row of an ID, which alone counts for the next scan: two files of the Claude app can have one session ID.
-enum LastRow {
-    Kept(StatusTimes),
-    Built(Box<BuiltRow>),
-}
-
-impl LastRow {
-    fn status_times(&self) -> StatusTimes {
-        match self {
-            Self::Kept(status_times) => *status_times,
-            Self::Built(built) => built.new.status_times,
-        }
+        self.is_working
     }
 }
 
@@ -255,16 +205,7 @@ impl LastRow {
 struct PlacedRow<'a> {
     id: &'a str,
     at_ms: f64,
-    is_working: bool,
     row: Row,
-}
-
-impl<'a> PlacedRow<'a> {
-    /// A copy of the row, so that later changes of the engine do not reach the kept one.
-    fn new(thread: &'a Thread, new: &NewRow) -> Self {
-        let is_working = new.row.text(key::STATE) == "working";
-        Self { id: &thread.id, at_ms: new.at_ms, is_working, row: new.row.clone() }
-    }
 }
 
 /// Builds the list from the threads of all sources.
@@ -277,38 +218,28 @@ pub fn build_switchboard_dashboard(
     let now_ms = options.now_ms;
     let threads = normalize_dashboard_threads(threads);
     let by_id: HashMap<&str, &Thread> = threads.iter().map(|thread| (&*thread.id, thread)).collect();
-    let RowState { working_starts, rows: kept_rows } = state;
     let mut placed = Vec::new();
-    let mut last_rows = HashMap::new();
     let mut next_status_check_at_ms = f64::INFINITY;
     let mut check_at = |at_ms: f64| {
         if at_ms > now_ms && at_ms < next_status_check_at_ms {
             next_status_check_at_ms = at_ms;
         }
     };
-    for (index, thread) in threads.iter().enumerate().filter(|(_, thread)| has_row(thread)) {
+    for thread in threads.iter().filter(|thread| has_row(thread)) {
         let group = codex_group(thread, |id| by_id.get(id).copied(), now_ms);
         let root = group.as_ref().unwrap_or(thread);
-        // A next-step card holds a live flag that a scan reads again: such a row is built at each scan, never reused.
         let can_have_next_step = root.provider == CLAUDE
             && root.source != REMOTE_CACHE
             && root.surface != "cli"
             && root.awaiting_user_input
             && !is_pending_tool_stale(root, now_ms);
         let next_step = if can_have_next_step { (options.next_step)(root) } else { None };
-        let kept = kept_rows.get(&root.id).filter(|kept| next_step.is_none() && kept.is_current(root, options));
-        if let Some(kept) = kept {
-            placed.push(PlacedRow::new(thread, &kept.new));
-            last_rows.insert(&*thread.id, LastRow::Kept(kept.new.status_times));
-            continue;
-        }
-        let first_working = |updated_at_ms| *working_starts.entry(root.id.clone()).or_insert(updated_at_ms);
+        let first_working = |updated_at_ms| *state.working_starts.entry(root.id.clone()).or_insert(updated_at_ms);
         let new = build_row(root, next_step.as_ref(), options, first_working);
-        placed.push(PlacedRow::new(thread, &new));
-        last_rows.insert(&*thread.id, LastRow::Built(Box::new(BuiltRow { index, group, new })));
+        new.status_times.into_iter().for_each(&mut check_at);
+        placed.push(PlacedRow { id: &thread.id, at_ms: new.at_ms, row: new.row });
     }
-    last_rows.values().flat_map(LastRow::status_times).for_each(&mut check_at);
-    // `rows.sort(byRowTime)` with the values from above: a look at a field of a row takes longer, and each row has a time here.
+    // By the values from above: a look at a field of a row takes longer.
     let by_row_time = |a: &PlacedRow, b: &PlacedRow| {
         let by_time = b.at_ms.partial_cmp(&a.at_ms).unwrap_or(Ordering::Equal);
         by_time.then_with(|| js::utf16_compare(a.id, b.id))
@@ -324,15 +255,10 @@ pub fn build_switchboard_dashboard(
     }
     let (messages, message_keys) = resolve_session_messages(&threads, placed.iter().map(|row| row.id), now_ms);
 
-    let working: HashSet<&str> = placed.iter().filter(|row| row.is_working).map(|row| row.id).collect();
-    working_starts.retain(|id, _| working.contains(&**id));
-    kept_rows.retain(|id, _| matches!(last_rows.get(&**id), Some(LastRow::Kept(_))));
-    let built = last_rows.into_values().filter_map(|last| match last {
-        LastRow::Built(built) => Some(*built),
-        LastRow::Kept(_) => None,
-    });
-    let built = built.collect();
-    keep_rows(kept_rows, threads, built, options);
+    let is_working = |row: &&Row| row.text(key::STATE) == "working";
+    let working: HashSet<&str> = rows.iter().filter(is_working).map(|row| row.text(key::ID)).collect();
+    state.working_starts.retain(|id, _| working.contains(&**id));
+    state.is_working = rows.iter().any(works_now);
     Board {
         generated_at_ms: now_ms,
         providers,
@@ -341,27 +267,5 @@ pub fn build_switchboard_dashboard(
         messages,
         hidden: BoardHidden { next_status_check_at_ms, message_keys, ..BoardHidden::default() },
         ..Board::default()
-    }
-}
-
-/// Puts the new rows in the row cache.
-fn keep_rows(
-    kept_rows: &mut HashMap<String, KeptRow>,
-    mut threads: Vec<Thread>,
-    built: Vec<BuiltRow>,
-    options: &BuildOptions,
-) {
-    for BuiltRow { index, group, new } in built {
-        let thread = group.unwrap_or_else(|| mem::take(&mut threads[index]));
-        let later = new.status_times.into_iter().filter(|at_ms| *at_ms > options.now_ms);
-        let kept = KeptRow {
-            new,
-            built_at_ms: options.now_ms,
-            valid_until_ms: later.fold(f64::INFINITY, f64::min),
-            machine: options.machine.clone(),
-            rune_scheme: options.rune_scheme.map(str::to_owned),
-            thread,
-        };
-        kept_rows.insert(kept.thread.id.clone(), kept);
     }
 }

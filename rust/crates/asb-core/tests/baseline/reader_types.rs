@@ -176,19 +176,6 @@ fn an_untrusted_scan_reuses_nothing_and_two_loaders_of_a_scan_share_one_value() 
     assert!(!scan.unchanged("/made-up/root"));
 }
 
-/// The registry record gets `waitingFor: permission prompt` with the same time: the baseline keeps the row.
-#[test]
-fn a_change_of_a_wait_alone_makes_no_new_row() {
-    let kept = Thread { id: "one".into(), live_waiting_for: "permission prompt".into(), ..Thread::default() };
-    let mut thread = kept.clone();
-    thread.waits.permission = true;
-    assert!(kept.same_row(&thread) && thread.same_row(&kept) && kept.same_row(&kept) && kept != thread);
-    thread.title = "New".into();
-    assert!(!kept.same_row(&thread) && !thread.same_row(&kept));
-    thread.waits = kept.waits;
-    assert!(!kept.same_row(&thread));
-}
-
 /// The positions of a reader that saves the size of each log.
 #[derive(Default)]
 struct SizeSection {

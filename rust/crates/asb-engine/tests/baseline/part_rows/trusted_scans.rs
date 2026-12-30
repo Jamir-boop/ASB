@@ -418,30 +418,20 @@ fn the_folder_of_a_source_that_had_another_app_for_a_while_is_checked_again() {
     }
 }
 
-/// `lifecycleRunning` is `undefined` with no transcript and `null` with one that has no turn yet, and `sameRowThread` counts the difference. So the row
-/// is a new one, with the approval that opened in the same scan: `sameRowThread` does not see that change.
 #[test]
-fn a_transcript_with_no_turn_makes_a_new_row_with_the_open_approval() {
-    for (has_transcript, wanted) in [(true, vec![uuid(0)]), (false, vec![])] {
-        let mut watched = Watched::new(0, 1);
-        fs::remove_file(watched.transcript(0)).unwrap();
-        fs::create_dir(watched.home.at("sessions")).unwrap();
-        let record = |waiting_for: &str| {
-            let times = json!({ "sessionId": uuid(0), "hostSessionId": local(0), "status": "waiting", "statusUpdatedAt": NOW - 700 });
-            watched.home.live_record("sessions", with(&times, json!({ "waitingFor": waiting_for })));
-        };
-        record("another wait");
-        assert!(watched.full().threads[0].hidden.approval_sessions.is_empty());
-        record("permission prompt");
-        if has_transcript {
-            // The folder of the transcript needs another file time than at the last scan.
-            std::thread::sleep(std::time::Duration::from_millis(12));
-            write(&watched.transcript(0), "");
-        }
-        watched.now_ms += 1_000;
-        let board = watched.full();
-        assert_eq!((state(&board, &local(0)), &board.threads[0].hidden.approval_sessions), ("unknown", &wanted));
-    }
+fn a_permission_wait_with_no_other_change_renews_the_row() {
+    let mut watched = Watched::new(0, 1);
+    fs::remove_file(watched.transcript(0)).unwrap();
+    fs::create_dir(watched.home.at("sessions")).unwrap();
+    let record = |waiting_for: &str| {
+        let times = json!({ "sessionId": uuid(0), "hostSessionId": local(0), "status": "waiting", "statusUpdatedAt": NOW - 700 });
+        watched.home.live_record("sessions", with(&times, json!({ "waitingFor": waiting_for })));
+    };
+    record("another wait");
+    assert!(watched.full().threads[0].hidden.approval_sessions.is_empty());
+    record("permission prompt");
+    watched.now_ms += 1_000;
+    assert_eq!(watched.full().threads[0].hidden.approval_sessions, [uuid(0)]);
 }
 
 #[test]
