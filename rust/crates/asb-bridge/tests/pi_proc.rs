@@ -602,6 +602,11 @@ fn test_pi_sidecar_signals_broken_stdout_and_deleted_cwd() {
 
 #[cfg(unix)]
 fn test_pi_real_extension_under_node_with_rust_helper() {
+    // The extension reads the start time of Pi in /proc, so on macOS it writes no live record.
+    if !cfg!(target_os = "linux") {
+        eprintln!("skipped: this system has no /proc");
+        return;
+    }
     let env: Env = std::env::vars().collect();
     let Some(node) = find_executable("node", Platform::CURRENT, &env).unwrap() else {
         eprintln!("skipped: node is not on PATH");
