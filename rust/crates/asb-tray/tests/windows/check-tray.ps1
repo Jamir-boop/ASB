@@ -183,7 +183,7 @@ try {
   Set-Check 'reply' '409 {"error":"A made-up refusal."}'
   Select-Item 5
   Start-Sleep 1
-  'LOOK 3: the balloon "A made-up refusal." (warning). See also -Baseline.' | Out-Host
+  'LOOK 3: the balloon "A made-up refusal." (warning).' | Out-Host
   Start-Sleep 4
 
   $window = Get-Window

@@ -504,7 +504,7 @@ The first line names your distribution and its family (`family unknown` when no 
 | --- | --- |
 | Engine | `openssl` and `xdg-open`. |
 | Window | GTK 4.14 or later, and Libadwaita 1.5 or later. |
-| Options | The QR code, the sound player (`pw-play`, `paplay`, or `aplay`), the tray host, the autostart, the runtime folder, and the links. While an app still has an ASB Bridge of ASB 1.x, also Bun. |
+| Options | The sound player (`pw-play`, `paplay`, or `aplay`), the tray host, the autostart, the runtime folder, and the links. While an app still has an ASB Bridge of ASB 1.x, also Bun. |
 | Phone answers | The Claude Code and Codex hooks for questions and approvals. |
 
 ```text
@@ -517,7 +517,6 @@ Window
   missing  GTK 4
   missing  Libadwaita
 Options
-  ok       QR code
   missing  Sounds (pw-play or paplay or aplay)
   ok       Tray host
   info     Autostart: not installed

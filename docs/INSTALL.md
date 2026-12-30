@@ -50,7 +50,7 @@ npm install -g https://github.com/Jamir-boop/ASB/releases/download/v2.0.0/agent-
 
 ### Check the system
 
-Run `asb doctor` to check the system. It prints one line for each check: `openssl`, `xdg-open`, GTK, Libadwaita, the QR code, the sound player, the tray host, the autostart, and the runtime folder. It also checks the handlers of `codex:` and `claude:` links. When `pi` is on `PATH` or the ASB Pi extension is installed, one Pi line shows the extension state. Then `asb doctor` prints one command for the missing packages and one command for the optional packages. The commands use the package manager of your distribution. ASB never runs them.
+Run `asb doctor` to check the system. It prints one line for each check: `openssl`, `xdg-open`, GTK, Libadwaita, the sound player, the tray host, the autostart, and the runtime folder. It also checks the handlers of `codex:` and `claude:` links. When `pi` is on `PATH` or the ASB Pi extension is installed, one Pi line shows the extension state. Then `asb doctor` prints one command for the missing packages and one command for the optional packages. The commands use the package manager of your distribution. ASB never runs them.
 
 `asb doctor` exits with code 0 when the engine can run, else with code 1. `asb doctor --json` prints the same data for a script.
 

@@ -368,8 +368,7 @@ fn collect_windows(options: &DoctorOptions<'_>) -> io::Result<Report> {
     let (board, folders) = board_of(options)?;
     let (_, is_old) = findings.window_checks(&board.versions);
 
-    // Options. The board shows no QR code on Windows.
-    findings.add("qrcode", OPTIONS, "info", "QR code: not available");
+    // Options
     let has_run_value = options.output("reg", &["query", RUN_KEY, "/v", "ASB"]).is_some();
     findings.add(
         "autostart",
@@ -515,8 +514,7 @@ pub fn collect(options: &DoctorOptions<'_>) -> io::Result<Report> {
     let (missing, is_old) = findings.window_checks(&board.versions);
     required.extend(missing);
 
-    // Options. The board makes the QR code itself.
-    findings.add("qrcode", OPTIONS, "ok", "QR code");
+    // Options
     let mut player = None;
     for (name, _) in PLAYERS {
         if player.is_none() && options.find(name)?.is_some() {

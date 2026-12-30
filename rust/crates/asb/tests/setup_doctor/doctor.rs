@@ -114,7 +114,6 @@ fn debian_13_with_all_checks_ok_prints_the_checks_and_no_commands() {
         "  ok       GTK 4.18.6",
         "  ok       Libadwaita 1.7.6",
         "Options",
-        "  ok       QR code",
         "  ok       Sounds (pw-play)",
         "  ok       Tray host",
         "  info     Autostart: not installed",
@@ -626,7 +625,6 @@ fn windows_with_the_board_ready_prints_the_windows_checks_and_no_commands() {
         "  ok       GTK 4.18.6",
         "  ok       Libadwaita 1.7.6",
         "Options",
-        "  info     QR code: not available",
         "  ok       Autostart: Windows Run value",
     ];
     assert_eq!(lines, expected);
@@ -668,7 +666,6 @@ fn windows_without_msys2_prints_the_winget_line_then_the_pacman_line_and_still_e
         "  missing  GTK 4",
         "  missing  Libadwaita",
         "Options",
-        "  info     QR code: not available",
         "  info     Autostart: not installed",
         "",
         "Install MSYS2 and the board packages:",
