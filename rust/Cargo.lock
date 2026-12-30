@@ -54,7 +54,6 @@ dependencies = [
  "asb-core",
  "asb-engine",
  "base64",
- "hyper",
  "indexmap",
  "libc",
  "regex",

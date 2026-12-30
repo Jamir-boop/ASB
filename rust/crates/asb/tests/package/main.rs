@@ -24,7 +24,7 @@ use std::sync::LazyLock;
 use asb::package::{self, Installed, PackageOptions, Uninstalled};
 use asb_core::folder::read_dir_entries;
 use asb_core::machine_update::sha256_hex;
-use asb_core::package_files::{RUNTIME_FILES, executable, installed_programs, program_names};
+use asb_core::package_files::{RUNTIME_FILES, bridge_program, executable, program_names};
 use asb_core::platform::{Env, Platform};
 use asb_core::process::{RunError, RunOptions, RunOutput};
 use serde_json::{Value, json};
@@ -307,7 +307,11 @@ impl Home {
 fn release_files(system: &str) -> Vec<String> {
     let programs = PROGRAMS.iter().map(|(name, _)| format!("programs/{name}"));
     let files = RUNTIME_FILES.iter().map(|file| (*file).to_owned());
-    let mut files: Vec<_> = files.chain(programs).chain(installed_programs(system)).collect();
+    let mut files: Vec<_> = files
+        .chain(programs)
+        .chain(program_names(system).iter().map(|name| format!("bin/{name}")))
+        .chain([bridge_program(system).to_owned()])
+        .collect();
     files.sort();
     files
 }

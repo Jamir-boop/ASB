@@ -4,7 +4,7 @@
 /// files. It has the Windows files too, because a machine of a group sends these files to a member with the other system.
 ///
 /// The programs are not in this list, because a package can lack the archives of the other systems: `machine_update::PROGRAM_HASHES` and
-/// `program_archive`, and in an installed ASB also `installed_programs`.
+/// `program_archive`. An installed ASB also has the unpacked programs (`program_names` in `bin/`, and `bridge_program`).
 pub const RUNTIME_FILES: [&str; 76] = [
     ".agents/plugins/marketplace.json",
     "LICENSE",
@@ -109,12 +109,6 @@ pub fn own_program_name(system: &str, is_static: bool) -> &'static str {
 /// `bin/<first name>` one more time: the Codex plugin can start only a program in its own folder.
 pub fn bridge_program(system: &str) -> &'static str {
     if system.starts_with("win32-") { "bridge/bin/asb.exe" } else { "bridge/bin/asb" }
-}
-
-/// The unpacked programs of an installed ASB. No package between two machines has them.
-pub fn installed_programs(system: &str) -> impl Iterator<Item = String> {
-    let bin = program_names(system).iter().map(|name| format!("bin/{name}"));
-    bin.chain([bridge_program(system).to_owned()])
 }
 
 /// The file gets mode 0755.

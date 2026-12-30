@@ -13,7 +13,6 @@ workspace = true
 asb-bridge.workspace = true
 asb-core.workspace = true
 asb-engine.workspace = true
-hyper.workspace = true
 indexmap.workspace = true
 regex.workspace = true
 serde_json.workspace = true

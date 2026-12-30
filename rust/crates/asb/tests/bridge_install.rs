@@ -25,7 +25,7 @@ use asb_core::hook_install::mcode::change_mcode_hook;
 use asb_core::js;
 use asb_core::machine_update::sha256_hex;
 use asb_core::opencode::rows::default_open_code_state_dir;
-use asb_core::package_files::installed_programs;
+use asb_core::package_files::bridge_program;
 use asb_core::platform::{Env, Platform};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -2092,7 +2092,7 @@ fn the_program_that_the_codex_plugin_names_is_a_file_of_the_release() {
         format!("bridge/{}", file.split_once('"').unwrap().0)
     };
     let server = mcp["mcpServers"]["asb_bridge"]["command"].as_str().unwrap().strip_prefix("./").unwrap();
-    let is_released = |system: &str, file: &str| installed_programs(system).any(|program| program == file);
+    let is_released = |system: &str, file: &str| bridge_program(system) == file;
     for system in ["linux-x64", "linux-arm64", "linux-x64-musl"] {
         assert!(is_released(system, &format!("bridge/{server}")) && is_released(system, &own_file(&hook["command"])));
     }

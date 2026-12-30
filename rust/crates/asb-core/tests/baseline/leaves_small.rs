@@ -9,7 +9,7 @@ use asb_core::connector_accounts::check_connector_title;
 use asb_core::message_text::message_text;
 use asb_core::names::{suggest_name, valid_name, valid_phone_name};
 use asb_core::opener::{OpenError, open_command_for_url};
-use asb_core::package_files::{RUNTIME_FILES, executable, installed_programs, panel_files, safe_relative_file};
+use asb_core::package_files::{RUNTIME_FILES, executable, panel_files, safe_relative_file};
 use asb_core::platform::Platform::{Linux, Windows};
 use asb_core::row::{
     BridgeCoverage, cap_title, local_machine_name, phone_message_source, row_effort_value, row_model_value,
@@ -250,15 +250,9 @@ fn the_runtime_has_the_sound_files_and_exactly_the_panel_files() {
     assert!(panel_files().eq(wanted));
 }
 
-/// No baseline test: the programs of 2.0.0.
 #[test]
-fn an_installed_asb_has_the_programs_of_its_system() {
-    let programs = |system| installed_programs(system).collect::<Vec<_>>();
-    assert_eq!(programs("linux-x64"), ["bin/asb", "bin/asb-board", "bin/asb-musl", "bin/asb-tray", "bridge/bin/asb"]);
-    assert_eq!(programs("linux-arm64-musl"), ["bin/asb", "bin/asb-board", "bin/asb-tray", "bridge/bin/asb"]);
-    let windows = ["bin/asb.exe", "bin/asb-board.exe", "bin/asb-tray.exe", "bridge/bin/asb.exe"];
-    assert_eq!(programs("win32-x64"), windows);
-    assert!(windows.into_iter().all(|name| executable(name) && safe_relative_file(name)));
+fn a_program_is_executable_and_its_archive_is_not() {
+    assert!(executable("bin/asb") && executable("bridge/bin/asb.exe"));
     assert!(!executable("programs/linux-x64.tar.gz") && !executable("bridge/dist/agy.js"));
 }
 

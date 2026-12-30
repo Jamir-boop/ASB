@@ -111,29 +111,6 @@ impl EngineRun {
     }
 }
 
-/// The steps of a stop in their order, each with what it closes: an engine that does not end names what is still open.
-const STOP_STEPS: [(&str, &str); 8] = [
-    ("usage ledger save", "usage ledger"),
-    ("reader positions save", "reader positions"),
-    ("tray stop", "tray"),
-    ("manifest removal", "runtime file"),
-    ("relay stop", "message relay"),
-    ("machine links stop", "machine links"),
-    ("phone access stop", "phone access"),
-    ("server close", "server"),
-];
-
-/// Own names (C-01 point 1): Node.js names its handles here.
-fn open_resources(step: &str) -> String {
-    let done = STOP_STEPS.iter().position(|(name, _)| *name == step);
-    let open = match step {
-        "none" => &[],
-        _ => &STOP_STEPS[done.unwrap_or(0)..],
-    };
-    let names: Vec<_> = open.iter().map(|(_, resource)| *resource).collect();
-    if names.is_empty() { "none".into() } else { names.join(", ") }
-}
-
 /// An engine that runs in this process.
 struct Running {
     env: Env,
@@ -348,10 +325,9 @@ impl Running {
         let running = self.clone();
         spawn_local(async move {
             sleep(STOP_LIMIT).await;
-            let step = running.stop_step();
             program::log_error(&format!(
-                "ASB engine is still running 5 s after {reason}. Pending cleanup step: {step}. Open resources: {}.",
-                open_resources(step)
+                "ASB engine is still running 5 s after {reason}. Pending cleanup step: {}.",
+                running.stop_step()
             ));
             program::exit(1);
         });
