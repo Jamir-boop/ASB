@@ -71,7 +71,7 @@ struct Waiting {
     timer: AbortHandle,
 }
 
-struct PiHostInner {
+struct AppHostInner {
     session_id: String,
     title: Option<String>,
     pid: u32,
@@ -86,23 +86,23 @@ struct PiHostInner {
     closed: Cell<bool>,
 }
 
-/// Controller handle returned by [`create_pi_host`] alongside the [`Host`] implementation.
+/// Controller handle returned by [`create_app_host`] alongside the [`Host`] implementation.
 #[derive(Clone)]
-pub struct PiHostHandle(Rc<PiHostInner>);
+pub struct AppHostHandle(Rc<AppHostInner>);
 
 /// [`Host`] implementation for one Pi session.
 #[derive(Clone)]
-pub struct PiHost(Rc<PiHostInner>);
+pub struct AppHost(Rc<AppHostInner>);
 
 /// Creates one Pi host and its controller handle.
-pub fn create_pi_host(
+pub fn create_app_host(
     session_id: String,
     title: Option<String>,
     pid: u32,
     send: SendFn,
     wait: Option<Duration>,
-) -> (PiHost, PiHostHandle) {
-    let inner = Rc::new(PiHostInner {
+) -> (AppHost, AppHostHandle) {
+    let inner = Rc::new(AppHostInner {
         session_id,
         title,
         pid,
@@ -116,10 +116,10 @@ pub fn create_pi_host(
         next_run: RefCell::new(None),
         closed: Cell::new(false),
     });
-    (PiHost(Rc::clone(&inner)), PiHostHandle(inner))
+    (AppHost(Rc::clone(&inner)), AppHostHandle(inner))
 }
 
-impl PiHostHandle {
+impl AppHostHandle {
     pub fn set_state(&self, next: PiState) {
         if next == PiState::Working {
             let origin = self.0.next_run.borrow_mut().take();
@@ -166,7 +166,7 @@ impl PiHostHandle {
     }
 }
 
-impl Host for PiHost {
+impl Host for AppHost {
     fn entrypoint(&self) -> &'static str {
         "pi-asb-bridge"
     }
@@ -271,8 +271,8 @@ impl Host for PiHost {
     }
 }
 
-/// Configuration for [`run_pi_host_io`].
-pub struct PiRunConfig {
+/// Configuration for [`run_app_host_io`].
+pub struct AppRunConfig {
     pub folder: String,
     pub env: Env,
     pub home: String,
@@ -282,7 +282,7 @@ pub struct PiRunConfig {
     pub handle_signals: bool,
 }
 
-impl PiRunConfig {
+impl AppRunConfig {
     pub fn from_host_path(host_js_path: &str, env: Env, home: String, platform: Platform) -> Self {
         Self {
             folder: dirname(host_js_path).to_owned(),
@@ -298,8 +298,8 @@ impl PiRunConfig {
 
 /// Runs the Pi sidecar protocol loop over an arbitrary reader and synchronous output callback.
 /// Exits cleanly (`Ok(0)`) on `shutdown`, stdin EOF, stdout write failure, or first SIGINT/SIGTERM.
-pub async fn run_pi_host_io<R>(
-    config: PiRunConfig,
+pub async fn run_app_host_io<R>(
+    config: AppRunConfig,
     mut reader: R,
     write: Rc<dyn Fn(&str)>,
     on_write_error: Option<Arc<Notify>>,
@@ -320,7 +320,7 @@ where
         platform: Platform,
         pid: u32,
         answer_wait: Option<Duration>,
-        pi_host: RefCell<Option<(PiHost, PiHostHandle)>>,
+        app_host: RefCell<Option<(AppHost, AppHostHandle)>>,
         bridge: RefCell<Option<Bridge>>,
         session_id: RefCell<String>,
         reason: RefCell<String>,
@@ -339,7 +339,7 @@ where
         platform: config.platform,
         pid: config.pid,
         answer_wait: config.answer_wait,
-        pi_host: RefCell::new(None),
+        app_host: RefCell::new(None),
         bridge: RefCell::new(None),
         session_id: RefCell::new(String::new()),
         reason: RefCell::new("The Pi session did not start the ASB receiver".into()),
@@ -357,7 +357,7 @@ where
                 return;
             }
             // At once, so an answer in the next line comes too late.
-            if let Some((_, ref h)) = *sh.pi_host.borrow() {
+            if let Some((_, ref h)) = *sh.app_host.borrow() {
                 h.close();
             }
             let sh_task = Rc::clone(&sh);
@@ -402,15 +402,15 @@ where
             let send = Rc::clone(&send_fn);
             *sh.session_id.borrow_mut() = session_id.clone();
             // Before the task, so a shutdown in the next line closes this host too, and it refuses each delivery.
-            let pi_host = zod::uuid().fit(&Units::from(session_id.as_str()).into()).map(|_| {
+            let app_host = zod::uuid().fit(&Units::from(session_id.as_str()).into()).map(|_| {
                 let title = title.map(|title| title.to_string_lossy());
-                let (pi_host, handle) =
-                    create_pi_host(session_id.clone(), title, sh.pid, Rc::clone(&send), sh.answer_wait);
-                sh.pi_host.replace(Some((pi_host.clone(), handle)));
-                pi_host
+                let (app_host, handle) =
+                    create_app_host(session_id.clone(), title, sh.pid, Rc::clone(&send), sh.answer_wait);
+                sh.app_host.replace(Some((app_host.clone(), handle)));
+                app_host
             });
             spawn_local(async move {
-                if let Some(pi_host) = pi_host {
+                if let Some(app_host) = app_host {
                     sleep(START_PAUSE).await;
                     let start_res: io::Result<Bridge> = async {
                         let bridge = Bridge::with_env(
@@ -418,7 +418,7 @@ where
                             &sh.plugin_claude_dir,
                             &sh.plugin_state_dir,
                             "",
-                            Rc::new(pi_host),
+                            Rc::new(app_host),
                             sh.env.clone(),
                         )?;
                         let sock_dir =
@@ -455,12 +455,12 @@ where
             });
         }
         ToHost::Delivered { id } => {
-            if let Some((_, ref h)) = *shared.pi_host.borrow() {
+            if let Some((_, ref h)) = *shared.app_host.borrow() {
                 h.answer_delivered(id.as_deref());
             }
         }
         ToHost::Refused { id, reason } => {
-            if let Some((_, ref h)) = *shared.pi_host.borrow() {
+            if let Some((_, ref h)) = *shared.app_host.borrow() {
                 h.answer_refused(id.as_deref(), reason);
             }
         }
@@ -473,13 +473,13 @@ where
                 if sh.start_started.get() && !sh.start_done.get() {
                     sh.start_notify.notified().await;
                 }
-                if let Some((_, ref h)) = *sh.pi_host.borrow() {
+                if let Some((_, ref h)) = *sh.app_host.borrow() {
                     h.set_state(state);
                 }
-                let pair = sh.pi_host.borrow().as_ref().map(|(p, _)| p.clone()).zip(sh.bridge.borrow().clone());
-                if let Some((pi_host, bridge)) = pair
+                let pair = sh.app_host.borrow().as_ref().map(|(p, _)| p.clone()).zip(sh.bridge.borrow().clone());
+                if let Some((app_host, bridge)) = pair
                     && !sh.stopping.get()
-                    && let Ok(rt) = pi_host.runtime().await
+                    && let Ok(rt) = app_host.runtime().await
                     && let Ok(Some(fut)) = bridge.update_runtime(&rt, false)
                 {
                     fut.await;
@@ -592,7 +592,7 @@ where
 
 /// Production CLI entrypoint for the Pi extension helper (`<helper> <folder>/host.js`). End the program with `program::exit` and without
 /// `program::finish`, which waits for a Pi that reads nothing.
-pub async fn run_pi_cli(host_js_path: &str) -> i32 {
+pub async fn run_app_cli(host_js_path: &str) -> i32 {
     let env = current_env();
     let platform = Platform::CURRENT;
     let home = match home_dir() {
@@ -602,7 +602,7 @@ pub async fn run_pi_cli(host_js_path: &str) -> i32 {
             return 1;
         }
     };
-    let config = PiRunConfig::from_host_path(host_js_path, env, home, platform);
+    let config = AppRunConfig::from_host_path(host_js_path, env, home, platform);
     let stdout_err = Arc::new(Notify::new());
     let err_notify = Arc::clone(&stdout_err);
     let write: Rc<dyn Fn(&str)> = Rc::new(move |text| {
@@ -611,7 +611,7 @@ pub async fn run_pi_cli(host_js_path: &str) -> i32 {
             notify.notify_one();
         });
     });
-    match run_pi_host_io(config, StdinReader::spawn(), write, Some(stdout_err)).await {
+    match run_app_host_io(config, StdinReader::spawn(), write, Some(stdout_err)).await {
         Ok(code) => code,
         Err(err) => {
             log_error(&err.to_string());

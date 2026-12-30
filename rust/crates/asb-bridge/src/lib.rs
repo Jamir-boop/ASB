@@ -3,6 +3,7 @@
 
 pub mod abort;
 pub mod agy;
+pub mod app_host;
 pub mod app_server;
 pub mod approval;
 pub mod bridge;
@@ -20,7 +21,6 @@ pub mod mcode;
 pub mod mcp;
 pub mod outbound;
 pub mod peer;
-pub mod pi_host;
 pub mod pipe_proof;
 pub mod placeholder;
 pub mod platform;

@@ -12,9 +12,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use asb_bridge::app_host::{create_app_host, run_app_cli};
 use asb_bridge::bridge::Bridge;
 use asb_bridge::peer::{SendOptions, inbox, peers, phone_input_frame, send_frames};
-use asb_bridge::pi_host::{create_pi_host, run_pi_cli};
 use asb_bridge::platform::key_name;
 use asb_core::js::Units;
 use asb_core::limits::CONNECTOR_LINE;
@@ -248,14 +248,14 @@ fn run_fake_pi_parent(args: &[String]) -> i32 {
     0
 }
 
-/// Helper that changes into `args[1]`, removes that directory, and runs `run_pi_cli(&args[2])`.
+/// Helper that changes into `args[1]`, removes that directory, and runs `run_app_cli(&args[2])`.
 #[cfg(unix)]
 fn run_deleted_cwd_child(args: &[String]) -> i32 {
     let dir = args.get(1).expect("dir");
     let host_js = args.get(2).expect("host_js");
     std::env::set_current_dir(dir).expect("chdir");
     fs::remove_dir(dir).expect("rmdir");
-    run_local(run_pi_cli(host_js))
+    run_local(run_app_cli(host_js))
 }
 
 #[cfg(unix)]
@@ -346,7 +346,7 @@ fn test_pi_sidecar_register_deliver_call_shutdown_and_orphan() {
         make_dir(&sender_state);
         make_dir(&sender_socks);
         let (sender_host, _h) =
-            create_pi_host(sender_id.clone(), Some("Sender".into()), std::process::id(), Rc::new(|_| {}), None);
+            create_app_host(sender_id.clone(), Some("Sender".into()), std::process::id(), Rc::new(|_| {}), None);
         let env = test_env(&[("HOME", &root_s), ("XDG_RUNTIME_DIR", &runtime), ("CLAUDE_CONFIG_DIR", &claude)]);
         let sender = Bridge::with_env(&sender_id, &claude, &sender_state, "", Rc::new(sender_host), env).unwrap();
         sender.start(&sender_socks, &root_s, None).await.unwrap();
@@ -782,15 +782,15 @@ process.stdout.write(JSON.stringify({{ phase: 'done' }}) + '\n');
 
     run_local(async {
         let rx_log = Arc::clone(&peer_received);
-        let peer_holder: Rc<std::cell::RefCell<Option<asb_bridge::pi_host::PiHostHandle>>> =
+        let peer_holder: Rc<std::cell::RefCell<Option<asb_bridge::app_host::AppHostHandle>>> =
             Rc::new(std::cell::RefCell::new(None));
         let ph = Rc::clone(&peer_holder);
-        let (peer_host, peer_handle) = create_pi_host(
+        let (peer_host, peer_handle) = create_app_host(
             peer_id.clone(),
             Some("RustPeer".into()),
             std::process::id(),
             Rc::new(move |msg| {
-                if let asb_bridge::pi_host::protocol::ToExtension::Deliver { id, text, .. } = msg {
+                if let asb_bridge::app_host::protocol::ToExtension::Deliver { id, text, .. } = msg {
                     rx_log.lock().unwrap().push(text.to_string_lossy());
                     if let Some(ref h) = *ph.borrow() {
                         h.answer_delivered(Some(&id.to_string_lossy()));
@@ -910,7 +910,7 @@ fn main() {
         && first.ends_with("host.js")
     {
         start(Runtime::Bun);
-        exit(run_local(run_pi_cli(first)));
+        exit(run_local(run_app_cli(first)));
     }
 
     #[cfg(unix)]

@@ -242,7 +242,7 @@ fn write_line(stream: Stream, text: &str) {
 }
 
 /// `process.stdout.write(text)`: a closed pipe or a full disk ends the process with exit code 1. Not for
-/// `pi-host`: an error of stdout is its shutdown, which ends with exit code 0. It calls `write_or_else`.
+/// `app_host`: an error of stdout is its shutdown, which ends with exit code 0. It calls `write_or_else`.
 ///
 /// The process ends inside this call, but 1.26.0 runs on to its next wait. So a caller does first what comes between the write and that wait there: a
 /// write or a delete of a file, a request, or the start of a program.

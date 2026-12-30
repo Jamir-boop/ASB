@@ -468,7 +468,7 @@ pub fn run_bridge_process(args: &[String]) {
         match name {
             "agy.js" => asb_bridge::agy::run_agy_cli(first).await,
             "mcode.js" => asb_bridge::mcode::run_mcode_cli(first, rest).await,
-            "host.js" => asb_bridge::pi_host::run_pi_cli(first).await,
+            "host.js" => asb_bridge::app_host::run_app_cli(first).await,
             asb_bridge::codex_hook::CODEX_MCP_COMMAND => asb_bridge::codex_server::run_codex_mcp_cli().await,
             _ => asb_bridge::codex_hook::run_codex_hook_cli(rest).await,
         }

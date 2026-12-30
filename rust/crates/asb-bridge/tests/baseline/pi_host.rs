@@ -4,11 +4,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use asb_bridge::host::{Delivery, DeliveryError, Host as _, Input, LatestInput, Runtime};
-use asb_bridge::pi_host::protocol::{
+use asb_bridge::app_host::protocol::{
     LineReader, PiKind, PiState, ToExtension, ToHost, encode_to_extension, parse_to_host, unavailable,
 };
-use asb_bridge::pi_host::{PI_ANSWER_TIMEOUT, PI_RECEIVER_ERROR, create_pi_host, pi_kind};
+use asb_bridge::app_host::{PI_ANSWER_TIMEOUT, PI_RECEIVER_ERROR, create_app_host, pi_kind};
+use asb_bridge::host::{Delivery, DeliveryError, Host as _, Input, LatestInput, Runtime};
 use asb_core::js::{self, Lossless, Units, now_ms};
 use serde_json::json;
 
@@ -59,10 +59,10 @@ fn host_delivery_kinds_phone_text_is_plain_peer_keeps_frame_connector_keeps_attr
         );
 
         let sent: Rc<RefCell<Vec<ToExtension>>> = Rc::new(RefCell::new(Vec::new()));
-        let handle_slot: Rc<RefCell<Option<asb_bridge::pi_host::PiHostHandle>>> = Rc::new(RefCell::new(None));
+        let handle_slot: Rc<RefCell<Option<asb_bridge::app_host::AppHostHandle>>> = Rc::new(RefCell::new(None));
         let sent_c = Rc::clone(&sent);
         let slot_c = Rc::clone(&handle_slot);
-        let (host, handle) = create_pi_host(
+        let (host, handle) = create_app_host(
             ID.into(),
             None,
             std::process::id(),
@@ -144,9 +144,9 @@ fn host_delivery_kinds_phone_text_is_plain_peer_keeps_frame_connector_keeps_attr
         assert_eq!(host.inputs(Vec::new()).await.unwrap().latest, LatestInput::None);
 
         // Refusal, empty refusal default, timeout (unknown, not DeliveryRefused), late delivered, and close.
-        let ref_slot: Rc<RefCell<Option<asb_bridge::pi_host::PiHostHandle>>> = Rc::new(RefCell::new(None));
+        let ref_slot: Rc<RefCell<Option<asb_bridge::app_host::AppHostHandle>>> = Rc::new(RefCell::new(None));
         let ref_c = Rc::clone(&ref_slot);
-        let (refusing, ref_handle) = create_pi_host(
+        let (refusing, ref_handle) = create_app_host(
             ID.into(),
             None,
             std::process::id(),
@@ -184,7 +184,7 @@ fn host_delivery_kinds_phone_text_is_plain_peer_keeps_frame_connector_keeps_attr
 
         // Open delivery when close() runs ends as Failed("The Pi session ended."); after close, new ones are Refused.
         let (closing_host, closing_handle) =
-            create_pi_host(ID.into(), None, std::process::id(), Rc::new(|_| {}), Some(Duration::from_secs(5)));
+            create_app_host(ID.into(), None, std::process::id(), Rc::new(|_| {}), Some(Duration::from_secs(5)));
         let ch = closing_handle.clone();
         let open = tokio::task::spawn_local(async move { closing_host.deliver(mk("open1", "x", true)).await });
         tokio::task::yield_now().await;
@@ -206,9 +206,9 @@ mod unix_pi {
     use std::path::Path;
     use std::time::Instant;
 
+    use asb_bridge::app_host::{AppRunConfig, run_app_host_io};
     use asb_bridge::bridge::Bridge;
     use asb_bridge::peer::{SendOptions, inbox, peers, phone_input_frame, send_frames};
-    use asb_bridge::pi_host::{PiRunConfig, run_pi_host_io};
     use asb_core::path::join;
     use asb_core::platform::{Env, Platform};
     use asb_core::process::random_uuid;
@@ -260,7 +260,7 @@ mod unix_pi {
                 env_from(&[("HOME", &root_str), ("XDG_RUNTIME_DIR", &root_str), ("CLAUDE_CONFIG_DIR", &config_dir)]);
             let ext_dir = join(&[&root_str, "ext"]);
             fs::create_dir_all(&ext_dir).unwrap();
-            let cfg = PiRunConfig {
+            let cfg = AppRunConfig {
                 folder: ext_dir,
                 env: env.clone(),
                 home: root_str.clone(),
@@ -271,7 +271,7 @@ mod unix_pi {
             };
             let (mut in_w, in_r) = tokio::io::duplex(8192);
             let (out_w, mut out) = output_sink();
-            let sidecar = tokio::task::spawn_local(async move { run_pi_host_io(cfg, in_r, out_w, None).await });
+            let sidecar = tokio::task::spawn_local(async move { run_app_host_io(cfg, in_r, out_w, None).await });
 
             let hello = json!({ "t": "hello", "sessionId": ID, "cwd": root_str, "title": "Demo", "pid": 1 });
             in_w.write_all(format!("{hello}\n").as_bytes()).await.unwrap();
@@ -309,7 +309,7 @@ mod unix_pi {
                 .unwrap();
             let sender_id = random_uuid();
             let (sender_host, _) =
-                create_pi_host(sender_id.clone(), Some("Sender".into()), sleeper.id(), Rc::new(|_| {}), None);
+                create_app_host(sender_id.clone(), Some("Sender".into()), sleeper.id(), Rc::new(|_| {}), None);
             let sender = Bridge::with_env(
                 &sender_id,
                 &config_dir,
@@ -365,7 +365,7 @@ mod unix_pi {
 
             let held: Rc<RefCell<Vec<ToExtension>>> = Rc::new(RefCell::new(Vec::new()));
             let held_c = Rc::clone(&held);
-            let (pi_host, handle) = create_pi_host(
+            let (pi_host, handle) = create_app_host(
                 ID.into(),
                 Some("Demo".into()),
                 std::process::id(),
@@ -392,7 +392,7 @@ mod unix_pi {
                 .unwrap();
             let sender_id = random_uuid();
             let (sender_host, _) =
-                create_pi_host(sender_id.clone(), Some("Sender".into()), sleeper.id(), Rc::new(|_| {}), None);
+                create_app_host(sender_id.clone(), Some("Sender".into()), sleeper.id(), Rc::new(|_| {}), None);
             let sender = Bridge::with_env(
                 &sender_id,
                 &config_dir,
@@ -451,7 +451,7 @@ mod unix_pi {
             let root = temp_dir("asb-pi-bad-uuid-");
             let root_str = root.path().to_str().unwrap().to_owned();
             let env = env_from(&[("HOME", &root_str), ("XDG_RUNTIME_DIR", &root_str)]);
-            let cfg = PiRunConfig {
+            let cfg = AppRunConfig {
                 folder: root_str.clone(),
                 env,
                 home: root_str.clone(),
@@ -462,7 +462,7 @@ mod unix_pi {
             };
             let (mut in_w, in_r) = tokio::io::duplex(4096);
             let (out_w, mut out) = output_sink();
-            let task = tokio::task::spawn_local(async move { run_pi_host_io(cfg, in_r, out_w, None).await });
+            let task = tokio::task::spawn_local(async move { run_app_host_io(cfg, in_r, out_w, None).await });
             // Second hello is ignored; call waits for start.
             in_w.write_all(
                 format!(
@@ -515,7 +515,7 @@ mod unix_pi {
                         .execute(row, rusqlite::params![id, now_ms()])
                         .unwrap();
                 }
-                let cfg = PiRunConfig {
+                let cfg = AppRunConfig {
                     folder: root_str.clone(),
                     env: env_from(&[("HOME", &root_str), ("XDG_RUNTIME_DIR", &root_str)]),
                     home: root_str.clone(),
@@ -534,7 +534,7 @@ mod unix_pi {
                     }
                     in_w.write_all(b"{\"t\":\"shutdown\"}\n").await.unwrap();
                 };
-                let ((), code) = tokio::join!(biased; end, run_pi_host_io(cfg, in_r, out_w, None));
+                let ((), code) = tokio::join!(biased; end, run_app_host_io(cfg, in_r, out_w, None));
                 assert_eq!(code.unwrap(), 0);
                 let mut kinds = Vec::new();
                 while let Ok(line) = out.try_recv() {
@@ -596,7 +596,7 @@ mod unix_pi {
             .unwrap();
 
             let env2 = env_from(&[("HOME", &r2), ("XDG_RUNTIME_DIR", &run_dir)]);
-            let cfg2 = PiRunConfig {
+            let cfg2 = AppRunConfig {
                 folder: ext2,
                 env: env2,
                 home: r2.clone(),
@@ -607,7 +607,7 @@ mod unix_pi {
             };
             let (mut in_w2, in_r2) = tokio::io::duplex(8192);
             let (out_w2, mut out2) = output_sink();
-            let task2 = tokio::task::spawn_local(async move { run_pi_host_io(cfg2, in_r2, out_w2, None).await });
+            let task2 = tokio::task::spawn_local(async move { run_app_host_io(cfg2, in_r2, out_w2, None).await });
 
             // Send hello + state(working) + unknown tool + bad send_message in one write.
             in_w2
@@ -685,7 +685,7 @@ mod unix_pi {
             .unwrap();
             fs::set_permissions(&phone_row, fs::Permissions::from_mode(0o600)).unwrap();
 
-            let cfg = PiRunConfig {
+            let cfg = AppRunConfig {
                 folder: join(&[&r, "ext"]),
                 env,
                 home: r.clone(),
@@ -696,7 +696,7 @@ mod unix_pi {
             };
             let (mut in_w, in_r) = tokio::io::duplex(8192);
             let (out_w, mut out) = output_sink();
-            let sidecar = tokio::task::spawn_local(async move { run_pi_host_io(cfg, in_r, out_w, None).await });
+            let sidecar = tokio::task::spawn_local(async move { run_app_host_io(cfg, in_r, out_w, None).await });
 
             in_w.write_all(format!("{{\"t\":\"hello\",\"sessionId\":\"{ID}\",\"cwd\":\"{r}\"}}\n").as_bytes())
                 .await
