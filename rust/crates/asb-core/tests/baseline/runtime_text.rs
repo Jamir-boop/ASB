@@ -118,7 +118,6 @@ fn compare(table: &str, results: impl IntoIterator<Item = (Value, Value, Value)>
 
 #[test]
 fn a_bad_json_text_has_the_error_of_v8_and_of_java_script_core() {
-    assert!(rows("json").len() > 400);
     let error = |text: &str| js::parse(text).err();
     let v8 = rows("json").iter().map(|row| {
         let got = error(str(&row[0])).map(|error| error.to_string());

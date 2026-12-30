@@ -1,5 +1,5 @@
 //! `test/metadata-cache-fields.test.mjs`: the Codex tests. The key list of the baseline is the type `GlobalState` here, which can hold only the
-//! unread list; `oracle` has the states.
+//! unread list.
 
 use std::sync::Arc;
 

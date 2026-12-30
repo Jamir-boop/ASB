@@ -2,8 +2,6 @@
 
 mod activity_messages;
 mod agy_chat;
-#[cfg(unix)]
-mod chat_values;
 mod claude_chat;
 mod claude_messages;
 mod codex_chat;

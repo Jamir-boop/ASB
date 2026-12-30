@@ -138,3 +138,30 @@ fn mcode_a_windows_install_refuses_a_launcher_that_cmd_exe_cannot_run_safely() {
         assert_eq!(change(Install, &file, launcher, Windows), "cannot write", "{launcher}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn bridge_changes_preserve_foreign_servers_unless_forced() {
+    use asb_core::hook_install::mcode::{McpEntry, McpState::*, change_mcode_mcp, mcode_mcp_status};
+    let folder = tempfile::tempdir().unwrap();
+    let file = at(&folder, "mcp.json");
+    let original = r#"{"mcpServers":{"asb-bridge":{"command":"other"},"keep":{}}}"#;
+    fs::write(&file, original).unwrap();
+    let bundle = "/test/bridge.js";
+    for (action, is_forced, result, state) in [
+        (Install, false, "foreign", Foreign),
+        (Remove, false, "foreign", Foreign),
+        (Install, true, "installed", Own { installed: true }),
+        (Install, false, "unchanged", Own { installed: true }),
+        (Remove, false, "removed", Missing),
+        (Remove, false, "not installed", Missing),
+    ] {
+        let entry = McpEntry { bundle, command: LAUNCHER, is_forced };
+        assert_eq!(change_mcode_mcp(action, folder.path().to_str().unwrap(), entry, &|_| Ok(())), result);
+        assert_eq!(mcode_mcp_status(&file, bundle, LAUNCHER), state);
+        if state == Foreign {
+            assert_eq!(fs::read_to_string(&file).unwrap(), original);
+        }
+        assert_eq!(read_json(&file)["mcpServers"]["keep"], json!({}));
+    }
+}

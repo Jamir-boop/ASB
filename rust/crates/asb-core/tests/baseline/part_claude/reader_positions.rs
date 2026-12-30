@@ -387,7 +387,6 @@ fn claude_lifecycle_positions_from_disk_give_the_result_of_a_full_read_after_app
     assert!(b_bytes * 3 < c_bytes, "B {b_bytes}, C {c_bytes}");
 }
 
-/// The baseline also compares a digest of its rows as JSON; the oracle compares each field.
 #[test]
 fn with_no_positions_the_claude_reader_reads_the_same_bytes_as_before_positions() {
     let mut writers: Vec<Writer> = (0..30).map(|index| Writer::new(8000 + index)).collect();

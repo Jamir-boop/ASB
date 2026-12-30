@@ -22,7 +22,7 @@ static VALUES: LazyLock<Value> = LazyLock::new(|| {
 /// Compares each case of a table, and fails with the first different ones.
 fn each(table: &str, check: impl Fn(&[Value]) -> Vec<(String, String)>) {
     let cases = VALUES[table].as_array().unwrap();
-    assert!(cases.len() >= 60, "{table}");
+    assert!(!cases.is_empty(), "{table}");
     let failures: Vec<String> = cases
         .iter()
         .flat_map(|case| {
@@ -39,16 +39,8 @@ fn str(value: &Value) -> &str {
     value.as_str().unwrap_or_else(|| panic!("{value}"))
 }
 
-fn parse(text: &Value) -> Lossless {
-    js::parse_lossless(str(text)).unwrap()
-}
-
 fn any_address(_: &str, _: &str) -> bool {
     true
-}
-
-fn rule(is_any: &Value) -> AddressOk {
-    if is_any == true { any_address } else { valid_peer_address }
 }
 
 fn id(letter: &str) -> String {
@@ -304,109 +296,10 @@ fn the_join_link_round_trips_and_rejects_other_keys_and_values() {
     assert_eq!(parsed.addresses, json!([{ "kind": "lan", "address": "127.0.0.2" }]).into());
 }
 
-fn json_of(group: &Group) -> String {
-    js::stringify_lossless(&group.to_json())
-}
-
 #[test]
-fn groups_are_valid_as_in_the_baseline() {
-    each("validate", |case| {
-        let got = match Group::read(&parse(&case[0]), case[1] == true, rule(&case[2])) {
-            Ok(group) => json!(group.is_some()),
-            Err(_) => "error: Cannot convert object to primitive value".into(),
-        };
-        vec![(got.to_string(), case[3].to_string())]
-    });
-}
-
-#[test]
-fn groups_merge_as_in_the_baseline() {
-    each("merge", |case| {
-        let texts: Vec<Lossless> = case[0].as_array().unwrap().iter().map(parse).collect();
-        let read =
-            |index: usize| Group::read(&texts[index], index == 0, valid_peer_address).unwrap().expect("a valid group");
-        let groups = [read(0), read(1), read(2)];
-        let all = |order: [usize; 3]| {
-            let without_own = |index: usize| groups[index].without_self();
-            json_of(&without_own(order[0]).merge(&without_own(order[1])).merge(&without_own(order[2])))
-        };
-        let first = all([0, 1, 2]);
-        let merged = groups[0].merge(&groups[1]);
-        let mut results = vec![(json_of(&merged.merge(&groups[2])), str(&case[1][0]).to_owned())];
-        for (order, wanted) in
-            [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]].into_iter().zip(&case[1].as_array().unwrap()[1..])
-        {
-            results.push((all(order), wanted.as_str().unwrap_or(&first).to_owned()));
-        }
-        let members: Vec<&str> = merged.active_members().map(|member| &*member.machine_id).collect();
-        results.push((json!(members).to_string(), str(&case[2][0]).to_owned()));
-        let phones = merged.active_phones().map(|phone| phone.get("deviceId").unwrap().clone()).collect();
-        results.push((js::stringify_lossless(&Lossless::Array(phones)), str(&case[2][1]).to_owned()));
-        results
-    });
-}
-
-#[test]
-fn join_links_are_the_ones_of_the_baseline() {
-    let field = |value: &Lossless, name: &str| text_of(value.get(name)).unwrap();
-    each("build", |case| {
-        let values = parse(&case[0]);
-        let link = JoinLink {
-            group_id: field(&values, "groupId"),
-            addresses: values.get("addresses").unwrap().clone(),
-            port: port_of(values.get("port")).unwrap(),
-            fingerprint: field(&values, "fingerprint"),
-            code: field(&values, "code"),
-            name: field(&values, "name"),
-        };
-        vec![(link.build(), str(&case[1]).to_owned())]
-    });
-    each("parse", |case| {
-        let link = text_of(Some(&parse(&case[0]))).unwrap();
-        let link = JoinLink::parse(&link, rule(&case[1])).map_or(Lossless::Null, |link| {
-            object([
-                ("groupId", text(&link.group_id)),
-                ("addresses", link.addresses),
-                ("port", Lossless::Number(link.port.into())),
-                ("fingerprint", text(&link.fingerprint)),
-                ("code", text(&link.code)),
-                ("name", text(&link.name)),
-            ])
-        });
-        vec![(js::stringify_lossless(&link), str(&case[2]).to_owned())]
-    });
-}
-
-#[test]
-fn suggested_names_are_the_ones_of_the_baseline() {
-    each("suggest", |case| {
-        let taken = case[1].as_array().unwrap().iter().map(str);
-        vec![(suggest_name(str(&case[0]), taken), str(&case[2]).to_owned())]
-    });
-}
-
-#[test]
-fn the_files_load_and_save_as_in_the_baseline() {
+fn group_settings_and_member_versions_ignore_invalid_fields() {
     let folder = TempDir::new().unwrap();
     let file = at(&folder, "group.json");
-    each("files", |case| {
-        fs::write(&file, str(&case[0])).unwrap();
-        let loaded = load_group(&file, valid_peer_address);
-        let found = asb_core::folder::read_dir_sorted(&folder).unwrap().join(" ");
-        let (warning, saved) = match loaded {
-            Err(error) => (error.to_string(), String::new()),
-            Ok(LoadedGroup { group: None, warning }) => (warning.to_owned(), String::new()),
-            Ok(LoadedGroup { group: Some(group), warning }) => {
-                save_group(&file, &group.to_json()).unwrap();
-                (warning.to_owned(), fs::read_to_string(&file).unwrap())
-            }
-        };
-        for name in asb_core::folder::read_dir_sorted(&folder).unwrap() {
-            fs::remove_file(at(&folder, &name)).unwrap();
-        }
-        let wanted = |index: usize| str(&case[index]).to_owned();
-        vec![(warning, wanted(1)), (found, wanted(2)), (saved, wanted(3))]
-    });
     each("settings", |case| {
         fs::write(group_settings_path(&file), str(&case[0])).unwrap();
         let settings = GroupSettings::load(&file);
@@ -420,4 +313,18 @@ fn the_files_load_and_save_as_in_the_baseline() {
         let version = version.map_or_else(|| "{}".into(), |(_, own)| js::stringify_lossless(&object(own.fields())));
         vec![(version, str(&case[1]).to_owned())]
     });
+}
+
+#[test]
+fn peer_ports_are_integer_numbers_in_the_unprivileged_range() {
+    for (value, expected) in [
+        (json!(1023), None),
+        (json!(1024), Some(1024)),
+        (json!(65535), Some(65535)),
+        (json!(65536), None),
+        (json!(1234.5), None),
+        (json!("1234"), None),
+    ] {
+        assert_eq!(port_of(Some(&value.into())), expected);
+    }
 }

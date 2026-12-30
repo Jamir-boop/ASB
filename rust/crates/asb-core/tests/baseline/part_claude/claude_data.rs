@@ -2079,3 +2079,43 @@ fn workflow_run_shells_a_task_stop_ends_them_and_a_relaunch_with_the_same_run_id
     // The old shell stays ended, and the new one counts.
     assert_eq!(fixture.load().background_commands, 1, "relaunch");
 }
+
+#[test]
+fn only_proxy_names_in_unquoted_envelopes_identify_phone_messages() {
+    use asb_core::claude::envelope::{is_phone_peer, parse_cross_session_envelope};
+    for (prefix, name, expected) in [
+        ("", "user", Some(true)),
+        (" ", "Phone", Some(true)),
+        ("", "user-2", Some(true)),
+        ("", "Phone-x", Some(false)),
+        ("", "user2", Some(false)),
+        ("", "peer", Some(false)),
+        ("<quote>", "user", None),
+        ("  ", "Phone", None),
+    ] {
+        let text = format!(
+            r#"{prefix}<cross-session-message from="bridge:session_123" from-name="{name}"> hi </cross-session-message>"#
+        );
+        let envelope = parse_cross_session_envelope(&text, 1);
+        assert_eq!(
+            envelope.map(|message| {
+                assert_eq!(message.sender, "bridge:session_123");
+                assert_eq!(message.body, "hi");
+                is_phone_peer(&message.name)
+            }),
+            expected,
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_bounded_transcript_tail_skips_the_first_cut_line_when_a_newline_is_present() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("log");
+    fs::write(&file, "old\nnew").unwrap();
+    let reader = ClaudeReader::default();
+    for (limit, expected) in [(0, ""), (1, "w"), (3, "new"), (5, "new"), (7, "old\nnew"), (8, "old\nnew")] {
+        assert_eq!(reader.read_tail_text(file.to_str().unwrap(), limit).unwrap().text, expected);
+    }
+}

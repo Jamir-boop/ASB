@@ -1,4 +1,4 @@
-//! `test/codex-asb-reader.test.mjs`, without the board rows of part 2A. The read marks and the attachment texts are also in `oracle`.
+//! `test/codex-asb-reader.test.mjs`, without the board rows of part 2A.
 
 use std::fs;
 use std::sync::Arc;

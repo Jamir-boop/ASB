@@ -2,8 +2,7 @@
 //! `claude_remote_status`.
 //!
 //! The port parses in the thread of the load, one body at a time, so the tests of the parser worker have no form here (its queue, its time
-//! limit, its restart, and the event loop during a parse). `worker_parsing_matches_the_pure_parser...` is the tables `bodies` and `sizes` of
-//! the oracle.
+//! limit, its restart, and the event loop during a parse).
 
 use std::fs;
 

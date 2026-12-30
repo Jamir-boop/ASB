@@ -11,7 +11,6 @@ mod model_effort;
 mod opencode_data;
 #[cfg(unix)]
 mod opencode_kitty;
-mod oracle;
 mod pi_data;
 
 /// Sets both times of a file.

@@ -352,3 +352,28 @@ fn agy_the_home_folder_is_the_one_of_each_system() {
     assert_eq!(agy_home(&env("/made-up", "relative"), Windows).unwrap(), own);
     assert_eq!(agy_home(&env("relative", windows), Linux).unwrap(), own);
 }
+
+#[test]
+fn doctor_distinguishes_custom_titles_from_broken_settings_and_suggests_a_missing_hook() {
+    use asb_core::hook_install::agy::{agy_hook_doctor, agy_title_status};
+    let home = Home::new();
+    let folder = home.dir.path().to_str().unwrap();
+    let env = env(&[("HOME", folder), ("PATH", folder), ("ASB_INSTALLED_LAUNCHER", LAUNCHER)]);
+    assert!(agy_hook_doctor(&env, Linux).unwrap().0.is_empty());
+    home.stub("agy", "exit 0");
+    fs::create_dir_all(Path::new(&home.title).parent().unwrap()).unwrap();
+    for (settings, status, level) in [
+        ("{}".into(), "not installed", "info"),
+        ("{".into(), "invalid settings", "warn"),
+        (r#"{"title":"custom"}"#.into(), "other", "info"),
+        (json!({"title": agy_title_entry("/other/asb",Linux).to_value()}).to_string(), "other", "info"),
+        (json!({"title": agy_title_entry(LAUNCHER,Linux).to_value()}).to_string(), "installed", "ok"),
+    ] {
+        fs::write(&home.title, settings).unwrap();
+        assert_eq!(agy_title_status(&home.title, LAUNCHER, Linux), status);
+        let (rows, advice) = agy_hook_doctor(&env, Linux).unwrap();
+        assert_eq!(rows[2].level, level);
+        assert_eq!(rows[2].text, format!("agy title: {status}"));
+        assert_eq!(advice.last(), Some(&"  asb agent agy-hook install"));
+    }
+}

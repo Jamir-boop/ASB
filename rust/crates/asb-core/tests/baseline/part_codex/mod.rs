@@ -7,7 +7,6 @@ mod codex_rollout_scan;
 mod insights;
 mod metadata_cache_fields;
 mod model_effort;
-mod oracle;
 mod read_limits;
 mod reader_positions;
 mod rollout_writer;

@@ -1,5 +1,5 @@
 //! Files and databases that are damaged or too large, where Node.js throws. No baseline test has these cases: the results are the ones of runs
-//! of `loadCodexDashboard` and `readRolloutSignals` with the same input. The oracle has the columns with another type.
+//! of `loadCodexDashboard` and `readRolloutSignals` with the same input.
 
 use std::fs::{self, File};
 use std::io::{Seek, SeekFrom, Write};

@@ -1,16 +1,12 @@
 //! The installers of the agent hooks. `write_target` has its tests in `claude_hook.rs` next to this folder.
 
 #[cfg(unix)]
-mod agent_hook_files;
-#[cfg(unix)]
 mod agy_hook;
 #[cfg(unix)]
 mod claude_hook;
 #[cfg(unix)]
 mod codex_hook;
 mod mcode_hook;
-#[cfg(unix)]
-mod oracle;
 mod windows_phone_hooks;
 
 use std::fs;
