@@ -142,7 +142,8 @@ fn a_server_keeps_a_file_at_its_path_and_takes_a_long_path() {
                 server.close().await.unwrap();
                 assert!(!std::fs::exists(&path).unwrap());
             }
-            let name = "a".repeat(92);
+            // Longer than the rest of the address after `/proc/self/fd/<number>/`, also for a number with one digit.
+            let name = "a".repeat(100);
             assert_eq!(error(&root, &name).kind(), ErrorKind::InvalidInput);
         }
         assert_eq!(error(&format!("{root}/none"), "a.sock").kind(), ErrorKind::NotFound);
