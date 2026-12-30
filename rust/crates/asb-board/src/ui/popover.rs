@@ -14,7 +14,7 @@ use crate::logic::cards::INACTIVE_POPOVER_MS;
 /// True when a press at (x, y) in window coordinates belongs to the popover: it came on the popover's own surface, or it is
 /// inside the visible body (the `contents` node; the shadow margin around it is outside), or the popover has no layout yet.
 /// A press on the window surface that belongs to the popover is claimed, so no widget under it gets it.
-pub(crate) fn popover_press_inside(
+fn popover_press_inside(
     gesture: &gtk::GestureClick,
     point: &graphene::Point,
     window: &gtk::Window,
@@ -61,7 +61,10 @@ fn popover_outside_press(
     let point = graphene::Point::new(x as f32, y as f32);
     // A button toggles its popover itself.
     let is_on_button = |anchor: &gtk::Widget| {
-        (anchor.is::<gtk::MenuButton>() || anchor.is::<gtk::DropDown>() || anchor.is::<adw::ComboRow>())
+        (anchor.is::<gtk::Button>()
+            || anchor.is::<gtk::MenuButton>()
+            || anchor.is::<gtk::DropDown>()
+            || anchor.is::<adw::ComboRow>())
             && anchor.compute_bounds(window).is_some_and(|bounds| bounds.contains_point(&point))
     };
     if !anchor.is_some_and(is_on_button) && !popover_press_inside(gesture, &point, window, popover) {

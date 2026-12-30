@@ -25,6 +25,7 @@ use asb_core::platform_paths::find_executable;
 use asb_core::process::{random_uuid, run_command};
 use asb_core::program::{exit, log_error};
 use asb_core::runtime_text::{bun, uninterrupted};
+use asb_core::safe_file::write_new_file;
 use indexmap::IndexMap;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -40,7 +41,7 @@ use crate::keeper::{
 };
 use crate::mcp::{StdinReader, StdoutWriter};
 use crate::peer::peers;
-use crate::platform::{parse_json, rename, write_new_file};
+use crate::platform::{parse_json, rename};
 use crate::terminal_host::host::{
     ConsoleInputFn, ExecFn, FocusFn, MCODE_RECEIVER_ERROR, NowFn, TerminalHost, TerminalHostConfig, WaitFn,
     agy_runtime, clean_agy_mailbox,
@@ -108,7 +109,7 @@ pub fn write_wt(dir: &str, id: &str, identity: &KeeperIdentity, env: &Env) {
         obj.insert("wtSession".into(), Units::from(s).into());
     }
     let body = js::stringify_lossless(&Lossless::Object(obj));
-    let _ = write_new_file(&temp, &body).and_then(|()| rename(&temp, &file));
+    let _ = write_new_file(&temp, body.as_bytes(), 0o600).and_then(|()| rename(&temp, &file));
     let _ = bun::remove_file_sync(&temp, true);
 }
 

@@ -3,8 +3,8 @@
 //!
 //! The readers of `asb_core::claude::registry` have the rules of the engine. These have the ones of the Bridge (sizes, owners, error texts).
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
+use std::fs;
+use std::io;
 use std::sync::LazyLock;
 
 use asb_core::js::{self, Lossless};
@@ -12,7 +12,7 @@ use asb_core::path::{basename, dirname, is_absolute, join};
 use asb_core::platform::{Env, Platform};
 use asb_core::process::random_hex;
 use asb_core::runtime_text::{SystemCall as _, bun, read_text_of, uninterrupted};
-use asb_core::safe_file::{close_file, open_no_follow, owned};
+use asb_core::safe_file::{open_no_follow, owned};
 use asb_core::{folder, safe_file};
 use regex::Regex;
 use sha2::{Digest as _, Sha256};
@@ -282,17 +282,6 @@ pub fn key_name(pid: u32, socket_path: &str) -> String {
         None => Sha256::digest(socket_path),
     };
     format!("{pid}.{}.key", hex(hash))
-}
-
-/// `writeFileSync(path, text, { flag: 'wx', mode: 0o600 })`. A write that fails leaves the file, as in the baseline.
-pub fn write_new_file(path: &str, text: &str) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path).with_path("open", path)?;
-    let written = file.write_all(text.as_bytes()).with_call("write");
-    written.and(close_file(file))
 }
 
 pub(crate) fn rename(from: &str, to: &str) -> io::Result<()> {

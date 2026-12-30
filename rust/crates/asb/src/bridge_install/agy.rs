@@ -12,11 +12,11 @@ use asb_core::path;
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::platform_paths::find_executable;
 use asb_core::process::error_code;
-use asb_core::safe_file::{contents, remove_all, safe_parents};
+use asb_core::safe_file::{contents, remove_all, safe_parents, write_new_file};
 use regex::Regex;
 
 use super::program_copy::ProgramCopy;
-use super::skill::{SkillState, check_skill, copy_skill, skill_state, write_new};
+use super::skill::{SkillState, check_skill, copy_skill, skill_state};
 use super::status::{LiveRows, session_ids};
 use super::{
     BridgeOptions, absolute, bundle_version, entry_can_start, info, is_own_server, json, object, run_program,
@@ -166,7 +166,7 @@ pub(super) fn install_agy(target: Target, root: &str, options: &BridgeOptions) -
     let bytes = runtime_file(root, BUNDLE)?;
     show_config("before", &before, options.print);
     if let Some(old) = &before.bytes {
-        match write_new(&format!("{}.asb-backup", paths.config), old, 0o600) {
+        match write_new_file(format!("{}.asb-backup", paths.config), old, 0o600) {
             Err(error) if error_code(&error) != "EEXIST" => return Err(error),
             _ => {}
         }

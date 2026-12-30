@@ -1,7 +1,7 @@
 //! The certificate of this machine: its files, its fingerprint, and the keys that come from it.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, ErrorKind, Write as _};
+use std::fs;
+use std::io::{self, ErrorKind};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ use asb_core::platform::{Env, Platform};
 use asb_core::process::{RunError, RunOptions, RunOutput, random_hex, run_command};
 use asb_core::references::scope_input;
 use asb_core::runtime_text::{SystemCall as _, read_file, remove_file, uninterrupted};
-use asb_core::safe_file::{close_file, create_private_dir, set_mode};
+use asb_core::safe_file::{create_private_dir, set_mode, write_new_file};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use hmac::{Hmac, KeyInit, Mac};
 use p12_keystore::Pkcs12Archive;
@@ -337,7 +337,7 @@ impl CertificateStore {
     fn make_windows_files(&self, files: &[String]) -> io::Result<()> {
         for_each_file(files, remove_file)?;
         let passphrase = random_hex(32);
-        write_new(&files[1], passphrase.as_bytes())?;
+        write_new_file(&files[1], passphrase.as_bytes(), 0o600)?;
         let mut env = self.env.clone();
         env.insert("ASB_TLS_DIR".into(), self.dir.clone());
         env.insert("ASB_PFX_PASS".into(), passphrase);
@@ -356,17 +356,6 @@ impl CertificateStore {
 fn for_each_file<'a>(files: &'a [String], change: impl Fn(&'a String) -> io::Result<()>) -> io::Result<()> {
     let results: Vec<io::Result<()>> = files.iter().map(change).collect();
     results.into_iter().collect()
-}
-
-/// `writeFile(file, bytes, { flag: 'wx', mode: 0o600 })`
-fn write_new(file: &str, bytes: &[u8]) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut handle = options.open(file).with_path("open", file)?;
-    handle.write_all(bytes).with_call("write")?;
-    close_file(handle)
 }
 
 /// `fs.access(file)`: any error but a missing file goes up, so that nothing replaces a certificate that is there.

@@ -68,6 +68,13 @@ pub fn write_file(file: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
     written.and(closed)
 }
 
+/// Writes a new private file or a new file of a package. It is an error when the file is there, and a write that fails leaves the file.
+pub fn write_new_file(file: impl AsRef<Path>, bytes: &[u8], mode: u32) -> io::Result<()> {
+    let mut handle = create_new(file.as_ref(), mode).with_path("open", file)?;
+    let written = handle.write_all(bytes).with_call("write");
+    written.and(close_file(handle))
+}
+
 /// `handle.close()`, which gives the error of the system: some network folders report a full disk only here. The file is closed in each case, so
 /// there is no second try.
 pub fn close_file(file: File) -> io::Result<()> {

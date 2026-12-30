@@ -16,6 +16,7 @@ use asb_core::platform_paths::strip_windows_verbatim_path;
 use asb_core::process::{pid_error, random_hex, random_uuid};
 use asb_core::program::log_error;
 use asb_core::runtime_text::{bun, uninterrupted};
+use asb_core::safe_file::write_new_file;
 use indexmap::IndexMap;
 use regex::Regex;
 use tokio::process::{Child, ChildStdin};
@@ -29,9 +30,7 @@ use crate::peer::{
     Frame, Inbox, Peer, inbox, is_connector_name, peer_address, peers, remove_peer_key, socket_path, write_peer_key,
 };
 use crate::placeholder::{placeholder_command, spawn_placeholder};
-use crate::platform::{
-    key_name, owned_json, pid_domain, private_directory, process_start, rename, unlink, write_new_file,
-};
+use crate::platform::{key_name, owned_json, pid_domain, private_directory, process_start, rename, unlink};
 use crate::zod::{self, Field, Schema, number_of, pattern, text_of};
 
 const MAX_ROW_BYTES: u64 = 256 * 1024;
@@ -332,7 +331,7 @@ impl RowStore {
                 pid_domain: domain,
             };
             // Write the row file BEFORE moving key_path/inbox_opt/child_opt into Row so any write failure cleans all up.
-            write_new_file(&path, &row.record_json(now))?;
+            write_new_file(&path, row.record_json(now).as_bytes(), 0o600)?;
             row.key_path = key_path.take();
             row.inbox = inbox_opt.take();
             row.child = child_opt.take();
@@ -431,7 +430,7 @@ impl RowStore {
             (r.path.clone(), r.record_json(now))
         };
         let temporary = format!("{path}.{}.tmp", random_uuid());
-        write_new_file(&temporary, &body)?;
+        write_new_file(&temporary, body.as_bytes(), 0o600)?;
         rename(&temporary, &path)
     }
 

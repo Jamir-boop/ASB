@@ -1,8 +1,7 @@
 //! `asb usage export|import|backup` CLI (port of `scripts/asb-usage.mjs`).
 
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
 use std::time::Duration;
 
 use asb_core::js::{self, Lossless};
@@ -10,8 +9,8 @@ use asb_core::path;
 use asb_core::platform::{Env, Platform};
 use asb_core::process::error_code;
 use asb_core::program;
-use asb_core::runtime_text::{self, SystemCall as _, uninterrupted};
-use asb_core::safe_file::close_file;
+use asb_core::runtime_text::{self, uninterrupted};
+use asb_core::safe_file::write_new_file;
 use asb_engine::instance::{RequestOptions, read_service_runtime, request_instance};
 use indexmap::IndexMap;
 
@@ -120,20 +119,6 @@ async fn request_json(
     }
 }
 
-fn write_new_file(file: &str, bytes: &[u8]) -> io::Result<()> {
-    let mut open = OpenOptions::new();
-    open.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        open.mode(0o600);
-    }
-    let mut handle = open.open(file).with_path("open", file)?;
-    let written = handle.write_all(bytes).with_call("write");
-    let closed = close_file(handle);
-    written.and(closed)
-}
-
 // shortcut: export and import hold the document as values, about 1.4 GB for 60 MB (900,000 hours); read it as a stream when a ledger comes near that.
 async fn export_usage(file: &str, options: &UsageOptions<'_>) -> Result<(), String> {
     // Baseline bug (`scripts/asb-usage.mjs:27`): any stat error other than ENOENT prints `<file> exists. Choose a new file name.`.
@@ -146,7 +131,7 @@ async fn export_usage(file: &str, options: &UsageOptions<'_>) -> Result<(), Stri
     }
     let request = RequestOptions { timeout: MINUTE, max_bytes: MAX_BYTES, ..RequestOptions::default() };
     let document = request_json(options, "/api/usage/export", request, None).await?;
-    write_new_file(file, js::stringify_lossless(&document).as_bytes()).map_err(|error| error.to_string())?;
+    write_new_file(file, js::stringify_lossless(&document).as_bytes(), 0o600).map_err(|error| error.to_string())?;
     let Some(Lossless::Array(machines)) = document.get("machines") else {
         return Err("Cannot read properties of undefined (reading 'reduce')".into());
     };

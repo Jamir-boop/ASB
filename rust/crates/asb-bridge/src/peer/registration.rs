@@ -11,14 +11,13 @@ use asb_core::platform::{Platform, current_env};
 use asb_core::platform_paths::strip_windows_verbatim_path;
 use asb_core::process::{random_hex, random_uuid};
 use asb_core::runtime_text::{SystemCall as _, bun, uninterrupted};
+use asb_core::safe_file::write_new_file;
 use indexmap::IndexMap;
 use serde_json::json;
 
 use super::frame::socket_path;
 use super::registry::{MAX_ROW_BYTES, codex_name_base, peers, unique_name};
-use crate::platform::{
-    key_name, owned_json, pid_domain, private_directory, process_start, rename, unlink, write_new_file,
-};
+use crate::platform::{key_name, owned_json, pid_domain, private_directory, process_start, rename, unlink};
 use crate::zod::{self, Field, Schema, text_of};
 
 const MAX_KEY_BYTES: u64 = 4096;
@@ -37,7 +36,7 @@ pub fn write_peer_key(
     if let Some(domain) = pid_domain(Platform::CURRENT) {
         key["pidDomain"] = domain.into();
     }
-    write_new_file(&temporary, &js::stringify(&key))?;
+    write_new_file(&temporary, js::stringify(&key).as_bytes(), 0o600)?;
     rename(&temporary, &path)?;
     Ok(path)
 }
@@ -179,7 +178,7 @@ pub async fn register(
         Some(token) => Some(write_peer_key(&directory, pid, &socket, token, &proc_start)?),
         None => None,
     };
-    if let Err(error) = write_new_file(&path, &js::stringify_lossless(&record)) {
+    if let Err(error) = write_new_file(&path, js::stringify_lossless(&record).as_bytes(), 0o600) {
         if let Some(key_path) = &key_path {
             remove_peer_key(key_path, &proc_start);
         }
@@ -247,7 +246,7 @@ impl Registration {
         let temporary = format!("{}.{}.tmp", self.path, random_uuid());
         let text = js::stringify_lossless(&Lossless::Object(record.clone()));
         drop(record);
-        write_new_file(&temporary, &text)?;
+        write_new_file(&temporary, text.as_bytes(), 0o600)?;
         rename(&temporary, &self.path)
     }
 }

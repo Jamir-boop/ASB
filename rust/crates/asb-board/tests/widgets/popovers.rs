@@ -34,7 +34,7 @@ pub fn scene(is_menu: bool) -> Scene {
     let anchor: gtk::Widget = if is_menu {
         gtk::MenuButton::builder().label("Menu").popover(&popover).build().upcast()
     } else {
-        gtk::Button::with_label("Card").upcast()
+        gtk::ListBoxRow::builder().child(&gtk::Label::new(Some("Card"))).build().upcast()
     };
     content.append(&anchor);
     content.append(&outside);

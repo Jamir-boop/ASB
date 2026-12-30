@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
-use gtk::{gdk, glib, graphene};
+use gtk::{gdk, glib};
 
 use super::render::RenderOptions;
 use super::window::SwitchboardWindow;
@@ -22,7 +22,7 @@ use crate::ui::callback::when_idle;
 use crate::ui::helpers::{SHORTCUT_MASK, c_text, label, set_accessible_label};
 use crate::ui::host::Card;
 use crate::ui::icons::set_icon;
-use crate::ui::popover::popover_press_inside;
+use crate::ui::popover::non_autohide_popover;
 
 /// The sessions of a list that a render already copied, so the next render of this list copies none.
 #[derive(Debug, Default)]
@@ -57,8 +57,6 @@ pub struct Filters {
     pub clear_button: RefCell<Option<gtk::Button>>,
     /// The code sets a check of the popover, not the user.
     pub is_syncing_checks: Cell<bool>,
-    /// The focus moves out of the popover, and the move has not ended.
-    pub is_focus_leaving: Cell<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -463,12 +461,7 @@ impl SwitchboardWindow {
         if chips.is_empty() {
             return;
         }
-        if filters.is_focus_leaving.get() && !old_chips.is_empty() {
-            // The old chips go in the next idle, and the strip needs the layout without them.
-            when_idle(self, |window| when_idle(window, Self::scroll_chip_into_view));
-        } else {
-            when_idle(self, Self::scroll_chip_into_view);
-        }
+        when_idle(self, Self::scroll_chip_into_view);
     }
 
     fn make_filter_chip(&self, chip: &FilterChip, has_animations: bool, after: Option<&gtk::Widget>) -> ChipWidgets {
@@ -522,12 +515,7 @@ impl SwitchboardWindow {
         self.state().filters.chip_widgets.borrow_mut().retain(|shown| shown.key != chip.key);
         let has_animations = self.settings().is_gtk_enable_animations();
         let Some(revealer) = chip.wrapper.downcast_ref::<gtk::Revealer>().filter(|_| has_animations) else {
-            // GTK does not end the move of the focus to a chip that goes in the middle of it (1.26.0 stops there).
-            if self.state().filters.is_focus_leaving.get() {
-                when_idle(&chip.wrapper, remove);
-            } else {
-                remove(&chip.wrapper);
-            }
+            remove(&chip.wrapper);
             return;
         };
         revealer.connect_child_revealed_notify(|revealer| {
@@ -645,13 +633,11 @@ impl SwitchboardWindow {
         });
         popover.set_offset(shift, 0);
         popover.popup();
-        popover.child_focus(gtk::DirectionType::TabForward);
     }
 
     fn make_filters_popover(&self) -> gtk::Popover {
         let pill = &self.widgets().filters_pill;
-        let popover =
-            gtk::Popover::builder().position(gtk::PositionType::Bottom).has_arrow(true).autohide(false).build();
+        let popover = gtk::Popover::builder().position(gtk::PositionType::Bottom).has_arrow(true).build();
         popover.set_parent(pill);
         // GTK gives a warning for a button that goes away with a child.
         let child = popover.downgrade();
@@ -671,34 +657,9 @@ impl SwitchboardWindow {
             self.with(glib::Propagation::Proceed, |window, (key, modifiers)| window.filter_popover_key(key, modifiers));
         keys.connect_key_pressed(move |_, key, _, modifiers| pressed((key, modifiers)));
         popover.add_controller(keys);
-        let focus = gtk::EventControllerFocus::new();
-        let left = self.call(|window| {
-            let is_leaving = &window.state().filters.is_focus_leaving;
-            is_leaving.set(true);
-            window.close_filters_popover();
-            is_leaving.set(false);
-        });
-        focus.connect_leave(move |_| left());
-        popover.add_controller(focus);
         // Keep focus inside until the pill toggles the popover.
         pill.set_focus_on_click(false);
-        let press = gtk::GestureClick::builder().button(0).propagation_phase(gtk::PropagationPhase::Capture).build();
-        let pressed = self.on(|window, (gesture, x, y)| window.filters_outside_press(&gesture, x, y));
-        press.connect_pressed(move |gesture, _, x, y| pressed((gesture.clone(), x, y)));
-        self.add_controller(press);
-        let changed = self.call(|window| {
-            if !window.is_active() {
-                window.close_filters_popover();
-            }
-        });
-        self.connect_is_active_notify(move |_| changed());
-        let unmapped = self.call(Self::close_filters_popover);
-        self.connect_unmap(move |_| unmapped());
-        let closed = self.call(Self::close_filters_popover);
-        self.connect_close_request(move |_| {
-            closed();
-            glib::Propagation::Proceed
-        });
+        non_autohide_popover(self, &popover, pill);
         self.state().filters.popover.replace(Some(popover.clone()));
         popover
     }
@@ -706,17 +667,6 @@ impl SwitchboardWindow {
     pub fn close_filters_popover(&self) {
         let popover = self.state().filters.popover.borrow().clone();
         if let Some(popover) = popover {
-            popover.popdown();
-        }
-    }
-
-    /// The click on the pill itself toggles the popover.
-    fn filters_outside_press(&self, gesture: &gtk::GestureClick, x: f64, y: f64) {
-        let Some(popover) = self.open_popover() else { return };
-        let point = graphene::Point::new(x as f32, y as f32);
-        let is_on_pill =
-            self.widgets().filters_pill.compute_bounds(self).is_some_and(|bounds| bounds.contains_point(&point));
-        if !is_on_pill && !popover_press_inside(gesture, &point, self.upcast_ref(), &popover) {
             popover.popdown();
         }
     }

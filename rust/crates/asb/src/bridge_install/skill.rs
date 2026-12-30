@@ -1,7 +1,7 @@
 //! The folders that ASB owns in the agent apps: each has the record `.asb-bridge.json` with the hash of its files.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
+use std::fs;
+use std::io;
 use std::sync::LazyLock;
 
 use asb_core::folder::read_dir_entries;
@@ -9,7 +9,7 @@ use asb_core::js::{self, Lossless, Units, utf16_compare};
 use asb_core::machine_update::sha256_hex;
 use asb_core::path;
 use asb_core::runtime_text::{SystemCall as _, uninterrupted};
-use asb_core::safe_file::{close_file, contents, create_dir, remove_all, safe_parents};
+use asb_core::safe_file::{contents, create_dir, remove_all, safe_parents, write_new_file};
 use regex::Regex;
 use serde_json::{Map, json};
 
@@ -159,7 +159,7 @@ pub(super) fn copy_skill(files: &Files, directory: &str, force: bool) -> io::Res
     for (name, bytes) in files {
         let file = path::join(&[directory, name]);
         create_dir(path::dirname(&file), 0o777)?;
-        write_new(&file, bytes, 0o666)?;
+        write_new_file(&file, bytes, 0o666)?;
     }
     write_record(directory, files)
 }
@@ -173,7 +173,7 @@ pub(super) fn replace_folder(directory: &str, files: &Files, mode: u32) -> io::R
         for (name, bytes) in files {
             let file = path::join(&[&staging, name]);
             safe_parents(&file)?;
-            write_new(&file, bytes, mode)?;
+            write_new_file(&file, bytes, mode)?;
         }
         write_record(&staging, files)?;
         let previous = path::join(&[parent, &format!(".asb-bridge-old-{}", js::now_ms())]);
@@ -191,20 +191,7 @@ pub(super) fn replace_folder(directory: &str, files: &Files, mode: u32) -> io::R
 fn write_record(directory: &str, files: &Files) -> io::Result<()> {
     let hashes: Map<_, _> = files.iter().map(|(name, bytes)| (name.clone(), sha256_hex(bytes).into())).collect();
     let text = format!("{}\n", js::stringify_pretty(&json!({ "owner": "asb-bridge", "files": hashes })));
-    write_new(&path::join(&[directory, RECORD]), text.as_bytes(), 0o600)
-}
-
-/// `writeFile(file, bytes, { flag: 'wx', mode })`
-pub(super) fn write_new(file: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode);
-    #[cfg(not(unix))]
-    let _ = mode;
-    let mut handle = options.open(file).with_path("open", file)?;
-    handle.write_all(bytes).with_call("write")?;
-    close_file(handle)
+    write_new_file(path::join(&[directory, RECORD]), text.as_bytes(), 0o600)
 }
 
 pub(super) fn rename(from: &str, to: &str) -> io::Result<()> {

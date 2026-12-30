@@ -18,7 +18,7 @@ use asb_core::process::{random_uuid, start_with};
 use asb_core::program::own_program;
 use asb_core::resume::detach;
 use asb_core::runtime_text::{SystemCall as _, bun, uninterrupted};
-use asb_core::safe_file;
+use asb_core::safe_file::{self, write_new_file};
 use indexmap::IndexMap;
 use serde_json::json;
 use tokio::process::Command;
@@ -27,7 +27,7 @@ use tokio::time::sleep;
 
 use crate::codex_hook::kill_pid_term;
 use crate::host::LocalFuture;
-use crate::platform::{owned_json, private_directory, rename, unlink, user_id, write_new_file};
+use crate::platform::{owned_json, private_directory, rename, unlink, user_id};
 use crate::zod::{self, Field, NumberRule, Schema, TextRule, text_of};
 
 const CLAIM_TTL_MS: f64 = 10_000.0;
@@ -325,7 +325,7 @@ impl KeeperFile {
 
     /// Claims the keeper slot, spawns a detached `--keep` child of `own_program()`, and atomically publishes `{ pid, startTicks }`.
     pub async fn start(&self, bundle: &str, env: &Env) -> io::Result<()> {
-        let claim = || write_new_file(&self.file, "");
+        let claim = || write_new_file(&self.file, b"", 0o600);
         if let Err(err) = claim() {
             if err.kind() != io::ErrorKind::AlreadyExists {
                 return Err(err);
@@ -386,7 +386,7 @@ impl KeeperFile {
                 return Ok(());
             }
             let body = js::stringify(&json!({ "pid": pid, "startTicks": ticks }));
-            write_new_file(&temp, &body)?;
+            write_new_file(&temp, body.as_bytes(), 0o600)?;
             rename(&temp, &self.file)?;
             Ok(())
         }
