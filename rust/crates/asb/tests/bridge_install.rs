@@ -8,10 +8,6 @@
 //! warning about it.
 #![cfg(unix)]
 
-#[cfg(target_os = "linux")]
-#[path = "bridge_install/migrate.rs"]
-mod migrate;
-
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
@@ -661,12 +657,12 @@ fn foreign_bridge_skills_refuse_before_plugin_changes_and_force_replaces_the_int
 }
 
 #[test]
-fn old_plugin_homes_are_skipped_with_the_migration_warning_without_plugin_or_skill_writes() {
+fn old_plugin_homes_are_skipped_with_a_warning_without_plugin_or_skill_writes() {
     let f = Fixture::new();
     write(format!("{}/config.toml", f.codex), "[plugins.\"claude-uds-bridge@leonkohli\"]\nenabled = true\n");
     let before = snapshot(&f.home);
     f.run(&["install", "--codex-home", &f.codex]).refused(
-        "the old claude-uds-bridge plugin is installed here; run bridge/scripts/migrate-from-claude-uds-bridge.mjs first",
+        "the old claude-uds-bridge plugin is installed here; first run codex plugin remove claude-uds-bridge@leonkohli",
     );
     assert!(f.calls().is_empty());
     assert_eq!(snapshot(&f.home), before);
@@ -782,7 +778,7 @@ fn bridge_status_reports_configuration_version_trust_skill_ownership_and_live_re
     assert_eq!((&codex["skill"], &codex["stateFiles"]), (&json!("ok"), &json!(1)));
     let personal = f.codex_report(&f.personal);
     assert_eq!(personal["oldPlugin"], true);
-    assert!(personal["warning"].as_str().unwrap().contains("migrate-from-claude-uds-bridge"));
+    assert!(personal["warning"].as_str().unwrap().contains("codex plugin remove claude-uds-bridge@leonkohli"));
     assert_eq!((&report["claude"]["skill"], &report["claude"]["version"]), (&json!("ok"), &json!("claude 2.1.224")));
     assert!(report["claude"]["requirement"].as_str().unwrap().contains("2.1.224"));
     assert_eq!(report["liveReceivers"], 1);

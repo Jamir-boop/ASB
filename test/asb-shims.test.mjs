@@ -38,8 +38,7 @@ function archive(programs) {
 // `list` is another text of the list, and `info` one of `package.json`.
 function makePackage({ archives = { [system]: archive({ asb: program('asb') }) }, hashes = {}, saved = true, inModules = true, list: text, info } = {}) {
   const root = path.join(home, `package ${++number}`, ...(inModules ? ['node_modules'] : []), 'agent-switch-board');
-  for (const file of ['scripts/asb', 'scripts/asb.mjs', 'scripts/asb-package.mjs', 'scripts/asb-desktop.mjs', 'scripts/asb-update.mjs',
-    'bridge/scripts/migrate-from-claude-uds-bridge.mjs']) cpSync(path.join(repository, file), path.join(root, file));
+  for (const file of ['scripts/asb', 'scripts/asb.mjs', 'scripts/asb-package.mjs', 'scripts/asb-desktop.mjs', 'scripts/asb-update.mjs']) cpSync(path.join(repository, file), path.join(root, file));
   chmodSync(path.join(root, 'scripts/asb'), 0o755);
   writeFileSync(path.join(root, 'package.json'), info ?? JSON.stringify({ name: 'agent-switch-board', version, type: 'module' }));
   mkdirSync(path.join(root, 'programs'));
@@ -104,7 +103,6 @@ test('each other script gives its own command to asb', () => {
   assert.equal(said('scripts/asb-package.mjs', ['build', 'my folder']), 'asb [asb-package build my folder]');
   assert.equal(said('scripts/asb-desktop.mjs', ['other']), 'asb []');
   assert.equal(said('scripts/asb-desktop.mjs', ['--follow', '1']), 'asb [--follow]');
-  assert.equal(said('bridge/scripts/migrate-from-claude-uds-bridge.mjs', ['--apply', 'x']), 'asb [migrate-from-claude-uds-bridge --apply x]');
 });
 
 // The environment that changes functions of Node.js before a script loads.
@@ -180,7 +178,7 @@ test('a start through a link does nothing, as in 1.x', () => {
   const linked = path.join(home, `linked-${++number}`);
   symlinkSync(root, linked);
   const nothing = { status: 0, signal: null, stdout: '', stderr: '' };
-  for (const script of ['scripts/asb-package.mjs', 'scripts/asb-desktop.mjs', 'bridge/scripts/migrate-from-claude-uds-bridge.mjs']) {
+  for (const script of ['scripts/asb-package.mjs', 'scripts/asb-desktop.mjs']) {
     symlinkSync(path.join(root, script), path.join(root, 'link.mjs'));
     assert.deepEqual([run(linked, script, ['zz']), run(root, 'link.mjs', ['zz'])], [nothing, nothing], script);
     rmSync(path.join(root, 'link.mjs'));
@@ -631,45 +629,4 @@ test('the update script starts the updater, or saves its error for the old engin
   const outside = update({}, '../other');
   assert.equal(outside.reply.status, 1);
   assert.deepEqual(readdirSync(outside.directory), [build]);
-});
-
-test('a signal for the migration script alone ends its program, and Ctrl+C and the end of the program stay as they are', async () => {
-  const script = 'bridge/scripts/migrate-from-claude-uds-bridge.mjs';
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-    for (const isGroup of [false, true]) {
-      const root = makePackage();
-      mkdirSync(path.join(root, 'bin'));
-      writeFileSync(path.join(root, 'bin/asb'), '#!/bin/sh\necho "pid $$"\nwhile :; do sleep 0.05; done\n', { mode: 0o755 });
-      const child = spawn(process.execPath, [path.join(root, script)], { detached: true, stdio: ['ignore', 'pipe', 'ignore'], env: environment() });
-      let text = '';
-      child.stdout.on('data', (chunk) => { text += chunk; if (/pid \d+\n/.test(text)) process.kill(isGroup ? -child.pid : child.pid, signal); });
-      const end = await once(child, 'exit');
-      const isLeft = alive(Number(/pid (\d+)/.exec(text)[1]));
-      if (isLeft) process.kill(-child.pid, 'SIGKILL');
-      assert.deepEqual([isLeft, end], [false, [null, signal]], `${signal} ${isGroup}`);
-    }
-  }
-  for (const [body, end] of [['exit 0', [0, null]], ['exit 7', [7, null]], ['kill -KILL $$', [null, 'SIGKILL']]]) {
-    const root = makePackage();
-    mkdirSync(path.join(root, 'bin'));
-    writeFileSync(path.join(root, 'bin/asb'), program('asb', body), { mode: 0o755 });
-    const { status, signal, stdout } = run(root, script);
-    assert.deepEqual([[status, signal], stdout], [end, `asb [migrate-from-claude-uds-bridge] ${process.execPath}\n`]);
-  }
-});
-
-test('the Bridge migration of a folder with no programs says what to do', () => {
-  const root = makePackage({ archives: {} });
-  const reply = run(root, 'bridge/scripts/migrate-from-claude-uds-bridge.mjs', ['--apply']);
-  assert.equal(reply.status, 1);
-  assert.equal(reply.stderr, 'ASB Bridge migration failed: This folder has no ASB program. Use an installed ASB: asb migrate-from-claude-uds-bridge --apply\n');
-  const file = path.join(root, 'bin/asb');
-  const said = () => run(root, 'bridge/scripts/migrate-from-claude-uds-bridge.mjs').stderr;
-  mkdirSync(path.join(root, 'bin'));
-  writeFileSync(file, '', { mode: 0o644 });
-  assert.equal(said(), `ASB Bridge migration failed: spawnSync ${file} EACCES\n`);
-  // Node.js throws this error at once.
-  rmSync(file);
-  symlinkSync('asb', file);
-  assert.equal(said(), `ASB Bridge migration failed: spawnSync ${file} ELOOP\n`);
 });

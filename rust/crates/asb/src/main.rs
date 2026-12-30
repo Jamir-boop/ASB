@@ -52,9 +52,6 @@ fn dispatch(args: &[String], words: &[&str], platform: Platform) -> i32 {
     match command {
         "engine" => caught("ASB engine: ", || run_engine_command(rest, &env, platform)),
         "agent" => agent::main(&args[1..]),
-        bridge_install::MIGRATE_COMMAND => {
-            caught("ASB Bridge migration failed: ", || bridge_install::migrate(rest, &BridgeOptions::new(&env)))
-        }
         "bridge" => caught("ASB Bridge failed: ", || {
             // 1.26.0 asks for it before each command, when `src/codex-data.mjs` loads.
             home_dir()?;

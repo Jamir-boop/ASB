@@ -21,7 +21,7 @@ use super::{
 
 const OLD_PLUGIN: &str = r#"plugins."claude-uds-bridge@leonkohli""#;
 pub(super) const OLD_WARNING: &str =
-    "the old claude-uds-bridge plugin is installed here; run bridge/scripts/migrate-from-claude-uds-bridge.mjs first";
+    "the old claude-uds-bridge plugin is installed here; first run codex plugin remove claude-uds-bridge@leonkohli";
 pub(super) const PLUGIN: &str = r#"plugins."asb-bridge@asb""#;
 pub(super) const MARKETPLACE: &str = "marketplaces.asb";
 const SKILL: &str = "skills/bridge";
@@ -29,10 +29,10 @@ const SKILL: &str = "skills/bridge";
 const MAX_PLUGIN_FILE: u64 = 4 << 20;
 
 /// The end of a line of a pattern with the flag `m` of JavaScript. Such a pattern takes this character here, so it fits only a single search.
-pub(super) const LINE_START: &str = r"(?:^|[\n\r\u{2028}\u{2029}])";
-pub(super) const LINE_END: &str = r"(?:$|[\n\r\u{2028}\u{2029}])";
-pub(super) const SPACE: &str = r"[\s\u{feff}--\u{85}]*";
-pub(super) const COMMENT: &str = r"(?:#[^\n\r\u{2028}\u{2029}]*)?";
+const LINE_START: &str = r"(?:^|[\n\r\u{2028}\u{2029}])";
+const LINE_END: &str = r"(?:$|[\n\r\u{2028}\u{2029}])";
+const SPACE: &str = r"[\s\u{feff}--\u{85}]*";
+const COMMENT: &str = r"(?:#[^\n\r\u{2028}\u{2029}]*)?";
 
 /// One Codex home after an install or an uninstall.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -231,7 +231,7 @@ pub(super) fn warn_bun(home: &str, print_error: &dyn Fn(&str)) {
 }
 
 /// `file` is the codex that PATH gave; Windows needs it to see a codex.cmd.
-pub(super) fn run_codex(home: &str, args: &[&str], file: &str, env: &Env, run: Runner) -> io::Result<()> {
+fn run_codex(home: &str, args: &[&str], file: &str, env: &Env, run: Runner) -> io::Result<()> {
     let mut env = env.clone();
     env.insert("CODEX_HOME".into(), absolute(home)?);
     let Err(error) = run_program(run, file, args, &env, 0)? else { return Ok(()) };
