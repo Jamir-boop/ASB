@@ -292,7 +292,7 @@ fn with_session() -> Home {
     home
 }
 
-/// `server.once('error', reject)` of `scripts/asb-engine.mjs`: the command prints this text after `ASB engine: `.
+/// The command prints this text after `ASB engine: `.
 #[test]
 fn a_port_that_another_program_has_ends_the_start_with_the_text_of_node() {
     run(async {
@@ -307,7 +307,7 @@ fn a_port_that_another_program_has_ends_the_start_with_the_text_of_node() {
     });
 }
 
-/// `asb-phone-api.test.mjs` 92. `asb/tests/agent/installers.rs` has the hook command with the same sources.
+/// `asb/tests/agent/installers.rs` has the hook command with the same sources.
 #[test]
 fn the_phone_status_lists_the_enabled_codex_homes_and_not_the_disabled_ones() {
     run(async {
@@ -341,7 +341,6 @@ fn the_phone_status_lists_the_enabled_codex_homes_and_not_the_disabled_ones() {
     });
 }
 
-/// `codex-chat-wiring.test.mjs` 306, `opencode-chat.test.mjs` 357, and `phone-messages.test.mjs` 528
 #[test]
 fn with_no_member_the_relay_runs_while_an_app_that_can_take_a_message_is_on_even_with_switches_off() {
     run(async {
@@ -443,7 +442,7 @@ fn the_first_hello_after_a_start_with_phone_access_off_has_no_network_and_the_ne
     });
 }
 
-/// `phone-gateway.test.mjs` 1885, with the switchboard in place of its made-up reply. The phone has the same rule of its alerts as the PC.
+/// The phone has the same rule of its alerts as the PC.
 #[test]
 fn the_list_of_a_phone_asks_again_at_the_end_of_a_drawer_and_of_a_mute() {
     const HOUR: i64 = 3_600_000;
@@ -540,7 +539,6 @@ fn the_message_switch_changes_the_rows_and_the_text_switch_the_reader_at_once() 
     });
 }
 
-/// `phone-approvals.test.mjs` 1293
 #[test]
 fn the_approve_switch_off_closes_the_open_approvals_only() {
     const SESSION: &str = "33333333-3333-4333-8333-333333333333";
@@ -602,7 +600,7 @@ fn files_with(folder: &str, texts: &[&str]) -> Vec<String> {
     found
 }
 
-/// `claude-questions.test.mjs` 397 and 562, and `phone-approvals.test.mjs` 1312: the half of the engine. `asb/tests/hooks` has the program of the hook.
+/// `asb/tests/hooks` has the program of the hook.
 /// Runs itself again as the program, whose output is the log of the engine.
 #[test]
 fn a_phone_answers_a_request_after_the_listener_got_another_port_and_no_text_of_it_stays_in_a_file_or_a_log() {
@@ -686,7 +684,6 @@ fn a_phone_answers_a_request_after_the_listener_got_another_port_and_no_text_of_
     });
 }
 
-/// `phone-members.test.mjs` 1171
 #[test]
 fn two_engines_without_a_paired_phone_share_the_chat_and_the_listener_for_members_ends_when_the_machine_leaves() {
     run(async {
@@ -722,7 +719,6 @@ fn two_engines_without_a_paired_phone_share_the_chat_and_the_listener_for_member
     });
 }
 
-/// `phone-members.test.mjs` 1333
 #[test]
 fn two_engines_keep_phone_files_on_the_pc_of_the_session_and_the_home_removes_them_only_after_the_confirmation() {
     run(async {
@@ -817,7 +813,6 @@ fn done(n: u32) -> Value {
     row
 }
 
-/// `machine-link.test.mjs` 340
 #[test]
 fn the_board_sync_shows_pins_mutes_and_the_drawer_on_the_other_engine_and_on_its_phone_until_it_is_off() {
     run(async {
@@ -904,7 +899,7 @@ fn the_board_sync_shows_pins_mutes_and_the_drawer_on_the_other_engine_and_on_its
         // The gateway has no route for the group settings, and the board route needs a member and a valid request.
         assert_eq!(b.member_get(&a, "/api/group/settings").await.0, 404);
         assert_eq!(b.member_post(&a, "/api/group/settings", json!({ "boardSync": false })).await.0, 404);
-        // `machine-link.test.mjs` 489: the update of a machine has its two member routes only.
+        // The update of a machine has its two member routes only.
         for path in ["/phone/v1/package", "/phone/v1/update", "/api/group/update"] {
             assert_eq!(b.member_post(&a, path, json!({})).await.0, 404, "{path}");
         }
@@ -919,7 +914,6 @@ fn the_board_sync_shows_pins_mutes_and_the_drawer_on_the_other_engine_and_on_its
     });
 }
 
-/// `machine-link.test.mjs` 443
 #[test]
 fn an_open_that_reads_the_row_with_persistent_unread_off_makes_it_read_on_the_other_engine() {
     run(async {
@@ -971,7 +965,6 @@ fn an_open_that_reads_the_row_with_persistent_unread_off_makes_it_read_on_the_ot
     });
 }
 
-/// `asb-service.test.mjs` 829
 #[test]
 fn the_engine_stops_at_once_while_a_request_to_an_offline_member_is_open() {
     run(async {
@@ -994,7 +987,7 @@ fn the_engine_stops_at_once_while_a_request_to_an_offline_member_is_open() {
     });
 }
 
-/// `finishUpdate` of `scripts/asb-engine.mjs`: the bridge program is the one of `asb bridge`.
+/// The bridge program is the one of `asb bridge`.
 #[test]
 fn the_first_engine_after_an_update_installs_the_old_bridge_again_one_time() {
     run(async {
@@ -1051,7 +1044,7 @@ fn the_engine_makes_the_usage_ledger_ten_minutes_after_its_start() {
     });
 }
 
-/// `usageBackup.start()` of `scripts/asb-engine.mjs`: its log line about a damaged file comes before the one of the engine that runs.
+/// The log line about a damaged backup file comes before the one of the engine that runs.
 #[test]
 fn the_read_of_the_backup_settings_starts_at_the_start_of_the_usage() {
     // One thread, which does the work with files in the order of its calls.
@@ -1075,7 +1068,7 @@ fn the_read_of_the_backup_settings_starts_at_the_start_of_the_usage() {
     runtime.block_on(tokio::task::LocalSet::new().run_until(test));
 }
 
-/// `asb-service.test.mjs` 1349: the first steps of the stop.
+/// The first steps of the stop.
 #[test]
 fn a_stop_saves_the_usage_ledger_and_then_the_reader_positions_before_it_ends_the_tray() {
     run(async {
@@ -1101,7 +1094,7 @@ fn a_stop_saves_the_usage_ledger_and_then_the_reader_positions_before_it_ends_th
     });
 }
 
-/// `readerPositions` of `scripts/asb-engine.mjs`: the next engine takes the records of the last one. The record gets another model, which the log
+/// The next engine takes the records of the last one. The record gets another model, which the log
 /// does not have.
 #[test]
 fn the_next_engine_reads_a_log_that_did_not_change_from_the_saved_reader_positions() {

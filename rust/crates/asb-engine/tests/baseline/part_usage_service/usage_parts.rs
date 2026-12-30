@@ -1,4 +1,4 @@
-//! `test/usage-parts.test.mjs`: the parts are summed once per change (per app, model, and quarter hour), and the reports must give exactly the
+//! The parts are summed once per change (per app, model, and quarter hour), and the reports must give exactly the
 //! records of the single parts.
 
 use std::collections::HashMap;

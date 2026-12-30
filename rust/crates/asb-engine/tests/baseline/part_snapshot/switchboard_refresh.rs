@@ -1,4 +1,4 @@
-//! `switchboard-refresh.test.mjs`: when the board of an engine without a service scans, and the events of a service.
+//! When the board scans, and its events.
 
 use asb_core::activity::messages::Machine;
 use asb_core::claude::remote::ClaudeSources;
@@ -300,7 +300,6 @@ fn unsupported_recursive_watch_covers_new_child_directories_and_closes_every_own
     });
 }
 
-/// A test of `app-sources.test.mjs`.
 #[test]
 fn a_missing_store_keeps_the_recursive_fallback_and_the_retry_finds_new_directories() {
     run(async {

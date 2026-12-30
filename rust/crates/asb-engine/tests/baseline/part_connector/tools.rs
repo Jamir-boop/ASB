@@ -1,4 +1,4 @@
-//! The tools of `test/asb-connector.test.mjs`, and the requests that count wrong paths.
+//! The tools, and the requests that count wrong paths.
 
 use asb_core::connector::MAX_INBOX_TEXT;
 use asb_engine::connector::{board_summary, label_from_title};

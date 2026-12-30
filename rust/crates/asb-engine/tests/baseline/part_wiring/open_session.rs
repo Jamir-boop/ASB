@@ -1,4 +1,4 @@
-//! `asb agent open-session` and the resume of the board over the whole switchboard (`agent-open-session.test.mjs`).
+//! `asb agent open-session` and the resume of the board over the whole switchboard.
 
 use std::sync::Mutex;
 
@@ -148,7 +148,6 @@ fn live(entrypoint: &str, session_id: &str, more: Value) -> Value {
     )
 }
 
-/// 64
 #[test]
 fn the_agent_route_requires_a_token_strict_fields_and_an_8_kib_body() {
     run(async {
@@ -166,7 +165,6 @@ fn the_agent_route_requires_a_token_strict_fields_and_an_8_kib_body() {
     });
 }
 
-/// 72
 #[test]
 fn an_app_and_opencode_use_the_normal_opener_with_both_desktop_notes_at_ten_inboxes() {
     run(async {
@@ -200,7 +198,6 @@ fn an_app_and_opencode_use_the_normal_opener_with_both_desktop_notes_at_ten_inbo
     });
 }
 
-/// 86
 #[test]
 fn cli_resumes_use_kitty_except_desktop_owned_ids_and_live_sessions_even_without_phone_messaging() {
     run(async {
@@ -236,7 +233,6 @@ fn cli_resumes_use_kitty_except_desktop_owned_ids_and_live_sessions_even_without
     });
 }
 
-/// 184
 #[test]
 fn a_board_resume_shares_live_checks_ownership_rules_and_open_limits_with_the_agent() {
     run(async {
@@ -263,7 +259,6 @@ fn a_board_resume_shares_live_checks_ownership_rules_and_open_limits_with_the_ag
     });
 }
 
-/// 204
 #[test]
 fn only_eligible_local_linux_rows_have_can_resume_also_on_the_phone_never_member_rows() {
     run(async {
@@ -308,7 +303,6 @@ fn only_eligible_local_linux_rows_have_can_resume_also_on_the_phone_never_member
     });
 }
 
-/// `switchboard.test.mjs` 2756, its last part
 #[test]
 fn a_pi_row_has_can_resume_only_where_a_terminal_and_pi_are_installed() {
     run(async {
@@ -333,7 +327,6 @@ fn a_pi_row_has_can_resume_only_where_a_terminal_and_pi_are_installed() {
     });
 }
 
-/// 225
 #[test]
 fn an_mcode_session_open_in_a_live_mcode_is_live_for_resume_and_has_no_can_resume() {
     run(async {
@@ -376,7 +369,6 @@ fn an_mcode_session_open_in_a_live_mcode_is_live_for_resume_and_has_no_can_resum
     });
 }
 
-/// 246
 #[test]
 fn a_working_cli_row_with_no_live_process_found_has_no_can_resume_as_its_resume_is_refused() {
     run(async {
@@ -393,7 +385,6 @@ fn a_working_cli_row_with_no_live_process_found_has_no_can_resume_as_its_resume_
     });
 }
 
-/// `pi-data.test.mjs` 305, with the readers of Pi
 #[test]
 fn a_live_pi_row_with_no_window_has_no_can_resume_and_never_starts_a_second_pi_and_a_stale_record_resumes() {
     run(async {

@@ -1,4 +1,4 @@
-//! `test/usage-ledger.test.mjs`, the background refresh, the release of the scan cache, and the scans that a request starts.
+//! The background refresh, the release of the scan cache, and the scans that a request starts.
 
 use asb_engine::usage::{LEDGER_FIRST_MS, LEDGER_REFRESH_MS, LocalFuture, RELEASE_AFTER_MS};
 
@@ -413,7 +413,6 @@ fn gated(bench: &Bench) -> (tokio::sync::watch::Sender<bool>, UsageService) {
     (open, usage)
 }
 
-/// No baseline test: these callers wait for one promise there.
 #[test]
 fn the_callers_that_wait_for_one_scan_go_on_in_the_order_of_their_calls() {
     run(async {
@@ -437,7 +436,7 @@ fn the_callers_that_wait_for_one_scan_go_on_in_the_order_of_their_calls() {
     });
 }
 
-/// No baseline test: the export asks again after its scan, before the release looks at the time of the last request.
+/// The export asks again after its scan, before the release looks at the time of the last request.
 #[test]
 fn an_export_that_waits_for_a_long_scan_keeps_the_scan_cache() {
     run(async {
@@ -461,7 +460,7 @@ fn an_export_that_waits_for_a_long_scan_keeps_the_scan_cache() {
     });
 }
 
-/// No baseline test: 1.26.0 reads the document in the call itself, so the newest call gives the name. Each import is a task of its own, as in
+/// 1.26.0 reads the document in the call itself, so the newest call gives the name. Each import is a task of its own, as in
 /// the server, and none of them fails when the ledger loads during the imports.
 #[test]
 fn two_imports_of_one_machine_in_one_moment_go_into_the_ledger_in_the_order_of_their_calls() {

@@ -1,5 +1,4 @@
-//! The chat route of each app and of the rows of other machines: `asb-server.test.mjs`, `agy-chat.test.mjs`, `pi-chat.test.mjs`, `mcode-chat.test.mjs`,
-//! `opencode-chat.test.mjs`, `codex-chat-wiring.test.mjs`, and `phone-members.test.mjs`.
+//! The chat route of each app and of the rows of other machines.
 
 use std::fs;
 use std::path::Path;
@@ -91,7 +90,6 @@ fn claude_row(id: &str, session_id: &str) -> Value {
     })
 }
 
-/// `asb-server.test.mjs` 757
 #[test]
 fn the_chat_route_gives_the_contract_body_for_a_local_claude_desktop_code_row_and_the_contract_404_for_every_other_row()
 {
@@ -189,7 +187,7 @@ fn an_unchanged_claude_chat_gives_a_304_a_new_turn_a_new_tag_and_an_older_page_h
     });
 }
 
-/// `asb-server.mjs` 1710: a source without its own folder has the one of Claude.
+/// A source without its own folder has the one of Claude.
 #[test]
 fn a_claude_row_without_a_folder_of_its_source_reads_the_default_projects_folder() {
     run(async {
@@ -203,7 +201,6 @@ fn a_claude_row_without_a_folder_of_its_source_reads_the_default_projects_folder
     });
 }
 
-/// `agy-chat.test.mjs` 289
 #[test]
 fn the_server_gives_the_chat_of_an_agy_row_with_tools_an_etag_and_the_member_chat_and_a_404_without_a_path() {
     run(async {
@@ -241,7 +238,6 @@ fn the_server_gives_the_chat_of_an_agy_row_with_tools_an_etag_and_the_member_cha
     });
 }
 
-/// `pi-chat.test.mjs` 53 and `mcode-chat.test.mjs` 51
 #[test]
 fn the_server_reads_a_local_pi_or_mcode_row_and_never_sends_the_path_of_its_file() {
     run(async {
@@ -291,7 +287,6 @@ fn open_code_database(file: &str) {
     rusqlite::Connection::open(file).unwrap().execute_batch(&sql).unwrap();
 }
 
-/// `opencode-chat.test.mjs` 205 and 240
 #[test]
 fn the_open_code_chat_route_reads_its_own_database_and_gives_404_for_a_missing_one_and_a_row_with_no_folder() {
     run(async {
@@ -339,7 +334,6 @@ fn seed_codex(folder: &TempDir, id: &str, rollout: &str) {
     database.execute("insert into threads values (?1, ?2)", [id, rollout]).unwrap();
 }
 
-/// `codex-chat-wiring.test.mjs` 119, 150, and 171
 #[test]
 fn the_codex_chat_route_reads_the_rollout_and_gives_404_for_a_missing_row_a_remote_cache_row_and_a_corrupt_file() {
     run(async {
@@ -372,7 +366,6 @@ fn the_codex_chat_route_reads_the_rollout_and_gives_404_for_a_missing_row_a_remo
     });
 }
 
-/// `codex-chat-wiring.test.mjs` 350
 #[test]
 fn the_codex_chat_route_gives_an_etag_a_304_for_the_same_tag_and_a_200_for_a_change_or_the_query() {
     run(async {
@@ -406,7 +399,6 @@ fn the_codex_chat_route_gives_an_etag_a_304_for_the_same_tag_and_a_200_for_a_cha
     });
 }
 
-/// `codex-chat-wiring.test.mjs` 393
 #[test]
 fn codex_cursors_survive_appends_but_reject_bad_replaced_or_truncated_rollouts() {
     run(async {
@@ -445,7 +437,7 @@ fn codex_cursors_survive_appends_but_reject_bad_replaced_or_truncated_rollouts()
     });
 }
 
-/// `phone-members.test.mjs` 356 and 421. The shape of a reply has its tests in asb-core.
+/// The shape of a reply has its tests in asb-core.
 #[test]
 fn the_member_chat_answers_a_local_row_only_and_gives_the_tool_items_when_asked() {
     run(async {
@@ -501,7 +493,6 @@ fn the_home_asks_the_member_for_the_tools_when_the_client_wants_them() {
     });
 }
 
-/// `phone-members.test.mjs` 436
 #[test]
 fn the_chat_of_a_member_row_goes_to_a_phone_only_with_the_home_send_text_and_the_member_chat_flag() {
     run(async {
@@ -569,7 +560,6 @@ fn an_unchanged_chat_of_a_member_gives_a_304_and_an_older_page_and_a_refusal_hav
     });
 }
 
-/// `phone-members.test.mjs` 1441
 #[test]
 fn only_the_board_can_read_and_send_member_chat_with_home_phone_switches_off() {
     run(async {

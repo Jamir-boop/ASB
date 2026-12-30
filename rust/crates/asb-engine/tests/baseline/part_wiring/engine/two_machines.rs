@@ -1,4 +1,4 @@
-//! A phone and the boards of one machine with the session of another one (`phone-members.test.mjs` and `phone-approvals.test.mjs`): two whole engines
+//! A phone and the boards of one machine with the session of another one: two whole engines
 //! over TLS.
 
 use asb_engine::group::{MemberClient as _, NetworkClient, PeerBody};
@@ -145,7 +145,6 @@ fn go_on() -> Value {
     json!({ "requestId": request, "answers": [{ "selected": ["Go on"] }] })
 }
 
-/// `phone-members.test.mjs` 1084
 #[test]
 fn two_engines_a_member_answer_with_the_device_the_member_chat_one_message_and_the_same_message_id_twice() {
     run(async {
@@ -230,7 +229,7 @@ fn two_engines_a_member_answer_with_the_device_the_member_chat_one_message_and_t
     });
 }
 
-/// `phone-members.test.mjs` 1195, with one member after the other
+/// One member after the other.
 #[test]
 fn two_engines_a_not_live_or_relay_member_row_keeps_its_reason_at_home_and_the_home_refuses_its_send() {
     run(async {
@@ -260,7 +259,6 @@ fn two_engines_a_not_live_or_relay_member_row_keeps_its_reason_at_home_and_the_h
     });
 }
 
-/// `phone-members.test.mjs` 1228
 #[test]
 fn two_engines_the_switches_of_the_member_count_for_phones_and_ai_accounts_and_not_for_the_board() {
     run(async {
@@ -329,7 +327,6 @@ fn two_engines_the_switches_of_the_member_count_for_phones_and_ai_accounts_and_n
     });
 }
 
-/// `phone-approvals.test.mjs` 291
 #[test]
 fn the_phone_answers_questions_and_approvals_on_a_group_member_with_no_local_phone() {
     run(async {

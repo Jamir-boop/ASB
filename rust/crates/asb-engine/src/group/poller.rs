@@ -1,4 +1,4 @@
-//! The poller of one member: its sessions, its group, and its hello, each on its own timer (`createPeerPoller` of `src/machine-peers.mjs`).
+//! The poller of one member: its sessions, its group, and its hello, each on its own timer.
 
 use std::any::Any;
 use std::cell::{Cell, Ref, RefCell, RefMut};

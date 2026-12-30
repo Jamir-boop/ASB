@@ -1,5 +1,3 @@
-//! `test/usage-roots.test.mjs`.
-
 use std::fs;
 
 use super::*;

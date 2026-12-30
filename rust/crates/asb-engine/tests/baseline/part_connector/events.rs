@@ -1,4 +1,4 @@
-//! `test/connector-events.test.mjs`: the callback host is a function that records each POST.
+//! The inbox events: the callback host is a function that records each POST.
 
 use std::collections::VecDeque;
 

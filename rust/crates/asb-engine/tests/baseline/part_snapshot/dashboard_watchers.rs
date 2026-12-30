@@ -1,4 +1,4 @@
-//! `dashboard-watchers.test.mjs`: the watched folders, and the scans of a service. `live_watch.rs` has the test with the watches of the system.
+//! The watched folders, and the scans of a service. `live_watch.rs` has the test with the watches of the system.
 
 use asb_core::reader::FileChange;
 
@@ -505,7 +505,6 @@ fn the_service_scan_interval_comes_from_the_local_rows_not_from_the_member_rows_
     });
 }
 
-/// `asb-service.test.mjs` 673: its second part.
 #[test]
 fn a_local_row_that_works_after_a_hard_change_gives_the_service_its_2_s_scans() {
     run(async {

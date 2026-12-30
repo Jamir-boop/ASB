@@ -1,4 +1,4 @@
-//! Board sync: pins, read marks, mutes, and the drawer are the same on every machine of the group (`src/board-sync.mjs`). Last writer wins for each
+//! Board sync: pins, read marks, mutes, and the drawer are the same on every machine of the group. Last writer wins for each
 //! field group of a card (pin, drawer, mute, read) and for the pin order, by the action time and then the origin machine ID.
 
 use std::cell::RefCell;

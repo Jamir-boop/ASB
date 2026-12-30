@@ -1,4 +1,4 @@
-//! Daily usage backups (port of `src/usage-backup.mjs`): the export document of every machine (`UsageService::export_all`) in a folder, one file per
+//! Daily usage backups: the export document of every machine (`UsageService::export_all`) in a folder, one file per
 //! local day, and only the newest files of this machine are kept. Other files in the folder are never touched.
 
 use std::cell::RefCell;

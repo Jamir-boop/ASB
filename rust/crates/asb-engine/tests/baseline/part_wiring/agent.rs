@@ -1,4 +1,4 @@
-//! The routes of `asb agent` and ASB Bridge over the whole switchboard, with the real registry of the receivers (`asb-agent-api.test.mjs`).
+//! The routes of `asb agent` and ASB Bridge over the whole switchboard, with the real registry of the receivers.
 
 use asb_core::references::parse_reference;
 use asb_core::sources::{AppSourceRegistry, app_sources_revision};
@@ -107,7 +107,6 @@ fn rename(registry: &AppSourceRegistry, label: &str) {
     registry.update(&source.into(), None).unwrap();
 }
 
-/// 51
 #[test]
 fn agent_status_returns_saved_and_cached_revisions_separately_with_runtime_metadata_and_no_token() {
     run(async {
@@ -145,7 +144,6 @@ fn agent_status_returns_saved_and_cached_revisions_separately_with_runtime_metad
     });
 }
 
-/// 81
 #[test]
 fn a_dashboard_revision_describes_the_source_settings_received_by_its_scan() {
     run(async {
@@ -182,7 +180,6 @@ fn a_dashboard_revision_describes_the_source_settings_received_by_its_scan() {
     });
 }
 
-/// 382
 #[test]
 fn the_engine_resolves_a_full_reference_from_its_cached_rows_and_writes_no_state() {
     run(async {
@@ -217,7 +214,6 @@ fn the_engine_resolves_a_full_reference_from_its_cached_rows_and_writes_no_state
     });
 }
 
-/// 465
 #[test]
 fn the_engine_binds_a_live_local_codex_or_cli_target_from_a_private_registry_and_writes_no_state() {
     run(async {
@@ -244,7 +240,6 @@ fn the_engine_binds_a_live_local_codex_or_cli_target_from_a_private_registry_and
     });
 }
 
-/// 525
 #[test]
 fn on_windows_the_engine_binds_a_live_local_cli_target_only_for_a_bridge_that_proves_the_pipe() {
     run(async {
@@ -270,7 +265,6 @@ fn on_windows_the_engine_binds_a_live_local_cli_target_only_for_a_bridge_that_pr
     });
 }
 
-/// 559
 #[test]
 fn the_engine_accepts_an_opencode_bridge_caller() {
     run(async {
@@ -284,7 +278,6 @@ fn the_engine_accepts_an_opencode_bridge_caller() {
     });
 }
 
-/// 634
 #[test]
 fn the_engine_lists_the_references_of_the_live_codex_and_cli_sessions_in_a_private_registry_and_writes_no_state() {
     run(async {
@@ -340,7 +333,6 @@ fn reference_at(letter: &str) -> String {
     format!("asb:1/{}/codex/{}/codex:{SESSION}", id(letter), "ab".repeat(16))
 }
 
-/// 739
 #[test]
 fn the_engine_answers_a_member_send_without_a_group_as_not_sent() {
     run(async {
@@ -357,7 +349,6 @@ fn the_engine_answers_a_member_send_without_a_group_as_not_sent() {
     });
 }
 
-/// 751
 #[test]
 fn a_member_send_gives_send_exact_the_receiver_record_of_the_caller_as_return_to_and_the_reply_does_not_contain_it() {
     run(async {

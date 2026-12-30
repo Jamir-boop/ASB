@@ -650,7 +650,7 @@ impl Gateway {
         if is_valid { Ok(()) } else { Err((400, "Invalid ASB session action.")) }
     }
 
-    /// Each phone can read 20 older chat pages in a minute.
+    /// Each phone can read `OLDER_READS` older chat pages in a minute.
     fn count_older_read(&self, id: &str) -> bool {
         let now = self.now();
         let is_recent = |at: &i64| *at > now - OLDER_READS_WINDOW_MS;

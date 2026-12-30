@@ -1,4 +1,4 @@
-//! The baseline tests of the usage service and its backups. The clock of the service and the time of tokio are made up, so no test waits.
+//! The tests of the usage service and its backups. The clock of the service and the time of tokio are made up, so no test waits.
 
 use std::cell::{Cell, RefCell};
 use std::fs;

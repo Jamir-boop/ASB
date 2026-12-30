@@ -1,5 +1,4 @@
-//! The opens of a session: in its app, in a new terminal, and with no window (`openThread`, `resumeRow`, `wakeDesktop`, `openSessionForAgent`, and
-//! `resolveSession` of `src/switchboard.mjs`).
+//! The opens of a session: in its app, in a new terminal, and with no window.
 
 use std::io;
 use std::time::Duration;

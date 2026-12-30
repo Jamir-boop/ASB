@@ -1,5 +1,4 @@
-//! The usage and the Messages window behind the real server of the switchboard (`switchboard-usage.test.mjs`, `usage-backup-routes.test.mjs`, and
-//! `activity-messages.test.mjs`).
+//! The usage and the Messages window behind the real server of the switchboard.
 
 use asb_core::usage::buckets::Period;
 use asb_engine::group::GroupServer as _;
@@ -91,7 +90,6 @@ async fn finish(world: World, members: &Members) {
     world.stop().await;
 }
 
-/// `switchboard-usage.test.mjs` 60 and 76
 #[test]
 fn the_usage_route_reads_the_registered_claude_source_and_prices_it_and_only_usage_takes_91_days() {
     run(async {
@@ -123,7 +121,6 @@ fn the_usage_route_reads_the_registered_claude_source_and_prices_it_and_only_usa
     });
 }
 
-/// `switchboard-usage.test.mjs` 89
 #[test]
 fn the_usage_report_adds_the_members_of_the_group_and_a_member_that_does_not_answer_adds_no_records() {
     run(async {
@@ -153,7 +150,6 @@ fn the_usage_report_adds_the_members_of_the_group_and_a_member_that_does_not_ans
     });
 }
 
-/// `switchboard-usage.test.mjs` 107
 #[test]
 fn the_ledger_waits_for_the_working_rows_of_this_machine_and_loads_no_dashboard() {
     run(async {
@@ -200,7 +196,6 @@ fn the_ledger_waits_for_the_working_rows_of_this_machine_and_loads_no_dashboard(
     });
 }
 
-/// `switchboard-usage.test.mjs` 147
 #[test]
 fn a_new_switchboard_starts_no_usage_scan_and_no_download_of_the_prices() {
     run(async {
@@ -214,7 +209,6 @@ fn a_new_switchboard_starts_no_usage_scan_and_no_download_of_the_prices() {
 
 type Change<'a> = &'a dyn Fn(&mut Vec<Value>);
 
-/// `switchboard-usage.test.mjs` 155
 #[test]
 fn only_a_change_of_the_id_the_state_the_time_or_the_archive_of_a_local_row_makes_a_usage_request_scan() {
     run(async {
@@ -256,7 +250,6 @@ fn only_a_change_of_the_id_the_state_the_time_or_the_archive_of_a_local_row_make
     });
 }
 
-/// `usage-backup-routes.test.mjs` 122
 #[test]
 fn a_backup_has_the_members_of_the_group_also_while_a_saved_member_is_offline() {
     run(async {
@@ -292,7 +285,7 @@ fn a_backup_has_the_members_of_the_group_also_while_a_saved_member_is_offline() 
     });
 }
 
-/// `activity-messages.test.mjs` 409. The usage of the same server has its tests above.
+/// The usage of the same server has its tests above.
 #[test]
 fn the_messages_window_reads_the_bridge_folders_of_the_registered_sources() {
     let uuid = |start: &str, number: u32| format!("{start}0000000-0000-4000-8000-{number:012}");

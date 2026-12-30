@@ -1,4 +1,4 @@
-//! The compare rule of two ASB versions, the states of an update, and the system name of this machine: the half of `src/machine-update.mjs` that the
+//! The compare rule of two ASB versions, the states of an update, and the system name of this machine: what the
 //! machine group needs. The updater itself is not here.
 
 use std::cmp::Ordering;

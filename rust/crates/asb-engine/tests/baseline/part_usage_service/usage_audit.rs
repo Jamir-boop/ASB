@@ -1,5 +1,3 @@
-//! `test/usage-audit.test.mjs`.
-
 use std::fs;
 
 use asb_core::usage::report::Machine;

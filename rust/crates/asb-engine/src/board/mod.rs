@@ -1,5 +1,4 @@
-//! The list of the board: one row for each session, the message lights, and the time of the next status check
-//! (`buildSwitchboardDashboard` and the functions around it in `src/switchboard.mjs`).
+//! The list of the board: one row for each session, the message lights, and the time of the next status check.
 
 mod messages;
 mod row;
@@ -96,7 +95,7 @@ impl Board {
         json.unwrap_or_default()
     }
 
-    /// The row of each native session key (`rowKeyLookup` of `src/machine-peers.mjs`): the merged one when the group merge ran, else the one of the
+    /// The row of each native session key: the merged one when the group merge ran, else the one of the
     /// local keys.
     pub fn row_key_lookup(&self) -> Cow<'_, KeyLookup> {
         match &self.hidden.merged_key_lookup {

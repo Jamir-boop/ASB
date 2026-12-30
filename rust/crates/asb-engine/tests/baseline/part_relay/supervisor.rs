@@ -1,5 +1,4 @@
-//! The start, the restarts, and the end of the relay (`test/machine-relay-api.test.mjs`), with the relay halves of `test/next-step-answer.test.mjs`,
-//! `test/phone-messages.test.mjs`, and `test/bridge-windows.test.mjs`.
+//! The start, the restarts, and the end of the relay.
 
 use asb_core::memory_trim::{MALLOC_ENV, forget_malloc_env};
 use asb_core::platform::Env;
@@ -240,7 +239,7 @@ fn a_relay_that_cannot_start_counts_as_a_crash_and_an_unknown_error_only_ends_th
     });
 }
 
-/// 1.26.0 starts a relay here, and nobody ends it (`src/machine-relay.mjs:371-379`, `:462-467`).
+/// 1.26.0 starts a relay here, and nobody ends it.
 #[test]
 fn a_stop_during_a_check_starts_no_relay() {
     run(async {
@@ -278,7 +277,6 @@ fn a_later_output_of_the_relay_is_read_and_thrown_away() {
     });
 }
 
-// `test/next-step-answer.test.mjs` and `test/phone-messages.test.mjs`. The switches themselves belong to the engine.
 #[test]
 fn the_relay_starts_with_no_member_while_answers_are_ready_and_a_desktop_source_is_on_and_drops_a_phone_receipt() {
     run(async {
@@ -341,7 +339,6 @@ fn the_relay_sends_one_bound_phone_message_through_deliver_bound_on_its_own_loop
     });
 }
 
-// `test/bridge-windows.test.mjs`
 #[test]
 fn on_windows_the_supervisor_starts_own_binary_and_stops_the_relay_by_ending_its_stdin() {
     run(async {

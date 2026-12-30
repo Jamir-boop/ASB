@@ -1,4 +1,4 @@
-//! `test/usage-backup.test.mjs`. Dates and times are in UTC, except in the test of the daylight-saving changes.
+//! The backups of the usage. Dates and times are in UTC, except in the test of the daylight-saving changes.
 
 use std::fs;
 
@@ -505,7 +505,7 @@ fn status_next_at_ms_today_or_tomorrow_null_when_off_and_at_most_100_files_newes
     });
 }
 
-/// No baseline test: the local day and the backup time where a day has 23 or 25 hours, and where midnight or the backup time does not exist.
+/// The local day and the backup time where a day has 23 or 25 hours, and where midnight or the backup time does not exist.
 #[test]
 fn the_backup_time_follows_the_daylight_saving_changes() {
     run(async {

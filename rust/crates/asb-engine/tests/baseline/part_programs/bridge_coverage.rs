@@ -1,5 +1,3 @@
-//! `test/bridge-coverage.test.mjs`.
-
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::rc::Rc;
@@ -475,7 +473,7 @@ fn a_failed_check_gives_the_fixed_error_text_and_no_cli_output() {
     });
 }
 
-/// No baseline test: a board that cannot load is a failed check, and a panic of a reader too (each error of 1.26.0 is one).
+/// A board that cannot load is a failed check, and a panic of a reader too (each error of 1.26.0 is one).
 #[test]
 fn a_check_with_no_board_is_a_failed_check_and_the_next_one_starts_again() {
     run(async {
@@ -608,7 +606,7 @@ fn a_second_install_while_one_runs_gets_409_and_output_keeps_the_last_4000_chara
     });
 }
 
-/// No baseline test: a caller that goes away does not stop the install, and a command that cannot start ends it with its error.
+/// A caller that goes away does not stop the install, and a command that cannot start ends it with its error.
 #[test]
 fn an_install_ends_also_without_its_caller_and_after_an_error() {
     run(async {

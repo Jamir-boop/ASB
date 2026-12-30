@@ -1,4 +1,4 @@
-//! `asb connector`: the tests of `test/asb-connector.test.mjs`, `test/connector-events.test.mjs`, and `test/connector-tunnel.test.mjs`. No program
+//! `asb connector`. No program
 //! starts, and no request leaves this PC: the gateway, the callback, and Tailscale are made up.
 
 use std::cell::{Cell, RefCell};

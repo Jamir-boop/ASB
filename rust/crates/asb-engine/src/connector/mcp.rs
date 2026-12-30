@@ -1,4 +1,4 @@
-//! The MCP endpoint (`createConnector` in `scripts/asb-connector.mjs`).
+//! The MCP endpoint.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

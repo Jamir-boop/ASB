@@ -1,4 +1,4 @@
-//! The name that a native SendMessage of the caller takes for a session (`switchboard.test.mjs` 2412): the one live record of the session in the registry
+//! The name that a native SendMessage of the caller takes for a session: the one live record of the session in the registry
 //! of the caller, and a name that no other record has.
 
 use asb_core::mcode::live::mcode_bridge_id;

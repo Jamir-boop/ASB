@@ -1,4 +1,4 @@
-//! `test/pending-tracker.test.mjs`. The tests that need the server are in the parts with the routes.
+//! The pending tracker. The tests that need the server are in the parts with the routes.
 
 use std::collections::HashSet;
 
@@ -1117,8 +1117,8 @@ fn a_scan_that_changes_nothing_writes_nothing() {
     });
 }
 
-/// What ASB 1.10.0 makes of one record in pending.json. This is its loader (`PendingTracker.load` in src/switchboard.mjs at the tag v1.10.0),
-/// copied. It gives null for a record that this loader rejects, and a null `lastSeen` for a record that gets the time of the load.
+/// What ASB 1.10.0 makes of one record in pending.json, by a copy of its loader.
+/// It gives null for a record that this loader rejects, and a null `lastSeen` for a record that gets the time of the load.
 fn load_as_v110(record: &Value) -> Value {
     let number =
         |name: &str| record.get(name).filter(|value| value.as_f64().is_some_and(|value| value >= 0.0)).cloned();

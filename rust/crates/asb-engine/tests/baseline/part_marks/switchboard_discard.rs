@@ -1,4 +1,4 @@
-//! `test/switchboard.test.mjs`: Mark read when done (Discard) of the current task and of the next one.
+//! Mark read when done (Discard) of the current task and of the next one.
 
 use super::switchboard::{launch, prompt, result, thinking};
 use super::*;

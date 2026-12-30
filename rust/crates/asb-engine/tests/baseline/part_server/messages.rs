@@ -1,4 +1,4 @@
-//! `phone-messages.test.mjs`: the message route, its limits, and the notes of the dropped messages. The fields of the rows have their tests with the scan.
+//! The message route, its limits, and the notes of the dropped messages. The fields of the rows have their tests with the scan.
 
 use super::*;
 
@@ -490,7 +490,6 @@ fn a_connector_device_moves_ai_account_attribution_to_the_end_and_never_sends_th
     });
 }
 
-/// `codex-chat-wiring.test.mjs` 202 and `opencode-chat.test.mjs` 257.
 #[test]
 fn a_phone_message_to_a_bridge_row_sends_one_frame_and_keeps_the_not_sent_mapping() {
     run(async {

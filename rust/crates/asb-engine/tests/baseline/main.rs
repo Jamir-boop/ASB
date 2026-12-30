@@ -1,4 +1,4 @@
-//! The ported tests of the baseline, one module for each baseline test file. One program for all of them keeps the link time short.
+//! The tests of the engine. One program for all of them keeps the link time short.
 
 mod http;
 mod http_client;

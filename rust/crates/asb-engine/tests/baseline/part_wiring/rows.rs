@@ -31,7 +31,6 @@ fn with(mut row: Value, fields: Value) -> Value {
     row
 }
 
-/// `codex-chat-wiring.test.mjs` 189, `opencode-chat.test.mjs` 226, and `phone-messages.test.mjs` 722, with the other apps of the same rule
 #[test]
 fn a_row_with_no_live_bridge_record_is_not_live_with_the_relay_off_it_is_relay_and_an_archived_row_is_unsupported() {
     run(async {
@@ -117,7 +116,6 @@ fn refuses(reason: &str) -> Value {
     json!([false, reason, null])
 }
 
-/// `phone-messages.test.mjs` 108
 #[test]
 fn the_rows_carry_can_message_and_message_reason_only_while_the_message_switch_is_ready() {
     run(async {
@@ -155,7 +153,6 @@ fn the_rows_carry_can_message_and_message_reason_only_while_the_message_switch_i
     });
 }
 
-/// `phone-messages.test.mjs` 136
 #[test]
 fn an_agy_row_can_message_while_its_bridge_receiver_is_live() {
     run(async {
@@ -184,7 +181,6 @@ fn an_agy_row_can_message_while_its_bridge_receiver_is_live() {
     });
 }
 
-/// `phone-messages.test.mjs` 633 and `switchboard.test.mjs` 2699
 #[test]
 fn a_claude_code_cli_row_can_message_only_from_its_one_live_cli_record() {
     run(async {
@@ -225,7 +221,7 @@ fn a_claude_code_cli_row_can_message_only_from_its_one_live_cli_record() {
     });
 }
 
-/// `phone-messages.test.mjs` 613: each scan gets the rows that the last one gave.
+/// Each scan gets the rows that the last one gave.
 #[test]
 fn reused_rows_never_keep_can_message_or_message_reason() {
     run(async {
@@ -269,7 +265,6 @@ fn tool_use(at_ms: i64, id: &str, name: &str, input: Value) -> Value {
         "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } })
 }
 
-/// `next-step-answer.test.mjs` 178
 #[test]
 fn the_row_shows_the_next_step_card_with_its_live_state_only_with_the_switch_and_no_hook_request() {
     const ASK: &str = "Synthetic wrap-up ask: which way?";
@@ -322,7 +317,6 @@ fn the_row_shows_the_next_step_card_with_its_live_state_only_with_the_switch_and
     });
 }
 
-/// `question-text.test.mjs` 175
 #[test]
 fn a_claude_desktop_offer_card_is_a_read_only_question_and_the_answer_route_refuses() {
     run(async {
@@ -367,7 +361,6 @@ fn reference_rows() -> Vec<Value> {
 const REFERENCE_NAMES: [&str; 5] =
     ["reference", "compactReference", "referenceUnavailable", "referenceScope", "sessionReference"];
 
-/// `session-references.test.mjs` 280
 #[test]
 fn the_server_adds_the_reference_fields_to_local_rows_and_keeps_the_row_ids() {
     run(async {
@@ -452,7 +445,7 @@ fn the_server_adds_the_reference_fields_to_local_rows_and_keeps_the_row_ids() {
     });
 }
 
-/// `session-references.test.mjs` 365: the readers give the mark of a shared session (`part_rows/stores.rs`).
+/// The readers give the mark of a shared session (`part_rows/stores.rs`).
 #[test]
 fn a_cli_session_that_two_claude_sources_list_has_no_full_reference_and_the_earlier_reasons_come_first() {
     run(async {
@@ -491,7 +484,6 @@ fn a_cli_session_that_two_claude_sources_list_has_no_full_reference_and_the_earl
     });
 }
 
-/// `question-text.test.mjs` 70
 #[test]
 fn the_dashboard_sends_question_text_only_with_text_1_only_for_a_pending_question_and_never_elsewhere() {
     const QUESTION: &str = "Synthetic question: which made-up option?";
@@ -563,7 +555,6 @@ fn bridge_status(home: &Home, live: &[&str]) -> CliRun {
     CliRun { code: Some(0), stdout: status.to_string(), stderr: String::new() }
 }
 
-/// `asb-server.test.mjs` 568 and 596
 #[test]
 fn the_switchboard_gives_the_bridge_coverage_the_rows_and_the_machine() {
     run(async {
@@ -606,7 +597,6 @@ fn the_switchboard_gives_the_bridge_coverage_the_rows_and_the_machine() {
     });
 }
 
-/// `switchboard.test.mjs` 1301
 #[test]
 fn successful_opens_acknowledge_question_and_native_attention_without_changing_execution_also_after_a_restart() {
     run(async {
@@ -660,7 +650,6 @@ fn successful_opens_acknowledge_question_and_native_attention_without_changing_e
     });
 }
 
-/// `switchboard.test.mjs` 1715
 #[test]
 fn keep_reuses_warm_snapshots_while_discard_rejects_the_reproduced_two_ended_task_cache_gap() {
     run(async {
@@ -705,7 +694,6 @@ fn keep_reuses_warm_snapshots_while_discard_rejects_the_reproduced_two_ended_tas
     });
 }
 
-/// `switchboard.test.mjs` 1959
 #[test]
 fn the_mute_route_takes_exactly_one_allowed_duration_and_sets_the_end_with_the_server_clock() {
     run(async {
@@ -752,7 +740,7 @@ fn the_mute_route_takes_exactly_one_allowed_duration_and_sets_the_end_with_the_s
     });
 }
 
-/// `phone-messages.test.mjs` 586: phone switches default to on and can be toggled independently.
+/// Phone switches default to on and can be toggled independently.
 #[test]
 fn the_settings_route_toggles_phone_switches_independently() {
     run(async {
@@ -842,7 +830,7 @@ fn a_cli_row_with_no_full_reference_can_message_from_its_live_record() {
     });
 }
 
-/// `phone-messages.test.mjs` 676: the row. The messages have their test in `part_server/messages.rs`.
+/// The messages have their test in `part_server/messages.rs`.
 #[test]
 fn a_pi_row_can_message_while_its_bridge_receiver_is_live_and_never_as_an_archived_row() {
     run(async {
@@ -866,7 +854,6 @@ fn a_pi_row_can_message_while_its_bridge_receiver_is_live_and_never_as_an_archiv
     });
 }
 
-/// `codex-chat-wiring.test.mjs` 331
 #[test]
 fn a_claude_app_record_and_a_codex_receiver_in_one_claude_home_both_count() {
     run(async {
@@ -885,7 +872,6 @@ fn a_claude_app_record_and_a_codex_receiver_in_one_claude_home_both_count() {
     });
 }
 
-/// `switchboard.test.mjs` 2373
 #[test]
 fn each_scan_asks_for_the_machine_again_and_its_default_is_the_name_of_the_pc_with_no_id() {
     run(async {
@@ -914,7 +900,7 @@ fn each_scan_asks_for_the_machine_again_and_its_default_is_the_name_of_the_pc_wi
 
 const VIEW: [&str; 3] = ["drawer", "unread", "pending"];
 
-/// `drawer.test.mjs` 428: the fields. The bodies, the origins, and the unknown rows have their test in `part_server/actions.rs`.
+/// The bodies, the origins, and the unknown rows have their test in `part_server/actions.rs`.
 #[test]
 fn the_drawer_and_read_actions_give_the_fields_of_the_row_and_the_next_list_has_them() {
     run(async {
@@ -953,7 +939,7 @@ fn the_drawer_and_read_actions_give_the_fields_of_the_row_and_the_next_list_has_
     });
 }
 
-/// `switchboard.test.mjs` 1165: the order and the moves. The methods, the origins, and the bodies have their test in `part_server/actions.rs`.
+/// The methods, the origins, and the bodies have their test in `part_server/actions.rs`.
 #[test]
 fn pins_move_by_their_full_order_and_a_move_of_or_to_a_row_that_is_no_pin_is_refused() {
     run(async {
@@ -992,7 +978,7 @@ fn pins_move_by_their_full_order_and_a_move_of_or_to_a_row_that_is_no_pin_is_ref
     });
 }
 
-/// `switchboard.test.mjs` 1893: the states. The other bodies have their test in `part_server/actions.rs`.
+/// The other bodies have their test in `part_server/actions.rs`.
 #[test]
 fn a_discard_takes_an_empty_body_for_a_working_task_and_the_next_one_for_an_idle_task_and_refuses_each_other_state() {
     run(async {
@@ -1048,7 +1034,7 @@ fn a_discard_takes_an_empty_body_for_a_working_task_and_the_next_one_for_an_idle
     });
 }
 
-/// `claude-remote-data.test.mjs` 206, its close of the server. The entries are pipes: an open of one waits for the other end.
+/// The entries are pipes: an open of one waits for the other end.
 #[test]
 fn a_close_cancels_the_read_of_the_claude_app_cache_of_a_running_scan() {
     use rustix::fs::{CWD, FileType, Mode, OFlags, mknodat, open};
@@ -1080,7 +1066,6 @@ fn a_close_cancels_the_read_of_the_claude_app_cache_of_a_running_scan() {
     });
 }
 
-/// `asb-service.test.mjs` 587
 #[test]
 fn a_service_with_no_client_sees_the_end_of_a_task_at_its_next_scan_and_a_close_ends_the_scans() {
     run(async {

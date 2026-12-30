@@ -199,8 +199,6 @@ fn a_stream_ends_when_either_side_leaves() {
                 assert!(events.write("one"));
                 events.closed().await;
                 assert!(!events.write("two"));
-                // It must not wait for a client that left.
-                events.drained().await;
                 count.set(count.get() + 1);
             }
         });
@@ -219,35 +217,6 @@ fn a_stream_ends_when_either_side_leaves() {
         assert_eq!(reply.chunk().await.unwrap_err().code, "ECONNRESET");
         tokio::time::sleep(MS(50)).await;
         assert_eq!(closed.get(), 2);
-    });
-}
-
-#[test]
-fn a_long_stream_waits_for_its_client() {
-    local(async {
-        let written = Rc::<Cell<usize>>::default();
-        let count = written.clone();
-        let server = Server::listen(ANY.into(), ServerSettings::LOOPBACK, None, move |_, response| {
-            let count = count.clone();
-            async move {
-                let (parts, body) = stream();
-                response.send(Reply::new(200).stream(body));
-                for index in 0..400_u32 {
-                    parts.write(vec![index as u8; 64 * 1024]);
-                    parts.drained().await;
-                    count.set(count.get() + 1);
-                }
-                parts.end();
-            }
-        });
-        let server = server.await.unwrap();
-        let mut reply = send(&ports(&server), get("/")).await.unwrap();
-        tokio::time::sleep(MS(200)).await;
-        let before = written.get();
-        assert!(before < 400, "the server wrote {before} parts with no reader");
-        let bytes = reply.bytes(usize::MAX).await.unwrap();
-        assert_eq!((bytes.len(), written.get()), (400 * 64 * 1024, 400));
-        assert!(bytes.chunks(64 * 1024).enumerate().all(|(index, part)| part.iter().all(|byte| *byte == index as u8)));
     });
 }
 
@@ -651,7 +620,7 @@ fn a_server_with_a_limit_for_the_declared_body_refuses_a_longer_one_before_the_h
     });
 }
 
-/// No baseline test: a new process has a copy of the closed listener until its `exec`.
+/// A new process has a copy of the closed listener until its `exec`.
 /// On Windows, Rust gives no copy of a socket to a new process.
 #[cfg(unix)]
 #[test]

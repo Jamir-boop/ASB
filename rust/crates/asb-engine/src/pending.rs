@@ -1,5 +1,4 @@
-//! What the user did not see yet, and the marks of the user: read, unread, pins, the drawer, Mute, and Discard (`PendingTracker` of
-//! `src/switchboard.mjs`).
+//! What the user did not see yet, and the marks of the user: read, unread, pins, the drawer, Mute, and Discard.
 //!
 //! A user action is `load().await`, `mark` (or `set_pinned`, `move_pin`), `save().await`, then `apply` for its row: nobody holds the board during the
 //! write. `set_persistent_unread` applies the rows itself, before the save.

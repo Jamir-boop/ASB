@@ -1,4 +1,4 @@
-//! The results, the error texts, and the certificate checks of the HTTP client against `fixtures/http.json`, recorded with Node.js 24.
+//! The results, the error texts, and the certificate checks of the HTTP client against `fixtures/http.json`.
 
 use std::cell::RefCell;
 use std::rc::Rc;

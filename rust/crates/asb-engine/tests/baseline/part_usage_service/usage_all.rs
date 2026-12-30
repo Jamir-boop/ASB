@@ -1,4 +1,3 @@
-//! `test/usage-all.test.mjs`.
 
 use asb_core::safe_file::set_file_time;
 

@@ -1,5 +1,4 @@
-//! The session list that this machine gives to the other machines of the group, and the check of the one that a member sends
-//! (`exportLocalSessions`, `exportBody`, and `validExport` of `src/machine-peers.mjs`).
+//! The session list that this machine gives to the other machines of the group, and the check of the one that a member sends.
 
 use std::collections::{HashMap, HashSet};
 

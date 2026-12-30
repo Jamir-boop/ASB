@@ -1,5 +1,5 @@
-//! Engine runtime metadata (`service.json`), quit marker (`stopped.json`), and local HTTP client
-//! (port of `scripts/asb-instance.mjs`). Shared by `asb-engine::connector` and `asb`.
+//! Engine runtime metadata (`service.json`), quit marker (`stopped.json`), and local HTTP client.
+//! Shared by `asb-engine::connector` and `asb`.
 
 use std::fmt;
 use std::fs::{self, Metadata};
@@ -524,7 +524,7 @@ pub async fn find_running_service_with(
     service_answers(&runtime).await.then_some(runtime)
 }
 
-/// `api` (`scripts/asb-group.mjs` / `scripts/asb-connector.mjs`): one 15 s request returning the JSON body on HTTP 200 or the error message.
+/// One 15 s request returning the JSON body on HTTP 200 or the error message.
 pub async fn api(
     runtime: &ServiceRuntime,
     route: &str,

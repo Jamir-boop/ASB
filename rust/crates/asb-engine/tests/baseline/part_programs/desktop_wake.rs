@@ -1,4 +1,4 @@
-//! `test/desktop-wake.test.mjs` without the tests of the server. The `claude` of these tests is a small shell script in a temporary app folder. It only
+//! The wake of a closed Claude Desktop session. The `claude` of these tests is a small shell script in a temporary app folder. It only
 //! waits for the end of its input: the test writes its events into its output and its record into a temporary registry.
 
 use std::cell::RefCell;
@@ -266,7 +266,7 @@ fn the_wake_config_is_a_private_file_of_this_user_with_a_safe_base_url_and_one_c
     symlink(at(&folder, "real.json"), &file).unwrap();
     let message = "ASB cannot read wake.json: it must be a regular file, not a symlink.";
     assert_eq!(read_wake_config(&dir).unwrap_err().to_string(), message);
-    // No baseline test: a folder, and a pipe that nobody writes to.
+    // A folder, and a pipe that nobody writes to.
     let message = "wake.json must be a regular file of this user.";
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
@@ -711,7 +711,7 @@ fn the_201st_wake_in_an_hour_over_different_sessions_is_refused() {
     });
 }
 
-/// No baseline test (REQ-420): starts at the same time do not see each other, so 22 can pass. A second start of the same session is busy.
+/// Starts at the same time do not see each other, so 22 can pass. A second start of the same session is busy.
 #[test]
 fn three_starts_at_the_same_time_pass_the_limit_with_19_starts_before() {
     // With one thread for the file work, each start reads the limit before the first one ends its next file work, also on a busy PC.
@@ -740,7 +740,6 @@ fn three_starts_at_the_same_time_pass_the_limit_with_19_starts_before() {
     runtime.block_on(tokio::task::LocalSet::new().run_until(test));
 }
 
-/// No baseline test (REQ-387, REQ-421).
 #[test]
 fn a_program_that_cannot_start_is_refused_and_one_that_ends_by_itself_writes_no_end_line() {
     run(async {
@@ -764,7 +763,7 @@ fn a_program_that_cannot_start_is_refused_and_one_that_ends_by_itself_writes_no_
     });
 }
 
-/// No baseline test (REQ-397, a kept bug: the end of the turn is lost; and REQ-422).
+/// A known bug: the end of the turn is lost.
 #[test]
 fn a_result_line_above_1_mib_is_lost_and_a_second_result_starts_the_grace_again() {
     run(async {
@@ -799,7 +798,7 @@ async fn pass(ms: u64) {
     tokio::time::sleep(Duration::from_millis(50)).await;
 }
 
-/// No baseline test: ASB answers no host request, and a process that goes on after the end of its input gets SIGTERM after 60 s.
+/// ASB answers no host request, and a process that goes on after the end of its input gets SIGTERM after 60 s.
 #[test]
 fn a_host_request_ends_the_process_and_one_that_does_not_end_gets_a_signal_after_60_s() {
     run(async {
@@ -820,7 +819,7 @@ fn a_host_request_ends_the_process_and_one_that_does_not_end_gets_a_signal_after
     });
 }
 
-/// No baseline test: a stopping engine closes the inputs, and a signal from outside is an exit too.
+/// A stopping engine closes the inputs, and a signal from outside is an exit too.
 #[test]
 fn close_ends_each_hidden_process() {
     run(async {

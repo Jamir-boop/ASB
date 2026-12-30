@@ -1,4 +1,4 @@
-//! `test/asb-sounds.test.mjs`. The tests that need the server are in the parts with the dashboard.
+//! The sounds. The tests that need the server are in the parts with the dashboard.
 
 use std::cell::Cell;
 use std::io;
@@ -851,7 +851,7 @@ fn drawer_and_mute_expiry_restore_the_same_attention_and_play_each_sound_once() 
     });
 }
 
-/// The tracker half of a test of `test/phone-approvals.test.mjs`: a phone hold and a wait of ASB Bridge make the same change to the thread.
+/// A phone hold and a wait of ASB Bridge make the same change to the thread.
 #[test]
 fn a_bridge_approval_wait_gives_a_waiting_codex_row_and_one_input_sound() {
     run(async {
@@ -884,7 +884,6 @@ fn a_bridge_approval_wait_gives_a_waiting_codex_row_and_one_input_sound() {
     });
 }
 
-/// The tracker half of a test of `test/pi-data.test.mjs`.
 #[test]
 fn a_turn_that_ends_under_a_live_pi_record_raises_one_done_and_one_sound_and_a_stale_record_raises_none() {
     run(async {

@@ -1,5 +1,5 @@
-//! The whole engine: the switchboard with the phone gateway, the machine group, the message relay, and the updater (`runEngine` of
-//! `scripts/asb-engine.mjs`). The command around it (the runtime record, the tray, the signals, and the exit) is not here.
+//! The whole engine: the switchboard with the phone gateway, the machine group, the message relay, and the updater.
+//! The command around it (the runtime record, the tray, the signals, and the exit) is not here.
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::io;

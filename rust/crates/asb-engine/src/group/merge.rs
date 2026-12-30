@@ -1,4 +1,4 @@
-//! The rows of the other machines on the board of this one (`mergePeerRows` of `src/machine-peers.mjs`).
+//! The rows of the other machines on the board of this one.
 
 use std::collections::{HashMap, HashSet};
 

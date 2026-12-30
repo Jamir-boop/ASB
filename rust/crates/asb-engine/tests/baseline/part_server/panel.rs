@@ -1,4 +1,4 @@
-//! The top bar: `asb-panel.test.mjs`, and the panel route and its tag in `asb-server.test.mjs`.
+//! The top bar: the panel, its route, and its tag.
 
 use asb_engine::server::panel_summary;
 use asb_engine::targets::GroupMember;
@@ -86,7 +86,6 @@ fn a_working_row_has_the_start_of_its_work_or_its_last_change() {
     }
 }
 
-/// `activity-messages.test.mjs` 331
 #[test]
 fn the_summary_has_no_message_text_of_a_row() {
     let secret = "Secret made-up text.";
@@ -145,7 +144,6 @@ fn the_texts_of_a_row_have_fallbacks_and_the_reply_has_exactly_its_keys_in_order
     assert_eq!(js::stringify(&one), text);
 }
 
-/// `asb-server.test.mjs` 630
 #[test]
 fn the_panel_is_a_local_get_route_with_the_summary_of_the_shared_list() {
     run(async {
@@ -177,7 +175,6 @@ fn the_panel_is_a_local_get_route_with_the_summary_of_the_shared_list() {
     });
 }
 
-/// `asb-server.test.mjs` 664 and 743
 #[test]
 fn each_dashboard_event_has_the_tag_of_the_panel_reply_with_the_current_accent() {
     run(async {
@@ -216,7 +213,6 @@ fn each_dashboard_event_has_the_tag_of_the_panel_reply_with_the_current_accent()
     });
 }
 
-/// `asb-server.test.mjs` 700
 #[test]
 fn the_panel_hides_the_error_of_a_read() {
     run(async {

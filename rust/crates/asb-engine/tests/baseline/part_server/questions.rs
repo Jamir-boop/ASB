@@ -87,7 +87,6 @@ fn decision() -> RequestAnswer {
     RequestAnswer::Decision(checked_decision(&approval, &Lossless::from(json!({ "decision": "allow" }))).unwrap())
 }
 
-/// `claude-questions.test.mjs` 171
 #[test]
 fn the_wait_routes_check_the_caller_and_the_body_and_open_even_with_switches_off() {
     run(async {
@@ -161,7 +160,6 @@ fn the_wait_routes_check_the_caller_and_the_body_and_open_even_with_switches_off
     });
 }
 
-/// `claude-questions.test.mjs` 171, its polls
 #[test]
 fn a_held_wait_ends_with_its_time_the_answer_or_the_close() {
     run(async {
@@ -180,7 +178,6 @@ fn a_held_wait_ends_with_its_time_the_answer_or_the_close() {
     });
 }
 
-/// `claude-questions.test.mjs` 215 and `phone-approvals.test.mjs` 912
 #[test]
 fn a_request_whose_waiting_client_left_closes_after_a_short_time_and_another_client_still_gets_its_reply() {
     run(async {
@@ -213,7 +210,6 @@ fn a_request_whose_waiting_client_left_closes_after_a_short_time_and_another_cli
     });
 }
 
-/// `phone-approvals.test.mjs` 667
 #[test]
 fn a_wait_opens_regardless_of_switches_and_needs_a_body_with_exactly_one_kind() {
     run(async {
@@ -261,7 +257,7 @@ fn a_wait_opens_regardless_of_switches_and_needs_a_body_with_exactly_one_kind() 
     });
 }
 
-/// `phone-approvals.test.mjs` 502: hook waits always open without requiring a recently seen phone.
+/// Hook waits always open without requiring a recently seen phone.
 #[test]
 fn codex_approvals_open_without_a_recently_seen_phone_while_phone_approval_recently_seen_still_tracks_phones() {
     run(async {
@@ -295,7 +291,7 @@ fn codex_approvals_open_without_a_recently_seen_phone_while_phone_approval_recen
 #[test]
 fn only_a_codex_approval_of_the_hook_closes_by_itself() {
     run(async {
-        let engine = start("questions").await;
+        let engine = start().await;
         let mut of_hook = tool("codex", "one");
         of_hook["closeBeforeCodexHookEnds"] = true.into();
         let id = engine.open(&of_hook).await;
@@ -310,7 +306,6 @@ fn only_a_codex_approval_of_the_hook_closes_by_itself() {
     });
 }
 
-/// `phone-approvals.test.mjs` 695
 #[test]
 fn the_check_of_open_code_opens_nothing_and_uses_the_same_rules() {
     run(async {
@@ -349,7 +344,7 @@ fn the_check_of_open_code_opens_nothing_and_uses_the_same_rules() {
     });
 }
 
-/// `phone-approvals.test.mjs` 848, without the answers: a request replaces only the open one of its kind.
+/// A request replaces only the open one of its kind.
 #[test]
 fn a_session_can_have_a_question_and_an_approval_and_each_one_its_own_replacement() {
     run(async {
@@ -372,7 +367,7 @@ fn a_session_can_have_a_question_and_an_approval_and_each_one_its_own_replacemen
     });
 }
 
-/// `phone-approvals.test.mjs` 573: only Codex shows its approval in the list of the board by itself.
+/// Only Codex shows its approval in the list of the board by itself.
 #[test]
 fn a_codex_request_makes_one_scan_for_its_open_and_one_for_its_end() {
     run(async {
@@ -402,7 +397,7 @@ fn a_codex_request_makes_one_scan_for_its_open_and_one_for_its_end() {
     });
 }
 
-/// `claude-questions.test.mjs` 260: the scan that sees the end of a question has its tests with the readers.
+/// The scan that sees the end of a question has its tests with the readers.
 #[test]
 fn the_engine_scans_by_itself_only_while_a_request_is_open_and_closes_one_that_nobody_waits_for() {
     run(async {
@@ -449,7 +444,6 @@ fn the_engine_scans_by_itself_only_while_a_request_is_open_and_closes_one_that_n
     });
 }
 
-/// The watch of the agy screen (`asb-server.mjs` 1170)
 #[test]
 fn an_agy_approval_starts_a_watch_of_its_screen_that_ends_with_the_server() {
     run(async {

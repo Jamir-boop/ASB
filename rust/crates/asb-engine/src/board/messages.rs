@@ -1,5 +1,4 @@
-//! The messages between the sessions of the board: the native session IDs of each row, and the row pairs of the message lights
-//! (`src/switchboard.mjs:597-673`).
+//! The messages between the sessions of the board: the native session IDs of each row, and the row pairs of the message lights.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -62,7 +61,7 @@ pub struct MessageKeys {
 }
 
 impl MessageKeys {
-    /// The rows of the local keys (`rowKeyLookup` of `src/machine-peers.mjs` before the merge of the group).
+    /// The rows of the local keys, before the merge of the group.
     pub fn lookup(&self) -> KeyLookup {
         let ambiguous = self.ambiguous.iter().map(|key| (&**key, None));
         let of_rows =

@@ -1,5 +1,4 @@
-//! The last list of the board on the disk (`last-list.json`). A new engine shows it until its first scan ends. The format is the one of
-//! `src/dashboard-snapshot.mjs`, and each version reads the file of the other one.
+//! The last list of the board on the disk (`last-list.json`). A new engine shows it until its first scan ends.
 
 use std::cell::RefCell;
 use std::collections::HashSet;

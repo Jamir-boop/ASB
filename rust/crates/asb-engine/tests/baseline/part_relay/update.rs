@@ -1,4 +1,4 @@
-//! `test/machine-update.test.mjs`: the package, the saved state, and the start of the updater. `part_group/updates.rs` has the compare rule and the
+//! The package, the saved state, and the start of the updater. `part_group/updates.rs` has the compare rule and the
 //! automatic update; the steps of the updater program are in the part of that program.
 
 use std::io::{Read as _, Write as _};

@@ -265,7 +265,7 @@ fn the_member_export_carries_process_ended_and_the_member_row_gets_the_same_atte
     });
 }
 
-/// `asb-sounds.test.mjs`: one member row through the merge, the marks, and the sounds.
+/// One member row through the merge, the marks, and the sounds.
 #[test]
 fn a_task_of_a_member_that_ends_gets_its_mark_and_one_done_sound_also_around_a_short_outage() {
     run(async {
@@ -486,7 +486,7 @@ fn the_member_chat_needs_the_switch_for_a_phone_only() {
     });
 }
 
-/// `phone-approvals.test.mjs` 291 and `next-step-answer.test.mjs` 491: the phone PC `a`, the session PC `b`, and an old member `c`.
+/// The phone PC `a`, the session PC `b`, and an old member `c`.
 #[test]
 fn a_phone_pc_gets_the_open_requests_and_the_card_of_a_member_under_the_switches_of_that_member() {
     run(async {

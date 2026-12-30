@@ -1,4 +1,4 @@
-//! `test/connector-tunnel.test.mjs`. Each program is made up: `Run` has the commands that must run, in order, and their replies.
+//! The tunnel. Each program is made up: `Run` has the commands that must run, in order, and their replies.
 
 use asb_engine::connector::funnel_command;
 

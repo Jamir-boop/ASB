@@ -1,5 +1,3 @@
-//! `test/usage-service.test.mjs`.
-
 use std::fs;
 use std::sync::mpsc;
 

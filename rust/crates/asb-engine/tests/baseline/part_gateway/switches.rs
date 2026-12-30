@@ -216,7 +216,6 @@ fn the_approve_switch_saves_independently_and_gates_the_decision_body() {
     });
 }
 
-/// `test/phone-approvals.test.mjs`: the half of the gateway. The engine half needs the store of the requests in the server.
 #[test]
 fn each_switch_combination_gates_the_decision_and_the_answer_bodies_through_the_phone() {
     local(async {
@@ -234,7 +233,7 @@ fn each_switch_combination_gates_the_decision_and_the_answer_bodies_through_the_
     });
 }
 
-/// The settings check of 1.19.0 (`git show v1.19.0:src/phone-gateway.mjs`) for a file with phones: an older ASB accepts the `phone.json` that this
+/// The settings check of 1.19.0 for a file with phones: an older ASB accepts the `phone.json` that this
 /// build writes with the message switch on, so the pairing stays.
 fn is_valid_for_1_19(value: &Value) -> bool {
     let mut keys: Vec<&str> = value.as_object().unwrap().keys().map(String::as_str).collect();
@@ -303,7 +302,6 @@ fn a_failed_message_file_leaves_the_saved_settings_and_the_old_listeners() {
     });
 }
 
-/// `test/phone-messages.test.mjs` 469 and `test/next-step-answer.test.mjs` 329.
 #[test]
 fn the_gateway_proxies_messages_without_text_sharing_and_replaces_both_device_headers() {
     local(async {
@@ -349,7 +347,7 @@ fn the_gateway_proxies_messages_without_text_sharing_and_replaces_both_device_he
     });
 }
 
-/// `test/phone-files.test.mjs` 663, the half of the gateway: the rights of one phone.
+/// The rights of one phone.
 #[test]
 fn device_rights_govern_phone_actions_and_what_hello_gives() {
     local(async {

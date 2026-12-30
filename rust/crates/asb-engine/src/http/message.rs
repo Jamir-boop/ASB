@@ -595,7 +595,6 @@ pub struct StreamBody {
 struct StreamState {
     /// The bytes that the connection did not take yet.
     waiting: Cell<usize>,
-    drained: Flag,
     /// The connection that takes the parts; `None` before `Response::send`.
     shared: RefCell<Option<Rc<Shared>>>,
 }
@@ -636,9 +635,6 @@ impl StreamBody {
         match self.receiver.try_recv() {
             Ok(Piece::Data(bytes)) => {
                 self.state.remove(bytes.len());
-                if self.state.waiting.get() == 0 {
-                    self.state.drained.set();
-                }
                 Ok(bytes)
             }
             Ok(Piece::End) => Err(Written::All),
@@ -687,20 +683,8 @@ impl StreamSender {
         let sent = self.send(Piece::Data(data));
         if sent {
             self.state.add(size);
-            self.state.drained.clear();
         }
         sent
-    }
-
-    /// Waits until the connection took all data. A copy of a long reply calls it after each write, so it needs little memory.
-    pub async fn drained(&self) {
-        if self.state.waiting.get() == 0 {
-            return;
-        }
-        tokio::select! {
-            () = self.state.drained.wait() => {}
-            () = self.closed() => {}
-        }
     }
 
     /// `response.end()`

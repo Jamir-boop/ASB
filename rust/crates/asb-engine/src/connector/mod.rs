@@ -1,5 +1,4 @@
-//! `asb connector`: the MCP server, its tools, the inbox events, the tunnel, and the command
-//! (`scripts/asb-connector.mjs`, `src/connector-events.mjs`).
+//! `asb connector`: the MCP server, its tools, the inbox events, the tunnel, and the command.
 
 pub mod cli;
 mod events;

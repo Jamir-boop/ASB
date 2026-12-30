@@ -1,5 +1,4 @@
-//! `test/usage-sessions.test.mjs`, the tests with the service, and `test/usage-mcode.test.mjs`, the one with the service. The other tests of the two
-//! files are in `asb-core`.
+//! The sessions in the usage, with the service. The other tests are in `asb-core`.
 
 use std::fs;
 use std::path::Path;

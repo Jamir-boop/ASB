@@ -1,4 +1,4 @@
-//! `test/process-ended.test.mjs`: a Claude Code process that ends during a task gives an Unknown row with the attention of a failed Idle row. The test of the
+//! A Claude Code process that ends during a task gives an Unknown row with the attention of a failed Idle row. The test of the
 //! member export is in the part of the machine group.
 
 use asb_engine::sounds::sound_baseline;

@@ -1,4 +1,4 @@
-//! `test/usage-ledger.test.mjs`, the start of the tier tags, their fold in the report, the hours at a bucket edge, and the renamed models.
+//! The start of the tier tags, their fold in the report, the hours at a bucket edge, and the renamed models.
 
 use std::fs;
 

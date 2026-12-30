@@ -1,5 +1,5 @@
-//! `test/usage-ledger.test.mjs`, the ledger, the import, the export, and the members. `usage_ledger_timers` has the tests of the timers and of the
-//! requests, `usage_tiers` those of the tier start and the renamed models. `usageLedgerPath` and the test of the re-key are in `asb-core`.
+//! The ledger, the import, the export, and the members. `usage_ledger_timers` has the tests of the timers and of the
+//! requests, `usage_tiers` those of the tier start and the renamed models. The path and the test of the re-key are in `asb-core`.
 
 use std::fs;
 
@@ -243,7 +243,7 @@ fn a_corrupt_ledger_is_set_aside_unchanged_and_replaced_when_that_fails_no_ledge
         assert_eq!(bench.take_logs(), [format!("ASB set aside an unreadable usage ledger: {aside}.")]);
         assert_eq!(length(&read_json(&bench.ledger_file())["self"]["records"]), 1);
         usage.stop().await;
-        // A file in the place of the folder (`usage-ledger-routes.test.mjs` 90).
+        // A file in the place of the folder.
         let no_folder = Bench::new();
         let _ = fs::remove_dir_all(no_folder.path("config/asb/usage"));
         fs::create_dir_all(no_folder.path("config/asb")).unwrap();

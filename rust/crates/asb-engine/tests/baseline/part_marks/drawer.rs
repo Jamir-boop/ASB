@@ -1,4 +1,4 @@
-//! `test/drawer.test.mjs`. The tests that need the server are in the parts with the routes.
+//! The drawer. The tests that need the server are in the parts with the routes.
 
 use super::*;
 

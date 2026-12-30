@@ -1,4 +1,4 @@
-//! `test/activity-messages.test.mjs`: the caches, the member replies, and the services. The records and the merge are in the tests of `asb-core`.
+//! The caches, the member replies, and the services. The records and the merge are in the tests of `asb-core`.
 
 use std::cell::Cell;
 use std::fs;
@@ -362,7 +362,7 @@ impl TranscriptMessages for SlowReader {
     }
 }
 
-/// No baseline test: a request that goes away does not stop a read of JavaScript.
+/// A request that goes away does not stop a read of JavaScript.
 #[test]
 fn a_read_goes_on_when_its_request_goes_away() {
     let (started, has_started) = mpsc::channel();

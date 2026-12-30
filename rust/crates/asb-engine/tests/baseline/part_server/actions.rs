@@ -35,7 +35,6 @@ impl Engine {
     }
 }
 
-/// `switchboard.test.mjs` 1111 and 1893, `drawer.test.mjs` 428, `pending-tracker.test.mjs` 651, and `local-clients-contract.test.mjs` 92
 #[test]
 fn each_action_needs_a_local_origin_its_own_body_and_a_known_row() {
     run(async {
@@ -80,7 +79,6 @@ fn each_action_needs_a_local_origin_its_own_body_and_a_known_row() {
     });
 }
 
-/// `pending-tracker.test.mjs` 56 and 185, `switchboard.test.mjs` 1893, and the ends of the drawer
 #[test]
 fn a_mute_and_a_drawer_end_after_an_allowed_time_and_a_discard_can_wait_for_the_next_task() {
     run(async {
@@ -135,7 +133,6 @@ fn a_mute_and_a_drawer_end_after_an_allowed_time_and_a_discard_can_wait_for_the_
     });
 }
 
-/// `switchboard.test.mjs` 1210, `drawer.test.mjs` 428, and the text of an error of the marks
 #[test]
 fn a_pin_moves_beside_a_known_row_and_only_an_error_for_the_user_is_shown() {
     run(async {
@@ -178,7 +175,6 @@ fn a_pin_moves_beside_a_known_row_and_only_an_error_for_the_user_is_shown() {
     });
 }
 
-/// `drawer.test.mjs` 464
 #[test]
 fn a_successful_action_sends_one_event_with_its_reason() {
     run(async {
@@ -210,7 +206,6 @@ fn a_successful_action_sends_one_event_with_its_reason() {
     });
 }
 
-/// `asb-server.test.mjs` 182, `switchboard.test.mjs` 758 and 1165
 #[test]
 fn an_open_takes_an_empty_body_or_a_target_and_one_wayland_token_and_no_other_shape() {
     run(async {
@@ -262,7 +257,6 @@ fn an_open_takes_an_empty_body_or_a_target_and_one_wayland_token_and_no_other_sh
     });
 }
 
-/// `asb-server.test.mjs` 168, and the last assertion of `pi-data.test.mjs` 305
 #[test]
 fn an_open_passes_the_chosen_target_and_refuses_one_that_the_row_does_not_have() {
     run(async {
@@ -289,7 +283,6 @@ fn an_open_passes_the_chosen_target_and_refuses_one_that_the_row_does_not_have()
     });
 }
 
-/// `asb-server.test.mjs` 215 and 151
 #[test]
 fn a_second_open_shares_the_first_one_and_the_next_read_has_a_scan_from_after_the_open() {
     run(async {
@@ -318,7 +311,6 @@ fn a_second_open_shares_the_first_one_and_the_next_read_has_a_scan_from_after_th
     });
 }
 
-/// `asb-raise-event.test.mjs`
 #[test]
 fn an_open_sends_one_raise_event_for_its_window_and_not_again_in_two_seconds() {
     run(async {

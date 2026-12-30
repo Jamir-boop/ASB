@@ -1,5 +1,4 @@
-//! The opener parts of `asb-runtime`, `app-raise`, `app-sources`, `opencode-kitty`, `opencode-rune`, `switchboard`, `claude-remote-data`, `pi-data`,
-//! `mcode-data`, `mcode-windows`, and `antigravity-focus` (`test/*.test.mjs`). The rows are made up: the tests of the board have their build.
+//! The openers. The rows are made up: the tests of the board have their build.
 
 use std::collections::HashSet;
 use std::fs;
@@ -365,7 +364,7 @@ fn source_launchers_receive_one_validated_app_url_and_default_sources_retain_xdg
     assert!(calls.take().is_empty());
 }
 
-/// No baseline test: under systemd a launcher gets its own user scope. The start is made up, so no scope starts.
+/// Under systemd a launcher gets its own user scope. The start is made up, so no scope starts.
 #[test]
 fn a_launcher_under_systemd_runs_in_its_own_user_scope() {
     let (folder, calls) = (short_folder(), Calls::default());
@@ -608,7 +607,7 @@ fn a_local_opencode_row_opens_in_a_new_kitty_window_only_with_kitty_and_opencode
         assert_eq!(open(Platform::Linux, change, programs()), error(NO_OPENCODE));
     }
     assert!(calls.take().is_empty());
-    // No baseline test: the lookup of the programs fails, and kitty does not start.
+    // The lookup of the programs fails, and kitty does not start.
     let failed = || LoadError { message: "made-up".into(), code: None };
     let opener =
         Opener::new(closed_tools(Platform::Linux, &Env::new(), &calls), Box::new(move || ready(Err(failed()))));
@@ -750,7 +749,7 @@ fn an_mcode_row_on_windows_focuses_its_named_windows_terminal_window() {
     assert_eq!(open("9"), (error(MCODE_WT_FOCUS_ERROR), Vec::new()));
 }
 
-/// No baseline test: an opener that fails, with the texts of the real one. No real opener of the PC runs: the program is a script.
+/// An opener that fails, with the texts of the real one. No real opener of the PC runs: the program is a script.
 #[test]
 fn an_opener_that_fails_or_does_not_end_is_the_error_of_the_open() {
     let folder = short_folder();

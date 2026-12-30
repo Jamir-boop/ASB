@@ -1,4 +1,4 @@
-//! The upload route of the phone files and the messages with files: `phone-files.test.mjs`, `phone-messages.test.mjs`, and `phone-members.test.mjs`. The
+//! The upload route of the phone files and the messages with files. The
 //! gateway before this route has its own tests.
 
 use asb_core::phone_files::{FILE_MISSING, FILE_TOO_LARGE, INVALID_FILE, MAX_FILE_BYTES, TOO_MANY_FILES};
@@ -59,7 +59,6 @@ impl Engine {
     }
 }
 
-/// `phone-files.test.mjs` 612
 #[test]
 fn an_upload_that_is_cut_too_large_or_has_a_false_length_leaves_no_file() {
     run(async {
@@ -85,7 +84,6 @@ fn an_upload_that_is_cut_too_large_or_has_a_false_length_leaves_no_file() {
     });
 }
 
-/// `phone-files.test.mjs` 765
 #[test]
 fn a_10_mib_upload_is_kept_whole() {
     run(async {
@@ -95,7 +93,6 @@ fn a_10_mib_upload_is_kept_whole() {
     });
 }
 
-/// `phone-files.test.mjs` 775, without the gateway
 #[test]
 fn uploads_need_the_message_switch_and_have_a_limit_for_each_device() {
     run(async {
@@ -125,7 +122,6 @@ fn uploads_need_the_message_switch_and_have_a_limit_for_each_device() {
     });
 }
 
-/// `phone-files.test.mjs` 841 and `phone-messages.test.mjs` 734
 #[test]
 fn a_send_with_files_has_a_device_check_single_use_a_retry_on_not_sent_the_once_list_and_an_empty_text() {
     run(async {
@@ -208,7 +204,6 @@ fn a_file_that_cannot_be_read_gives_a_500_and_clears_in_flight_so_a_retry_succee
     });
 }
 
-/// `phone-members.test.mjs` 688
 #[test]
 fn forwarded_messages_with_files_share_the_device_window_with_local_messages() {
     let mut builder = tokio::runtime::Builder::new_current_thread();
@@ -254,7 +249,6 @@ fn forwarded_messages_with_files_share_the_device_window_with_local_messages() {
     runtime.block_on(LocalSet::new().run_until(test));
 }
 
-/// phone-files.test.mjs 262
 #[test]
 fn a_partial_upload_times_out_after_sixty_seconds() {
     run(async {

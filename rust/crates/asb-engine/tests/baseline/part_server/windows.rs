@@ -219,7 +219,7 @@ fn show_window_needs_the_token_and_one_known_window_and_goes_only_to_a_reporting
     });
 }
 
-/// `asb-sounds.test.mjs` 681, 689, 716: the board that reported last plays the sound.
+/// The board that reported last plays the sound.
 #[test]
 fn the_sound_of_the_engine_goes_to_the_board_that_reported_last() {
     run(async {
@@ -249,7 +249,6 @@ fn the_engine_tells_that_each_change_of_the_list_has_an_event() {
     });
 }
 
-/// `switchboard-refresh.test.mjs` 326.
 #[test]
 fn event_streams_enforce_the_host_the_origin_and_the_method_and_give_no_cors_permission() {
     run(async {
@@ -299,7 +298,6 @@ fn event_streams_enforce_the_host_the_origin_and_the_method_and_give_no_cors_per
     });
 }
 
-/// The last test of `asb-server.test.mjs`.
 #[test]
 fn the_connector_inbox_is_read_only_and_tells_the_board_of_each_message() {
     run(async {

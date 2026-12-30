@@ -1,4 +1,4 @@
-//! The check of the activity reply of a member (`validActivity` of `src/machine-peers.mjs`), and what the reports get of it.
+//! The check of the activity reply of a member, and what the reports get of it.
 
 use std::sync::Arc;
 

@@ -547,7 +547,6 @@ fn the_bridge_member_route_gives_its_reply_to_members_only() {
     });
 }
 
-/// `test/machine-link.test.mjs` 412 to 437 and 524 to 532, the half of the gateway.
 #[test]
 fn the_board_the_package_and_the_update_check_their_method_query_and_body() {
     local(async {
@@ -597,7 +596,7 @@ fn the_board_the_package_and_the_update_check_their_method_query_and_body() {
     });
 }
 
-/// `test/phone-members.test.mjs` 1334, the half of the gateway: the PC of the session keeps the file.
+/// The PC of the session keeps the file.
 #[test]
 fn a_member_sends_a_file_for_a_message_and_this_machine_keeps_it() {
     local(async {

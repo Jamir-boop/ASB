@@ -8,7 +8,6 @@ const UNREAD: &str = "/api/settings/unread";
 const SEND: &str = "/api/relay/send";
 const RECEIPT: &str = "/api/relay/receipt";
 
-/// `asb-server.test.mjs` 118, and the route half of `app-sources.test.mjs` 694
 #[test]
 fn a_change_of_an_app_source_needs_the_window_token_when_the_engine_has_one() {
     run(async {
@@ -46,7 +45,6 @@ fn a_change_of_an_app_source_needs_the_window_token_when_the_engine_has_one() {
     });
 }
 
-/// `asb-server.test.mjs` 141, `asb-agent-api.test.mjs` 304, and the route half of `app-sources.test.mjs` 603
 #[test]
 fn a_source_change_takes_an_exact_body_and_one_quoted_revision_and_hides_an_unknown_error() {
     run(async {
@@ -97,7 +95,6 @@ fn a_source_change_takes_an_exact_body_and_one_quoted_revision_and_hides_an_unkn
     });
 }
 
-/// `asb-server.test.mjs` 263
 #[test]
 fn a_source_change_during_a_scan_answers_with_a_scan_from_after_the_change() {
     run(async {
@@ -115,7 +112,6 @@ fn a_source_change_during_a_scan_answers_with_a_scan_from_after_the_change() {
     });
 }
 
-/// `switchboard.test.mjs` 1058 and 1086, and `asb-server.test.mjs` 492
 #[test]
 fn persistent_unread_takes_exactly_one_switch_and_gives_the_cached_list() {
     run(async {
@@ -163,7 +159,6 @@ fn persistent_unread_takes_exactly_one_switch_and_gives_the_cached_list() {
     });
 }
 
-/// `machine-relay-api.test.mjs` 480
 #[test]
 fn the_relay_routes_need_the_token_the_local_host_and_for_a_send_the_origin() {
     run(async {
@@ -201,7 +196,7 @@ fn the_relay_routes_need_the_token_the_local_host_and_for_a_send_the_origin() {
     });
 }
 
-/// `machine-relay-api.test.mjs` 1028: the body itself is a check of the supervisor.
+/// The body itself is a check of the supervisor.
 #[test]
 fn the_receipt_route_needs_the_same_and_takes_a_small_body() {
     run(async {
@@ -227,7 +222,6 @@ fn the_receipt_route_needs_the_same_and_takes_a_small_body() {
     });
 }
 
-/// `machine-relay-api.test.mjs` 528
 #[test]
 fn the_group_status_has_the_relay_state_only_with_another_machine_and_only_on_the_loopback_route() {
     run(async {
@@ -259,7 +253,6 @@ fn the_group_status_has_the_relay_state_only_with_another_machine_and_only_on_th
     });
 }
 
-/// The group routes in `machine-link.test.mjs` and `machine-group.test.mjs`
 #[test]
 fn a_group_action_needs_the_token_its_own_body_and_shows_the_errors_for_the_user() {
     run(async {
@@ -328,7 +321,6 @@ fn a_group_action_needs_the_token_its_own_body_and_shows_the_errors_for_the_user
     });
 }
 
-/// `asb-server.test.mjs` 521, 558, and 588
 #[test]
 fn the_bridge_routes_read_the_coverage_and_install_with_the_token() {
     run(async {
@@ -367,7 +359,6 @@ fn the_bridge_routes_read_the_coverage_and_install_with_the_token() {
     });
 }
 
-/// The route half of `asb-service.test.mjs` 804
 #[test]
 fn the_engine_stops_after_its_reply_and_only_with_the_token_and_an_empty_body() {
     run(async {

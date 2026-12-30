@@ -1,4 +1,4 @@
-//! `test/machine-peers.test.mjs`, the tests of `addressOrder`, `peerRequest`, and `closePeerAgents`, and the rest of the client.
+//! The HTTP client: the order of the addresses, the requests to the members, and the rest.
 
 use std::cell::{Cell, RefCell};
 use std::net::SocketAddr;
@@ -257,7 +257,7 @@ fn the_peer_client_pins_the_server_certificate_sends_its_own_and_limits_replies(
         assert_eq!(request(&kept, activity, None, &options).await.unwrap_err().code, "too-large");
         let slow = request(&kept, "/slow", None, &Options { timeout: MS(200), ..options.clone() }).await.unwrap_err();
         assert_eq!((&*slow.code, slow.handed_off), ("timeout", true));
-        // Not in the baseline test: two labels with half an emoji, a body that is no JSON, no body, and no address.
+        // Two labels with half an emoji, a body that is no JSON, no body, and no address.
         let half = request(&kept, "/half", None, &options).await.unwrap().body;
         assert_eq!(js::stringify_lossless(&half), r#"["a\ud83d","a\ud83e"]"#);
         assert_eq!(request(&kept, "/text", None, &options).await.unwrap_err().message, "invalid-json");
@@ -537,7 +537,6 @@ fn the_peer_client_refuses_a_server_below_tls_1_3_also_with_the_kept_connection(
     });
 }
 
-/// The baseline test is "closePeerAgents and a stopped poller close the kept connections of that member only".
 #[test]
 fn close_peer_agents_closes_the_kept_connections_of_that_member_only() {
     local(async {
@@ -707,7 +706,7 @@ fn fetch_follows_redirects_unpacks_gzip_and_has_a_size_limit() {
     });
 }
 
-/// No baseline test: Windows itself would try for 2 s, and libuv turns this off for a loopback address.
+/// Windows itself would try for 2 s, and libuv turns this off for a loopback address.
 #[test]
 fn a_closed_port_of_this_pc_refuses_at_once() {
     local(async {

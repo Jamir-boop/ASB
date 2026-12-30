@@ -1,4 +1,4 @@
-//! The parts of `asb-server.test.mjs`, `switchboard.test.mjs`, and `app-sources.test.mjs` that need only the snapshot. The routes have the other half.
+//! What needs only the snapshot. The routes have the other half.
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;

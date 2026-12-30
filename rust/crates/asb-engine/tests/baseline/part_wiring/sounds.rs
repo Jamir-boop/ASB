@@ -1,4 +1,4 @@
-//! Which program plays a sound: the tests of `asb-sounds.test.mjs` that need the server.
+//! Which program plays a sound.
 
 use asb_engine::sounds::Sound;
 
@@ -77,7 +77,6 @@ fn event(file: &str, client: &str) -> String {
     format!(r#"{{"file":"{file}","clientId":"{client}"}}"#)
 }
 
-/// 432
 #[test]
 fn the_engine_obeys_the_sounds_switch_of_layout_json() {
     run(async {
@@ -102,7 +101,6 @@ fn the_engine_obeys_the_sounds_switch_of_layout_json() {
     });
 }
 
-/// 608, 723
 #[test]
 fn the_engine_plays_a_completion_sound_only_with_a_reporting_window() {
     run(async {
@@ -114,7 +112,6 @@ fn the_engine_plays_a_completion_sound_only_with_a_reporting_window() {
     });
 }
 
-/// 681, 689
 #[test]
 fn the_windows_engine_sends_its_sound_to_the_board_that_reported_last_and_does_not_play_it() {
     run(async {
@@ -127,7 +124,6 @@ fn the_windows_engine_sends_its_sound_to_the_board_that_reported_last_and_does_n
     });
 }
 
-/// 696
 #[test]
 fn the_windows_engine_sends_the_question_approval_and_failed_files_in_priority_order() {
     run(async {
@@ -151,7 +147,6 @@ fn the_windows_engine_sends_the_question_approval_and_failed_files_in_priority_o
     });
 }
 
-/// 716
 #[test]
 fn the_windows_engine_sends_no_sound_without_a_reporting_board() {
     run(async {

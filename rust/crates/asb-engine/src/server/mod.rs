@@ -1,4 +1,4 @@
-//! The HTTP server of the engine on `127.0.0.1` (`src/asb-server.mjs`): the board, the phone gateway, ASB Bridge, the relay, and the top bar use it.
+//! The HTTP server of the engine on `127.0.0.1`: the board, the phone gateway, ASB Bridge, the relay, and the top bar use it.
 //!
 //! Each request runs in its own task to its end, also when its client goes away. No borrow of the
 //! state lives over an `await`.

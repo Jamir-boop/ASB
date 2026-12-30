@@ -1,4 +1,4 @@
-//! The engine side of the message relay between machines (plan 9.6, 9.7, 16; `src/machine-relay.mjs`): the relay body checks, the supervisor of the
+//! The engine side of the message relay between machines: the relay body checks, the supervisor of the
 //! relay program, the peer lists of the members, and the handlers of the member and loopback relay routes.
 
 pub mod checks;

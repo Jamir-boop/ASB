@@ -530,11 +530,6 @@ impl IncomingReply {
         self.headers.get(name)
     }
 
-    /// `chunk` needs no wait: its part, or the end, came already.
-    pub fn has_chunk(&self) -> bool {
-        self.connection.is_complete || !self.connection.parts.is_empty()
-    }
-
     /// The next part of the body, or `None` at its end.
     pub async fn chunk(&mut self) -> Result<Option<Bytes>, ClientError> {
         let Self { connection, clock, .. } = self;

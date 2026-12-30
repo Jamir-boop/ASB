@@ -1,4 +1,4 @@
-//! `test/usage-kept-sessions.test.mjs`: the session parts of the last completed scan stay after a release and while a local session works, and the
+//! The session parts of the last completed scan stay after a release and while a local session works, and the
 //! private sessions file gives them to the next engine run before its first scan.
 
 use std::fs;
@@ -226,7 +226,7 @@ fn turn_yield_timers() -> YieldTimers<'static> {
     YieldTimers { now_ms: clock(1000.0), cpu_ms: clock(100.0), sleep_ms: Box::new(wait) }
 }
 
-/// No baseline test: 1.26.0 sets the session of a file before it reads the file.
+/// 1.26.0 sets the session of a file before it reads the file.
 #[test]
 fn a_report_during_the_read_of_a_grown_file_has_its_old_records_with_their_session() {
     run(async {

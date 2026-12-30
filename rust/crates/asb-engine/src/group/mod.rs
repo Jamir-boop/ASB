@@ -1,5 +1,5 @@
 //! The machine group: one object owns `group.json`, the invite, the join and leave flows, the pollers of the members, and the member routes of the
-//! gateway (`createMachineGroup` of `src/machine-group.mjs`).
+//! gateway.
 //!
 //! The state is on the thread of the `LocalSet`; the files are on blocking threads. One queue holds all changes of the group.
 

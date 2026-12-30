@@ -1,4 +1,4 @@
-//! `test/session-targets.test.mjs`. "mcodeBridgeId is a stable UUID v5 ..." is in `asb-core`.
+//! The targets of a message. The stable UUID of an mcode session has its test in `asb-core`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

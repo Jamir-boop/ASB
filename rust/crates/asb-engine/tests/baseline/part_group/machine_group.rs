@@ -1,4 +1,4 @@
-//! `test/machine-group.test.mjs` from the orchestrator on. The first tests of that file are in `asb-core`.
+//! The machine group. The tests of its rules are in `asb-core`.
 
 use super::*;
 use crate::part_group::version::UpdateStatus;
@@ -428,7 +428,6 @@ fn a_group_update_with_colliding_member_names_keeps_the_valid_saved_group() {
     });
 }
 
-/// `test/board-sync.test.mjs`
 #[test]
 fn board_sync_is_on_by_default_no_settings_file_or_a_file_without_the_key() {
     run(async {

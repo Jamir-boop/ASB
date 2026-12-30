@@ -1,4 +1,4 @@
-//! MCP event `inbox.message` (`src/connector-events.mjs`). The POST carries the sender name and the waiting count, never the text.
+//! MCP event `inbox.message`. The POST carries the sender name and the waiting count, never the text.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};

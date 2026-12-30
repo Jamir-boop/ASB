@@ -1,4 +1,4 @@
-//! The state of a session, and the common task state of a Codex session with its subagents (`src/switchboard.mjs:207-340`).
+//! The state of a session, and the common task state of a Codex session with its subagents.
 
 use asb_core::claude::remote::claude_remote_status;
 use asb_core::codex::rows::is_switchboard_root;

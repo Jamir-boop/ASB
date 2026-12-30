@@ -1,4 +1,4 @@
-//! The state of the usage (port of `createActivityUsage` of `src/activity-usage.mjs`). It reads the Codex rollouts, the Claude transcripts, and
+//! The state of the usage. It reads the Codex rollouts, the Claude transcripts, and
 //! the databases of the enabled sources, read-only. The scan is lazy: the first call starts it in the background and gets the records found so far.
 //! A refresh reads only the new bytes of a grown file, and a private disk cache keeps the results across engine restarts. Only `report` loads the
 //! LiteLLM prices (24-hour disk cache).

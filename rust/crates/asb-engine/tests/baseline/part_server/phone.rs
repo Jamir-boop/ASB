@@ -1,4 +1,4 @@
-//! `asb-phone-api.test.mjs`, and the Preferences routes of the phone files.
+//! The phone API, and the Preferences routes of the phone files.
 
 use super::*;
 
@@ -58,7 +58,6 @@ fn the_phone_routes_give_the_replies_of_the_gateway() {
     });
 }
 
-/// `phone-files.test.mjs` 775, its Preferences routes
 #[test]
 fn the_phone_files_are_counted_and_deleted_all_at_once() {
     run(async {
@@ -146,7 +145,6 @@ fn a_phone_action_needs_exactly_its_own_body() {
                 assert_eq!(engine.post_with(path, body, &[]).await.error(), invalid, "{path} {body}");
             }
         }
-        // `phone-files.test.mjs` 663
         for body in [
             json!({ "answer": true }),
             json!({ "answer": true, "approve": 1, "message": true }),

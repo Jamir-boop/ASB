@@ -383,7 +383,7 @@ fn two_machines_join_one_group_and_show_each_others_sessions_and_a_removed_and_a
     run(life());
 }
 
-/// `test/phone-gateway.test.mjs` with the real group behind the member routes: one machine, and two certificates that ask it.
+/// The real group behind the member routes: one machine, and two certificates that ask it.
 struct Asked {
     machine: Port,
     _folder: TempDir,

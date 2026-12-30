@@ -137,7 +137,7 @@ pub struct RelayOptions {
     pub start: StartRelay,
     /// `None`: the outbox socket, or on Windows the relay.
     pub write_receipt: Option<WriteReceipt>,
-    /// The placeholder that each proxy row of the relay runs (`bridge/src/relay.ts`). Empty: `cat` from PATH.
+    /// The placeholder that each proxy row of the relay runs. Empty: `cat` from PATH.
     pub cat_path: String,
     pub now: Clock,
     pub log: Box<dyn Fn(&str)>,

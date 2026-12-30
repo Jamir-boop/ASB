@@ -1,4 +1,4 @@
-//! `asb-agent-api.test.mjs`: the routes of `asb agent` and ASB Bridge that take a session reference, and the token rules of all agent routes.
+//! The routes of `asb agent` and ASB Bridge that take a session reference, and the token rules of all agent routes.
 
 use super::windows::report;
 use super::*;

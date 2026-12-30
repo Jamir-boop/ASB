@@ -1,4 +1,4 @@
-//! The board in memory (`DashboardSnapshot` of `src/dashboard-snapshot.mjs`): when the engine scans, what a reader gets between two scans, and the
+//! The board in memory: when the engine scans, what a reader gets between two scans, and the
 //! events of the board and the phones. Everything runs on the thread of the engine, and no borrow of the state lives over an `await`.
 
 use std::cell::RefCell;

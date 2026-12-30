@@ -1,5 +1,5 @@
-//! The switchboard: the server of the board with everything behind it (`createSwitchboardServer` of `src/switchboard.mjs`), and `Engine`, the whole
-//! engine with the phone gateway, the machine group, and the relay (`runEngine` of `scripts/asb-engine.mjs`).
+//! The switchboard: the server of the board with everything behind it, and `Engine`, the whole
+//! engine with the phone gateway, the machine group, and the relay.
 //!
 //! Everything is on the thread of the `LocalSet`; files and programs are on blocking threads. No borrow of a board lives over an `await`.
 

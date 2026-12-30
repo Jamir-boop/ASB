@@ -1,4 +1,4 @@
-//! The board rows of `antigravity-data.test.mjs` and `mcode-data.test.mjs`: the loader with the readers of agy and mcode, and made-up processes. The
+//! The board rows of agy and mcode: the loader with their readers, and made-up processes. The
 //! threads that the readers give are in `asb-core`; the tracker of read marks is in a later part. Unix only: the records need a file mode.
 
 use std::collections::HashSet;

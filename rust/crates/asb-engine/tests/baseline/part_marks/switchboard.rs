@@ -1,4 +1,4 @@
-//! `test/switchboard.test.mjs`: what the tracker does with the rows. The rows are in `part_rows`; the server and the opens are in later parts, which call
+//! What the tracker does with the rows. The rows are in `part_rows`; the server and the opens are in later parts, which call
 //! the same methods.
 
 use asb_engine::sounds::InputChange;
@@ -824,7 +824,6 @@ fn manual_unread_stays_a_dot_while_native_failed_and_limit_outcomes_use_alert() 
     });
 }
 
-/// The tracker half of a test of `test/usage-limits.test.mjs`.
 #[test]
 fn a_limited_row_keeps_failed_attention_through_the_reset() {
     run(async {

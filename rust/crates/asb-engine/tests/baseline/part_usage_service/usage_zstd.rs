@@ -1,4 +1,4 @@
-//! `test/usage-zstd.test.mjs`, the test with the service. The other two are in `asb-core`.
+//! Compressed rollouts, with the service. The other tests are in `asb-core`.
 
 use std::fs;
 

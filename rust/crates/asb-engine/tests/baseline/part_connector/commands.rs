@@ -1,4 +1,4 @@
-//! The commands of `test/asb-connector.test.mjs` that need no certificate, and `run`.
+//! The commands that need no certificate, and `run`.
 
 use asb_engine::http::{Request, Response, ServerSettings};
 use tokio::net::TcpListener;
@@ -240,7 +240,7 @@ fn run_tells_that_its_port_is_in_use() {
     });
 }
 
-/// The baseline test starts the script. Here the process of this one test is the service, and it sends the signal to itself.
+/// The process of this one test is the service, and it sends the signal to itself.
 #[cfg(unix)]
 #[test]
 fn asb_connector_run_saves_the_usage_file_in_its_state_folder_and_saves_what_is_left_when_it_stops() {

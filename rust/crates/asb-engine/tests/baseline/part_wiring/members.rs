@@ -54,7 +54,6 @@ async fn finish(world: World, members: &Members) {
     world.stop().await;
 }
 
-/// `phone-members.test.mjs` 927
 #[test]
 fn the_home_keeps_the_chat_and_can_message_of_a_member_cli_row_with_each_phone_switch_of_the_member() {
     run(async {
@@ -69,7 +68,6 @@ fn the_home_keeps_the_chat_and_can_message_of_a_member_cli_row_with_each_phone_s
     });
 }
 
-/// `phone-members.test.mjs` 967
 #[test]
 fn a_member_agy_row_retains_its_message_capability_and_reason_without_a_chat_flag() {
     run(async {
@@ -86,7 +84,6 @@ fn a_member_agy_row_retains_its_message_capability_and_reason_without_a_chat_fla
     });
 }
 
-/// `phone-members.test.mjs` 996
 #[test]
 fn a_member_pi_row_with_a_reader_keeps_its_chat_and_message_capability_and_without_one_it_is_unsupported() {
     run(async {
@@ -100,7 +97,6 @@ fn a_member_pi_row_with_a_reader_keeps_its_chat_and_message_capability_and_witho
     });
 }
 
-/// `phone-members.test.mjs` 1023
 #[test]
 fn a_member_row_keeps_its_can_message_false_and_its_reason_and_the_home_refuses_the_send() {
     run(async {
@@ -150,7 +146,6 @@ fn a_member_row_keeps_its_can_message_false_and_its_reason_and_the_home_refuses_
     });
 }
 
-/// `codex-chat-wiring.test.mjs` 289
 #[test]
 fn a_member_codex_row_without_the_member_chat_flag_stays_unsupported_in_the_home_scan() {
     run(async {
@@ -161,7 +156,6 @@ fn a_member_codex_row_without_the_member_chat_flag_stays_unsupported_in_the_home
     });
 }
 
-/// `asb-sounds.test.mjs` 784
 #[test]
 fn a_task_of_a_member_that_ended_before_a_short_outage_plays_no_done_sound_again_when_the_member_is_back() {
     run(async {
@@ -203,7 +197,6 @@ fn a_task_of_a_member_that_ended_before_a_short_outage_plays_no_done_sound_again
     });
 }
 
-/// `asb-server.test.mjs` 715
 #[test]
 fn the_switchboard_panel_lists_this_machine_first_and_sorts_members_by_lowercase_name_and_machine_id() {
     run(async {
@@ -237,7 +230,6 @@ fn the_switchboard_panel_lists_this_machine_first_and_sorts_members_by_lowercase
     });
 }
 
-/// `pending-tracker.test.mjs` 778
 #[test]
 fn the_server_gives_the_tracker_the_group_members_so_the_records_of_a_member_that_left_go_at_the_next_scan() {
     run(async {
@@ -265,7 +257,6 @@ fn the_server_gives_the_tracker_the_group_members_so_the_records_of_a_member_tha
     });
 }
 
-/// `phone-files.test.mjs` 1000
 #[test]
 fn can_attach_requires_a_live_local_row_or_a_member_export_that_supports_files() {
     run(async {

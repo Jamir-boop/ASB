@@ -1,4 +1,4 @@
-//! No baseline test: 1.26.0 catches each exception of a scan, of the watches, of an open, and of the panel tag. A panic of the port is the same fault.
+//! 1.26.0 catches each exception of a scan, of the watches, of an open, and of the panel tag. A panic of the port is the same fault.
 
 use asb_engine::snapshot::Opens;
 use serde_json::Map;

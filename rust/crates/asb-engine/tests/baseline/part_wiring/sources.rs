@@ -88,7 +88,6 @@ impl Profiles {
     }
 }
 
-/// `app-sources.test.mjs` 576
 #[test]
 fn source_spawn_errors_and_missing_launchers_preserve_asb_unread_attention() {
     run(async {
@@ -115,7 +114,7 @@ fn source_spawn_errors_and_missing_launchers_preserve_asb_unread_attention() {
     });
 }
 
-/// `app-sources.test.mjs` 603. The bodies that the route refuses have their tests in `part_server/settings.rs`.
+/// The bodies that the route refuses have their tests in `part_server/settings.rs`.
 #[test]
 fn a_new_profile_has_a_watch_at_once_and_its_removal_closes_all_its_watches_and_its_rows() {
     run(async {
@@ -182,7 +181,6 @@ fn a_new_profile_has_a_watch_at_once_and_its_removal_closes_all_its_watches_and_
     });
 }
 
-/// `app-sources.test.mjs` 710
 #[test]
 fn external_registry_edits_have_a_polling_fallback_and_stale_rows_cannot_open_in_a_changed_store() {
     run(async {
@@ -202,7 +200,6 @@ fn external_registry_edits_have_a_polling_fallback_and_stale_rows_cannot_open_in
     });
 }
 
-/// `app-sources.test.mjs` 780
 #[test]
 fn an_extra_profile_without_a_launcher_retains_its_rows_but_cannot_use_the_default_url_handler() {
     run(async {
@@ -239,7 +236,7 @@ fn an_extra_profile_without_a_launcher_retains_its_rows_but_cannot_use_the_defau
     });
 }
 
-/// `asb-agent.test.mjs` 373: the half of the engine. `asb/tests/agent/commands.rs` has the command.
+/// `asb/tests/agent/commands.rs` has the command.
 #[test]
 fn a_save_during_the_scan_of_another_save_gives_each_client_its_own_revision() {
     run(async {
@@ -330,7 +327,6 @@ fn shared_bytes(file: &str) -> &'static mut [u8] {
     }
 }
 
-/// `asb-data-performance.test.mjs` 191
 #[test]
 fn backend_source_events_invalidate_codex_and_claude_metadata_with_identical_file_stats() {
     run(async {
@@ -423,7 +419,6 @@ impl Drop for Stub {
     }
 }
 
-/// `antigravity-focus.test.mjs` 168
 #[test]
 fn the_engine_row_has_can_focus_and_no_kitty_data_opens_through_the_route_and_checks_again_at_the_open() {
     run(async {
@@ -487,7 +482,7 @@ fn the_engine_row_has_can_focus_and_no_kitty_data_opens_through_the_route_and_ch
     });
 }
 
-/// `opencode-rune.test.mjs` 348. The cache of 60 s has its test in `asb-core` (`opencode_rune.rs`).
+/// The cache of 60 s has its test in `asb-core` (`opencode_rune.rs`).
 #[test]
 fn the_load_gives_rows_the_found_scheme_only_for_local_opencode_rows_with_one_lookup_in_each_scan() {
     run(async {

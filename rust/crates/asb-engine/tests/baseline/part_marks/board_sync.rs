@@ -1,4 +1,4 @@
-//! `test/board-sync.test.mjs`. The tests of the group settings and of the member export are in the parts of the machine group.
+//! The board sync. The tests of the group settings and of the member export are in the parts of the machine group.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};

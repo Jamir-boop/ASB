@@ -1,4 +1,4 @@
-//! `test/machine-update.test.mjs`: the tests of the group. The package, the saved state, and the updater program are in the part of the updater.
+//! The updates in the group. The package, the saved state, and the updater program are in the part of the updater.
 
 use std::collections::{HashMap, HashSet};
 

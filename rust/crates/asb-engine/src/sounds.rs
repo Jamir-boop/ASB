@@ -1,4 +1,4 @@
-//! The sounds of the PC for Done, Needs input, and Failed (`src/asb-sounds.mjs`), a port of android/.../notify/Events.kt, so the PC plays the same events
+//! The sounds of the PC for Done, Needs input, and Failed, a port of android/.../notify/Events.kt, so the PC plays the same events
 //! as the phone.
 
 use std::cell::RefCell;

@@ -1,4 +1,4 @@
-//! From a session reference to its session, and to the one live process that can take a message for it (`src/session-targets.mjs`; `SYSTEM_OVERVIEW.md`,
+//! From a session reference to its session, and to the one live process that can take a message for it (`SYSTEM_OVERVIEW.md`,
 //! "Session references"). The rows, sources, and members come from the engine; `TargetIo` reads the registries. The first check that fails is the
 //! reply, and the checks before the first call of `TargetIo` read nothing.
 
@@ -379,7 +379,7 @@ pub trait TargetIo {
     fn receiver_claim(&self, source: &AppSource, app_id: &str) -> impl Future<Output = Option<sqlite::Row>>;
     /// The Claude homes where the receivers of a source register.
     fn target_homes(&self, kind: ReferenceType, source: &AppSource) -> impl Future<Output = Vec<String>>;
-    /// The hidden process that ASB started for this CLI session (`src/desktop-wake.mjs`).
+    /// The hidden process that ASB started for this CLI session.
     fn owned_wake(&self, cli_session_id: &str) -> Option<u32>;
     /// Keeps that process until the delivery.
     fn hold_wake(&self, cli_session_id: &str);

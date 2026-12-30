@@ -1,4 +1,4 @@
-//! `test/machine-peers.test.mjs` without the requests over TLS, which are in `http_client.rs`: the export, its check, the merge with the marks, and
+//! The members, without the requests over TLS, which are in `http_client.rs`: the export, its check, the merge with the marks, and
 //! the poller.
 
 use asb_core::activity::messages::Machine;

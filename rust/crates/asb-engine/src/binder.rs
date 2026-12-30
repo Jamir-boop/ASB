@@ -1,5 +1,4 @@
-//! The binder of this engine: the reads behind `targets`, and the wake of a closed Claude Desktop session on a send (`boundIo`, `bindOrWake`, and
-//! `defaultBinder` of `src/switchboard.mjs`).
+//! The binder of this engine: the reads behind `targets`, and the wake of a closed Claude Desktop session on a send.
 
 use std::fs;
 use std::io;

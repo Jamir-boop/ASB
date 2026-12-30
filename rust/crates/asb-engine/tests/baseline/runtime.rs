@@ -1,4 +1,4 @@
-//! No baseline test: a program goes on when the system gives no more threads.
+//! A program goes on when the system gives no more threads.
 
 #![cfg(target_os = "linux")]
 

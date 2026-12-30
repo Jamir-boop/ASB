@@ -1,4 +1,4 @@
-//! `test/machine-relay-api.test.mjs` without the start of the relay (`supervisor.rs`), and the wake of `test/desktop-wake.test.mjs` with a made-up binder.
+//! The relay without its start (`supervisor.rs`), and the wake of a closed session with a made-up binder.
 //! The tests with the loopback routes are in the part of the server.
 
 use std::sync::atomic::AtomicUsize;
@@ -781,7 +781,6 @@ fn send_exact_saves_its_attempt_before_the_deliver_deletes_it_on_not_sent_and_re
     });
 }
 
-/// Baseline bug kept (`src/machine-relay.mjs:630`, `:651`).
 #[test]
 fn two_equal_sends_at_the_same_time_both_go_out_and_a_not_sent_result_frees_the_message_id_of_both() {
     run(async {
@@ -1314,7 +1313,7 @@ fn a_send_to_an_on_demand_row_tries_once_more_after_1_s_on_binding_expired_only_
     });
 }
 
-// The relay halves of `test/desktop-wake.test.mjs`: the engine of the member wakes the session in the bind, and its relay writes once.
+// The engine of the member wakes the session in the bind, and its relay writes once.
 #[test]
 fn open_session_and_a_send_to_a_member_whose_wake_is_too_slow_for_the_first_write_deliver_the_text_once() {
     run(async {

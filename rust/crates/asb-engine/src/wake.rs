@@ -1,4 +1,4 @@
-//! Wakes a closed Claude Desktop Code session on Linux (`src/desktop-wake.mjs`): ASB starts the app's own pinned Claude Code program with no window
+//! Wakes a closed Claude Desktop Code session on Linux: ASB starts the app's own pinned Claude Code program with no window
 //! (`claude --resume <CLI session ID> -p` with stream-json input), so a native SendMessage can start a turn. The owner turns it on with the files
 //! `wake.json` and `wake-key` of ASB.
 //!

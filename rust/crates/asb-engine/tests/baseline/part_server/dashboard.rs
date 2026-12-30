@@ -49,7 +49,6 @@ fn gnome() -> Value {
     palette
 }
 
-/// `asb-server.test.mjs` 283
 #[test]
 fn the_dashboard_reply_has_a_content_tag_and_an_equal_tag_gets_304_with_no_body() {
     run(async {
@@ -117,7 +116,7 @@ fn the_dashboard_reply_has_a_content_tag_and_an_equal_tag_gets_304_with_no_body(
     });
 }
 
-/// `asb-server.test.mjs` 339 and 436: each change of a cached row, the palette, and a scan.
+/// Each change of a cached row, the palette, and a scan.
 #[test]
 fn each_action_on_a_cached_row_gives_a_new_reply_and_only_some_need_a_new_scan() {
     run(async {
@@ -162,7 +161,6 @@ fn each_action_on_a_cached_row_gives_a_new_reply_and_only_some_need_a_new_scan()
     });
 }
 
-/// `asb-server.test.mjs` 390
 #[test]
 fn the_list_goes_as_one_gzip_member_to_a_client_that_asks() {
     run(async {
@@ -192,7 +190,7 @@ fn the_list_goes_as_one_gzip_member_to_a_client_that_asks() {
     });
 }
 
-/// `asb-server.test.mjs` 424 and `local-clients-contract.test.mjs` 65: the caller of the server changes a row, and tells the server.
+/// The caller of the server changes a row, and tells the server.
 #[test]
 fn a_change_in_place_from_outside_gives_a_new_reply_and_an_event_with_a_new_panel_tag() {
     run(async {
@@ -218,7 +216,6 @@ fn a_change_in_place_from_outside_gives_a_new_reply_and_an_event_with_a_new_pane
     });
 }
 
-/// `switchboard.test.mjs` 758 and `asb-runtime.test.mjs` 162
 #[test]
 fn only_requests_of_this_pc_read_and_no_web_page_has_a_route() {
     run(async {
@@ -306,7 +303,6 @@ async fn with_saved_list(saved: Value) -> Engine {
         .await
 }
 
-/// `dashboard-saved-list.test.mjs` 254, 282, and 363
 #[test]
 fn a_new_engine_answers_stale_1_at_once_with_a_tag_of_its_own_until_the_first_scan_ends() {
     run(async {
@@ -345,7 +341,6 @@ fn a_new_engine_answers_stale_1_at_once_with_a_tag_of_its_own_until_the_first_sc
     });
 }
 
-/// `phone-messages.test.mjs` 777
 #[test]
 fn the_phone_lists_leave_out_only_unused_fields_and_the_archived_rows() {
     const OMITTED: [&str; 17] = [
@@ -422,7 +417,7 @@ fn approval() -> Value {
     json!({ "kind": "tool", "title": "Allow?", "display": [{ "label": "Command", "text": "echo synthetic", "mono": true }], "note": true })
 }
 
-/// `phone-files.test.mjs` 663: the rows by the rights of the device, and with the message text off.
+/// The rows by the rights of the device, and with the message text off.
 #[test]
 fn the_rights_of_a_device_decide_which_cards_its_rows_have() {
     run(async {
@@ -483,7 +478,6 @@ fn the_rights_of_a_device_decide_which_cards_its_rows_have() {
     });
 }
 
-/// `claude-questions.test.mjs` 215, `phone-approvals.test.mjs` 775, and `question-text.test.mjs` 175
 #[test]
 fn only_the_list_with_text_has_the_open_requests_and_the_question_text() {
     run(async {
@@ -527,7 +521,6 @@ fn only_the_list_with_text_has_the_open_requests_and_the_question_text() {
     });
 }
 
-/// `asb-palette.test.mjs`
 #[test]
 fn the_palette_route_needs_the_token_the_origin_and_exactly_a_palette() {
     run(async {
@@ -634,7 +627,6 @@ fn a_palette_is_saved_in_lower_case_for_its_owner_only_and_a_new_engine_reads_it
     });
 }
 
-/// `local-clients-contract.test.mjs` 52, the half of the routes, with the other routes of RTC-010.
 #[test]
 fn local_clients_read_the_dashboard_activity_reports_inbox_summary_and_panel_without_credentials() {
     run(async {

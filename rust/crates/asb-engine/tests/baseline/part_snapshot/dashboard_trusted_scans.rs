@@ -1,5 +1,5 @@
-//! `dashboard-trusted-scans.test.mjs` through the snapshot, with the readers of the engine and real session files. The readers alone are in
-//! `part_rows/trusted_scans.rs`. The baseline counts the reads of files; here an edit that no watch reported proves that a scan did not read its file.
+//! Scans that trust the watchers, through the snapshot, with the readers of the engine and real session files. The readers alone are in
+//! `part_rows/trusted_scans.rs`. An edit that no watch reported proves that a scan did not read its file.
 
 use asb_engine::snapshot::SERVICE_SAFETY_SCAN_MS;
 use std::io::Write as _;

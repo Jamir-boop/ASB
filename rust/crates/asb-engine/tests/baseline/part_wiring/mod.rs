@@ -465,7 +465,7 @@ impl Client {
     }
 }
 
-/// drawer.test.mjs 485 and switchboard.test.mjs 1111: exercise the actual opener and marks together.
+/// The actual opener and the marks together.
 #[test]
 fn only_a_successful_open_without_persistent_unread_clears_the_drawer() {
     run(async {

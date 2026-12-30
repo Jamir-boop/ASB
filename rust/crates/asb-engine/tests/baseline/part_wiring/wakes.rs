@@ -1,4 +1,4 @@
-//! A closed session of the Claude app that ASB starts with no window, over the whole switchboard (`desktop-wake.test.mjs`). The `claude` is a small
+//! A closed session of the Claude app that ASB starts with no window, over the whole switchboard. The `claude` is a small
 //! shell script that writes its record, as Claude Code does, and ends with its input. The test ends its turns.
 
 use std::time::Instant;
@@ -217,7 +217,6 @@ fn open_session_wakes_a_closed_local_desktop_row_and_then_gives_its_live_send_na
     });
 }
 
-/// 388
 #[test]
 fn without_the_wake_config_for_another_profile_or_off_linux_a_desktop_row_opens_in_the_app_as_before() {
     run(async {
@@ -252,7 +251,6 @@ fn without_the_wake_config_for_another_profile_or_off_linux_a_desktop_row_opens_
     });
 }
 
-/// 525
 #[test]
 fn a_board_send_to_a_closed_desktop_row_wakes_it_once_and_sends_and_a_bind_in_the_grace_holds_the_process() {
     run(async {
@@ -286,7 +284,6 @@ fn a_board_send_to_a_closed_desktop_row_wakes_it_once_and_sends_and_a_bind_in_th
     });
 }
 
-/// 564
 #[test]
 fn a_bridge_resolve_bound_for_a_closed_desktop_row_wakes_it_and_binds_the_hidden_process() {
     run(async {
@@ -309,7 +306,6 @@ fn a_bridge_resolve_bound_for_a_closed_desktop_row_wakes_it_and_binds_the_hidden
     });
 }
 
-/// 590
 #[test]
 fn a_member_send_to_a_closed_desktop_row_wakes_it_and_sends() {
     run(async {
@@ -332,7 +328,6 @@ fn a_member_send_to_a_closed_desktop_row_wakes_it_and_sends() {
     });
 }
 
-/// 604
 #[test]
 fn a_second_send_during_the_wake_starts_no_second_process() {
     run(async {
@@ -354,7 +349,6 @@ fn a_second_send_during_the_wake_starts_no_second_process() {
     });
 }
 
-/// 619
 #[test]
 fn a_send_waits_while_the_hidden_process_stops_then_wakes_it_again_inside_the_budget() {
     run(async {
@@ -380,7 +374,6 @@ fn a_send_waits_while_the_hidden_process_stops_then_wakes_it_again_inside_the_bu
     });
 }
 
-/// 640
 #[test]
 fn a_send_refuses_with_one_clear_text_when_the_budget_ends_and_when_the_process_stops_before_it_takes_the_message() {
     run(async {
@@ -406,7 +399,6 @@ fn a_send_refuses_with_one_clear_text_when_the_budget_ends_and_when_the_process_
     });
 }
 
-/// 666
 #[test]
 fn at_the_wake_limit_a_send_gets_the_limit_text_at_once_and_starts_nothing() {
     run(async {
@@ -510,7 +502,6 @@ async fn deliver(peer: &StandIn, row: &Value, text: &str, remaining_ms: i64) -> 
     body
 }
 
-/// 765
 #[test]
 fn another_machine_resolves_a_closed_desktop_row_that_asb_can_wake_as_ready_and_its_deliver_wakes_it_once() {
     run(async {
@@ -542,7 +533,6 @@ fn another_machine_resolves_a_closed_desktop_row_that_asb_can_wake_as_ready_and_
     });
 }
 
-/// 793
 #[test]
 fn a_member_deliver_with_too_little_time_for_the_wake_is_not_sent_binding_expired_never_unknown() {
     run(async {
@@ -565,7 +555,6 @@ fn a_member_deliver_with_too_little_time_for_the_wake_is_not_sent_binding_expire
     });
 }
 
-/// 815
 #[test]
 fn without_the_wake_config_another_machine_gets_not_live_from_the_resolve_and_the_deliver() {
     run(async {
@@ -646,7 +635,6 @@ impl Sender {
 
 const WRITTEN: fn() -> (u16, Value) = || (200, json!({ "ok": true, "outcome": "socket-written" }));
 
-/// 869
 #[test]
 fn open_session_on_another_machine_gives_a_wake_ready_desktop_row_one_proxy_row_and_a_send_to_it_wakes_it_once() {
     run(async {
@@ -686,7 +674,6 @@ fn open_session_on_another_machine_gives_a_wake_ready_desktop_row_one_proxy_row_
     });
 }
 
-/// 907
 #[test]
 fn open_session_on_another_machine_keeps_open_it_on_for_a_row_that_cannot_wake_and_for_an_older_member() {
     run(async {

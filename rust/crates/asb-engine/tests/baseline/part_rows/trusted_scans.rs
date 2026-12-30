@@ -1,5 +1,5 @@
-//! Scans that trust the watchers (`dashboard-trusted-scans.test.mjs`), and what one engine keeps between its scans (`asb-data-performance.test.mjs`,
-//! `reader-positions.test.mjs`). The baseline counts the file reads; here an edit that no watcher reported proves that a scan did not read its file.
+//! Scans that trust the watchers, and what one engine keeps between its scans.
+//! An edit that no watcher reported proves that a scan did not read its file.
 
 use asb_core::positions::{PositionOptions, ReaderPositions, reader_sections};
 use asb_engine::load::{SourceCheck, SourceHint};

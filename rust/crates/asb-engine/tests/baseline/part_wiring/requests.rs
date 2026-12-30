@@ -1,4 +1,4 @@
-//! The open requests of the agents with the scans of the whole switchboard (`claude-questions.test.mjs` and `phone-approvals.test.mjs`).
+//! The open requests of the agents with the scans of the whole switchboard.
 
 use std::sync::Mutex;
 
@@ -107,7 +107,6 @@ fn question_wait() -> Value {
     json!({ "status": "waiting", "waitingFor": "input needed" })
 }
 
-/// `claude-questions.test.mjs` 742
 #[test]
 fn antigravity_approval_records_stay_hidden_until_on_screen_show_waiting_on_the_row_and_route_decisions() {
     const COMMAND: &str = "Requesting permission for:\n   touch a.txt\nRun this command?\n> 1. Yes, run command\n  \
@@ -181,7 +180,6 @@ fn antigravity_approval_records_stay_hidden_until_on_screen_show_waiting_on_the_
     });
 }
 
-/// `phone-approvals.test.mjs` 826
 #[test]
 fn the_raw_registry_wait_not_the_row_state_with_its_grace_keeps_a_claude_approval_open() {
     run(async {
@@ -208,7 +206,6 @@ fn the_raw_registry_wait_not_the_row_state_with_its_grace_keeps_a_claude_approva
     });
 }
 
-/// `phone-approvals.test.mjs` 927
 #[test]
 fn an_approval_that_the_owner_answers_on_the_pc_during_a_question_wait_closes_by_the_socket_rule() {
     run(async {
@@ -246,7 +243,6 @@ fn an_approval_that_the_owner_answers_on_the_pc_during_a_question_wait_closes_by
     });
 }
 
-/// `phone-approvals.test.mjs` 958
 #[test]
 fn with_no_abort_and_no_next_poll_an_approval_in_a_question_wait_closes_60_s_after_its_last_poll() {
     run(async {
@@ -279,7 +275,7 @@ fn with_no_abort_and_no_next_poll_an_approval_in_a_question_wait_closes_60_s_aft
     });
 }
 
-/// `phone-approvals.test.mjs` 1144: answering uses the cached row without forcing a scan; a scan closes ended waits.
+/// Answering uses the cached row without forcing a scan; a scan closes ended waits.
 #[test]
 fn an_approval_and_a_question_answer_keep_the_cached_row_until_a_scan_closes_ended_waits() {
     run(async {
@@ -331,7 +327,7 @@ fn an_approval_and_a_question_answer_keep_the_cached_row_until_a_scan_closes_end
     });
 }
 
-/// `phone-approvals.test.mjs` 848: the state of the row. The routes have their tests in `part_server`.
+/// The routes have their tests in `part_server`.
 #[test]
 fn a_session_with_a_question_and_an_approval_keeps_both_and_asks_for_action_after_the_grace_of_the_approval() {
     run(async {
@@ -357,7 +353,6 @@ fn a_session_with_a_question_and_an_approval_keeps_both_and_asks_for_action_afte
     });
 }
 
-/// `phone-approvals.test.mjs` 790 and `claude-questions.test.mjs` 700
 #[test]
 fn an_opencode_request_stays_open_while_its_bridge_counts_it_and_closes_when_it_does_not() {
     const ID: &str = "ses_synthetic";
@@ -398,7 +393,7 @@ fn an_opencode_request_stays_open_while_its_bridge_counts_it_and_closes_when_it_
     });
 }
 
-/// `claude-questions.test.mjs` 604: the scans. The answer in the terminal has its test in `part_server/answers.rs`.
+/// The answer in the terminal has its test in `part_server/answers.rs`.
 #[test]
 fn an_antigravity_question_closes_when_its_session_works_again_or_its_screen_shows_an_interrupt() {
     run(async {
@@ -466,7 +461,6 @@ fn hook_record(state: &str, at_ms: i64) -> AgyRecord {
     hook_record_of("key-mcode", state, at_ms, json!({}))
 }
 
-/// `phone-approvals.test.mjs` 1341
 #[test]
 fn an_mcode_question_closes_with_no_pending_row_and_an_approval_at_the_next_hook_event_of_its_session() {
     run(async {
@@ -505,7 +499,6 @@ fn an_mcode_question_closes_with_no_pending_row_and_an_approval_at_the_next_hook
     });
 }
 
-/// `phone-approvals.test.mjs` 1377
 #[test]
 fn an_mcode_approval_of_an_interrupted_turn_closes_when_its_row_is_idle_later_than_the_request() {
     run(async {
@@ -528,7 +521,7 @@ fn an_mcode_approval_of_an_interrupted_turn_closes_when_its_row_is_idle_later_th
     });
 }
 
-/// `phone-approvals.test.mjs` 541. That the row is the one of a wait of the Bridge has its test in `part_rows/stores.rs`.
+/// That the row is the one of a wait of the Bridge has its test in `part_rows/stores.rs`.
 #[test]
 fn a_codex_approval_that_a_phone_holds_shows_on_the_row_and_plays_the_input_sound_one_time() {
     run(async {
@@ -592,7 +585,6 @@ fn an_open_codex_approval_stays_when_a_scan_cannot_read_codex_and_closes_when_it
     });
 }
 
-/// `claude-questions.test.mjs` 260
 #[test]
 fn with_no_client_the_engine_closes_a_question_that_the_pc_answered() {
     run(async {
@@ -628,7 +620,6 @@ fn with_no_client_the_engine_closes_a_question_that_the_pc_answered() {
     });
 }
 
-/// `claude-questions.test.mjs` 283
 #[test]
 fn a_question_that_waits_for_more_than_six_hours_closes_its_request() {
     run(async {
@@ -650,7 +641,7 @@ fn a_question_that_waits_for_more_than_six_hours_closes_its_request() {
     });
 }
 
-/// `phone-approvals.test.mjs` 502: Codex and all other providers open approvals without requiring a phone seen in the last 60 s.
+/// Codex and all other providers open approvals without requiring a phone seen in the last 60 s.
 #[test]
 fn codex_approvals_open_without_requiring_a_phone_seen_in_the_last_60_s() {
     run(async {
@@ -683,7 +674,6 @@ fn codex_approvals_open_without_requiring_a_phone_seen_in_the_last_60_s() {
     });
 }
 
-/// `phone-approvals.test.mjs` 521
 #[test]
 fn the_first_scan_closes_the_codex_waits_with_no_row_of_this_machine_and_plans_at_most_one_more() {
     run(async {
@@ -719,7 +709,7 @@ fn the_first_scan_closes_the_codex_waits_with_no_row_of_this_machine_and_plans_a
     });
 }
 
-/// `phone-approvals.test.mjs` 1396: approvals keep optional `allowLabel` and `allowAlwaysLabel` for all providers.
+/// Approvals keep optional `allowLabel` and `allowAlwaysLabel` for all providers.
 #[test]
 fn approvals_keep_allow_label_and_allow_always_label_on_the_row_with_text_for_all_providers() {
     run(async {

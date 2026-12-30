@@ -1,4 +1,4 @@
-//! `test/switchboard.test.mjs`: the scans of the sources. The opens, the pending marks, and the server are in later parts.
+//! The scans of the sources. The opens, the pending marks, and the server are in later parts.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 

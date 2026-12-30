@@ -1,4 +1,4 @@
-//! The Messages window (`createActivityMessages` of `src/activity-messages.mjs`): the reports, threads, and member replies, with their caches. The reads of
+//! The Messages window: the reports, threads, and member replies, with their caches. The reads of
 //! files and databases and the merge run on a blocking thread. A read goes on when its request goes away.
 
 use std::cell::RefCell;

@@ -1,4 +1,4 @@
-//! The messages between the machines of a group: `phone-members.test.mjs`.
+//! The messages between the machines of a group.
 
 use asb_engine::group::{MemberMessage, PeerDevice};
 
@@ -44,7 +44,6 @@ fn error(text: &str) -> Value {
     json!({ "error": text })
 }
 
-/// `phone-members.test.mjs` 558
 #[test]
 fn the_member_message_route_takes_a_local_row_only() {
     run(async {
@@ -55,7 +54,6 @@ fn the_member_message_route_takes_a_local_row_only() {
     });
 }
 
-/// `phone-members.test.mjs` 571
 #[test]
 fn the_member_composer_runs_the_checks_with_its_own_switch_inbox_relay_and_once_list() {
     run(async {
@@ -108,7 +106,6 @@ fn the_member_composer_runs_the_checks_with_its_own_switch_inbox_relay_and_once_
     });
 }
 
-/// `phone-members.test.mjs` 615
 #[test]
 fn the_home_maps_a_member_message_reply() {
     run(async {

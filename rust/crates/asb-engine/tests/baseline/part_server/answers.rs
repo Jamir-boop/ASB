@@ -1,5 +1,4 @@
-//! The answers to questions and approvals: `claude-questions.test.mjs`, `phone-approvals.test.mjs`, `next-step-answer.test.mjs`, `phone-members.test.mjs`,
-//! and `question-text.test.mjs`. The scans that close a request have their tests with the readers.
+//! The answers to questions and approvals. The scans that close a request have their tests with the readers.
 
 use asb_core::js::Lossless;
 use asb_core::local_http::DEFAULT_BODY_LIMIT;
@@ -87,7 +86,6 @@ fn done() -> (u16, Value) {
     (200, json!({ "answered": true }))
 }
 
-/// `claude-questions.test.mjs` 443
 #[test]
 fn the_answer_route_checks_the_answer_against_the_stored_questions_and_builds_the_claude_answers() {
     run(async {
@@ -185,7 +183,6 @@ fn the_answer_route_checks_the_answer_against_the_stored_questions_and_builds_th
     });
 }
 
-/// `phone-approvals.test.mjs` 719
 #[test]
 fn the_answer_route_checks_a_decision_against_the_open_approval_of_its_row() {
     run(async {
@@ -236,7 +233,6 @@ fn the_answer_route_checks_a_decision_against_the_open_approval_of_its_row() {
     });
 }
 
-/// `phone-approvals.test.mjs` 759
 #[test]
 fn on_windows_a_question_answer_and_an_approval_go_only_to_the_hook_wait_never_to_the_relay() {
     run(async {
@@ -254,7 +250,6 @@ fn on_windows_a_question_answer_and_an_approval_go_only_to_the_hook_wait_never_t
     });
 }
 
-/// `phone-approvals.test.mjs` 848
 #[test]
 fn a_session_with_a_question_and_an_approval_takes_each_answer_by_its_own_id() {
     run(async {
@@ -275,7 +270,6 @@ fn a_session_with_a_question_and_an_approval_takes_each_answer_by_its_own_id() {
     });
 }
 
-/// `phone-approvals.test.mjs` 625
 #[test]
 fn a_request_of_each_provider_and_kind_gives_the_same_row_field_and_takes_the_same_answer_body() {
     run(async {
@@ -321,7 +315,7 @@ fn a_request_of_each_provider_and_kind_gives_the_same_row_field_and_takes_the_sa
     });
 }
 
-/// `phone-approvals.test.mjs` 1144: neither approval nor question answers force a fresh scan.
+/// Neither approval nor question answers force a fresh scan.
 #[test]
 fn an_approval_and_a_question_answer_keep_the_cached_row() {
     run(async {
@@ -336,7 +330,6 @@ fn an_approval_and_a_question_answer_keep_the_cached_row() {
     });
 }
 
-/// `phone-approvals.test.mjs` 451
 #[test]
 fn codex_questions_reject_forbidden_other_text_and_return_separate_answer_items() {
     run(async {
@@ -354,7 +347,6 @@ fn codex_questions_reject_forbidden_other_text_and_return_separate_answer_items(
     });
 }
 
-/// `claude-questions.test.mjs` 604 and 742
 #[test]
 fn an_agy_answer_goes_into_its_terminal_before_the_request_closes() {
     run(async {
@@ -403,7 +395,6 @@ fn an_agy_answer_goes_into_its_terminal_before_the_request_closes() {
     });
 }
 
-/// `phone-approvals.test.mjs` 1414
 #[test]
 fn an_mcode_answer_goes_to_the_kitty_keys_and_an_unknown_outcome_closes_the_request() {
     run(async {
@@ -433,7 +424,7 @@ fn an_mcode_answer_goes_to_the_kitty_keys_and_an_unknown_outcome_closes_the_requ
     });
 }
 
-/// `question-text.test.mjs` 175: ASB only shows this question, so there is no request.
+/// ASB only shows this question, so there is no request.
 #[test]
 fn the_answer_route_refuses_a_read_only_question() {
     run(async {
@@ -445,7 +436,6 @@ fn the_answer_route_refuses_a_read_only_question() {
     });
 }
 
-/// `next-step-answer.test.mjs` 231
 #[test]
 fn the_answer_route_runs_the_contract_replies_and_sends_one_frame_with_the_exact_text() {
     run(async {
@@ -490,7 +480,6 @@ fn the_answer_route_runs_the_contract_replies_and_sends_one_frame_with_the_exact
     });
 }
 
-/// `next-step-answer.test.mjs` 281 and 312
 #[test]
 fn two_concurrent_answers_give_one_relay_call_and_the_mark_goes_away_only_on_not_sent() {
     run(async {
@@ -534,7 +523,6 @@ fn two_concurrent_answers_give_one_relay_call_and_the_mark_goes_away_only_on_not
     });
 }
 
-/// `next-step-answer.test.mjs` 173 and 206, the answers
 #[test]
 fn a_hook_request_or_a_real_question_holds_the_next_step_answer() {
     run(async {
@@ -554,7 +542,6 @@ fn a_hook_request_or_a_real_question_holds_the_next_step_answer() {
     });
 }
 
-/// `next-step-answer.test.mjs` 463
 #[test]
 fn a_member_answer_runs_the_members_own_checks_its_switch_its_inbox_its_relay_and_its_in_flight_list() {
     run(async {
@@ -583,7 +570,6 @@ fn a_member_answer_runs_the_members_own_checks_its_switch_its_inbox_its_relay_an
     });
 }
 
-/// `phone-members.test.mjs` 467
 #[test]
 fn a_board_caller_sees_and_answers_local_and_member_requests_with_phone_switches_off_while_a_phone_keeps_the_switches()
 {
@@ -638,7 +624,6 @@ fn a_board_caller_sees_and_answers_local_and_member_requests_with_phone_switches
     });
 }
 
-/// `phone-files.test.mjs` 663, without the lists of the phones
 #[test]
 fn device_rights_govern_the_actions_of_a_phone() {
     run(async {
@@ -696,7 +681,6 @@ fn a_refused_wake_holds_only_the_pending_answer_and_only_a_message_shows_the_rea
     });
 }
 
-/// phone-members.test.mjs 241
 #[test]
 fn a_member_next_step_identifies_the_device_or_loopback() {
     run(async {

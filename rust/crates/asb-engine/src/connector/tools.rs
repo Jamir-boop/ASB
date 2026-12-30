@@ -1,4 +1,4 @@
-//! The six tools and the board summary (`scripts/asb-connector.mjs`).
+//! The six tools and the board summary.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

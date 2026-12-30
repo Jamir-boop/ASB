@@ -58,7 +58,6 @@ fn windows(store: &Store, power_shell: fn(&str) -> Result<(), &'static str>) -> 
     (GatewayOptions { platform: Platform::Windows, env, run: Arc::new(run), ..store.options() }, runs)
 }
 
-/// `test/asb-windows.test.mjs` 40
 #[test]
 fn on_windows_the_certificate_comes_from_powershell_with_the_folder_and_passphrase_in_the_environment_only() {
     local(async {
@@ -91,7 +90,6 @@ fn on_windows_the_certificate_comes_from_powershell_with_the_folder_and_passphra
     });
 }
 
-/// `test/asb-windows.test.mjs` 72
 #[test]
 fn a_failed_windows_certificate_leaves_no_partial_files_and_no_identity() {
     local(async {
@@ -114,7 +112,6 @@ fn a_failed_windows_certificate_leaves_no_partial_files_and_no_identity() {
     });
 }
 
-/// `test/platform-paths.test.mjs` 173
 #[test]
 fn the_windows_certificate_script_takes_the_folder_and_passphrase_only_from_the_environment() {
     assert_eq!(tls_files(Platform::Linux), ["key.pem", "cert.pem"]);
@@ -136,7 +133,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// The values come from 1.26.0. `test/asb-windows.test.mjs` 90 and `test/session-references.test.mjs` 220.
+/// The values come from 1.26.0.
 #[test]
 fn the_keys_of_the_identity_follow_the_secret_and_the_configured_folders_and_hold_no_secret_or_path() {
     let key = reader_positions_key(b"passphrase").unwrap();
@@ -164,7 +161,7 @@ fn the_keys_of_the_identity_follow_the_secret_and_the_configured_folders_and_hol
     assert_eq!(tag(&secret, claude, "/a", ""), tag(&secret, claude, "/a", &projects));
 }
 
-/// `test/session-references.test.mjs` 249. The files are there, so nothing makes a certificate.
+/// The files are there, so nothing makes a certificate.
 #[test]
 fn the_gateway_keys_scope_tags_with_the_identity_secret_it_already_loads_on_linux_and_windows() {
     local(async {
@@ -190,7 +187,6 @@ fn the_gateway_keys_scope_tags_with_the_identity_secret_it_already_loads_on_linu
     });
 }
 
-/// `test/asb-win32-files.test.mjs` 75
 /// Unix only: runs `openssl`.
 #[cfg(unix)]
 #[test]

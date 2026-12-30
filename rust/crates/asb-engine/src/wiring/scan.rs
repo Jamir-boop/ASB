@@ -1,4 +1,4 @@
-//! One scan of the engine (`loadDashboard` of the server options in `src/switchboard.mjs`): the rows of the readers, their references, what each row can do
+//! One scan of the engine: the rows of the readers, their references, what each row can do
 //! now, the rows of the group, the marks, and the requests that the PC answered. The order of the steps is part of the result.
 
 use std::collections::{HashMap, HashSet};

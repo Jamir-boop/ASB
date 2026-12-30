@@ -1,5 +1,5 @@
-//! The order of the steps of one load of the board (`src/switchboard.mjs:2035` to `2071`): the marks, the phone requests, the sounds, the board sync, and the
-//! quiet sounds. Part 2C has the load itself.
+//! The order of the steps of one load of the board: the marks, the phone requests, the sounds, the board sync, and the
+//! quiet sounds.
 
 use std::collections::HashSet;
 

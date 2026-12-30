@@ -1,4 +1,4 @@
-//! The tracker half of tests of `test/claude-data.test.mjs` and `test/claude-remote-data.test.mjs`: turns that a task notification starts, wrap-up
+//! What the tracker does with the turns of Claude: turns that a task notification starts, wrap-up
 //! questions, and cloud sessions.
 
 use asb_engine::sounds::{InputChange, SoundWatcher};

@@ -1,4 +1,4 @@
-//! `test/switchboard.test.mjs`: the rows. The reader tests are in `asb-core`; the pending marks, the server, and the opens are in later parts.
+//! The rows of the board. The reader tests are in `asb-core`; the pending marks, the server, and the opens are in later parts.
 
 use asb_core::claude::rows::normalize_claude_desktop_code_session;
 use asb_core::codex::rows::is_switchboard_root;

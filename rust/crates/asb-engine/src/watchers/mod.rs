@@ -1,5 +1,5 @@
-//! The watched folders of the board: which folders have a watch now, what a change of a folder does to them, and what a scan can trust
-//! (the watch part of `src/dashboard-snapshot.mjs`). `SystemWatch` is `fs.watch` of Node.js on this system.
+//! The watched folders of the board: which folders have a watch now, what a change of a folder does to them, and what a scan can trust.
+//! `SystemWatch` is the watch of this system.
 
 use std::any::Any;
 use std::cell::RefCell;

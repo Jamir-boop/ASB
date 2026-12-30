@@ -1,4 +1,4 @@
-//! The phone gateway: the tests of `test/phone-gateway.test.mjs` and the gateway half of other baseline tests, with a made-up loopback server and a
+//! The phone gateway, with a made-up loopback server and a
 //! made-up machine group.
 
 use std::cell::{Cell, RefCell};

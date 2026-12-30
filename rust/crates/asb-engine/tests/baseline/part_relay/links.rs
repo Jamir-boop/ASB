@@ -1,4 +1,4 @@
-//! The relay and the update between machines on `127.0.0.1`, with the real group, gateway, and TLS (`test/machine-link.test.mjs`).
+//! The relay and the update between machines on `127.0.0.1`, with the real group, gateway, and TLS.
 
 use asb_core::machine_group::AsbVersion;
 use asb_engine::board::Board;

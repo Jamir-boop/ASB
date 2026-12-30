@@ -9,7 +9,6 @@ const BACKUP: &str = "/api/usage/backup";
 const BACKUP_SETTINGS: &str = "/api/usage/backup/settings";
 const BACKUP_NOW: &str = "/api/usage/backup/now";
 
-/// `asb-server.test.mjs` 68
 #[test]
 fn an_activity_report_has_a_tag_that_its_time_does_not_change() {
     run(async {
@@ -72,7 +71,6 @@ impl Engine {
     }
 }
 
-/// `activity-messages.test.mjs` 352
 #[test]
 fn the_activity_routes_check_the_period_the_seats_and_the_text_query() {
     run(async {
@@ -147,7 +145,6 @@ fn the_activity_routes_check_the_period_the_seats_and_the_text_query() {
     });
 }
 
-/// `activity-messages.test.mjs` 736, 753, and 769
 #[test]
 fn a_thread_takes_one_status_a_limit_and_a_span_of_all_messages() {
     run(async {
@@ -212,7 +209,6 @@ async fn needs_the_token(engine: &Engine, routes: &[(&str, &str, &str, &str)]) {
     assert_eq!(engine.calls(), NONE);
 }
 
-/// `usage-ledger-routes.test.mjs`, without the ledger
 #[test]
 fn the_usage_export_and_import_need_the_token_and_show_only_known_errors() {
     run(async {
@@ -249,7 +245,6 @@ fn the_usage_export_and_import_need_the_token_and_show_only_known_errors() {
     });
 }
 
-/// `usage-backup-routes.test.mjs`, without the files
 #[test]
 fn the_backup_routes_need_the_token_and_show_only_known_errors() {
     run(async {
