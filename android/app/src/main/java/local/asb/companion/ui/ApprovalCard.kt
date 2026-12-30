@@ -7,7 +7,7 @@ import local.asb.companion.net.AnswerReply
 import local.asb.companion.net.Decision
 import local.asb.companion.net.REPLACED_REQUEST
 
-/** The engine limit of the deny note, in UTF-16 units (String.length), as the engine counts. */
+/** The engine limit of the deny note, in UTF-16 units, as the engine counts. */
 const val NOTE_LIMIT = 500
 
 fun noteLabel(approval: PhoneApproval): String = "Note for the agent (sent with ${approvalLabels(approval).deny})"

@@ -317,7 +317,7 @@ data class UsageRow(val key: String, val value: Double, val share: Double, val s
     val noData: Boolean = false)
 
 /**
- * One row per machine that is on, with its app segments. As usage_row_value: an offline machine of [reply] with no tokens whose
+ * One row per machine that is on, with its app segments. An offline machine of [reply] with no tokens whose
  * last report is before the first bucket has [UsageRow.noData]; in Cost, a machine whose tokens all have no price is unpriced.
  */
 fun machineRows(totals: UsageTotals, metric: Metric, reply: ActivityUsage? = null): List<UsageRow> {
@@ -589,5 +589,5 @@ fun modelRows(totals: UsageTotals, metric: Metric): List<ModelRow> {
         .sortedWith(compareByDescending<ModelRow> { priced(it) }.thenByDescending { it.value(metric) })
 }
 
-/** A Cost row whose tokens all have no price (port of the `Unpriced` case of usage_row_value). */
+/** A Cost row whose tokens all have no price. */
 private fun Amount.allUnpriced(metric: Metric) = metric == Metric.COST && unpricedTokens > 0 && !priced

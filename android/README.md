@@ -1,6 +1,6 @@
 # ASB Android companion
 
-Phase 7 provides the live session list, desktop filters, the session
+The app provides the live session list, the desktop filters, chat, the session
 inspector, and Open on PC through the ASB phone gateway. Select **Scan QR
 code** in the app to scan the pairing QR code. The phone camera or any QR
 scanner app also works: the `asb://pair` link opens ASB on the Check the PC
@@ -59,7 +59,7 @@ Android keeps a posted notification and can give it to notification history, to
 apps with notification access, and to a paired watch.
 **Check now** also shows these notifications while the app is open. An automatic
 check while the app is open does not save the baseline. Unpair removes the
-saved pairing and the app's notifications. Phone acceptance for Phase 7 is pending.
+saved pairing and the app's notifications.
 
 A background read (the live service or the check) cancels a session alert when
 the row no longer needs input. Android keeps about 50 notifications for one app and
@@ -218,9 +218,9 @@ group, with the same token and the pinned certificate of that engine. While it
 uses another engine, it checks the paired PC in the background once a minute and
 goes back to it when it answers again, also while a chat or Usage is open. The list
 does not wait for this check. An action goes only to the engine that showed the list.
-Cards of sessions on another machine and CLI sessions are view only: they show
-the machine name or `CLI` before the age, and a tap says where the session
-runs. Settings > Connection lists the machines with Online or Offline and marks
+Cards of sessions on another machine and of CLI sessions show the machine name or
+`CLI` before the age. A tap opens the chat when the row offers it, else the
+inspector. Settings > Connection lists the machines with Online or Offline and marks
 the one in use.
 
 ## Usage and chat
@@ -241,8 +241,9 @@ The agent-to-agent **Messages** window is available on the PC board only.
 
 Tap a session card to open its chat if message text is on (`sendText: true`)
 and the row offers chat (`chat: true`, or a local Claude Desktop Code row on an
-older PC). With message text on, tap a live Antigravity CLI card with
-`canMessage: true` and no chat to send a message. In that case the screen makes no
+older PC). A PC that does not read the chat of an Antigravity CLI session
+sends no `chat: true` for its row. With message text on, a tap on such a live card with
+`canMessage: true` lets you send a message. In that case the screen makes no
 `/chat` request and shows `Chat history is not read for Antigravity CLI sessions.
 Messages are typed into the session on the PC.` For readable rows, the chat screen
 loads `/phone/v1/threads/<id>/chat` (30 turns, with `tools=1` when `hello` sets
@@ -266,9 +267,9 @@ when present, and a 1 dp divider at the bottom. For local rows the PC can open,
 the `Open on PC` icon button (a monitor outline) shows the result in the chat. Touch and hold the
 button or hover over it to show its label. TalkBack reads the top bar before
 the messages.
-Each turn uses 12 dp side insets, with no bubble: a label (`You`, `You, from the
-phone`, `Peer · <name>`, or the session's app: `Claude`, `Codex`, `OpenCode`,
-`Antigravity`, or `Assistant`) and the text as Markdown (headings, bold, italic,
+Each turn uses 12 dp side insets, with no bubble: a label (`You`, also for a
+phone send, `Peer · <name>`, or the session's app: `Claude`, `Codex`, `OpenCode`,
+`Antigravity`, `Pi`, `MiniMax Code`, or `Assistant`) and the text as Markdown (headings, bold, italic,
 strike, inline code and fenced code blocks with an 18 sp line height, lists, task
 items, quotes, rules, and tables as a grid with a bold header, row dividers fainter than the turn divider,
 column alignment, Markdown in cells, and horizontal scroll; an unclosed code block
@@ -315,7 +316,7 @@ You can still edit the draft.
 A question with `kind: "next-step"` (a Claude Desktop Code next-step question) uses
 the question card with its reply labels and Other (up to 4,000 characters), each
 app action as a line `On the PC: <label>`, and the line
-`The agent gets this as a message from your phone. For risky steps it can still ask on the PC.`
+`The agent gets this as your reply. For risky steps it can still ask on the PC.`
 With `live: false` the card shows only the question and its `unavailable` line
 (default `Open the session on the PC to answer.`). A 409 or 429 reply shows the
 PC's `error` text on the card.
@@ -348,7 +349,7 @@ Sending; `Sent.` (or `Sent. The session reads it while it works.` for a
 working row, or `Sent. The session gets it when it is at its prompt.` for a
 send-only Antigravity CLI row). A thin progress bar shows during the send. If the session has a chat, the app reads it again at once and after 2 s.
 
-A local agy session has no chat to read. With Bridge `0.11.4` or later, a reported drop shows
+For a local agy session with Bridge `0.11.4` or later, a reported drop shows
 `Not delivered` above the message field, with the time, reason, and a short preview. The screen
 shows up to five notes for 24 hours, newest last. TalkBack reads each note as one item.
 
@@ -394,17 +395,13 @@ when the PC sends `chat: true` for it. When `canMessage: false`, a local openabl
 on PC` button. A non-openable `not-live` row shows `Read-only on the phone. Open
 this session on <machine> to reply.` or uses `the PC` when the name is unknown.
 `relay` shows `The ASB message relay is not running on the PC.` A turn with `fromPhone: true` shows on the user side as
-`You`, without its first line.
+`You`. Older records have an owner line first, which the app does not show.
 
 The app keeps the message text and its files for each session when you go back or
 turn the phone, until the message is sent. A send goes on when you leave the chat. If it
 fails, the text, the error, and `Retry` show when you open the chat again. The
 app keeps this in memory only. It is gone when the app stops, and when you
 unpair the phone or the PC removes the pairing.
-Under the Messages status bar, a tap on the status list or its `Show meanings`
-button shows what each status means under its word (the PC tooltip sentences); a
-second tap or `Hide meanings` hides them. TalkBack reads the sentence with each
-status, and the button is the one action of the list.
 
 The Usage chart keeps 8 % headroom above the tallest bar on the round axis
 steps. Its x labels are at even steps (24 hours: every 6 hours on the hour; 7
@@ -531,9 +528,10 @@ install`), the phone shows an approval card. The card shows the title
 (`Allow <tool>?`, or `Approve this plan?` for a plan) and the display lines that
 the PC sends: for a tool the command, file, URL, or query, or for an MCP tool the
 server name and the input key names; for a plan the plan text and `After
-approval: Bypass permissions mode, if this session allows it`. Two buttons: the
+approval: Bypass permissions mode, if this session allows it`. The buttons: the
 outlined deny button (`Deny`, or `Keep planning` for a plan) and the filled allow
-button (`Allow once`, or `Approve plan`). The note field says `Note for the agent
+button (`Allow once`, or `Approve plan`). When the app of the session can save the
+approval, a third button allows always, with the label that the PC sends. The note field says `Note for the agent
 (sent with Deny)` on a tool card and `Note for the agent (sent with Keep
 planning)` on a plan card; the note goes only with a deny. The buttons arm one
 second after the card comes into view. This wait starts again if the chat
@@ -556,11 +554,11 @@ off, the approval card stays read-only (`Approvals are off on the PC.`) and the
 question card stays answerable.
 
 The PC wins: when you answer on the PC, the card closes in place at the next
-phone read with the line `This request is closed.` and both buttons off (at most
+phone read with the line `This request is closed.` and the buttons off (at most
 30 s). `Answered on the PC` shows only when you tap a button after the PC
 answered (the engine then answers 409). If the engine stops during a wait, the
 card shows `Offline` with the buttons off until the phone reaches the PC again,
-then it closes with `This request is closed.`. The alert and the `Waiting` state
+then it closes with `This request is closed.` The alert and the `Waiting` state
 come from the row's attention marks (`notify/Events.kt`), not the card data, so
 the card can be in the row before the app shows Waiting and before it alerts. A
 Claude Code permission dialog can cause an alert only after it stays open 10 s.
@@ -863,8 +861,7 @@ response body is still arriving. Pairing parser tests reject duplicate,
 unknown, incomplete, malformed, and ambiguous fields.
 Endpoint tests use two MockWebServers with one certificate. They cover version
 1 and 2 links, the kind order, the read fallback, the pairing fallback, no second
-send of an action, the network change reset, the hello address update, and the
-saved-host migration.
+send of an action, the network change reset, and the hello address update.
 Session tests check that a network change wakes the offline poll at once,
 retries after 3 seconds, and reads hello after the next good dashboard.
 Retained-flow tests cover ViewModelStore recreation, Back cancellation,

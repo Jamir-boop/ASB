@@ -46,10 +46,10 @@ data class Filter(
 
 data class MenuAction(val label: String, val action: String)
 
-private const val PYTHON_SPACE = """[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]"""
-private val pythonSpace = Regex(PYTHON_SPACE)
+private const val WHITE_SPACE = """[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]"""
+private val whiteSpace = Regex(WHITE_SPACE)
 private val providerPrefix = Regex(
-    "^$PYTHON_SPACE*(cl|claude|cx|codex|oc|opencode|pi|mcode)$PYTHON_SPACE*:$PYTHON_SPACE*(.*)$",
+    "^$WHITE_SPACE*(cl|claude|cx|codex|oc|opencode|pi|mcode)$WHITE_SPACE*:$WHITE_SPACE*(.*)$",
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
 )
 
@@ -75,7 +75,7 @@ fun limitLeft(row: Thread, nowMs: Long = System.currentTimeMillis()): Long {
     return seconds + if (Math.floorMod(reset, 1000L) > Math.floorMod(nowMs, 1000L)) 1 else 0
 }
 
-// Port of clock_interval: a Working time updates each 30 s (the Working sign pulses between the updates).
+// A Working time updates each 30 s (the Working sign pulses between the updates).
 // shortcut: times show whole minutes, but the clock still ticks every 2 s for a countdown under one hour, and a longer countdown
 // can lag up to 60 s; port clock_wait (wake at the next whole minute) if battery or lag matters.
 fun clockInterval(rows: List<Thread>, nowMs: Long = System.currentTimeMillis()): Long = when {
@@ -101,14 +101,14 @@ fun workingSignAlpha(animationsOff: Boolean, step: Int): Float {
 /**
  * The time that a Working duration counts to: while the phone is Offline, the time of the last good dashboard
  * ([lastUpdateMs]), so the duration stays still; else [nowMs]. The PC shows no Working time for the rows of an offline
- * machine: the engine sends them as Unknown with no workingSinceMs (src/machine-peers.mjs).
+ * machine: the engine sends them as Unknown with no workingSinceMs.
  */
 fun workingClockMs(nowMs: Long, offline: Boolean, lastUpdateMs: Long): Long =
     if (offline && lastUpdateMs > 0) minOf(nowMs, lastUpdateMs) else nowMs
 
 /** As the board card_title: the title with its spaces made one, or Untitled session. */
 fun cardTitle(row: Thread): String =
-    row.title.split(pythonSpace).filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { "Untitled session" }
+    row.title.split(whiteSpace).filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { "Untitled session" }
 
 // Port of attention_indicator
 fun attentionIndicator(row: Thread, drawer: Boolean = false, nowMs: Long = System.currentTimeMillis()): String = when {
@@ -137,7 +137,7 @@ fun providerQuery(query: String, app: String = "all"): Pair<String, String> {
         "mcode" -> "mcode"
         else -> "codex"
     }
-    return mentionFold((match?.groupValues?.get(2) ?: query).trim { pythonSpace.matches(it.toString()) }) to selectedApp
+    return mentionFold((match?.groupValues?.get(2) ?: query).trim { whiteSpace.matches(it.toString()) }) to selectedApp
 }
 
 val APP_FILTERS = listOf("all" to "All", "codex" to "Codex", "claude-desktop-code" to "Claude", "opencode" to "OpenCode", "antigravity" to "Antigravity", "pi" to "Pi", "mcode" to "MiniMax Code")
@@ -216,8 +216,8 @@ fun filteredRows(threads: List<Thread>, f: Filter): List<Thread> {
 
 /**
  * The rows each top bar pill would show with no other filter on: Pending, Working, and Drawer. The search and the state, app,
- * and drawer filters do not change a count; Include archived does. As the board drawer count (asb-native.py, the
- * `drawer = sum(...)` line of the list render), which counts drawer rows with only the archived filter.
+ * and drawer filters do not change a count; Include archived does. The board
+ * counts its drawer the same way.
  */
 data class PillCounts(val pending: Int, val working: Int, val drawer: Int)
 
@@ -413,7 +413,7 @@ fun rowPanelControls(row: Thread): Map<String, PanelControl> {
     }
 }
 
-// Port of the restore_panel_focus check: the panel control that gets the focus back when its action ends, if it is
+// The panel control that gets the focus back when its action ends, if it is
 // still there and enabled. The Earlier and Later buttons belong to the "order" control.
 fun panelFocusReturn(key: String?, controls: Map<String, PanelControl>): String? = when (key) {
     null -> null
@@ -423,7 +423,7 @@ fun panelFocusReturn(key: String?, controls: Map<String, PanelControl>): String?
     else -> if (key.startsWith("mute:")) "mute" else key.takeIf { controls[key]?.action != null }
 }
 
-// Port of row_panel_note: the subtitle of the panel Unread switch.
+// The subtitle of the panel Unread switch.
 fun rowPanelNote(row: Thread): String = when {
     row.actionRequired -> "Waits for your permission."
     row.questionAttention || row.drawer && row.state == "waiting" -> "Asks a question."
@@ -813,7 +813,7 @@ private val REFERENCE_REASONS = mapOf(
 internal fun safeReference(value: String): Boolean = value.length in 1..384 && value.all { it in '!'..'~' }
 
 /**
- * Port of the absolute part of copy_values: (the `asb:<m>/<h>` or `asb:1/...` reference to copy, "") when it is one safe
+ * (The `asb:<m>/<h>` or `asb:1/...` reference to copy, "") when it is one safe
  * line, else (null, the reason that the Copy reference button shows).
  */
 fun copyReference(row: Thread): Pair<String?, String> {

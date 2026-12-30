@@ -27,8 +27,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// Expected values come from the functions in scripts/asb-native.py, run with python3.
-// Java pow can differ from C pow in the last bit, so luminance and contrast use a small tolerance.
 class PaletteTest {
     private val custom = Palette("custom", "#101418", "#e8e4dc", "#f0b45a", "#a8a29a", "#3a3f46", "#f0b45a", "#f0b45a")
 
@@ -78,7 +76,6 @@ class PaletteTest {
     }
 
     @Test fun controlOutlinesUseMutedWhenTheDividerIsTooClose() {
-        // Contrast values from the desktop contrast(): 1.018 and 3.239.
         val black = Palette("custom", "#000000", "#ffffff", "#ffb900", "#bcbcbc", "#030303", "#ffb900", "#ffb900")
         assertEquals("#bcbcbc", local.asb.companion.ui.controlOutline(black))
         assertEquals("#5e5e5e", local.asb.companion.ui.controlOutline(black.copy(divider = "#5e5e5e")))

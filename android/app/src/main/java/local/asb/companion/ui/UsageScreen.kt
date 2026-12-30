@@ -901,7 +901,7 @@ private fun SessionLine(title: String, app: String?, dot: Pair<Color, Boolean>?,
     HorizontalDivider(thickness = 1.dp, color = colors.rule)
 }
 
-/** The muted word of an overview row in place of its value: `No data`, or `Unpriced` (port of usage_row_value); null for a number. */
+/** The muted word of an overview row in place of its value: `No data`, or `Unpriced`; null for a number. */
 internal fun rowWord(row: UsageRow): String? = when {
     row.noData -> "No data"
     row.unpriced -> formatCost(null)

@@ -175,7 +175,7 @@ class CardRulesTest {
         assertEquals(CornerControl("pin", "unpin", "Unpin in ASB"), cornerControls(idle.copy(pinned = true), false, false, now).single())
     }
 
-    @Test fun columnFlowPackingMatchesPythonPackColumns() {
+    @Test fun columnFlowPacksWholeRows() {
         fun pack(count: Int, width: Int, height: Int, rowHeight: Float) =
             packColumns((0 until count).toList(), width, height, rowHeight = rowHeight).let { (columns, capacity, parts) ->
                 Triple(columns, capacity, parts.map { it.size })

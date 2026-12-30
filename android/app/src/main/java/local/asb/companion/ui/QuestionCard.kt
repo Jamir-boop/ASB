@@ -5,7 +5,7 @@ import local.asb.companion.data.PhoneQuestion
 import local.asb.companion.net.AnswerReply
 import local.asb.companion.net.REPLACED_REQUEST
 
-/** The engine limit of the Other text, in UTF-16 units (String.length), as the engine counts. */
+/** The engine limit of the Other text, in UTF-16 units, as the engine counts. */
 const val OTHER_LIMIT = 2_000
 
 /** The Other limit of a next-step reply, as the engine takes it. */

@@ -1952,7 +1952,7 @@ private fun SessionInspector(
     val maxHeight = with(density) { maxOf(0, safe.height - 2 * room).toDp() }
     // A change keeps its chosen state while its action and the board refresh after it are pending.
     val chosen = remember(row.id) { mutableStateMapOf<String, Boolean>() }
-    // Desktop restore_panel_focus: a control is disabled while its action runs, so it gets the focus back after.
+    // A control is disabled while its action runs, so it gets the focus back after.
     val focusers = remember(row.id) { mutableMapOf<String, FocusRequester>() }
     var focused by remember(row.id) { mutableStateOf<String?>(null) }
     var refocus by remember(row.id) { mutableStateOf<String?>(null) }

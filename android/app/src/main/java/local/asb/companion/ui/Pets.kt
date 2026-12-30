@@ -97,7 +97,7 @@ private fun petRuns(grid: List<String>, palette: Map<String, String>, accent: Bo
     }
 }
 
-/** The same checks and run order as parse_pets in scripts/asb-native.py; any problem throws. */
+/** The same checks and run order as parse_pets of the board; any problem throws. */
 fun parsePets(text: String): Pets {
     val data = Json.parseToJsonElement(text).obj()
     require(data.need("version").integer() == 1)

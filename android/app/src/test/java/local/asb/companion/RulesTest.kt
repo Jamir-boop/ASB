@@ -179,7 +179,7 @@ class RulesTest {
         }
     }
 
-    @Test fun pythonWhitespaceAndMultilineQueriesKeepTheirMeaning() {
+    @Test fun unicodeWhitespaceAndMultilineQueriesKeepTheirMeaning() {
         val whitespace = "\t\n\u000B\u000C\r\u001C\u001D\u001E\u001F \u0085\u00A0\u1680" +
             "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000"
         assertEquals(29, whitespace.length)
@@ -528,7 +528,6 @@ class RulesTest {
         assertEquals(2.0 to 0.0, messageControl(0.0 to 0.0, 0.0 to 0.0))
     }
 
-    // The cases of test_row_panel_controls_note_and_edges_follow_the_menu_rules in test/asb_native_logic_test.py.
     @Test fun rowPanelControlsAndNoteFollowTheMenuRules() {
         val idle = Thread(state = "idle", unread = true, pinned = true)
         assertEquals(mapOf("unread" to PanelControl(true, "mark-read"), "drawer" to PanelControl(false, "drawer-in"),

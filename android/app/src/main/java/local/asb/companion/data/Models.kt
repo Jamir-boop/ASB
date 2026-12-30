@@ -30,7 +30,7 @@ val AsbJson = Json { ignoreUnknownKeys = true }
 private val jsonNumber = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 private val longRange = BigDecimal(Long.MIN_VALUE)..BigDecimal(Long.MAX_VALUE)
 
-// ASB times come from Node mtimeMs and can be fractional, so floor them to whole milliseconds.
+// An ASB time can have a fraction, so floor it to whole milliseconds.
 internal fun floorMillis(value: JsonPrimitive): Long? {
     if (value.isString || !jsonNumber.matches(value.content)) return null
     val number = BigDecimal(value.content)
@@ -510,7 +510,7 @@ fun lightness(color: String): Double {
     return if (y > 216.0 / 24389) 116 * Math.cbrt(y) - 16 else 24389.0 / 27 * y
 }
 
-// Port of mix_color. Math.rint rounds half to even, as Python round does.
+// Port of mix_color. Math.rint rounds half to even, as the board does.
 fun mixColor(background: String, foreground: String, fraction: Double): String = "#" + listOf(1, 3, 5).joinToString("") { start ->
     val value = background.substring(start, start + 2).toInt(16) * (1 - fraction) +
         foreground.substring(start, start + 2).toInt(16) * fraction
@@ -602,7 +602,7 @@ fun statusTextOn(color: String, surface: String, text: String): String {
     return text
 }
 
-// Python's x % 360 for a double.
+// The angle from 0 to 360, also for a negative value.
 private fun degrees360(value: Double): Double = (value % 360 + 360) % 360
 
 // Text keeps 4.5:1: the first mix of color toward text that has it on every surface.

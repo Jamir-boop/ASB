@@ -74,7 +74,6 @@ class FormatTest {
         }
     }
 
-    // Values from limit_text and spoken_limit in scripts/asb-native.py.
     @Test fun limitCountdownShowsDaysAndHoursFrom24Hours() {
         val cases = listOf(
             Triple(0L, "0m", "0 minutes"),
