@@ -122,7 +122,6 @@ pub fn machine_bridge_line(machine: &Row) -> String {
     let apps: Vec<&Row> = objects(machine.get("apps")).collect();
     match machine.text("state") {
         "offline" => return "Bridge: not checked while offline".into(),
-        "old" => return format!("Bridge: unknown, needs ASB 1.12+{}", live_text(machine)),
         "error" => {
             let error = machine.text("error");
             return format!("Bridge: {}", if error.is_empty() { "ASB cannot check it." } else { error });

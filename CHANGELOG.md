@@ -16,6 +16,17 @@ ASB has its own release series.
 - Removed: the move from the old plugin `claude-uds-bridge`, the checks for Bun in `asb doctor` and `asb bridge status`, and the support for group members older than ASB 2.0.0. If you update from ASB 1.x, update each machine of the group, and run `asb bridge install`: a plugin of 1.x still starts with Bun until then.
 - Fixed: the engine follows a change of the system time zone without a restart.
 - Fixed: the card of a Codex approval from the Codex app-server stays open until you answer it on the PC, the board, or the phone. Before, it closed after 28 s while the PC dialog still waited.
+- Fixed: an open Codex approval stays when ASB cannot read the Codex store for a moment.
+- Fixed: a message to or from Pi arrives also when its text has the line separators U+2028 or U+2029.
+- Fixed: ASB Bridge connects to a Codex app-server socket in a folder with a space, a colon, or an accent.
+- Fixed: the chat of another PC opens also when that PC has a newer ASB that sends more fields.
+- Fixed: a message of 32,000 characters goes out also when it has many emoji or non-Latin letters. Before, ASB refused it above 64 KiB.
+- Fixed: Messages and Usage run a waiting refresh also after an error, and one bad row does not hide the others.
+- Fixed: the buttons of a card work again after Esc and a change to Compact.
+- Fixed: AI accounts read the real limits (60 opens and 60 messages an hour).
+- Changed: Preferences on Windows shows the QR code for a phone or a machine.
+- Removed: the way back to ASB 1.26.0, the update from ASB 1.x inside the updater, and the search for Node.js in the launcher (`ASB_NODE`).
+- Removed: the QR code line of `asb doctor`.
 
 **Android app:**
 
@@ -35,6 +46,8 @@ ASB has its own release series.
 - Changed: less work and fewer requests: the open list reads the AI inbox every 30 s and the message switch only when necessary, an unchanged chat of any app gives a short reply with no text, and chat replies are compressed.
 - Changed: with the PC off, the live notification tries again after 30 s three times, then after 1 minute, then every 2 minutes.
 - Fixed: a tap on a **Needs input** notification opens the right chat also when another chat, Usage, or Settings is open.
+- Fixed: you can attach a file of any type. Before, the file picker refused many types.
+- Fixed: a next-step card goes away when you answer it.
 
 ## ASB 2.0.0 - 2026-12-29
 

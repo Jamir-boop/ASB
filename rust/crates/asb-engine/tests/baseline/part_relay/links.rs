@@ -249,8 +249,7 @@ fn a_member_installs_the_asb_of_another_member_over_the_member_connection() {
         let files = body["files"].as_array().unwrap().iter().map(|file| file["path"].as_str().unwrap());
         let wanted: Vec<&str> = FILES.into_iter().chain(["programs/sha256.json", &*archive]).collect();
         assert_eq!((status, files.collect::<Vec<_>>()), (200, wanted.clone()));
-        // D-28: a 1.x member that sends no system.
-        assert_eq!(b.ask(&a, package, None).await.0, 409);
+        assert_eq!(b.ask(&a, package, None).await.0, 400);
         // A is newer than B, so A does not take the ASB of B.
         assert_eq!(b.ask(&a, start, Some(json!({}))).await.0, 409);
         assert!(updaters.iter().all(|updater| updater.started.borrow().is_empty()));
