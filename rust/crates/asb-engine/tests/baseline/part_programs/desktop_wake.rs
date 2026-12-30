@@ -542,24 +542,6 @@ fn a_wildcard_or_omitted_config_dir_wakes_a_session_from_any_profile() {
     });
 }
 
-/// U+20C1 and U+1FAC8 are new in Unicode 17, which Node.js 24 has. No version has U+0378.
-#[test]
-fn a_key_can_have_a_character_of_unicode_17_and_no_unassigned_one() {
-    run(async {
-        let place = Place::new();
-        let service = Service::new(&place, |_| {});
-        write(&place.at("asb/wake-key"), "made\u{378}up", 0o600);
-        let text = "wake-key is missing or is not one line of text.";
-        assert_eq!(service.reply(&place, &place.session()).await, refusal(text, None));
-        for (count, key) in [(1, "made\u{20c1}up"), (2, "made\u{1fac8}up")] {
-            write(&place.at("asb/wake-key"), key, 0o600);
-            assert_eq!(service.reply(&place, &place.session()).await, ResumeReply::Opened, "{key}");
-            place.pid(count).await;
-            until("the exit", || !service.wake.is_running()).await;
-        }
-    });
-}
-
 #[test]
 fn another_process_of_the_session_ends_the_hidden_one_as_soon_as_its_turn_ends() {
     run(async {

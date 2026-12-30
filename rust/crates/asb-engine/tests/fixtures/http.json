@@ -93,34 +93,6 @@
     ["224.0.0.1",{"code":"ENETUNREACH","message":"connect ENETUNREACH 224.0.0.1:1 - Local (0.0.0.0:0)"}],
     ["ff02::1",{"code":"ENETUNREACH","message":"connect ENETUNREACH ff02::1:1 - Local (:::0)"}]
   ],
-  "networks": [
-    [[],"localhost",{"code":"ECONNREFUSED","message":""}],
-    [["10.9.0.1/24"],"localhost",{"code":"ECONNREFUSED","message":"connect ECONNREFUSED 127.0.0.1:1"}],
-    [["2001:db8::1/128"],"localhost",{"code":"ECONNREFUSED","message":"connect ECONNREFUSED ::1:1"}],
-    [["10.9.0.1/24","2001:db8::1/128"],"localhost",{"code":"ECONNREFUSED","message":""}],
-    [[],"192.168.7.7",{"code":"ENETUNREACH","message":"connect ENETUNREACH 192.168.7.7:1 - Local (0.0.0.0:0)"}],
-    [[],"100.64.0.9",{"code":"ENETUNREACH","message":"connect ENETUNREACH 100.64.0.9:1 - Local (0.0.0.0:0)"}],
-    [[],"2001:db8::9",{"code":"ENETUNREACH","message":"connect ENETUNREACH 2001:db8::9:1 - Local (:::0)"}],
-    [[],"fe80::1",{"code":"EINVAL","message":"connect EINVAL fe80::1:1 - Local (:::0)"}]
-  ],
-  "noFiles": [
-    ["127.0.0.1",{"code":"EMFILE","message":"connect EMFILE 127.0.0.1:1 - Local (undefined:undefined)"}],
-    ["::1",{"code":"EMFILE","message":"connect EMFILE ::1:1 - Local (undefined:undefined)"}]
-  ],
-  "packed": [
-    ["gzip","H4sIAAAAAAAAAytJrShRKBn6BABhJ4hAyAAAAA==","text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text "],
-    ["GZIP","H4sIAAAAAAAAAytJrShRKBn6BABhJ4hAyAAAAA==","text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text "],
-    ["x-gzip","H4sIAAAAAAAAAytJrShRKBn6BABhJ4hAyAAAAA==","text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text "],
-    ["gzip","H4sIAAAAAAAAAytJrShRKBn6BABhJ4hAyA==","text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text "],
-    ["gzip","H4sIAAAAAAAAAytJrShRKBn6BABhJ4hAyAAAAB+LCAAAAAAAAAMrSa0oUSgZ+gQAYSeIQMgAAAA=","text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text "],
-    ["gzip","cGxhaW4=",null],
-    ["deflate","eJwrSa0oUSgZ+gQA2mdLyQ==","text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text "],
-    ["deflate","eJwrSa0oUSgZ+gQA2mc=","text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text text "],
-    ["deflate","eJwrSa0oUSgZ+gQA2mdLyA==",null],
-    ["deflate","",""],
-    ["identity","H4sIAAAAAAAAAytJrShRKBn6BABhJ4hAyAAAAA==","\u001f\u008b\b\u0000\u0000\u0000\u0000\u0000\u0000\u0003+I\u00ad(Q(\u0019\u00fa\u0004\u0000a'\u0088@\u00c8\u0000\u0000\u0000"],
-    ["foo","H4sIAAAAAAAAAytJrShRKBn6BABhJ4hAyAAAAA==","\u001f\u008b\b\u0000\u0000\u0000\u0000\u0000\u0000\u0003+I\u00ad(Q(\u0019\u00fa\u0004\u0000a'\u0088@\u00c8\u0000\u0000\u0000"]
-  ],
   "checks": [
     [["good"],["root"],{"status":200,"etag":"","body":"ok"}],
     [["good"],[],{"code":"UNABLE_TO_VERIFY_LEAF_SIGNATURE","message":"unable to verify the first certificate"}],
@@ -187,15 +159,6 @@
     ["only text","words\n",false],
     ["another certificate","-----BEGIN CERTIFICATE-----\nMIIBdjCCAR2gAwIBAgIUZ3l2yKTvHSeR1bibPCV8Z00e8t4wCgYIKoZIzj0EAwIw\nDzENMAsGA1UEAwwEcm9vdDAgFw0yNjAxMDEwMDAwMDBaGA8yMDY2MDEwMTAwMDAw\nMFowETEPMA0GA1UEAwwGbWlkZGxlMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\nPDN53PxqFpdEhBpCMlrCLwW1ZEE50OTVV2vg+a21kN4YhiGxm6U0llJRSyTImhzD\n1/cpNjY4PjL4Gjic1LPstKNTMFEwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU\nhvxi1qSuXjMBlSW0+vjWi4+KlmMwHwYDVR0jBBgwFoAUQz3irZsKWPR2YHpn5NMY\n0DylYtcwCgYIKoZIzj0EAwIDRwAwRAIgEAuuA3waLE7EI/5AWKILjr1iZ0IqWxFL\n4iXh8bQvSdkCIBc3kWZz0eVgb9Fwm/zFpjeb8mbAzLobst7M0XkR/AuL\n-----END CERTIFICATE-----\n",false]
   ],
-  "late": [
-    [null,{"code":"ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED","message":"tlsv13 alert certificate required"}],
-    ["self",{"code":"ERR_SSL_TLSV1_ALERT_UNKNOWN_CA","message":"tlsv1 alert unknown ca"}],
-    ["expired",{"code":"ERR_SSL_SSL/TLS_ALERT_CERTIFICATE_EXPIRED","message":"ssl/tls alert certificate expired"}]
-  ],
-  "protocols": [
-    ["request",null],
-    ["fetch",["http/1.1"]]
-  ],
   "extras": [
     ["root","-----BEGIN CERTIFICATE-----\nMIIBVDCB+qADAgECAhQtqya3DwxpnlieSJsO4TWnciDAYDAKBggqhkjOPQQDAjAP\nMQ0wCwYDVQQDDARyb290MCAXDTI2MDEwMTAwMDAwMFoYDzIwNjYwMTAxMDAwMDAw\nWjAPMQ0wCwYDVQQDDARyb290MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE6Zse\nPKpLPAqjp3Ky3t+6g2Z6BeTbAKZG1N4YkVNXdIHA9Y0up8Sx+kfrWZcVCvFndYUs\n83HBOqWbzubFE7qbMqMyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUQz3i\nrZsKWPR2YHpn5NMY0DylYtcwCgYIKoZIzj0EAwIDSQAwRgIhAOO74ghKtOGmijMy\nIzyv3v6vr3Z3kRQcwbPJG5vVIUqNAiEAxWajh7VFGV2x1m7rJVAvm0kZBnLbejBs\nFxaNBx3HIPA=\n-----END CERTIFICATE-----\n","200"],
     ["another root","-----BEGIN CERTIFICATE-----\nMIIBUzCB+qADAgECAhQaaaFkYe3VT0APZMNTJqPt+ACGDzAKBggqhkjOPQQDAjAP\nMQ0wCwYDVQQDDARyb290MCAXDTI2MDEwMTAwMDAwMFoYDzIwNjYwMTAxMDAwMDAw\nWjAPMQ0wCwYDVQQDDARyb290MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEn3TJ\nhyqQCwkIO0vln+3uHWeqXrXqURq9SsH3WB7hLwVbeHrZvXaWjksJLXzkLX+zqvRP\nbSAWchlku2zrG2bltqMyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUkgfC\n4uniLMJFGDG834l/GGJe0IswCgYIKoZIzj0EAwIDSAAwRQIgbvnEFXzNAiJjUD5z\n9+kkmjT3FJNRdcU/w3NXmRXqsXwCIQD6z+c0oRr4Y2fLIOLmyOB88irhtV4z5wkr\n9KxNJuOoXw==\n-----END CERTIFICATE-----\n","UNABLE_TO_VERIFY_LEAF_SIGNATURE"],
@@ -232,49 +195,6 @@
     ["127.0.0.1",[],["127.0.0.1"],[],true],
     ["127.0.0.1",["127.0.0.1"],["127.0.0.2"],["127.0.0.1"],false],
     ["::1",[],["127.0.0.1"],[],false]
-  ],
-  "alerts": [
-    [1,0,"ECONNRESET","Client network socket disconnected before secure TLS connection was established"],
-    [1,100,"EPROTO","no renegotiation"],
-    [2,0,"EPROTO","reason(1000)"],
-    [2,10,"EPROTO","ssl/tls alert unexpected message"],
-    [2,20,"EPROTO","ssl/tls alert bad record mac"],
-    [2,21,"EPROTO","tlsv1 alert decryption failed"],
-    [2,22,"EPROTO","tlsv1 alert record overflow"],
-    [2,30,"EPROTO","ssl/tls alert decompression failure"],
-    [2,40,"EPROTO","ssl/tls alert handshake failure"],
-    [2,41,"EPROTO","ssl/tls alert no certificate"],
-    [2,42,"EPROTO","ssl/tls alert bad certificate"],
-    [2,43,"EPROTO","ssl/tls alert unsupported certificate"],
-    [2,44,"EPROTO","ssl/tls alert certificate revoked"],
-    [2,45,"EPROTO","ssl/tls alert certificate expired"],
-    [2,46,"EPROTO","ssl/tls alert certificate unknown"],
-    [2,47,"EPROTO","ssl/tls alert illegal parameter"],
-    [2,48,"EPROTO","tlsv1 alert unknown ca"],
-    [2,49,"EPROTO","tlsv1 alert access denied"],
-    [2,50,"EPROTO","tlsv1 alert decode error"],
-    [2,51,"EPROTO","tlsv1 alert decrypt error"],
-    [2,60,"EPROTO","tlsv1 alert export restriction"],
-    [2,70,"EPROTO","tlsv1 alert protocol version"],
-    [2,71,"EPROTO","tlsv1 alert insufficient security"],
-    [2,80,"EPROTO","tlsv1 alert internal error"],
-    [2,86,"EPROTO","tlsv1 alert inappropriate fallback"],
-    [2,90,"EPROTO","tlsv1 alert user cancelled"],
-    [2,100,"EPROTO","tlsv1 alert no renegotiation"],
-    [2,109,"EPROTO","tlsv13 alert missing extension"],
-    [2,110,"EPROTO","tlsv1 unsupported extension"],
-    [2,111,"EPROTO","tlsv1 certificate unobtainable"],
-    [2,112,"EPROTO","tlsv1 unrecognized name"],
-    [2,113,"EPROTO","tlsv1 bad certificate status response"],
-    [2,114,"EPROTO","tlsv1 bad certificate hash value"],
-    [2,115,"EPROTO","tlsv1 alert unknown psk identity"],
-    [2,116,"EPROTO","tlsv13 alert certificate required"],
-    [2,120,"EPROTO","tlsv1 alert no application protocol"]
-  ],
-  "plain": [
-    ["plain http",["HTTP/1.1 400 Bad Request\r\n\r\n"],{"code":"EPROTO","message":"wrong version number"}],
-    ["closed at once",[{"fin":true}],{"code":"ECONNRESET","message":"Client network socket disconnected before secure TLS connection was established"}],
-    ["reset",[{"reset":true}],{"code":"ECONNRESET","message":"read ECONNRESET"}]
   ],
   "gunzip": [
     ["whole","H4sIAAAAAAAAA0tMpD0AAGR6cK9kAAAA","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],

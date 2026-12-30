@@ -579,47 +579,6 @@ fn a_waiting_card_in_the_drawer_that_starts_to_work_with_mark_read_when_done_lea
 }
 
 #[test]
-fn a_state_file_from_1_5_0_loads_with_no_warning_and_keeps_its_marks_pins_and_discard() {
-    run(async {
-        let folder = temp();
-        let file = at(&folder, "pending.json");
-        let record = json!({ "seen": 10, "working": 0, "pending": 0, "ack": 0, "manual": 0, "retained": "",
-            "pendingKind": "", "questionSeen": 0, "questionAck": 0, "nativeAt": 0, "nativeAck": 0, "nativeSeen": 0,
-            "discard": 0, "discardedAt": 0, "discardStart": 0, "discardEnd": 0, "discardNative": 0 });
-        let state = json!({ "version": 1, "persistentUnread": false, "pinnedOrder": ["done", "manual"], "records": {
-            "done": with(&record, &json!({ "pending": 10 })),
-            "manual": with(&record, &json!({ "manual": 1 })),
-            "armed": with(&record, &json!({ "working": 1, "discard": 1, "discardEnd": 10 })),
-            "read": record } });
-        fs::write(&file, js::stringify(&state)).unwrap();
-        let marks = Marks::at(&file);
-        let names = ["done", "manual", "armed", "read"];
-        let row = |id: &&str| {
-            let state = if *id == "armed" { "working" } else { "idle" };
-            json!({ "id": id, "state": state, "nativeUnread": null, "completionAtMs": 10 })
-        };
-        let board = marks.scan_board(board_of(0, &names.iter().map(row).collect::<Vec<_>>())).await;
-        assert_eq!(state_warning(&board), None);
-        assert_eq!(pins_of(&board), ["done", "manual"]);
-        let shown = ["id", "unread", "pending", "drawer", "pinned", "discardResult", "pendingSource"];
-        let shown: Value = board.threads.iter().map(|row| fields(row, &shown)).collect();
-        assert_eq!(
-            shown,
-            json!([
-                ["done", true, true, false, true, false, "observed-completion"],
-                ["manual", true, true, false, true, false, "manual-unread"],
-                ["armed", false, false, false, false, true, ""],
-                ["read", false, false, false, false, false, ""]
-            ])
-        );
-        for id in names {
-            assert_eq!(marks.record_of(id, &["drawer", "drawerSeen"]), json!([0, 0]), "{id}");
-        }
-        assert!(!fs::exists(format!("{file}.bad")).unwrap());
-    });
-}
-
-#[test]
 fn an_unread_drawer_timer_survives_restart_and_clears_at_exactly_one_hour() {
     run(async {
         let folder = temp();

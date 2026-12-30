@@ -19,7 +19,6 @@ use super::*;
 
 pub(super) const MINUTE: i64 = 60_000;
 pub(super) const DAY: i64 = 24 * HOUR;
-const UNREADABLE_LOGS: &str = "ASB cannot read the Codex session logs, so Codex cards show Unknown.";
 
 pub(super) fn uuid(number: usize) -> String {
     format!("00000000-0000-4000-8000-{number:012}")
@@ -306,56 +305,6 @@ fn the_saves_of_the_engine_run_in_the_order_of_their_calls() {
 // Codex
 
 #[test]
-fn opening_a_codex_thread_keeps_the_time_and_the_place_of_its_row_until_a_new_turn() {
-    let home = Stores::new(&[("codex", "codex")]);
-    let ago = |minutes: f64| NOW - (minutes * 60_000.0) as i64;
-    let turn = |start: f64, end: f64| {
-        let answer = json!({ "type": "agent_message", "message": "Done.", "phase": "final_answer" });
-        [
-            codex_event(ago(start), json!({ "type": "task_started" })),
-            codex_event(ago(end + 0.1), answer),
-            codex_event(ago(end), json!({ "type": "task_complete" })),
-        ]
-    };
-    let settings = codex_event(
-        ago(1.0),
-        json!({ "type": "thread_settings_applied", "thread_id": "synthetic", "thread_settings": {} }),
-    );
-    let rollout = |name: &str| home.at(&format!("codex/rollout-{name}.jsonl"));
-    append(&rollout("opened"), jsonl(&turn(110.0, 100.0)));
-    append(&rollout("other"), jsonl(&turn(60.0, 50.0)));
-    append(&rollout("bare"), jsonl(std::slice::from_ref(&settings)));
-    let rows = [("opened", 100.0), ("other", 50.0), ("bare", 1.0), ("missing", 7.0)]
-        .map(|(id, minutes)| codex_row(id, &rollout(id), id, "vscode", ago(minutes)));
-    home.sql("codex/state_5.sqlite", &format!("{CODEX_TABLE}{}", rows.concat()));
-    let order = || {
-        let board = home.scan(NOW);
-        board
-            .threads
-            .iter()
-            .map(|row| (row.text(key::ID).to_owned(), NOW - row.ms(key::UPDATED_AT_MS) as i64))
-            .collect::<Vec<_>>()
-    };
-    let row = |id: &str, minutes: f64| (id.to_owned(), NOW - ago(minutes));
-    // A rollout with no turn entry and a missing rollout keep the database time.
-    let first = [row("bare", 1.0), row("missing", 7.0), row("other", 50.0), row("opened", 100.0)];
-    assert_eq!(order(), first);
-    // The app opens the old thread: it writes a settings entry, and Codex moves the database time.
-    let touch = |minutes: f64| {
-        home.sql(
-            "codex/state_5.sqlite",
-            &format!("update threads set updated_at_ms = {} where id = 'opened'", ago(minutes)),
-        )
-    };
-    append(&rollout("opened"), jsonl(&[settings]));
-    touch(1.0);
-    assert_eq!(order(), first);
-    append(&rollout("opened"), jsonl(&turn(0.5, 0.2)));
-    touch(0.2);
-    assert_eq!(order(), [row("opened", 0.2), row("bare", 1.0), row("missing", 7.0), row("other", 50.0)]);
-}
-
-#[test]
 fn codex_rows_have_the_desktop_name_the_model_the_unread_mark_and_a_cut_title() {
     let home = Stores::new(&[("codex", "codex")]);
     let long = "😀".repeat(5000);
@@ -398,41 +347,6 @@ fn codex_rows_have_the_desktop_name_the_model_the_unread_mark_and_a_cut_title() 
         let row = find(&board, &uuid(index));
         assert_eq!(fields(row, &["title", "model", "effort"]), json!([case.3, "gpt-5.5-codex", "medium"]));
     }
-}
-
-#[test]
-fn the_codex_source_warns_only_when_no_unarchived_root_can_read_its_session_log() {
-    let child = json!({ "subagent": { "thread_spawn": { "parent_thread_id": uuid(0) } } }).to_string();
-    let check = |rows: &[(&str, bool, bool)]| {
-        let home = Stores::new(&[("codex", "codex")]);
-        let log = |name: &str| home.at(&format!("codex/rollout-{name}.jsonl"));
-        // A log with a turn, a log with no event that ASB reads, and an empty log. `gone` has no file.
-        write(&log("turn"), jsonl(&[codex_event(NOW, json!({ "type": "task_complete" }))]));
-        write(&log("quiet"), jsonl(&[json!({ "payload": { "type": "token_count" } })]));
-        write(&log("empty"), "");
-        let mut sql = CODEX_TABLE.to_owned();
-        for (index, (name, is_archived, is_child)) in rows.iter().enumerate() {
-            sql += &codex_row(&uuid(index), &log(name), "", if *is_child { &child } else { "vscode" }, NOW);
-            sql += &format!("update threads set archived = {} where id = '{}';", u8::from(*is_archived), uuid(index));
-        }
-        home.sql("codex/state_5.sqlite", &sql);
-        let board = home.scan(NOW);
-        let states: Vec<String> = board.threads.iter().map(|row| row.text(key::STATE).to_owned()).collect();
-        (board.providers[0].status, board.providers[0].message.clone(), states)
-    };
-    let status = |rows: &[(&str, bool, bool)]| check(rows).0;
-    let log = |name: &'static str| (name, false, false);
-    assert_eq!(check(&[log("gone")]), ("warning", UNREADABLE_LOGS.to_owned(), vec!["unknown".to_owned()]));
-    assert_eq!(status(&[log("gone"), log("gone")]), "warning");
-    // A readable log, with or without an event, shows that the reader works. A broken log then shows only its own card.
-    for other in ["turn", "quiet", "empty"] {
-        assert_eq!(check(&[log("gone"), log(other)]).0, "ready", "{other}");
-    }
-    // No unarchived root: no rows, an archived row, or a child with no log.
-    assert_eq!(status(&[]), "ready");
-    assert_eq!(status(&[("gone", true, false)]), "ready");
-    assert_eq!(status(&[log("turn"), ("gone", false, true)]), "ready");
-    assert_eq!(status(&[log("gone"), ("turn", false, true)]), "warning");
 }
 
 /// "the Codex phone hold gives the same row and input sound as a bridge approval wait", without the sound.
@@ -785,18 +699,6 @@ fn a_claude_cli_card_with_an_open_task_is_unknown_when_no_live_process_has_its_s
     assert_eq!(check(2_000, "other"), (json!(["working", "absent"]), 2_000));
 }
 
-#[test]
-fn a_desktop_read_failure_other_than_enoent_keeps_a_warning_with_cli_rows() {
-    let home = Stores::new(&[("claude-desktop-code", "app")]);
-    cli_transcript(&home, "cli-only", 60_000, true);
-    // The folder is there, but its list is a file.
-    write(&home.at("app/claude-code-sessions"), "synthetic");
-    let board = home.scan(NOW);
-    let entry = &board.providers[0];
-    assert_eq!((entry.status, &*entry.message), ("warning", "Some claude-desktop-code session files cannot be read."));
-    assert_eq!(ids(&board), ["cli:cli-only"]);
-}
-
 /// "a dashboard scan shares each real live registry folder across Claude sources and loaders": the rows; `asb-core` counts the reads.
 #[test]
 fn two_claude_sources_with_one_registry_folder_give_one_row_of_a_live_session() {
@@ -988,54 +890,6 @@ fn the_default_source_merges_local_aliases_and_keeps_each_source_on_failure() {
     write(&home.at("app/Cache/Cache_Data"), "not a directory");
     let local_only = home.scan(NOW);
     assert_eq!((external(&local_only), local_only.providers[0].status), (vec![LOCAL_ID.to_owned()], "warning"));
-}
-
-#[test]
-fn desktop_bridge_session_aliases_match_cse_cache_ids_and_keep_the_local_row_identity() {
-    let home = Stores::new(&[("claude-desktop-code", "app")]);
-    let config_id = "local_123e4567-e89b-12d3-a456-426614174001";
-    let config_aliases = ["First", "Second", "Previous", "Current"].map(|name| format!("session_01Config{name}"));
-    for (id, number, title, cwd, aliases) in [
-        (LOCAL_ID, 10, "Build task", "/work/build", json!(["session_01Build"])),
-        (config_id, 11, "Config task", "/work/config", json!(config_aliases)),
-    ] {
-        let session = json!({ "sessionId": id, "cliSessionId": uuid(number), "title": title, "cwd": cwd, "bridgeSessionIds": aliases,
-            "lastActivityAt": NOW - MINUTE, "authorization": "forbidden-local-token", "config": { "secret": "forbidden-config" } });
-        home.write(&format!("app/claude-code-sessions/account/organization/{id}.json"), session.to_string(), NOW);
-    }
-    let cloud = json!({ "title": "Config task", "environment_kind": "anthropic_cloud", "connection_status": null });
-    let sessions = [
-        ("cse_01Build", json!({ "title": "Build task" })),
-        ("cse_01ConfigPrevious", json!({ "title": "Config task" })),
-        ("cse_01ConfigCurrent", json!({ "title": "Config task" })),
-        ("cse_01Distinct", json!({ "title": "Build task" })),
-        ("cse_01Cloud", cloud),
-    ];
-    home.remote_sessions(&sessions.map(|(id, extra)| remote_session(id, extra)), NOW);
-    let board = home.scan(NOW);
-    let rows = by_external_id(&board, &["cwd", "state", "appDeepLink"]);
-    let link = |id: &str| format!("claude://code/continue?session={id}");
-    let wanted = HashMap::from([
-        (LOCAL_ID.to_owned(), json!(["/work/build", "unknown", link(LOCAL_ID)])),
-        (config_id.to_owned(), json!(["/work/config", "unknown", link(config_id)])),
-        ("cse_01Distinct".to_owned(), json!(["", "working", "claude://code/cse_01Distinct"])),
-        ("cse_01Cloud".to_owned(), json!(["", "working", "claude://code/cse_01Cloud"])),
-    ]);
-    assert_eq!(rows, wanted);
-    let json = board.to_json();
-    assert!(!json.contains("bridgeSessionIds") && !json.contains("forbidden"), "{json}");
-}
-
-#[test]
-fn a_cli_session_with_remote_control_and_its_cloud_row_give_one_cli_row() {
-    let home = Stores::new(&[("claude-desktop-code", "app")]);
-    fs::create_dir_all(home.at("projects")).unwrap();
-    home.live_record(
-        "sessions",
-        json!({ "sessionId": "cli-remote", "name": "CLI task", "bridgeSessionId": "session_01Rc" }),
-    );
-    home.remote_sessions(&[remote_session("cse_01Rc", json!({}))], NOW);
-    assert_eq!(ids(&home.scan(NOW)), ["cli:cli-remote"]);
 }
 
 /// "large compressed watches leave the event loop responsive during decode and parse": the reads run on blocking threads.

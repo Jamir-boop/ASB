@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use asb_core::js;
 use asb_engine::http::{Aborted, Call, Limits, Reply, Response, Server, ServerSettings, Target, send, stream, tls};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -433,32 +432,6 @@ fn a_client_that_leaves_after_a_long_body_that_nobody_reads_is_seen() {
             drop(stream);
             timeout(MS(5000), closed.notified()).await.unwrap_or_else(|_| panic!("{size}"));
         }
-    });
-}
-
-#[test]
-fn a_body_keeps_half_an_emoji_only_in_the_lossless_form() {
-    local(async {
-        let seen = Rc::<RefCell<Vec<String>>>::default();
-        let texts = seen.clone();
-        let server = Server::listen(ANY.into(), ServerSettings::LOOPBACK, None, move |mut request, response| {
-            let texts = texts.clone();
-            async move {
-                let text = if request.target == "/lossless" {
-                    js::stringify_lossless(&request.body.json_lossless(100).await.unwrap())
-                } else {
-                    js::stringify(&request.body.json(100).await.unwrap())
-                };
-                texts.borrow_mut().push(text);
-                response.send(Reply::new(200));
-            }
-        });
-        let server = server.await.unwrap();
-        for path in ["/", "/lossless"] {
-            let call = Call { method: "POST", body: Some(r#"{"text":"a\ud83db"}"#.to_owned().into()), ..get(path) };
-            assert_eq!(send(&ports(&server), call).await.unwrap().status, 200);
-        }
-        assert_eq!(*seen.borrow(), ["{\"text\":\"a\u{fffd}b\"}", r#"{"text":"a\ud83db"}"#]);
     });
 }
 

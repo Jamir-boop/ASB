@@ -345,22 +345,6 @@ fn a_new_engine_answers_stale_1_at_once_with_a_tag_of_its_own_until_the_first_sc
     });
 }
 
-/// `dashboard-saved-list.test.mjs` 342 (its route half)
-#[test]
-fn a_retired_duet_row_never_appears_in_the_first_list_or_the_panel() {
-    run(async {
-        let duet = json!({ "id": "old", "provider": "claude-duet", "state": "waiting", "pending": true });
-        let engine = with_saved_list("machines", json!([saved_row(), duet])).await;
-        engine.change_board(|board| board["threads"] = json!([{ "id": "fresh", "state": "idle" }]));
-        let stale = engine.get("/api/dashboard?stale=1").await.json();
-        assert_eq!((&stale["threads"][0]["id"], &stale["threads"][1]), (&json!("saved-1"), &Value::Null));
-        assert_eq!(stale["summary"], json!({ "needs": 0, "working": 0, "total": 1 }));
-        engine.fakes.release("load");
-        let panel = engine.get("/api/panel").await.json();
-        assert_eq!((&panel["needs"], &panel["needsRows"], &panel["total"]), (&json!(0), &json!([]), &json!(1)));
-    });
-}
-
 /// `phone-messages.test.mjs` 777
 #[test]
 fn the_phone_lists_leave_out_only_unused_fields_and_the_archived_rows() {

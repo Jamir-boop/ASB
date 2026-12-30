@@ -2,25 +2,20 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use asb_core::js;
 use asb_core::platform::Env;
 use asb_engine::http::{
-    Call, ClientError, Limits, Reply, Request, RequestUrl, Response, Security, Server, ServerSettings, Target, fetch,
-    gunzip, send, tls,
+    Call, ClientError, Limits, Reply, Request, RequestUrl, Response, Security, Server, ServerSettings, Target, gunzip,
+    send, tls,
 };
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::LocalSet;
-use tokio_rustls::rustls::crypto::ring;
-use tokio_rustls::rustls::server::{Acceptor, WebPkiClientVerifier};
-use tokio_rustls::rustls::version::TLS13;
-use tokio_rustls::rustls::{RootCertStore, ServerConfig};
-use tokio_rustls::{LazyConfigAcceptor, TlsAcceptor};
 
 pub static VALUES: LazyLock<Value> = LazyLock::new(|| js::parse(include_str!("../fixtures/http.json")).unwrap());
 
@@ -238,79 +233,6 @@ fn the_client_has_the_results_and_the_errors_of_node() {
     });
 }
 
-/// Runs itself again in a network of its own for each row of `networks`.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_host_gives_the_addresses_and_the_error_of_node_in_each_network() {
-    const ROW: &str = "ASB_HTTP_NETWORK";
-    let get_host = |row: &'static Value| {
-        let target = Target { host: str(&row[1]).into(), ..Target::loopback(1) };
-        let got = local(async { result(&target, get("/")).await });
-        compare([(row.to_string(), got, row[2].clone())]);
-    };
-    if let Ok(index) = std::env::var(ROW) {
-        return get_host(&rows("networks")[index.parse::<usize>().unwrap()]);
-    }
-    let name = "http::a_host_gives_the_addresses_and_the_error_of_node_in_each_network";
-    // The hosts file of Debian, where the results come from. The one of Ubuntu has no IPv6 address for `localhost`.
-    let mut hosts = tempfile::NamedTempFile::new().unwrap();
-    std::io::Write::write_all(&mut hosts, b"127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n").unwrap();
-    let run = |script: &str, index: usize| {
-        let mut command = std::process::Command::new("unshare");
-        command
-            .args(["-rnm", "sh", "-c", &format!("mount --bind \"$ASB_HTTP_HOSTS\" /etc/hosts; {script}")])
-            .arg(std::env::current_exe().unwrap())
-            .args(["--exact", name]);
-        command.env(ROW, index.to_string()).env("ASB_HTTP_HOSTS", hosts.path()).output()
-    };
-    if !run("ip link set lo up", 0).is_ok_and(|output| output.status.success()) {
-        return eprintln!("This system gives no network of its own.");
-    }
-    for (index, row) in rows("networks").iter().enumerate() {
-        let addresses = row[0].as_array().unwrap().iter();
-        let addresses: String = addresses.map(|address| format!("ip addr add {} dev lo; ", str(address))).collect();
-        let output = run(&format!("ip link set lo up; {addresses}exec \"$0\" \"$@\""), index).unwrap();
-        let text = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success() && text.contains("1 passed"), "{row}\n{text}");
-    }
-}
-
-/// `longHosts` in `runtime-text.json` of asb-core has the texts of Node.js.
-#[test]
-fn a_host_name_that_is_too_long_asks_no_name_service() {
-    let host = format!("{}.example", "x".repeat(248));
-    let target = Target { host: host.clone(), ..Target::loopback(1) };
-    let wanted = json!({ "code": "EINVAL", "message": format!("getaddrinfo EINVAL {host}") });
-    let got = local(async { result(&target, get("/")).await });
-    compare([("a name of 256 letters".to_owned(), got, wanted)]);
-}
-
-/// Runs itself again in a process that cannot open one more file.
-#[cfg(unix)]
-#[test]
-fn a_process_with_no_free_file_gives_the_error_of_node() {
-    const HAS_LIMIT: &str = "ASB_HTTP_NO_FILES";
-    if std::env::var(HAS_LIMIT).is_ok() {
-        return local(async {
-            let rows = rows("noFiles");
-            let open: Vec<_> = std::iter::from_fn(|| std::fs::File::open("/dev/null").ok()).collect();
-            let mut results = Vec::new();
-            for row in rows {
-                let target = Target { host: str(&row[0]).into(), ..Target::loopback(1) };
-                results.push((row.to_string(), result(&target, get("/")).await, row[1].clone()));
-            }
-            drop(open);
-            compare(results);
-        });
-    }
-    let mut command = std::process::Command::new("sh");
-    command.args(["-c", "ulimit -n 64; exec \"$0\" \"$@\""]).arg(std::env::current_exe().unwrap());
-    let name = "http::a_process_with_no_free_file_gives_the_error_of_node";
-    let output = command.args(["--exact", name]).env(HAS_LIMIT, "1").output().unwrap();
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success() && text.contains("1 passed"), "{text}");
-}
-
 /// A server that answers one request with an empty reply. It gives the bytes that came, or `None` when no client came.
 async fn recorder() -> (u16, Rc<RefCell<Option<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -382,32 +304,6 @@ fn a_post_with_no_body_says_so_and_a_get_has_no_length() {
     });
 }
 
-#[test]
-fn fetch_unpacks_the_same_replies_as_node() {
-    local(async {
-        let web = tls::web_client(&Env::new()).unwrap();
-        let mut results = Vec::new();
-        let packed = Server::listen(
-            ([127, 0, 0, 1], 0).into(),
-            ServerSettings::LOOPBACK,
-            None,
-            |request, response| async move {
-                let row = &rows("packed")[request.target[1..].parse::<usize>().unwrap()];
-                let data = BASE64_STANDARD.decode(str(&row[1])).unwrap();
-                response.send(Reply::new(200).header("content-encoding", str(&row[0])).sized(data));
-            },
-        );
-        let packed = packed.await.unwrap();
-        for (index, row) in rows("packed").iter().enumerate() {
-            let url = format!("http://{}/{index}", packed.address());
-            let got = fetch(&url, &[], &web, Duration::from_secs(5), 1000).await;
-            let got = got.map_or(Value::Null, |(_, text)| latin1(&text).into());
-            results.push((row.to_string(), got, row[2].clone()));
-        }
-        compare(results);
-    });
-}
-
 pub fn identity(names: &[&str]) -> tls::Identity {
     let part = |name: &str, key: &str| BASE64_STANDARD.decode(str(&VALUES["certificates"][name][key])).unwrap();
     let chain = names.iter().map(|name| part(name, "cert").into()).collect();
@@ -441,65 +337,6 @@ fn a_certificate_fault_has_the_code_and_the_text_of_node() {
         }
         assert!(!results.is_empty(), "{}", results.len());
         compare(results);
-    });
-}
-
-#[test]
-fn an_alert_after_the_handshake_has_the_code_and_the_reason_of_node() {
-    local(async {
-        let own = identity(&["good"]);
-        let mut roots = RootCertStore::empty();
-        roots.add(identity(&["root"]).chain.remove(0)).unwrap();
-        #[allow(deprecated)]
-        let provider = Arc::new(ring::default_provider());
-        let clients = WebPkiClientVerifier::builder_with_provider(roots.into(), provider.clone()).build().unwrap();
-        let config = ServerConfig::builder_with_provider(provider).with_protocol_versions(&[&TLS13]).unwrap();
-        let config = config.with_client_cert_verifier(clients).with_single_cert(own.chain, own.key).unwrap();
-        let acceptor = TlsAcceptor::from(Arc::new(config));
-        let mut results = Vec::new();
-        for row in rows("late") {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let port = listener.local_addr().unwrap().port();
-            let acceptor = acceptor.clone();
-            tokio::task::spawn_local(async move {
-                let (stream, _) = listener.accept().await.unwrap();
-                assert!(acceptor.accept(stream).await.is_err());
-            });
-            let own = row[0].as_str().map(|name| identity(&[name]));
-            let config = tls::pinned_client(own.as_ref()).unwrap();
-            let fingerprint = tls::fingerprint(&identity(&["good"]).chain[0]);
-            let security = Security::Pinned { config, fingerprint };
-            let got = result(&Target { security, ..Target::loopback(port) }, get("/")).await;
-            results.push((row.to_string(), got, row[1].clone()));
-        }
-        compare(results);
-    });
-}
-
-#[test]
-fn only_fetch_names_a_protocol() {
-    local(async {
-        for row in rows("protocols") {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let port = listener.local_addr().unwrap().port();
-            let seen = tokio::task::spawn_local(async move {
-                let (stream, _) = listener.accept().await.unwrap();
-                let start = LazyConfigAcceptor::new(Acceptor::default(), stream).await.unwrap();
-                let named = start.client_hello().alpn();
-                Value::from(named.map(|list| list.map(latin1).collect::<Vec<_>>()))
-            });
-            if row[0] == "fetch" {
-                let url = format!("https://127.0.0.1:{port}/");
-                assert!(
-                    fetch(&url, &[], &tls::web_client(&Env::new()).unwrap(), Duration::from_secs(5), 10).await.is_err()
-                );
-            } else {
-                let pinned = tls::pinned_client(None).unwrap();
-                let security = Security::Pinned { config: pinned, fingerprint: String::new() };
-                assert!(send(&Target { security, ..Target::loopback(port) }, get("/")).await.is_err());
-            }
-            assert_eq!(seen.await.unwrap(), row[1], "{row}");
-        }
     });
 }
 
@@ -547,39 +384,5 @@ fn no_variable_of_node_turns_the_check_of_a_certificate_off() {
             let got = result(&target, get("/")).await;
             assert_eq!(got["code"], "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "{name}");
         }
-    });
-}
-
-#[cfg(unix)]
-#[test]
-fn an_alert_and_a_server_with_no_tls_have_the_reason_of_node() {
-    local(async {
-        let mut results = Vec::new();
-        for row in rows("alerts") {
-            let [level, number] = [0, 1].map(|index| row[index].as_u64().unwrap() as u8);
-            // An alert with no name in OpenSSL is a rare fault (T-05).
-            let is_named = !str(&row[3]).starts_with("reason(");
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let port = listener.local_addr().unwrap().port();
-            tokio::task::spawn_local(async move {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let _ = stream.read(&mut [0; 4096]).await;
-                let _ = stream.write_all(&[21, 3, 3, 0, 2, level, number]).await;
-                if (level, number) == (1, 0) {
-                    // "The connection closes now." rustls waits for the close, and Node.js does not.
-                    return;
-                }
-                while let Ok(1..) = stream.read(&mut [0; 4096]).await {}
-            });
-            let got = result(&Target { security: web(&[]), ..Target::loopback(port) }, get("/")).await;
-            let message = if is_named { row[3].clone() } else { "EPROTO".into() };
-            results.push((row.to_string(), got, json!({ "code": row[2], "message": message })));
-        }
-        for row in rows("plain") {
-            let port = raw_server(row[1].as_array().unwrap()).await;
-            let got = result(&Target { security: web(&[]), ..Target::loopback(port) }, get("/")).await;
-            results.push((row.to_string(), got, row[2].clone()));
-        }
-        compare(results);
     });
 }

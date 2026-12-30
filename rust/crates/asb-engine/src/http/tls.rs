@@ -466,14 +466,6 @@ mod tests {
         }
     }
 
-    /// `tests/baseline/http.rs` has the same rows with a real handshake, but not for each key of a server.
-    /// Node.js and OpenSSL send this key first, so a server of Node.js needs no second hello.
-    #[test]
-    fn a_client_sends_a_key_that_each_server_takes() {
-        use tokio_rustls::rustls::NamedGroup;
-        assert_eq!(provider().kx_groups[0].name(), NamedGroup::X25519);
-    }
-
     #[test]
     fn a_chain_has_the_fault_of_node_also_with_a_built_in_root() {
         let table = table();

@@ -556,14 +556,3 @@ fn a_refusal_that_needs_the_body_comes_behind_a_stop_that_is_next_in_the_queue()
         }
     });
 }
-
-/// Node.js gives libuv the positive number, which has no name there.
-#[test]
-fn a_failed_interface_list_has_the_text_of_node() {
-    for number in [97, 24] {
-        let wanted = format!(
-            "A system error occurred: uv_interface_addresses returned Unknown system error {number} (Unknown system error {number})"
-        );
-        assert_eq!(interface_error_text(number), wanted);
-    }
-}

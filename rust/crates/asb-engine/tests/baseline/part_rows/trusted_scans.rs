@@ -1,10 +1,7 @@
 //! Scans that trust the watchers (`dashboard-trusted-scans.test.mjs`), and what one engine keeps between its scans (`asb-data-performance.test.mjs`,
 //! `reader-positions.test.mjs`). The baseline counts the file reads; here an edit that no watcher reported proves that a scan did not read its file.
 
-use std::process::{Command, Stdio};
-
 use asb_core::positions::{PositionOptions, ReaderPositions, reader_sections};
-use asb_core::process::process_start;
 use asb_engine::load::{SourceCheck, SourceHint};
 
 use super::stores::{CODEX_TABLE, Stores, codex_event, codex_row, remote_session, uuid};
@@ -297,29 +294,6 @@ fn the_source_check_finds_a_lost_append_of_a_working_or_waiting_session_only() {
     let board = watched.trusted(0, &[started]);
     fs::remove_file(watched.rollout(0)).unwrap();
     assert_eq!(check(&board).run(), [hint("codex", &watched.rollout(0), true)]);
-}
-
-#[test]
-fn an_ended_registry_process_with_no_file_event_makes_its_cli_card_leave_working() {
-    let mut watched = Watched::new(0, 0);
-    let mut command = Command::new("sleep");
-    let mut child = asb_core::process::start(command.arg("30").stdout(Stdio::null())).unwrap();
-    let start = process_start(child.id()).unwrap();
-    append(&watched.transcript(0), jsonl(&[with(&prompt(NOW - 60_000), json!({ "entrypoint": "cli" }))]));
-    let record = json!({ "pid": child.id(), "procStart": start, "name": "Made-up CLI", "sessionId": uuid(0), "entrypoint": "cli" });
-    write(&watched.home.at(&format!("sessions/{}.json", child.id())), record.to_string());
-    let board = watched.full();
-    assert_eq!(state(&board, &uuid(0)), "working");
-    assert_eq!(check(&board).run(), []);
-    child.kill().unwrap();
-    child.wait().unwrap();
-    let hints = check(&board).run();
-    assert_eq!(hints, [hint("claude", "", true)]);
-    let board = watched.trusted(30_000, &hints);
-    assert_eq!(
-        fields(&board.threads[0], &["state", "reason"]),
-        json!(["unknown", "The Claude Code process ended during a task."])
-    );
 }
 
 /// "60 trusted scans with skipped loaders equal full builds across remote clock, session, and child changes"

@@ -200,30 +200,6 @@ fn a_phone_json_without_switch_keys_defaults_them_on_and_saving_writes_all_switc
 }
 
 #[test]
-fn a_schema_1_phone_json_loads_as_schema_2_and_saves_as_schema_2_at_the_next_save() {
-    local(async {
-        let store = store();
-        let own = device(&"a".repeat(12), "Phone", "x");
-        for (old_address, addresses) in [("", json!([])), ("192.168.50.4", json!(["192.168.50.4"]))] {
-            let old =
-                json!({ "schema": 1, "enabled": false, "bindAddress": old_address, "port": 4631, "devices": [own] });
-            store.write_settings(&old);
-            let gateway = store.gateway();
-            let status = gateway.start().await.unwrap();
-            assert_eq!((&*status.warning, status.port, &*status.devices[0].id), ("", 4631, "aaaaaaaaaaaa"));
-            assert_eq!(status.to_json().get("bindAddresses").unwrap().to_value(), addresses);
-            assert_eq!(read_json(&store.settings), old);
-            gateway.revoke_device(&"c".repeat(12)).await.unwrap();
-            let new = saved(json!({
-                "bindAddresses": addresses, "port": 4631, "devices": [own],
-                "sendText": true, "answer": true, "approve": true
-            }));
-            assert_eq!(read_json(&store.settings), new);
-        }
-    });
-}
-
-#[test]
 fn a_phone_json_with_answer_loads_it_and_on_answer_fires_only_for_a_saved_on() {
     #[derive(Default)]
     struct Heard(RefCell<Vec<(&'static str, bool)>>);

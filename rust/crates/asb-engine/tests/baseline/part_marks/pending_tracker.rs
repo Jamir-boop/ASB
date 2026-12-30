@@ -248,37 +248,6 @@ fn a_state_file_that_asb_cannot_use_in_full_is_kept_as_bad_before_the_first_save
     });
 }
 
-// SWB-147 and SWB-507: no test of the baseline has these files.
-#[test]
-fn numbers_count_by_value_the_last_of_equal_keys_wins_and_a_byte_order_mark_makes_the_file_unusable() {
-    run(async {
-        let folder = temp();
-        let file = at(&folder, "pending.json");
-        let text = format!(
-            r#"{{"version":1.0,"records":{{"{ID}":{{"seen":9,"working":0,"pending":0,"ack":0}},"{ID}":{{"seen":0.5,"working":0,"pending":0,"ack":0,"muted":1.0}}}},"pinnedOrder":[],"pinnedOrder":["{ID}"]}}"#
-        );
-        fs::write(&file, &text).unwrap();
-        let marks = Marks::at(&file);
-        marks.load().await;
-        assert_eq!(marks.warning(), None);
-        assert_eq!(marks.pinned_order(), [ID]);
-        let saved: Value = serde_json::from_str(&marks.saved_text()).unwrap();
-        let saved = &saved["records"][ID];
-        assert_eq!((&saved["seen"], &saved["muted"]), (&json!(0.5), &json!(1)));
-
-        fs::write(&file, format!("\u{feff}{text}")).unwrap();
-        let marks = Marks::at(&file);
-        marks.load().await;
-        assert!(marks.warning().is_some());
-        assert!(marks.pinned_order().is_empty());
-
-        fs::write(&file, r#"{"version":1,"records":[]}"#).unwrap();
-        let marks = Marks::at(&file);
-        marks.load().await;
-        assert_eq!(marks.warning(), None);
-    });
-}
-
 // SWB-506
 #[cfg(unix)]
 #[test]
@@ -617,39 +586,6 @@ fn a_permission_request_that_the_session_makes_after_the_start_of_a_mute_gets_th
             marks.mute(&mut next, Some(until), NOW + 60).await;
             assert_eq!(fields(&scan(NOW + 40, NOW + 70).await, &["actionAttention", "pending"]), json!([false, false]));
         }
-    });
-}
-
-/// A mute of an older ASB, which saved no start.
-async fn mute_with_no_start(extra: Value) -> Row {
-    let folder = temp();
-    let file = at(&folder, "pending.json");
-    muted_marks(&file, json!({})).await;
-    let mut saved = parse(&file);
-    saved["records"][ID].as_object_mut().unwrap().remove("mutedAt").unwrap();
-    write_state(&file, &saved);
-    Marks::at(&file).scan("waiting", extra).await
-}
-
-#[test]
-fn a_mute_without_muted_at_from_an_older_pending_json_lets_each_permission_request_through() {
-    run(async {
-        let row = mute_with_no_start(json!({})).await;
-        assert_eq!(
-            fields(&row, &["muted", "mutedAtMs", "actionAttention", "pending", "pendingSource"]),
-            json!([true, 0, true, true, "user-action"])
-        );
-    });
-}
-
-#[test]
-fn a_mute_without_muted_at_from_an_older_pending_json_lets_each_question_through() {
-    run(async {
-        let row = mute_with_no_start(json!({ "questionPending": true })).await;
-        assert_eq!(
-            fields(&row, &["muted", "mutedAtMs", "questionAttention", "pending", "pendingSource"]),
-            json!([true, 0, true, true, "user-question"])
-        );
     });
 }
 

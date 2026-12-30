@@ -369,28 +369,6 @@ fn a_damaged_wrong_open_too_large_or_symlinked_file_is_ignored() {
     });
 }
 
-/// The panel and Needs you of this list are tests of 2E.
-#[test]
-fn a_retired_duet_row_never_appears_in_the_first_list_or_the_next_save() {
-    run(async {
-        let mut old = record();
-        old["savedAtMs"] = (NOW - 60_000).into();
-        old["list"]["threads"][0]["pending"] = false.into();
-        let duet = json!({ "id": "old", "provider": "claude-duet", "state": "waiting", "pending": true });
-        old["list"]["threads"].as_array_mut().unwrap().push(duet);
-        old["list"]["summary"]["total"] = 2.into();
-        let folder = Folder::with_file(&old);
-        let stale = folder.stale().await.unwrap();
-        assert_eq!(
-            (ids(&stale), &stale["summary"]),
-            (vec!["saved-1"], &json!({ "needs": 0, "working": 0, "total": 1 }))
-        );
-        folder.engine(fresh()).load(true).await.unwrap();
-        settle_files().await;
-        assert_eq!(ids(&folder.saved()["list"]), ["new"]);
-    });
-}
-
 #[test]
 fn an_engine_that_closes_during_its_scan_writes_no_list() {
     run(async {

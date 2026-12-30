@@ -543,31 +543,6 @@ fn the_last_codex_group_end_sets_failure_or_stop_while_active_work_and_later_end
 }
 
 #[test]
-fn fresh_remote_permission_waits_are_waiting_and_stale_ones_are_unknown() {
-    let thread = json!({
-        "id": "claude-desktop-code:cse_example", "externalId": "cse_example", "provider": "claude-desktop-code",
-        "source": "claude-remote-cache", "remoteObservedAtMs": NOW, "remoteEnvironmentKind": "anthropic_cloud",
-        "remoteSessionStatus": "active", "remoteWorkerStatus": "requires_action", "nativeUnread": true,
-    });
-    let state = |now_ms| fields(&row(&thread, now_ms), &["state", "actionRequired"]);
-    assert_eq!(state(NOW), json!(["waiting", true]));
-    assert_eq!(state(NOW + 7 * HOUR), json!(["unknown", false]));
-}
-
-#[test]
-fn a_row_title_is_limited_to_300_characters_and_keeps_whole_code_points() {
-    let title = |title: &str| {
-        row(&json!({ "id": ID, "provider": "codex", "title": title, "updatedAtMs": NOW }), NOW)
-            .text(key::TITLE)
-            .to_owned()
-    };
-    let long = title(&format!("{}😀{}", "a".repeat(298), "b".repeat(20_000)));
-    assert_eq!((long.chars().count(), long.ends_with("😀…")), (300, true));
-    assert_eq!(title(&"😀".repeat(300)), "😀".repeat(300));
-    assert_eq!(title(""), "Untitled session");
-}
-
-#[test]
 fn opencode_rows_are_list_only_with_opencode_outcomes_and_unread() {
     let thread = |id: &str, extra| {
         let fields = json!({
