@@ -1,6 +1,3 @@
-//! The parts of `test/mcode-hook.test.mjs` for the records folder, the live mcode process, the ask file, and the mailbox. The hook with its
-//! records, requests, and settings file is in a later part.
-
 use std::io;
 
 use asb_core::focus::ProcessIdentity;

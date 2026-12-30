@@ -1,5 +1,5 @@
-//! The kitty screen of an agy session: the interrupt line, the question form, and the permission dialogs, with the keys for a phone answer
-//! (`src/antigravity-data.mjs`). The screen text is used only for these checks: it is never stored, logged, or put in an error.
+//! The kitty screen of an agy session: the interrupt line, the question form, and the permission dialogs, with the keys for a phone answer.
+//! The screen text is used only for these checks: it is never stored, logged, or put in an error.
 
 use std::io;
 use std::sync::LazyLock;

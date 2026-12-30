@@ -1,4 +1,4 @@
-//! `test/mcode-kitty.test.mjs`. Made-up sessions, processes, and screens only.
+//! Made-up sessions, processes, and screens only.
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;

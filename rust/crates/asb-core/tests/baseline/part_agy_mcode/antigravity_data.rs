@@ -1,7 +1,3 @@
-//! `test/antigravity-data.test.mjs`, with the states of the board read from the thread. The row of the board, the pending tracker, the agy
-//! source, and the interval of the approval watch are in the engine part; the records folder and the Windows process calls are in
-//! `tests/baseline/antigravity_data.rs` and `antigravity_focus.rs`.
-
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::{self, File};
 use std::os::unix::fs::symlink;

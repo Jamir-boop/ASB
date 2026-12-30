@@ -1,4 +1,4 @@
-//! The mailbox of the mcode sessions (`src/mcode-mailbox.mjs`).
+//! The mailbox of the mcode sessions.
 
 use std::io;
 

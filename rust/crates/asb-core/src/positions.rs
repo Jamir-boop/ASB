@@ -1,4 +1,4 @@
-//! Reader positions on disk (port of `src/reader-positions.mjs`): a new engine resumes the Codex and Claude lifecycle scans where the last
+//! Reader positions on disk: a new engine resumes the Codex and Claude lifecycle scans where the last
 //! engine stopped. The file holds numbers, booleans, fixed kinds, IDs, keyed digests, and the Claude row fields (folders, titles, model,
 //! version, entrypoint, agent name, branch): no message text, question text, prompt, or tool text. A missing, damaged, old, or foreign file,
 //! or a record that does not agree with its log, gives the full read of a new engine.

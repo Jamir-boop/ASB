@@ -1,5 +1,3 @@
-//! `test/usage-pi.test.mjs`
-
 use asb_core::js;
 use asb_core::usage::UsageRecord;
 use asb_core::usage::format_pi::{PiScanState, parse_pi_line};

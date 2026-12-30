@@ -1,5 +1,3 @@
-//! `test/usage-scan-cache.test.mjs`: the test of the private files. The others go with usage-scan-cache.
-
 #![cfg(unix)]
 
 use std::fs;

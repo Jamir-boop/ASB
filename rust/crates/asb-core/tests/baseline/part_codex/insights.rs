@@ -1,5 +1,3 @@
-//! `test/insights.test.mjs`. The Claude row of the field test belongs to part 1A.
-
 use std::sync::Arc;
 
 use asb_core::insights::{normalize_dashboard_threads, normalize_thread};

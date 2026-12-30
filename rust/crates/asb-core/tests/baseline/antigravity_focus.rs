@@ -1,8 +1,3 @@
-//! `test/antigravity-focus.test.mjs`, "Windows stores agy records ..." and "Windows agy process lookup ..." of
-//! `test/antigravity-data.test.mjs`, and "the client walk finds the first agy ancestor ..." of `test/asb-agy-hook.test.mjs`. In later
-//! parts: "the loader gives canFocus ..." (1E), "the engine row has canFocus ..." (2D), the time limit of the open and its kitty stub (the
-//! `kitty` call of 1E), and the default sources of "Windows stores agy records ...".
-
 use std::io;
 use std::sync::Mutex;
 

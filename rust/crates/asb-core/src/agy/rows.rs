@@ -1,4 +1,4 @@
-//! The rows of the agy sessions, from the hook records of ASB (`loadAntigravityDashboard` of `src/antigravity-data.mjs`). A live row in a kitty
+//! The rows of the agy sessions, from the hook records of ASB. A live row in a kitty
 //! with remote control can focus its kitty window. The transcript of agy is only looked at for its time.
 
 use std::collections::HashMap;

@@ -1,4 +1,4 @@
-//! The message rows of the Bridge databases of this machine, and the merge of all messages over the machine group (`src/activity-messages.mjs`).
+//! The message rows of the Bridge databases of this machine, and the merge of all messages over the machine group.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -382,7 +382,7 @@ pub struct SeatRow {
 pub struct MessageBoard {
     /// The rows by row ID.
     pub rows: HashMap<String, SeatRow>,
-    /// The row ID for each native session key (`rowKeyLookup` of `src/machine-peers.mjs`), without the keys that name more than one row.
+    /// The row ID for each native session key, without the keys that name more than one row.
     pub row_keys: HashMap<String, String>,
 }
 

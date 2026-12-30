@@ -1,4 +1,4 @@
-//! The token usage of this machine and its group for the Usage board (the pure part of `src/activity-usage.mjs`; activity contract 2.3 and 4).
+//! The token usage of this machine and its group for the Usage board.
 //! `asb_engine::usage::service` has the state: the scans, the ledger file, and the prices.
 
 use std::collections::{BTreeSet, HashMap};

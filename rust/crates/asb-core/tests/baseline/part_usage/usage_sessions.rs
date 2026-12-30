@@ -1,5 +1,3 @@
-//! `test/usage-sessions.test.mjs`: the session sums, their prices, and the member sessions of contract 4, without the parts of the service.
-
 use asb_core::js;
 use asb_core::usage::buckets::*;
 use asb_core::usage::pricing::{RateTable, parse_rate_table, price_tokens};

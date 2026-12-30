@@ -1,4 +1,4 @@
-//! The chat of one Pi session file (`src/pi-chat.mjs`), with the parser of all Pi messages, which mcode has too.
+//! The chat of one Pi session file, with the parser of all Pi messages, which mcode has too.
 
 use serde_json::Value;
 

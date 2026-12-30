@@ -1,5 +1,3 @@
-//! `test/claude-data.test.mjs`: the test of `claudeTitle`. The others go with claude-data.
-
 use asb_core::text::claude_title;
 
 #[test]

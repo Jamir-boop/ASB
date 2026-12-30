@@ -1,5 +1,3 @@
-//! `test/model-effort.test.mjs`: the thread half of the Codex test. Part 2A has the row.
-
 use asb_core::codex::rows::CodexReader;
 
 use super::support::{THREADS_SCHEMA, codex_home, load, ms, options};

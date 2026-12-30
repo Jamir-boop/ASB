@@ -1,5 +1,3 @@
-//! `test/agy-hook.test.mjs` at the functions of the installer. The lines, the exit codes, and the refusals of `asb agent agy-hook` go with part 3B2.
-
 use asb_core::hook_install::MAX_SETTINGS_BYTES;
 use std::fs;
 use std::os::unix::fs::symlink;

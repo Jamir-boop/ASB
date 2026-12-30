@@ -1,5 +1,4 @@
-//! `test/mcode-screens.mjs`: made-up mcode 0.8.9 screens (launcher `Ge`, `$n`, `Ee`, `renderSingleOptions`) for the kitty and the Windows
-//! console tests.
+//! Made-up mcode 0.8.9 screens (launcher `Ge`, `$n`, `Ee`, `renderSingleOptions`) for the kitty and the Windows console tests.
 
 use asb_core::agy::request::{Approval, Question};
 

@@ -1,5 +1,3 @@
-//! `test/model-effort.test.mjs`: the CLI row. That the row of the board has no effort key is in 2A.
-
 use std::collections::HashSet;
 
 use asb_core::claude::cli::CliLoad;

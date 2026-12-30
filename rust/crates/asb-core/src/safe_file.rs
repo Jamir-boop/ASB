@@ -186,7 +186,7 @@ fn parse_record(bytes: &[u8]) -> Option<Value> {
     js::parse(&String::from_utf8_lossy(bytes)).ok().filter(|value| !value.is_null())
 }
 
-/// A live record of ASB (`readRecord` of `src/antigravity-data.mjs`): a JSON file of this user with at most 16 KiB, else `None`.
+/// A live record of ASB: a JSON file of this user with at most 16 KiB, else `None`.
 pub fn read_record(file: impl AsRef<Path>, platform: Platform) -> Option<Value> {
     let (mut handle, _) = open_record(file, platform, MAX_RECORD, None)?;
     let mut bytes = Vec::new();
@@ -385,7 +385,7 @@ impl From<io::Error> for WriteTargetError {
     }
 }
 
-/// Writes the settings file of an app (`writeTarget` of `src/claude-hook.mjs`). `file` is the REAL file and `before` its metadata at the
+/// Writes the settings file of an app. `file` is the REAL file and `before` its metadata at the
 /// read, or `None` when there was no file. The first write keeps the old file as `<file>.asb-backup`. A new file gets mode 0600 and is
 /// linked in place, so a file made at the same time stays. `value` is lossless, so that the other settings in the file keep their bytes.
 /// `before_rename` gets the temporary file; it is for tests.
@@ -477,7 +477,7 @@ pub fn remove_all(path: impl AsRef<Path>) -> io::Result<()> {
     }
 }
 
-/// The bytes of an install file (`contents` of `scripts/asb-package.mjs`), or `None` when it is missing. A link, a folder, and a pipe are refused.
+/// The bytes of an install file, or `None` when it is missing. A link, a folder, and a pipe are refused.
 pub fn contents(file: &str) -> io::Result<Option<Vec<u8>>> {
     let bytes = (|| {
         if !uninterrupted(|| fs::symlink_metadata(file)).with_path("lstat", file)?.is_file() {
@@ -491,7 +491,7 @@ pub fn contents(file: &str) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-/// Refuses a link or another non-folder above `file` (`safeParents` of `scripts/asb-package.mjs`). A missing folder is fine.
+/// Refuses a link or another non-folder above `file`. A missing folder is fine.
 pub fn safe_parents(file: &str) -> io::Result<()> {
     let mut folder = crate::path::dirname(file);
     while folder != crate::path::dirname(folder) {
@@ -508,7 +508,7 @@ pub fn safe_parents(file: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Atomically creates or replaces `file` only if its bytes still equal `previous` (`replace` of `scripts/asb-package.mjs`).
+/// Atomically creates or replaces `file` only if its bytes still equal `previous`.
 /// A new file (`previous == None`) is hard-linked in place so a concurrent file is never overwritten.
 pub fn replace(file: &str, bytes: &[u8], previous: Option<&[u8]>, mode: u32) -> io::Result<()> {
     let same = |value: Option<Vec<u8>>| value.as_deref() == previous;

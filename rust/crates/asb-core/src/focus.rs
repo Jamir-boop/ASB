@@ -1,5 +1,4 @@
-//! The kitty window of a session: which process runs in it, and its focus. agy, Pi, mcode, and OpenCode use the same rules
-//! (`src/antigravity-data.mjs`).
+//! The kitty window of a session: which process runs in it, and its focus. agy, Pi, mcode, and OpenCode use the same rules.
 
 use std::fs;
 use std::io;

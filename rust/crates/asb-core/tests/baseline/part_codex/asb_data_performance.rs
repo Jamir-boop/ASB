@@ -1,5 +1,3 @@
-//! `test/asb-data-performance.test.mjs`: the Codex tests and halves. The event test goes through the reader here, and part 2A has its server.
-
 use std::fs;
 use std::sync::Arc;
 

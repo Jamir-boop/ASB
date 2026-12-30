@@ -1,4 +1,4 @@
-//! The threads of a Codex home with the state of their last turn (`loadCodexDashboard` of `src/codex-data.mjs`).
+//! The threads of a Codex home with the state of their last turn.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;

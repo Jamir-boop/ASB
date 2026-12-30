@@ -1,4 +1,4 @@
-//! `connector.json`: schema 2, one entry for each label (`scripts/asb-connector.mjs`).
+//! `connector.json`: schema 2, one entry for each label.
 
 use std::collections::HashSet;
 use std::path::Path;

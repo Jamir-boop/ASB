@@ -1,5 +1,4 @@
-//! Checks that a TUI input field shows a typed text as one input, also when the TUI folded the paste into placeholders
-//! (port of `src/kitty-paste.mjs`).
+//! Checks that a TUI input field shows a typed text as one input, also when the TUI folded the paste into placeholders.
 
 use std::sync::LazyLock;
 

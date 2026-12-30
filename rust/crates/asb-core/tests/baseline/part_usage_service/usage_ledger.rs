@@ -1,5 +1,3 @@
-//! `test/usage-ledger.test.mjs`, the two tests without the service.
-
 use std::sync::Arc;
 
 use asb_core::platform::Platform;

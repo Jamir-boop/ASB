@@ -24,13 +24,13 @@ pub const SESSION_MESSAGE_WINDOW_MS: i64 = 120_000;
 /// The messages of one activity reply between group machines (`MAX_ACTIVITY_MESSAGES`, `MAX_ACTIVITY_BYTES`).
 pub const MAX_ACTIVITY_MESSAGES: usize = 20_000;
 pub const MAX_ACTIVITY_BYTES: usize = 16 * 1024 * 1024;
-/// The largest usual reply of a group member, in bytes (`MAX_REPLY_BYTES` of `src/machine-peers.mjs`).
+/// The largest usual reply of a group member, in bytes.
 pub const MAX_MEMBER_REPLY_BYTES: usize = 4 * 1024 * 1024;
 
 /// The turns of one chat page (`CHAT_HISTORY_LIMIT`), and the largest chat reply, in bytes (`MAX_REPLY_BYTES` of the chat readers).
 pub const CHAT_HISTORY_LIMIT: usize = 300;
 pub const MAX_CHAT_REPLY_BYTES: usize = 256 * 1024;
-/// The largest message text of the Messages window, in code points (`TEXT_LIMIT` of `src/activity-messages.mjs`).
+/// The largest message text of the Messages window, in code points.
 pub const MESSAGE_TEXT_LIMIT: usize = 2_000;
 
 /// The shared board marks of the group (`BOARD_SYNC_MAX_BYTES`, `BOARD_SYNC_MAX_ENTRIES`).

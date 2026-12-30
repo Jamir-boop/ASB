@@ -1,7 +1,3 @@
-//! `test/opencode-rune.test.mjs`. In later parts: the rows ("a local OpenCode row opens in Rune ...", 2A), the load ("the load gives rows
-//! the found scheme ...", and the rows of "live Rune windows ...", 2C), the open of a row ("openSwitchboardThread opens ...", and the row
-//! without a Rune flag of "the open runs xdg-open ...", 2D), and "a member OpenCode row ..." (2G).
-//!
 //! The handler cache and the session scan are one for the program, so only one test here uses each.
 #![cfg(unix)]
 

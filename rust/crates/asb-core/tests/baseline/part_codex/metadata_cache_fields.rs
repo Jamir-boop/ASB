@@ -1,6 +1,3 @@
-//! `test/metadata-cache-fields.test.mjs`: the Codex tests. The key list of the baseline is the type `GlobalState` here, which can hold only the
-//! unread list.
-
 use std::sync::Arc;
 
 use asb_core::codex::database::StateFiles;

@@ -1,4 +1,4 @@
-//! The ASB folders and the program search (port of `src/platform-paths.mjs`).
+//! The ASB folders and the program search.
 //! Linux values stay as before: a relative XDG value is used as it is.
 //! Each branch uses its own path rules, so tests can check both systems on either one.
 

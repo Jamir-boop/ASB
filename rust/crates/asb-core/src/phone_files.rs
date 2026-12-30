@@ -1,4 +1,4 @@
-//! Phone file attachments (`src/phone-files.mjs`): raw file upload body rules, safe file naming, owner-only storage under
+//! Phone file attachments: raw file upload body rules, safe file naming, owner-only storage under
 //! `<state dir>/phone-files/<32-hex>/<safe name>`, per-device limits, 200 MB folder cap with eviction, and retention sweep
 //! (10 minutes unsent, 7 days sent). Nothing is logged and no file bytes are kept in memory after write.
 //!

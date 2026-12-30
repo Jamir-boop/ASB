@@ -1,4 +1,4 @@
-//! The questions and approvals that an agent holds for the phone, with the checks of their values (`src/claude-questions.mjs`). The store of the open
+//! The questions and approvals that an agent holds for the phone, with the checks of their values. The store of the open
 //! ones is `asb_engine::questions`. The texts keep a lone surrogate: the answer of a phone must have the same label (C-13).
 
 use std::collections::HashSet;
@@ -20,7 +20,7 @@ pub const REPLACED_ERROR: &str = "Replaced by a newer request.";
 pub const MAX_DISPLAY_TEXT: usize = 16_000;
 pub const MAX_DISPLAY: usize = 32_000;
 
-/// `HIDDEN` of `scripts/asb-agent.mjs` and `bridge/src/approval.ts`: the controls but a tab and a newline, and the invisible and direction marks
+/// As `HIDDEN` of `bridge/src/approval.ts`: the controls but a tab and a newline, and the invisible and direction marks
 /// that can make a command look like another one.
 pub fn is_hidden(char: char) -> bool {
     matches!(char, '\0'..='\u{8}' | '\u{b}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'

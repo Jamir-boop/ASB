@@ -1,4 +1,4 @@
-//! The records and title files that the ASB agy hook writes, one of each for a conversation (`src/antigravity-data.mjs`): session metadata and
+//! The records and title files that the ASB agy hook writes, one of each for a conversation: session metadata and
 //! states, not conversation text. The mcode hook writes the same records.
 
 use std::io::Read;

@@ -1,4 +1,4 @@
-//! The chat of one OpenCode session (`src/opencode-chat.mjs`): the newest user prompts, assistant text, and Bridge peer messages of the row's own
+//! The chat of one OpenCode session: the newest user prompts, assistant text, and Bridge peer messages of the row's own
 //! database. Any missing table or column, lock, or other error is an error of the read, so the route answers 404 and never retries.
 
 use std::cell::Cell;

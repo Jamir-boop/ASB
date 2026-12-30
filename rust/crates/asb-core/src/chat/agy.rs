@@ -1,4 +1,4 @@
-//! The chat of one Antigravity CLI (agy) transcript (`src/agy-chat.mjs`): the newest user requests, assistant replies, peer and phone messages, and,
+//! The chat of one Antigravity CLI (agy) transcript: the newest user requests, assistant replies, peer and phone messages, and,
 //! with `tools`, one short line for each tool call.
 
 use serde_json::Value;

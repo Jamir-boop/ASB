@@ -1,5 +1,3 @@
-//! `test/usage-grok.test.mjs`
-
 use asb_core::usage::UsageRecord;
 use asb_core::usage::format_grok::parse_grok_line;
 use serde_json::{Value, json};

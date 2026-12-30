@@ -1,5 +1,3 @@
-//! `test/switchboard.test.mjs`: the reader halves of the Codex tests. Part 2A has the rows, the Pending rules, and the server.
-
 use asb_core::codex::rollout::DEFAULT_MAX_BYTES;
 use std::fs;
 

@@ -1,4 +1,4 @@
-//! The mailbox of a session: the Bridge puts one message file there, and the Stop hook of the app takes it (`src/agy-mailbox.mjs`).
+//! The mailbox of a session: the Bridge puts one message file there, and the Stop hook of the app takes it.
 //! The file names, modes, and steps are a protocol with ASB Bridge, also with the one of an older ASB.
 
 use std::fs::{self, OpenOptions};

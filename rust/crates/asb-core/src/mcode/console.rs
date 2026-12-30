@@ -1,5 +1,5 @@
 //! MiniMax Code (mcode) on Windows: phone answers, approvals, and messages typed as keys into the console of the live mcode by
-//! `scripts/asb-console-input.ps1` (`src/mcode-console.mjs`). The engine gives the helper the rows to expect (patterns as .NET reads them, made
+//! `scripts/asb-console-input.ps1`. The engine gives the helper the rows to expect (patterns as .NET reads them, made
 //! here from the rules of `kitty`) and the keys, on stdin; the helper types only after the visible window matches, and never returns screen
 //! text.
 

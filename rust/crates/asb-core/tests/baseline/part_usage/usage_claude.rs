@@ -1,4 +1,4 @@
-//! `test/usage-claude.test.mjs`. Cases from T3 Code's claudeUsage.test.ts (MIT, Copyright (c) 2026 T3 Tools Inc.), and the one count per
+//! Cases from T3 Code's claudeUsage.test.ts (MIT, Copyright (c) 2026 T3 Tools Inc.), and the one count per
 //! message and request.
 
 use std::fs;

@@ -1,5 +1,3 @@
-//! `test/question-text.test.mjs`: the reader. The dashboard, export, and answer route tests go with those modules (2A, 2E, and the group).
-
 use std::sync::Arc;
 
 use asb_core::claude::desktop::ClaudeReader;

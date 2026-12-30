@@ -1,5 +1,3 @@
-//! `test/codex-asb-reader.test.mjs`, without the board rows of part 2A.
-
 use std::fs;
 use std::sync::Arc;
 
@@ -160,7 +158,6 @@ fn digest(value: &Value) -> String {
     Sha256::digest(value.to_string()).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// `switchboard.test.mjs: Codex native read status matches one metadata identity and the exact local host only` has the same cases.
 #[test]
 fn codex_cached_native_read_status_keeps_identity_local_host_uuid_and_exact_matching_rules() {
     let identity = digest(&json!(["chatgpt", "synthetic-account", "synthetic-user"]));

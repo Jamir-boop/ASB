@@ -1,5 +1,3 @@
-//! `test/claude-hook.test.mjs` at the functions of the installer. The lines, the exit codes, and `--json` of `asb agent claude-hook` go with part 3B.
-
 use asb_core::hook_install::MAX_SETTINGS_BYTES;
 use std::cell::RefCell;
 use std::fs::{self, OpenOptions};

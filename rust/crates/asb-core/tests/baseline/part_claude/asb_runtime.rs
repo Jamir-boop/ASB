@@ -1,5 +1,3 @@
-//! `test/asb-runtime.test.mjs`: the Claude opener of "the Wayland token reaches each opener as both variables ...".
-
 #![cfg(target_os = "linux")]
 
 use std::fs;

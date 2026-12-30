@@ -1,4 +1,4 @@
-//! The connector files (`scripts/asb-connector.mjs`, `src/connector-inbox.mjs`): the config, the inbox, and the usage.
+//! The connector files: the config, the inbox, and the usage.
 //!
 //! Synchronous. The inbox lock sleeps in the caller, on a blocking thread, never on the engine runtime thread.
 

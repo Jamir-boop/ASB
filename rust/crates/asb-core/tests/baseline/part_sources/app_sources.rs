@@ -1,6 +1,3 @@
-//! `test/app-sources.test.mjs`: the registry. The tests that load a board are in `asb-engine`; the ones of the opener, the server, and the watchers are in
-//! later parts.
-
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
@@ -706,7 +703,6 @@ fn opencode_is_the_third_default_source_old_settings_gain_it_in_memory_and_only_
     }
 }
 
-/// `platform-paths.test.mjs`
 #[test]
 fn a_windows_launcher_must_be_an_existing_exe_file_with_an_app_name_the_execute_bit_is_not_checked() {
     let folder = TempDir::new().unwrap();
@@ -725,7 +721,6 @@ fn a_windows_launcher_must_be_an_existing_exe_file_with_an_app_name_the_execute_
     assert_eq!(check("").unwrap(), Units::from(""));
 }
 
-/// `antigravity-data.test.mjs`. The row and the watch path are in `asb-engine`.
 #[test]
 fn antigravity_cli_is_a_default_source_with_fixed_folder_no_launcher_and_outside_the_profile_limit() {
     let home = Home::new();

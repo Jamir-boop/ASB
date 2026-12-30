@@ -1,5 +1,3 @@
-//! `test/usage-limits.test.mjs`: the Codex tests, without the board rows of part 2A.
-
 use std::fs;
 
 use asb_core::codex::rollout::RolloutReader;

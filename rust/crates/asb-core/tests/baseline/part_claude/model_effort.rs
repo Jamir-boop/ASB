@@ -1,5 +1,3 @@
-//! `test/model-effort.test.mjs`: the model and the effort of a Desktop Code thread. The checked values of a row are in 2A.
-
 use serde_json::{Value, json};
 
 use super::fixture::*;

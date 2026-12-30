@@ -229,7 +229,7 @@ fn log_file() -> MutexGuard<'static, Option<File>> {
     LOG.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// All output of this module goes to this file from now on, and a write that fails is no error (`logToFile` of `scripts/asb-engine.mjs`).
+/// All output of this module goes to this file from now on, and a write that fails is no error.
 pub fn set_log_file(file: File) {
     *log_file() = Some(file);
 }

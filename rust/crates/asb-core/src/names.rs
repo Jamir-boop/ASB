@@ -1,4 +1,4 @@
-//! The names of the machines and phones of a group (`src/machine-group.mjs`).
+//! The names of the machines and phones of a group.
 
 use std::collections::HashSet;
 

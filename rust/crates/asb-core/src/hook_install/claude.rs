@@ -1,4 +1,4 @@
-//! The Claude Code hook (`src/claude-hook.mjs`): questions and approvals on the phone.
+//! The Claude Code hook: questions and approvals on the phone.
 
 use indexmap::IndexSet;
 

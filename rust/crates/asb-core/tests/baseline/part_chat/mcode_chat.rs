@@ -1,5 +1,3 @@
-//! `test/mcode-chat.test.mjs`: the reader. The second test, the chat routes of an mcode row, is in a later part.
-
 use std::fs;
 
 use asb_core::chat::mcode::read_mcode_chat;

@@ -1,7 +1,3 @@
-//! `test/pi-data.test.mjs`, up to the threads. In later parts: the rows of `buildSwitchboardDashboard` (2A), the tracker and the sounds of
-//! "state: ..." and "a turn that ends under a live record ..." (2B), `openSwitchboardThread` of the two focus tests (2D), and the server of
-//! "a live Pi row with no focus target ..." (2E). "the Bridge state folder of the Pi sidecar ..." is in `platform_paths`.
-
 use std::cell::RefCell;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};

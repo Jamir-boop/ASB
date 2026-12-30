@@ -1,4 +1,4 @@
-//! The Antigravity CLI (agy) hook and its window title (`src/agy-hook.mjs`): the key `asb` in the hooks file of agy, and the key `title` in its
+//! The Antigravity CLI (agy) hook and its window title: the key `asb` in the hooks file of agy, and the key `title` in its
 //! settings file, with the rules of the Claude Code installer.
 
 use std::fs::DirBuilder;

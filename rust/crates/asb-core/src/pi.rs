@@ -1,5 +1,4 @@
-//! The Pi sessions: rows from the session files and the live records of the ASB Pi extension, and the focus of a live session
-//! (`src/pi-data.mjs`).
+//! The Pi sessions: rows from the session files and the live records of the ASB Pi extension, and the focus of a live session.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};

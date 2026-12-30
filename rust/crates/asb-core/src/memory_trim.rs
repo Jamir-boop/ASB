@@ -1,4 +1,4 @@
-//! Engine memory settings (port of `src/memory-trim.mjs`). A scan frees much memory, and glibc keeps the freed blocks, so the engine
+//! Engine memory settings. A scan frees much memory, and glibc keeps the freed blocks, so the engine
 //! would hold more memory than its live data needs. Two settings give most of it back:
 //! 1. `malloc_trim` after a scan (`MemoryTrim`), where the baseline runs a full GC of V8;
 //! 2. glibc settings that return freed blocks to the system (`MALLOC_ENV`, read by glibc at process start). The start of the engine

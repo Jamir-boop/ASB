@@ -1,5 +1,3 @@
-//! `test/codex-chat.test.mjs`, and the reader part of the two tests of `test/codex-chat-wiring.test.mjs` for the ETag and the cursor.
-
 use std::fs;
 use std::io::Write;
 

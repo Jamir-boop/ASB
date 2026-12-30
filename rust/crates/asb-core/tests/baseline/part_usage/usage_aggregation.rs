@@ -1,5 +1,3 @@
-//! `test/usage-aggregation.test.mjs`: local buckets per the activity contract, in time zones with DST.
-
 use std::sync::LazyLock;
 
 use asb_core::js;

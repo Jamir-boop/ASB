@@ -1,7 +1,3 @@
-//! `test/session-references.test.mjs`. In later parts: the scope tags of the gateway ("scope tags follow the configured folders ...",
-//! "the gateway keys scope tags ..."), "the server adds the reference fields to local rows ...", and "a CLI session that two Claude
-//! sources list ...". A value that is no text is not possible here.
-
 use std::collections::HashSet;
 
 use asb_core::js;

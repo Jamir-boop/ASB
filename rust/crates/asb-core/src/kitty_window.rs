@@ -1,4 +1,4 @@
-//! The title of one kitty OS window, for the `asb-raise` event (port of `src/kitty-window.mjs`). kitty 0.41 `ls` gives each OS window
+//! The title of one kitty OS window, for the `asb-raise` event. kitty 0.41 `ls` gives each OS window
 //! its `wm_name` and an active tab whose active window has the title that Mutter shows (window title changes call
 //! `sync_os_window_title`). On 0.41 `wm_name` is only the startup name (`--name` or the class, "kitty"), so the active window title
 //! comes first.

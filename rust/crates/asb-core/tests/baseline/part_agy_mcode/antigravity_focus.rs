@@ -1,5 +1,4 @@
-//! The parts of `test/antigravity-focus.test.mjs` that `tests/baseline/antigravity_focus.rs` leaves open: the loader, and the `kitty` program
-//! with its limits. The only kitty here is a stub script on the `PATH` of a process of its own.
+//! The only kitty here is a stub script on the `PATH` of a process of its own.
 
 use std::fs;
 use std::time::{Duration, Instant};

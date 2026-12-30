@@ -1,5 +1,3 @@
-//! `test/opencode-chat.test.mjs`: the reader. The routes, the messages, the binder, the member path, and the relay rules are in later parts.
-
 use asb_core::limits::MESSAGE_TEXT_LIMIT;
 use std::cell::Cell;
 use std::fs;

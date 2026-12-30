@@ -1,6 +1,3 @@
-//! `test/agy-chat.test.mjs`: the path rule of f) and the transcript path of the row of i). Reading the chat, and the row of the board and of a
-//! member, are in later parts.
-
 use asb_core::agy::records::{agy_chat_transcript_path, agy_record};
 use asb_core::agy::rows::{AgyRowState, agy_thread};
 use asb_core::path;

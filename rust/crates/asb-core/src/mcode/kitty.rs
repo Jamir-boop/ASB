@@ -1,5 +1,5 @@
-//! Phone answers for MiniMax Code (mcode) questions and approvals, typed as keys into the kitty window of the live mcode TUI
-//! (`src/mcode-kitty.mjs`). Each key comes only after a fresh screen read shows the prompt of that request. The screen text is used only for
+//! Phone answers for MiniMax Code (mcode) questions and approvals, typed as keys into the kitty window of the live mcode TUI.
+//! Each key comes only after a fresh screen read shows the prompt of that request. The screen text is used only for
 //! that check: it is never stored, logged, or put in an error. Strings and keys: mcode 0.8.9 `chunks/launcher-OLUE7ZOX.js` line 258.
 
 use std::collections::BTreeSet;

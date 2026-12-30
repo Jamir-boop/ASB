@@ -1,4 +1,4 @@
-//! The unread marks of the Codex app (`src/codex-data.mjs`).
+//! The unread marks of the Codex app.
 
 use std::collections::HashSet;
 

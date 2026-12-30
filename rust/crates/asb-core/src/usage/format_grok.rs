@@ -1,4 +1,4 @@
-//! Usage lines of the Grok sessions (port of `src/usage-grok.mjs`).
+//! Usage lines of the Grok sessions.
 //!
 //! Ported from T3 Code (<https://github.com/pingdotgg/t3code>), packages/provider-grok/src/server/usage.ts, commit 3cb16cf. MIT License,
 //! Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.

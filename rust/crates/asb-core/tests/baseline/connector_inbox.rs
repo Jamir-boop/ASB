@@ -1,4 +1,4 @@
-//! Port of `test/connector-inbox.test.mjs`. The lock clock is injected, so the busy case does not sleep.
+//! The lock clock is injected, so the busy case does not sleep.
 
 use asb_core::connector::MAX_INBOX_TEXT;
 use std::cell::Cell;

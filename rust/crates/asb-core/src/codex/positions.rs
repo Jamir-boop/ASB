@@ -1,4 +1,4 @@
-//! The saved results of the log reads (`src/reader-positions.mjs`): numbers, booleans, fixed kinds, and IDs, never text or paths.
+//! The saved results of the log reads: numbers, booleans, fixed kinds, and IDs, never text or paths.
 
 use std::collections::HashSet;
 use std::sync::Arc;

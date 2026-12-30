@@ -1,6 +1,3 @@
-//! `test/activity-messages.test.mjs`: the records of this machine and the merge. The caches and the services are in the tests of the engine;
-//! `periodBuckets` is in `part_usage`; the routes, the real machine group, and `validActivity` are in later parts.
-
 use asb_core::limits::MESSAGE_TEXT_LIMIT;
 use std::collections::HashMap;
 use std::fs;

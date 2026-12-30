@@ -1,5 +1,3 @@
-//! `test/antigravity-data.test.mjs`: the test of `windowsProcessStart`. The others go with antigravity-data.
-
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Barrier, Mutex};
 

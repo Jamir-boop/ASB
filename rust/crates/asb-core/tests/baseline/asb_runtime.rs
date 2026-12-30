@@ -1,7 +1,3 @@
-//! `test/asb-runtime.test.mjs`: the tests of the opener. In later parts: the opens of rows ("ASB keeps all validated ...", "ASB rejects
-//! changed IDs ...", and the source launcher of "the Wayland token ...", 2D), the Claude opener of "the Wayland token ..." (1A), and "ASB
-//! read APIs reject cross-site requests ..." (2E).
-
 use std::borrow::Cow;
 
 use asb_core::opener::{opener_env, scoped_command};

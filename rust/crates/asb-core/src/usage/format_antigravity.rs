@@ -1,4 +1,4 @@
-//! Usage of the Antigravity conversation databases (port of `src/usage-antigravity.mjs`).
+//! Usage of the Antigravity conversation databases.
 //!
 //! Ported from T3 Code (<https://github.com/pingdotgg/t3code>), apps/server/src/provider/Drivers/antigravityUsageReader.ts and
 //! AntigravityUsage.ts, commit 3cb16cf. MIT License, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.

@@ -1,5 +1,3 @@
-//! `test/next-step-answer.test.mjs`: the reader. The row, the answer route, the gateway, and the group go with those modules.
-
 use asb_core::claude::desktop::ClaudeReader;
 use asb_core::claude::question::WRAP_UP_ASK_CHARS;
 use asb_core::js;

@@ -1,9 +1,3 @@
-//! `test/claude-remote-data.test.mjs`. The board rows, their marks, and the open of a link are in 2A, so here the tests check the thread and
-//! `claude_remote_status`.
-//!
-//! The port parses in the thread of the load, one body at a time, so the tests of the parser worker have no form here (its queue, its time
-//! limit, its restart, and the event loop during a parse).
-
 use std::fs;
 
 use asb_core::claude::remote::{

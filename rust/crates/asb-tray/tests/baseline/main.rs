@@ -1,6 +1,5 @@
-//! `test/asb_tray_test.py` of ASB 1.26.0 and the rules of `scripts/asb-board.py`, in files by subject. The tests of the `Tray` class run the program on a
-//! private bus. A program with `refused` gets a seccomp filter that makes `prctl(PR_SET_PDEATHSIG)` fail. The non-Linux branch of the death signal has a
-//! unit test in `tray.rs`.
+//! The tests of the `Tray` class run the program on a private bus. A program with `refused` gets a seccomp filter that makes
+//! `prctl(PR_SET_PDEATHSIG)` fail.
 #![cfg(unix)]
 
 mod bus;

@@ -1,5 +1,5 @@
 //! The OpenCode desktop app (scheme `opencode`) and OpenCode Rune (discontinued) open one session from a link:
-//! `<scheme>://session?id=<id>`, with no confirm dialog (`src/opencode-rune.mjs`). ASB finds the scheme in a desktop file of the user and
+//! `<scheme>://session?id=<id>`, with no confirm dialog. ASB finds the scheme in a desktop file of the user and
 //! never starts the app to detect it. The sessions that a running app shows come from its UI store
 //! `$XDG_DATA_HOME/<data folder>/opencode.sqlite`: `rune-opencode.stable` (slug `opencode`), `rune-opencode.beta` (`opencode-rune`),
 //! `rune-opencode` (`opencode-dev`, `opencode-dev-local`, and the old Rune).

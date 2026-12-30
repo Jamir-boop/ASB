@@ -1,4 +1,4 @@
-//! The open approvals in the log of the Claude app, `<app folder>/logs/main.log` (port of `src/claude-registry.mjs`). The log is no published
+//! The open approvals in the log of the Claude app, `<app folder>/logs/main.log`. The log is no published
 //! API, so callers treat it as best effort.
 
 use std::collections::HashMap;

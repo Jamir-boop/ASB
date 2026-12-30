@@ -1,6 +1,3 @@
-//! `test/asb-data-performance.test.mjs`: the Claude reader. "two stores share rows and disabling one preserves the other" goes through the
-//! dashboard load (2A).
-
 use std::sync::Arc;
 
 use asb_core::claude::desktop::DEFAULT_MAX_JSONL_BYTES;

@@ -1,6 +1,3 @@
-//! `test/codex-data.test.mjs`, without the board rows of part 2A. In other places: the statements of one Bridge read (`bridge_rows`) and of one
-//! thread read (`codex::database`). There is no `sqlite3` command here.
-
 use std::fs;
 use std::time::Instant;
 

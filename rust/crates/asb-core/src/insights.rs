@@ -1,4 +1,4 @@
-//! The rows of the Codex `threads` table as threads, and the subagent tree of all threads (`src/insights.mjs`).
+//! The rows of the Codex `threads` table as threads, and the subagent tree of all threads.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;

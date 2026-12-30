@@ -1,4 +1,4 @@
-//! The OpenCode 2 sessions (`src/opencode-data.mjs`). ASB reads session_v2, session_message times, and the ASB Bridge receiver view (peer ID,
+//! The OpenCode 2 sessions. ASB reads session_v2, session_message times, and the ASB Bridge receiver view (peer ID,
 //! status, time, kind), never text or credentials.
 
 use std::collections::{HashMap, HashSet};

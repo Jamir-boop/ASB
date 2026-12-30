@@ -1,4 +1,4 @@
-//! The state files of Codex: the thread database, the session index, and the global state of the app (`src/codex-data.mjs`).
+//! The state files of Codex: the thread database, the session index, and the global state of the app.
 
 use std::collections::{HashMap, HashSet};
 use std::io;

@@ -1,5 +1,3 @@
-//! `test/agy-hook.test.mjs`: the text rule of a typed message. The other tests are for the hook install (a later part).
-
 use asb_core::agy::mailbox::typed_agy_text;
 
 #[test]

@@ -1,4 +1,4 @@
-//! The chat of one MiniMax Code session file (`src/mcode-chat.mjs`): Pi messages in the `message` of each line.
+//! The chat of one MiniMax Code session file: Pi messages in the `message` of each line.
 
 use super::ChatError;
 use super::page::{ChatOptions, ChatPage};

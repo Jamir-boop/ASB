@@ -1,5 +1,3 @@
-//! The installer tests of `test/mcode-hook.test.mjs` and `test/mcode-windows.test.mjs`.
-
 use std::fs;
 
 use asb_core::hook_install::HookAction::{self, Install, Remove};

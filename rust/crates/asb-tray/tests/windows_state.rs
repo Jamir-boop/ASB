@@ -1,5 +1,4 @@
-//! The Windows tray with a made-up system. Also the tests of
-//! `test/asb-windows.test.mjs` and `test/asb-win32-files.test.mjs` that name the tray and its files.
+//! The Windows tray with a made-up system.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;

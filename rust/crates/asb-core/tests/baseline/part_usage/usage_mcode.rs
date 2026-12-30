@@ -1,5 +1,3 @@
-//! `test/usage-mcode.test.mjs`, without the test of the service.
-
 use std::fs;
 
 use asb_core::usage::sql_mcode::{mcode_databases, read_mcode_usage};

@@ -1,4 +1,4 @@
-//! Which Codex threads are subagents, and of which thread (`src/thread-classification.mjs`).
+//! Which Codex threads are subagents, and of which thread.
 
 use std::borrow::Cow;
 use std::sync::LazyLock;

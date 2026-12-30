@@ -1,4 +1,4 @@
-//! The totals per app and model in hourly and daily buckets, and per session (port of `src/usage-aggregation.mjs`).
+//! The totals per app and model in hourly and daily buckets, and per session.
 //!
 //! Ported from T3 Code (<https://github.com/pingdotgg/t3code>), apps/server/src/usage/usageAggregation.ts, commit 3cb16cf. MIT License,
 //! Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.

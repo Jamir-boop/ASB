@@ -1,6 +1,3 @@
-//! `test/opencode-kitty.test.mjs`. In later parts: the `openSwitchboardThread` results of "the open focuses a matching window ..." and the
-//! start of a new window (2D); the focus itself is here.
-
 use std::cell::RefCell;
 use std::fs;
 use std::os::unix::fs::symlink;

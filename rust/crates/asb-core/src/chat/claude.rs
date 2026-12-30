@@ -1,4 +1,4 @@
-//! The chat of one Claude transcript (`src/claude-chat.mjs`): the newest typed prompts, assistant text, peer messages, and, with `tools`, one short
+//! The chat of one Claude transcript: the newest typed prompts, assistant text, peer messages, and, with `tools`, one short
 //! line for each tool call.
 
 use std::collections::HashMap;

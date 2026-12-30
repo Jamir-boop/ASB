@@ -1,4 +1,4 @@
-//! The desktop app of an open (`src/app-raise.mjs`): the GNOME Shell extension gets one `asb-raise` event per successful open, and an app
+//! The desktop app of an open: the GNOME Shell extension gets one `asb-raise` event per successful open, and an app
 //! launch names the `.desktop` file that the event raises. Reads desktop files only.
 
 use indexmap::IndexSet;

@@ -1,5 +1,3 @@
-//! The tests of `src/local-http.mjs` in `test/phone-gateway.test.mjs` and `test/asb-server.test.mjs`. The others go with those modules.
-
 use std::io::Read;
 
 use asb_core::js::{self, Lossless};

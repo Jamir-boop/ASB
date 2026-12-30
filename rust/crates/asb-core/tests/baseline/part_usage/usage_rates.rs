@@ -1,4 +1,4 @@
-//! `test/usage-rates.test.mjs`: the LiteLLM rate loading with a fake download. A failed reply, also one with another status, is `None` here.
+//! The LiteLLM rate loading with a fake download. A failed reply, also one with another status, is `None` here.
 
 use std::fs;
 use std::sync::Arc;

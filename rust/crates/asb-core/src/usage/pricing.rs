@@ -1,4 +1,4 @@
-//! Prices of the tokens (port of `src/usage-pricing.mjs`).
+//! Prices of the tokens.
 //!
 //! Ported from T3 Code (<https://github.com/pingdotgg/t3code>), apps/server/src/usage/usagePricing.ts, commit 3cb16cf. MIT License,
 //! Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.

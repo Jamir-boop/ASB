@@ -1,4 +1,4 @@
-//! Opens a session link with the opener of the system (`src/session-opener.mjs`).
+//! Opens a session link with the opener of the system.
 
 use std::borrow::Cow;
 use std::fmt;

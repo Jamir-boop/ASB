@@ -1,4 +1,4 @@
-//! The one grammar of ASB session references (`src/session-references.mjs`).
+//! The one grammar of ASB session references.
 //! Full form: `asb:1/<machine-id>/<source-id>/<scope-tag>/<type>:<app-session-id>`.
 //! Compact form: `asb:<4-hex-machine-prefix>/<8-char-base32-sha256>`.
 

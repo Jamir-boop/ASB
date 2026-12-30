@@ -1,4 +1,4 @@
-//! The sessions of claude.ai from the HTTP cache of the Claude app (port of `src/claude-remote-data.mjs`).
+//! The sessions of claude.ai from the HTTP cache of the Claude app.
 
 mod body;
 mod positions;

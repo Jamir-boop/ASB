@@ -1,5 +1,3 @@
-//! `test/switchboard.test.mjs`: what the Claude reader gives. The rows are in 2A, and the pending marks and Discard are in 2B.
-
 use std::sync::Mutex;
 
 use asb_core::claude::desktop::{DesktopLoad, default_claude_app_dir};

@@ -1,5 +1,3 @@
-//! `test/claude-hook.test.mjs`: the parts for `writeTarget`. The tests of the hook entries go with claude-hook.
-
 #![cfg(unix)]
 
 use std::fs::{self, Metadata};

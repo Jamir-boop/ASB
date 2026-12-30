@@ -1,5 +1,3 @@
-//! `test/usage-opencode.test.mjs`. The `sqlite3` command of ASB 1.26 has no port, so there is one way to read a database.
-
 use std::cell::Cell;
 
 use asb_core::usage::sql_opencode::{OPENCODE_PAGE_ROWS, open_usage_database, read_open_code_usage};

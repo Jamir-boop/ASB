@@ -1,4 +1,4 @@
-//! The app sources, which the user sees as profiles (`src/app-sources.mjs`): the default ones, their checks, and what the engine makes of them.
+//! The app sources, which the user sees as profiles: the default ones, their checks, and what the engine makes of them.
 //! `AppSourceRegistry` reads and writes `sources.json`.
 
 mod checks;
@@ -254,7 +254,7 @@ pub fn default_app_sources(home: &str, env: &Env, platform: Platform) -> io::Res
         ("codex", "Codex", env_or("CODEX_HOME", ".codex")?),
         (CLAUDE, "Claude Desktop Code", app_dir),
         ("opencode", "OpenCode", path::join(&[&data_home, "opencode"])),
-        // The records of the ASB agy hook (scripts/asb-agy-hook.mjs).
+        // The records of the ASB agy hook.
         ("antigravity", "Antigravity CLI", records_dir("agy", env, home, platform)),
         ("pi", "Pi", pi_sessions_dir(env, home)?),
         ("mcode", "MiniMax Code", mcode_data_dir(env, home)?),

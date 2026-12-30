@@ -1,5 +1,3 @@
-//! `test/metadata-cache-fields.test.mjs`: the Claude tests. The others are about the Codex state (1C).
-
 use asb_core::claude::desktop::DEFAULT_MAX_JSONL_BYTES;
 use asb_core::claude::group::RootSignals;
 use asb_core::claude::index::{CLAUDE_SESSION_FIELDS, CLAUDE_SESSION_METADATA_FIELDS, pick_claude_session};

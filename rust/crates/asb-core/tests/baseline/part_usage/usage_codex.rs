@@ -1,4 +1,4 @@
-//! `test/usage-codex.test.mjs`. Cases from T3 Code's codexUsage.test.ts (MIT, Copyright (c) 2026 T3 Tools Inc.), without the service tiers.
+//! Cases from T3 Code's codexUsage.test.ts (MIT, Copyright (c) 2026 T3 Tools Inc.), without the service tiers.
 
 use asb_core::usage::UsageRecord;
 use asb_core::usage::format_codex::{CodexScanState, parse_codex_line};

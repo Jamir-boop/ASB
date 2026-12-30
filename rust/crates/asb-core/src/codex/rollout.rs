@@ -1,5 +1,5 @@
 //! The reads of the Codex session logs (rollouts): the tail of a log, the scan of a whole log for what is older than the tail, and the logs that
-//! Codex compressed (`src/codex-data.mjs`).
+//! Codex compressed.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};

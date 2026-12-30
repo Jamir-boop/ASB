@@ -1,6 +1,3 @@
-//! `test/scan-read-only.test.mjs`: the tree tests. A write to a kept object is not possible here: the types refuse it. The dashboard test
-//! belongs to part 2A.
-
 use std::sync::Arc;
 
 use asb_core::insights::{SessionTitles, ThreadTree, enrich_threads, normalize_dashboard_threads, normalize_thread};

@@ -1,4 +1,4 @@
-//! The permanent usage ledger (port of `src/usage-ledger.mjs`): the hourly token counts of this machine and of imported machines, kept after the
+//! The permanent usage ledger: the hourly token counts of this machine and of imported machines, kept after the
 //! transcripts are gone. Every merge takes the larger count per hour, app, model, and token type, so a second merge of the same data adds nothing.
 
 use std::cmp::Ordering;

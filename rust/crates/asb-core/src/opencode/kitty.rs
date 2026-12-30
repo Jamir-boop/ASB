@@ -1,5 +1,5 @@
-//! Finds the kitty window that already runs an OpenCode TUI for one session: by the session argument, or by the folder and the window title
-//! (`src/opencode-kitty.mjs`). ASB reads only KITTY_WINDOW_ID and KITTY_LISTEN_ON from the environment of an OpenCode process, and keeps
+//! Finds the kitty window that already runs an OpenCode TUI for one session: by the session argument, or by the folder and the window title.
+//! ASB reads only KITTY_WINDOW_ID and KITTY_LISTEN_ON from the environment of an OpenCode process, and keeps
 //! nothing.
 //!
 //! `proc_dir` is `/proc`, and `exec` is `default_kitty` outside tests.

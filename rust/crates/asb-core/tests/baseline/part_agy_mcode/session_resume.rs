@@ -1,4 +1,4 @@
-//! `test/session-resume.test.mjs`. No real terminal or agent starts: the start is a fake one, and `start_detached` runs `/bin/sh`.
+//! No real terminal or agent starts: the start is a fake one, and `start_detached` runs `/bin/sh`.
 
 use std::io;
 use std::sync::Mutex;

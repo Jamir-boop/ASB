@@ -1,4 +1,4 @@
-//! Claude Code CLI sessions (port of `src/claude-cli-data.mjs`): running sessions from the live registry, plus CLI transcripts with activity in
+//! Claude Code CLI sessions: running sessions from the live registry, plus CLI transcripts with activity in
 //! the last 7 days. They are view-only cards. Titles come from the registry name or the title records, never from prompt text.
 
 use std::collections::{HashMap, HashSet};

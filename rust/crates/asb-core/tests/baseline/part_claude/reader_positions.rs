@@ -1,5 +1,4 @@
-//! `test/reader-positions.test.mjs`: the Claude records. The store (file, key, limits, format of the file) is in 1B and the row states are
-//! in 2A, so here a restart gives the records of the last reader to a new one.
+//! A restart here gives the records of the last reader to a new one.
 
 use std::collections::HashMap;
 use std::fs;

@@ -1,4 +1,4 @@
-//! The two sides of the reader positions on disk (`src/reader-positions.mjs`): a new engine goes on with a log where the last engine
+//! The two sides of the reader positions on disk: a new engine goes on with a log where the last engine
 //! stopped. Each reader has a `PositionSection` for each kind of saved result; the store of the positions gives it a `PositionSource`.
 
 use std::sync::Arc;

@@ -1,5 +1,3 @@
-//! `test/process-ended.test.mjs`: the two tests of the live registry. The others are about the rows (2A).
-
 use std::cell::RefCell;
 use std::fs;
 

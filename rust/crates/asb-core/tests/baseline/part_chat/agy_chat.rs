@@ -1,6 +1,3 @@
-//! `test/agy-chat.test.mjs`: the reader. The path rule of f) and the row of i) are also in `part_agy_mcode`; the board rows of i), and j), the chat
-//! routes, are in later parts.
-
 use std::fs;
 
 use asb_core::chat::agy::{AgyTranscript, read_agy_chat, read_agy_chat_reply};

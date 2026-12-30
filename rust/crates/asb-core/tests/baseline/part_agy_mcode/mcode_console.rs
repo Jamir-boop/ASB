@@ -1,6 +1,5 @@
-//! `test/mcode-console.test.mjs`: the expected rows and keys that the engine gives the console helper of MiniMax Code on Windows, and how it
-//! reads the helper outcome. A fake helper runs here; the shipped helper runs only on a Windows desktop. "the shipped helper compiles only
-//! ..." is a test of the package files.
+//! The rows and keys that the engine gives the console helper of MiniMax Code on Windows, and how it reads the helper outcome. A fake helper
+//! runs here.
 
 use std::collections::BTreeSet;
 use std::io::{self, ErrorKind};

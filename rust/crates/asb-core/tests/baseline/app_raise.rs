@@ -1,5 +1,3 @@
-//! `test/app-raise.test.mjs`: the two tests of kitty-window. The others go with app-raise.
-
 use asb_core::kitty_window::{kitty_window_title, read_kitty_window_title};
 use serde_json::{Value, json};
 

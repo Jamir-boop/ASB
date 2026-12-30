@@ -1,6 +1,3 @@
-//! `test/mcode-data.test.mjs`, on made-up SQLite stores, with the states of the board read from the thread. The row of the board, the source
-//! loader with its watch paths, and the open route are in the engine part. `maxCount` is not ported: only that test gives it.
-
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::sync::{Arc, Mutex};

@@ -1,4 +1,4 @@
-//! Usage of the OpenCode databases (port of `src/usage-opencode.mjs`).
+//! Usage of the OpenCode databases.
 //!
 //! Ported in part from T3 Code (<https://github.com/pingdotgg/t3code>), packages/provider-opencode/src/server/usage.ts, commit 3cb16cf. MIT
 //! License, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.

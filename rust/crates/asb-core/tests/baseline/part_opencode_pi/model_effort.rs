@@ -1,6 +1,3 @@
-//! `test/model-effort.test.mjs`: the two OpenCode tests, up to the thread. The row and its cut (`rowModelValue`) are part 2A and
-//! `asb_core::row`.
-
 use asb_core::js;
 use asb_core::opencode::rows::{OpenCodeReader, open_code_model};
 use asb_core::row::row_model_value;

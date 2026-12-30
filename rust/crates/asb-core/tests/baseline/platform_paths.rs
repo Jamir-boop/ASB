@@ -1,7 +1,3 @@
-//! `test/platform-paths.test.mjs`. Its tests of other modules go with those modules: the network kinds and the certificate script
-//! (phone-gateway), the Claude app folder (claude-data), the session link (session-opener), the launcher (app-sources), the Run value
-//! (asb-engine), and the firewall rule (asb-setup).
-
 use std::fs;
 
 use asb_core::platform::Platform::{Linux, Windows};
@@ -99,7 +95,6 @@ fn on_windows_the_path_lookup_also_reads_the_path_key_of_a_plain_copy_of_process
     assert_eq!(find_executable("pi", Linux, &env).unwrap(), None);
 }
 
-/// `bridge-windows.test.mjs` 19
 #[test]
 fn the_windows_path_search_splits_path_and_tries_each_extension_in_each_folder() {
     let dir = tempfile::tempdir().unwrap();

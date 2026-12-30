@@ -1,4 +1,4 @@
-//! The Codex hook (`src/codex-hook.mjs`): approvals on the phone.
+//! The Codex hook: approvals on the phone.
 
 use indexmap::IndexSet;
 

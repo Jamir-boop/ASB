@@ -1,4 +1,4 @@
-//! The saved results of the transcripts (`src/reader-positions.mjs`). The `claude` record has the committed lifecycle of a transcript larger
+//! The saved results of the transcripts. The `claude` record has the committed lifecycle of a transcript larger
 //! than the tail. The `claudeTail` record has the tail result of a transcript of any size: the same state, with the row fields (folder,
 //! titles, model, version, entrypoint, agent name, branch) and the pending tools as IDs, names, and times. No record has message text,
 //! question text, a prompt, or tool text.

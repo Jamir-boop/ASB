@@ -1,6 +1,3 @@
-//! `test/claude-chat.test.mjs`. The heap test ("after the reply no made-up marker of the transcript stays in the heap") is the check here that no reply
-//! and no error of the reader has the marker, because the reader keeps nothing between two calls.
-
 use std::fs;
 
 use asb_core::chat::ChatError;
@@ -124,7 +121,6 @@ fn from_peer(second: usize, name: &str, body: &str) -> Value {
     json!({ "type": "user", "timestamp": iso(second), "message": { "content": "x" }, "origin": { "kind": "peer", "name": name, "body": body } })
 }
 
-/// `phone-messages.test.mjs` 569
 #[test]
 fn a_phone_message_turn_has_from_phone_and_no_other_peer_turn_has_it() {
     let line = "[Sent from the owner's phone (Pixel) through ASB.]\nHello.";
@@ -150,7 +146,6 @@ fn a_phone_message_turn_has_from_phone_and_no_other_peer_turn_has_it() {
     assert_eq!(found, wanted);
 }
 
-/// `phone-files.test.mjs` 936
 #[test]
 fn a_chat_hides_the_attachment_paths_of_phone_turns_and_keeps_the_role_of_typed_text() {
     let first = "/home/owner/.local/state/asb/phone-files/0123456789abcdef0123456789abcdef/photo (1), final.png";

@@ -1,5 +1,5 @@
 //! A row of the board: the JSON fields in the order in which the engine sets them, which is part of the ETag, and the fields that no JSON
-//! has (`src/switchboard.mjs`).
+//! has.
 
 use std::borrow::Cow;
 

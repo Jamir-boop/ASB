@@ -1,5 +1,3 @@
-//! `test/pi-chat.test.mjs`: the reader. The second test, the chat route of a Pi row, is in a later part.
-
 use std::fs;
 use std::path::Path;
 

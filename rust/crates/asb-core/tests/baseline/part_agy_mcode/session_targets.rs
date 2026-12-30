@@ -1,5 +1,3 @@
-//! `test/session-targets.test.mjs`: the bridge ID of an mcode session. The other tests are for the targets (a later part).
-
 use asb_core::mcode::live::mcode_bridge_id;
 
 #[test]

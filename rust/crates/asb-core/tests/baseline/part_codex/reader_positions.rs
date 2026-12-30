@@ -1,5 +1,4 @@
-//! `test/reader-positions.test.mjs`: the Codex tests, with the records in memory (`support::MemoryPositions`) in place of the file of part 1B.
-//! A new `RolloutReader` is a new engine.
+//! The records are in memory (`support::MemoryPositions`). A new `RolloutReader` is a new engine.
 
 use std::collections::HashMap;
 use std::fs;

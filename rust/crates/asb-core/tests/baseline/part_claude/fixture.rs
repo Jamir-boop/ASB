@@ -213,7 +213,7 @@ pub fn set_open_file_time(file: &fs::File, at_ms: f64) {
     file.set_modified(crate::support::time_from_ms(at_ms)).unwrap();
 }
 
-/// The records that the store of `src/reader-positions.mjs` would have, by the path of their transcript.
+/// The saved positions, by the path of their transcript.
 #[derive(Default)]
 pub struct Saved(pub Mutex<HashMap<String, Value>>);
 

@@ -1,5 +1,3 @@
-//! `test/claude-registry.test.mjs`: the helper `processStart`. The others are in `part_claude/claude_registry.rs`.
-
 #![cfg(target_os = "linux")]
 
 use std::process::Command;

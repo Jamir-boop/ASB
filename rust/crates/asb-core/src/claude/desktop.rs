@@ -1,4 +1,4 @@
-//! The reader of the Claude sessions: its caches, the kept loads, and the load of the Desktop Code sessions (port of `src/claude-data.mjs`).
+//! The reader of the Claude sessions: its caches, the kept loads, and the load of the Desktop Code sessions.
 
 use std::collections::HashSet;
 use std::io;

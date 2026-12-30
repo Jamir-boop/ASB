@@ -116,8 +116,8 @@ impl From<rusqlite::Error> for LoadError {
 }
 
 /// A session reader. It keeps its caches itself, behind its own lock: two sources of one provider can load at the same time. The engine gives the
-/// changes of watched files to `invalidate` before the first load of a scan, never during one (`src/dashboard-snapshot.mjs:301`). Only a change of
-/// the sources (`src/switchboard.mjs:2101`) can call it at any time. A read that began before an `invalidate` must not put its result in a cache after it, so
+/// changes of watched files to `invalidate` before the first load of a scan, never during one. Only a change of
+/// the sources can call it at any time. A read that began before an `invalidate` must not put its result in a cache after it, so
 /// keep a generation number next to the cache and compare it before the save.
 pub trait SourceReader: Send + Sync {
     /// Reads the sessions of one source.
@@ -134,7 +134,7 @@ pub trait SourceReader: Send + Sync {
     fn retain_kept_loads(&self, _source_ids: &[String]) {}
 }
 
-/// What a reader keeps of each source for its next load (`loaderCache` of `src/switchboard.mjs`).
+/// What a reader keeps of each source for its next load.
 pub(crate) struct KeptBySource<T> {
     /// The settings of the source at its last load, and what the reader keeps of it, by source ID.
     sources: Mutex<HashMap<String, (String, T)>>,

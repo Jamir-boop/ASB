@@ -1,4 +1,4 @@
-//! The rows of the MiniMax Code sessions, from the SQLite store of mcode (`src/mcode-data.mjs`), and the focus of a live one. Reads only
+//! The rows of the MiniMax Code sessions, from the SQLite store of mcode, and the focus of a live one. Reads only
 //! session metadata, turn locks, question times, and background task owners, never question text or task text.
 
 use std::cell::OnceCell;

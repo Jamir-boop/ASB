@@ -1,6 +1,3 @@
-//! `test/phone-files.test.mjs`: the tests of the store. In later parts: every test through a gateway or a server (2E, 2F, 2G), "canAttach
-//! ..." (2D), "the chat hides attachment paths ..." (1H). The engine has the timer of a slow upload, so only its answer is here.
-
 use std::fs;
 use std::io;
 use std::sync::atomic::{AtomicI64, Ordering::SeqCst};

@@ -1,5 +1,4 @@
-//! Opens a CLI session again in a terminal of its own: kitty on Linux, and Windows Terminal for Pi and mcode on Windows
-//! (`src/session-resume.mjs`).
+//! Opens a CLI session again in a terminal of its own: kitty on Linux, and Windows Terminal for Pi and mcode on Windows.
 
 use std::collections::HashSet;
 use std::fs;

@@ -120,7 +120,7 @@ pub(super) fn tool_use_title(name: &str) -> String {
 }
 
 /// A user record that a peer message, a task notification, an envelope, or another non-human origin sent: its turn answers no question, so
-/// it keeps the open wrap-up ask. The record kinds are the ones of the chat reader (`src/claude-chat.mjs`). A next-step answer from the
+/// it keeps the open wrap-up ask. The record kinds are the ones of the chat reader. A next-step answer from the
 /// phone is a human answer; a free phone message is not.
 fn is_peer_start(event: &Value) -> Result<bool, NoPrimitive> {
     let origin = event.get("origin");

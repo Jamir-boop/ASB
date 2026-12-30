@@ -1,4 +1,4 @@
-//! Read-only SQLite, as `node:sqlite` gives it (the helpers of `src/codex-data.mjs`).
+//! Read-only SQLite, as `node:sqlite` gives it.
 
 use std::ffi::CStr;
 use std::ops::{Deref, Index};

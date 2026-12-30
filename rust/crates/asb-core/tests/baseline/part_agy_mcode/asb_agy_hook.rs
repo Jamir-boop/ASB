@@ -1,5 +1,4 @@
-//! The mailbox tests of `test/asb-agy-hook.test.mjs`: the files and their modes. The hook itself with its reply and its record is in a later
-//! part. On Windows no folder is a private mailbox, so nothing is taken there.
+//! The mailbox of an agy session. On Windows no folder is a private mailbox, so nothing is taken there.
 
 #![cfg(unix)]
 

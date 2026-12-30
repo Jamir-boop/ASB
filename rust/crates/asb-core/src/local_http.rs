@@ -1,4 +1,4 @@
-//! The parts of an HTTP server that the engine and the gateway share (port of `src/local-http.mjs`).
+//! The parts of an HTTP server that the engine and the gateway share.
 
 use std::fmt;
 use std::io::Write;

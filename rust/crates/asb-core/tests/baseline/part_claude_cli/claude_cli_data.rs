@@ -1,6 +1,3 @@
-//! `test/claude-cli-data.test.mjs`. The state, the reason, and the refresh time of a row are in 2A: here the tests check the fields of the
-//! thread that give them.
-
 use std::collections::HashSet;
 use std::fs;
 use std::sync::Arc;

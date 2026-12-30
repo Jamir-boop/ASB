@@ -1,6 +1,3 @@
-//! `test/mcode-windows.test.mjs`: the Windows branches with injected processes. The install tests, the hook records, and the Bridge are in
-//! later parts, and so is the board open of a focusable row.
-
 use std::collections::HashSet;
 use std::fs;
 use std::io;

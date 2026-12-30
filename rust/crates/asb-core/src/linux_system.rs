@@ -1,4 +1,4 @@
-//! The tools that ASB needs on Linux (port of `src/linux-system.mjs`). Every PATH search uses `find_executable`.
+//! The tools that ASB needs on Linux. Every PATH search uses `find_executable`.
 //! `nodeFacts` has no port: this program is not Node.js, so the caller gives the facts of a Node.js that it found.
 
 use std::fs;

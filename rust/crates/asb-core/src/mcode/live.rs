@@ -1,4 +1,4 @@
-//! The live mcode processes, and the files that the ASB mcode hook and the Bridge write for a session (`src/mcode-live.mjs`).
+//! The live mcode processes, and the files that the ASB mcode hook and the Bridge write for a session.
 
 use std::collections::HashSet;
 use std::io;

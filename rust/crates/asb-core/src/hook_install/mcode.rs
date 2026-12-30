@@ -1,4 +1,4 @@
-//! The MiniMax Code hooks and its MCP entry of ASB Bridge (`src/mcode-hook.mjs`): entries in the user files `hooks.json` and `mcp.json` of mcode, with
+//! The MiniMax Code hooks and its MCP entry of ASB Bridge: entries in the user files `hooks.json` and `mcp.json` of mcode, with
 //! the rules of the Claude Code installer.
 
 use std::io;

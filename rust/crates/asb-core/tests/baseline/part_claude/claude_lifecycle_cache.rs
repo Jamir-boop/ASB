@@ -1,4 +1,4 @@
-//! `test/claude-lifecycle-cache.test.mjs`. The row states go with the dashboard; here, `lifecycle_running` stands for them.
+//! `lifecycle_running` stands for the state of the row here.
 
 use std::fs;
 use std::sync::Arc;

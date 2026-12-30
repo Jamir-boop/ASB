@@ -1,4 +1,4 @@
-//! Claude Code's live session registry, `<config>/sessions/<pid>.json` (port of `src/claude-registry.mjs`). It is no published API; the
+//! Claude Code's live session registry, `<config>/sessions/<pid>.json`. It is no published API; the
 //! waiting status and the `waitingFor` field were observed in Claude Code 2.1.299, so callers treat them as best effort.
 
 use std::collections::{HashMap, HashSet};

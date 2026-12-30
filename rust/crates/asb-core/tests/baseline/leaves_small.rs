@@ -14,7 +14,6 @@ use asb_core::row::{
 };
 use asb_core::text::Utf8Decoder;
 
-/// `test/model-effort.test.mjs`. The rows of the test are for 2A.
 #[test]
 fn a_row_model_is_1_to_64_code_points_without_control_characters_and_an_effort_matches_its_pattern() {
     let (emoji, letters) = ("\u{1f600}".repeat(64), "a".repeat(64));
@@ -38,7 +37,6 @@ fn a_row_model_is_1_to_64_code_points_without_control_characters_and_an_effort_m
     }
 }
 
-/// `test/machine-group.test.mjs`
 #[test]
 fn machine_names_follow_the_plan_rule_and_suggestions_add_2_and_3_while_a_name_is_taken() {
     for name in ["debian", "homeLP", "a.b_c-d", &"x".repeat(32)] {
@@ -64,7 +62,6 @@ fn machine_names_follow_the_plan_rule_and_suggestions_add_2_and_3_while_a_name_i
     assert_eq!(suggest_name(&"x".repeat(40), [&*"x".repeat(32)]), format!("{}-2", "x".repeat(30)));
 }
 
-/// `test/switchboard.test.mjs`
 #[test]
 fn local_machine_name_keeps_a_short_safe_host_name() {
     for (host, wanted) in [
@@ -79,7 +76,6 @@ fn local_machine_name_keeps_a_short_safe_host_name() {
     }
 }
 
-/// `test/switchboard.test.mjs`. "Untitled session" is for 2A.
 #[test]
 fn a_row_title_is_limited_to_300_characters_and_keeps_whole_code_points() {
     let long = format!("{}\u{1f600}{}", "a".repeat(298), "b".repeat(20_000));
@@ -89,8 +85,7 @@ fn a_row_title_is_limited_to_300_characters_and_keeps_whole_code_points() {
     assert_eq!(cap_title(&full), full);
 }
 
-/// `test/codex-chat-wiring.test.mjs` and `test/opencode-chat.test.mjs`, each "the relay start rule keeps the Desktop term ...". A disabled
-/// source is not in the list.
+/// A disabled source is not in the list.
 #[test]
 fn the_relay_start_rule_keeps_the_desktop_term_and_another_source_needs_its_bridge() {
     let none = BridgeCoverage::default();
@@ -113,7 +108,6 @@ fn the_relay_start_rule_keeps_the_desktop_term_and_another_source_needs_its_brid
     }
 }
 
-/// `test/asb-connector.test.mjs`
 #[test]
 fn connector_titles_count_code_points_and_reject_controls_and_format_characters() {
     let title = "\u{10400}".repeat(40);
@@ -124,7 +118,6 @@ fn connector_titles_count_code_points_and_reject_controls_and_format_characters(
     }
 }
 
-/// `test/platform-paths.test.mjs`
 #[test]
 fn a_windows_session_link_must_use_plain_url_characters_because_cmd_parses_the_others() {
     for url in [
@@ -154,7 +147,6 @@ fn a_windows_session_link_must_use_plain_url_characters_because_cmd_parses_the_o
     assert_eq!((&*call.command, call.args), ("xdg-open", vec!["codex://threads/a&b".to_owned()]));
 }
 
-/// `test/activity-messages.test.mjs`. The thread read of the test is for 1G.
 #[test]
 fn thread_text_has_no_cross_session_envelope_and_a_long_body_is_cut_to_1999_characters_and_an_ellipsis() {
     let open = "<cross-session-message from=\"x\">\n";
@@ -171,7 +163,6 @@ fn a_program_is_executable_and_its_archive_is_not() {
     assert!(!executable("programs/linux-x64.tar.gz") && !executable("bridge/dist/agy.js"));
 }
 
-/// `test/asb-package.test.mjs`: the file names of "install records reject traversal ...". The record itself is for the installer part.
 #[test]
 fn an_install_record_name_is_a_relative_path_with_no_traversal_and_no_ambiguous_separator() {
     for name in [

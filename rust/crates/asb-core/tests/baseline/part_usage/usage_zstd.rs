@@ -1,5 +1,3 @@
-//! `test/usage-zstd.test.mjs`: the compressed rollouts, without the parts of the service.
-
 use std::fs;
 use std::sync::Arc;
 

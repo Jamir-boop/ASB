@@ -1,5 +1,3 @@
-//! `test/platform-paths.test.mjs`: the folder of the Claude app.
-
 use std::io;
 
 use asb_core::claude::desktop::default_claude_app_dir;

@@ -1,5 +1,3 @@
-//! `test/usage-sessions.test.mjs`, the test of `sessionIdOf`.
-
 use asb_core::path::join;
 use asb_core::usage::report::session_id_of;
 use asb_core::usage::scan::FileApp::{self, Claude, Codex, Grok, Pi};

@@ -1,4 +1,4 @@
-//! The text of a session message in the Messages window (`src/activity-messages.mjs`).
+//! The text of a session message in the Messages window.
 
 use std::borrow::Cow;
 

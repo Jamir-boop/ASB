@@ -1,5 +1,3 @@
-//! `test/usage-antigravity.test.mjs`
-
 use std::cell::Cell;
 use std::fs;
 use std::path::Path;

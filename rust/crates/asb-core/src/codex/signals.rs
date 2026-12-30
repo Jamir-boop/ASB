@@ -1,4 +1,4 @@
-//! What the lines of a Codex session log say: the last turn, its open questions, and a usage limit (`src/codex-data.mjs`). No text of a
+//! What the lines of a Codex session log say: the last turn, its open questions, and a usage limit. No text of a
 //! message goes out of this module.
 
 use std::borrow::Cow;

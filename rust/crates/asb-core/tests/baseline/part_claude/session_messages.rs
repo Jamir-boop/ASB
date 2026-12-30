@@ -1,5 +1,3 @@
-//! `test/session-messages.test.mjs`: the Claude reader. The message pairs of the board are in 2A.
-
 use asb_core::claude::desktop::DEFAULT_MAX_JSONL_BYTES;
 use asb_core::thread::Thread;
 use serde_json::{Value, json};

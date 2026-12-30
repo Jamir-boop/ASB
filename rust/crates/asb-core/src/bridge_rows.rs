@@ -1,4 +1,4 @@
-//! The receiver view of ASB Bridge for Codex and OpenCode sessions (`src/codex-data.mjs`): one database for each receiving session. The
+//! The receiver view of ASB Bridge for Codex and OpenCode sessions: one database for each receiving session. The
 //! message text is never selected.
 
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
@@ -15,7 +15,7 @@ use crate::references::is_uuid;
 use crate::sqlite::{Row, with_sqlite_database};
 use crate::thread::Thread;
 
-/// The databases that one source keeps (`DEFAULT_THREAD_LIMIT` of `src/codex-data.mjs`).
+/// The databases that one source keeps.
 const CACHE_LIMIT: usize = 5000;
 const DELIVERED_STATUSES: [&str; 3] = ["accepted", "started", "steered"];
 

@@ -1,6 +1,4 @@
-//! `test/linux-system.test.mjs`. No test runs a real tray program: the program runner is a fake, and PATH holds stub files that no test runs.
-//! "only the window launcher asks for the kept board check" reads the JavaScript sources: `asb/tests/process/command.rs` has it for the Rust ones.
-//! 2.0.0 asks `asb-tray --probe` in place of a Python (C-14), so a test about the Python candidates has the library folders of Windows here.
+//! No test runs a real tray program: the program runner is a fake, and PATH holds stub files that no test runs.
 
 #![cfg(unix)]
 

@@ -1,4 +1,4 @@
-//! Usage lines of the Pi sessions (port of `src/usage-pi.mjs`).
+//! Usage lines of the Pi sessions.
 //!
 //! Ported from T3 Code (<https://github.com/pingdotgg/t3code>), packages/provider-pi/src/server/usage.ts, commit 3cb16cf. MIT License,
 //! Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.

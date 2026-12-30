@@ -1,4 +1,4 @@
-//! The rules of `scripts/asb-board.py` and the locale of Python, from `BoardLauncherChecks` in test/asb_native_logic_test.py and against the fixture.
+//! The rules of the board launcher.
 
 use asb_client::logic::program_start::*;
 use asb_core::platform::Platform;

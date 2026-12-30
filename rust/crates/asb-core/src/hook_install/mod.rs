@@ -1,4 +1,4 @@
-//! The shared installer of a `PermissionRequest` hook in the JSON settings file of an app (`src/claude-hook.mjs`): the entry, its state, and the
+//! The shared installer of a `PermissionRequest` hook in the JSON settings file of an app: the entry, its state, and the
 //! launcher that the entry starts. `claude` and `codex` have the two entries. `agy` and `mcode` have their own entries, and use the same reader and
 //! writer of the user file (`JsonFile`).
 //!

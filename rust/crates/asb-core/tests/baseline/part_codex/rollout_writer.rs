@@ -1,5 +1,4 @@
-//! `test/rollout-writer.mjs`: random Codex logs for the scan tests, byte for byte the same as in the baseline, and the result of a full pass by
-//! an independent rule.
+//! Random Codex logs for the scan tests, and the result of a full pass by an independent rule.
 
 use asb_core::codex::rollout::read_tail;
 use asb_core::codex::signals::RolloutSignals;

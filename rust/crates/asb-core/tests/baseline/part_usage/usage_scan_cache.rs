@@ -1,6 +1,3 @@
-//! `test/usage-scan-cache.test.mjs`; the test of the private files is in `baseline/usage_scan_cache.rs`. Also the damaged files of
-//! `test/usage-kept-sessions.test.mjs`.
-
 use std::cell::{Cell, RefCell};
 use std::fs;
 use std::io::Write;

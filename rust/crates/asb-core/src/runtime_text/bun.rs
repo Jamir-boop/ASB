@@ -98,7 +98,7 @@ pub fn remove_file_sync(file: impl AsRef<Path>, force: bool) -> io::Result<()> {
 
 /// `process.stdout.write(text)`: a closed pipe ends the process with exit code 1. Bun shows no name before the text of a system error.
 ///
-/// Not for `pi-host`: an error of stdout is its shutdown (`bridge/src/pi-host.ts:185`), which ends with exit code 0. It calls
+/// Not for `pi-host`: an error of stdout is its shutdown, which ends with exit code 0. It calls
 /// `program::write_or_else`.
 pub fn write_stdout(text: &str) {
     program::write_or_else(Stream::Stdout, text, |error| {

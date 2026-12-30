@@ -1,5 +1,3 @@
-//! `test/windows-phone-hooks.test.mjs` at the functions of the installer: the Windows rules, on each system.
-
 use std::fs;
 
 use asb_core::hook_install::{HookAction, PermissionRequestHook, claude, codex, phone_hook_launcher};

@@ -1,5 +1,3 @@
-//! `test/session-messages.test.mjs`: the Codex dashboard tests, without the board rows of part 2A.
-
 use std::fs;
 
 use asb_core::codex::rows::CodexReader;
@@ -146,7 +144,7 @@ fn a_trusted_scan_uses_the_last_load_again_until_a_message_comes_or_goes() {
     assert!(!std::sync::Arc::ptr_eq(&kept, &first_thread(now)));
 }
 
-/// `loaderCache` of `src/switchboard.mjs`: a source keeps its load by its ID, also while it is off, until one of its settings changes.
+/// A source keeps its load by its ID, also while it is off, until one of its settings changes.
 #[test]
 fn a_codex_source_keeps_its_load_until_it_is_away_or_has_another_setting() {
     let folder = home();

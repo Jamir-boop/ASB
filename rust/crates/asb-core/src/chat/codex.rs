@@ -1,4 +1,4 @@
-//! The chat of one Codex rollout (`src/codex-chat.mjs`): the newest user prompts, assistant text, and peer messages.
+//! The chat of one Codex rollout: the newest user prompts, assistant text, and peer messages.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;

@@ -1,5 +1,3 @@
-//! `test/codex-rollout-scan.test.mjs`. There is no case without zstd (decision D-09).
-
 use asb_core::codex::rollout::{DEFAULT_INITIAL_BYTES, DEFAULT_MAX_BYTES};
 use std::fs;
 use std::io::Write;

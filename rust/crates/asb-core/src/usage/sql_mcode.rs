@@ -1,4 +1,4 @@
-//! Usage of the MiniMax Code store (port of `src/usage-mcode.mjs`).
+//! Usage of the MiniMax Code store.
 
 use std::fs;
 

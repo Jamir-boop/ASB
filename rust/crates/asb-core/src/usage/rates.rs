@@ -1,4 +1,4 @@
-//! The LiteLLM price list, downloaded at run time with a 24-hour disk cache (port of `src/usage-rates.mjs`).
+//! The LiteLLM price list, downloaded at run time with a 24-hour disk cache.
 //!
 //! Ported from T3 Code (<https://github.com/pingdotgg/t3code>), apps/server/src/usage/UsageService.ts (the rate loading), commit 3cb16cf. MIT
 //! License, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.

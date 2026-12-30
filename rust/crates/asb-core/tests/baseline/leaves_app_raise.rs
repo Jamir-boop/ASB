@@ -1,5 +1,3 @@
-//! `test/app-raise.test.mjs`: the tests of `app_raise`. `app_raise.rs` has those of kitty-window. The opens of rows ("the open of ...", and
-//! the open parts of "the link type of the OpenCode app ..." and "a two-claim link type and a missing desktop file ...") are for 2D.
 #![cfg(unix)]
 
 use std::fs;

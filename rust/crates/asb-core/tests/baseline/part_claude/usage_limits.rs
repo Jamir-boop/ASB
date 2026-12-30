@@ -1,5 +1,3 @@
-//! `test/usage-limits.test.mjs`: the Claude reader. The Codex limits are in 1C, and the limit of a row is in 2A.
-
 use asb_core::claude::desktop::DEFAULT_MAX_JSONL_BYTES;
 use serde_json::{Value, json};
 

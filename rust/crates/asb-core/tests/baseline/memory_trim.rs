@@ -1,6 +1,3 @@
-//! `test/memory-trim.test.mjs`. "the engine settings are the measured ones" has no V8 flags here, and "the default gc function exists on
-//! V8 12" is now the test of `system_trim`.
-
 use std::cell::{Cell, RefCell};
 
 use asb_core::memory_trim::*;

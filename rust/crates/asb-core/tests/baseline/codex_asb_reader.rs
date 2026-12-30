@@ -1,6 +1,3 @@
-//! `test/codex-asb-reader.test.mjs` and `test/codex-data.test.mjs`: the parts for the SQLite helpers. "without node:sqlite the sqlite3
-//! command skips the init file" has no port: SQLite is always in the program.
-
 use std::time::Duration;
 
 use asb_core::js;

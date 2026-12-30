@@ -1,6 +1,3 @@
-//! `test/opencode-data.test.mjs`, up to the threads. The rows of `buildSwitchboardDashboard` in seven of these tests, and the
-//! `nextStatusCheckAtMs` of "OpenCode background counts end 24 hours ...", are part 2A.
-
 use std::fs;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;

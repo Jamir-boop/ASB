@@ -1,5 +1,5 @@
-//! `group.json` and its rules: the members, the phones, the tombstones, the merge of two groups, the invites, and the join links (the half of
-//! `src/machine-group.mjs` that needs no engine). `names` has the names of the machines.
+//! `group.json` and its rules: the members, the phones, the tombstones, the merge of two groups, the invites, and the join links.
+//! `names` has the names of the machines.
 
 use std::cmp::Ordering;
 use std::collections::HashSet;

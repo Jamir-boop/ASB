@@ -1,5 +1,3 @@
-//! `test/claude-messages.test.mjs`. The two sources of a test with the same folder are the case that a folder is read once.
-
 use asb_core::limits::MESSAGE_TEXT_LIMIT;
 use std::fs;
 use std::sync::{Arc, Mutex};

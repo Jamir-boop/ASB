@@ -1,5 +1,3 @@
-//! `test/claude-registry.test.mjs`. "a registry record that grows after its stat is refused" is in `src/claude/registry.rs`.
-
 use std::collections::HashSet;
 use std::fs;
 use std::io;

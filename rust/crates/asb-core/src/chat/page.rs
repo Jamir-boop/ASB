@@ -1,4 +1,4 @@
-//! The turns, pages, and cursors of all chat readers (the shared part of `src/claude-chat.mjs`), and the check of a chat of a group member.
+//! The turns, pages, and cursors of all chat readers, and the check of a chat of a group member.
 
 use std::fs::{self, File, OpenOptions};
 use std::io;

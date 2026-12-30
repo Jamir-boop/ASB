@@ -1,4 +1,4 @@
-//! Bounded caches in insertion order, and the file signature that tells if a file changed (port of `src/data-cache.mjs`).
+//! Bounded caches in insertion order, and the file signature that tells if a file changed.
 
 use std::collections::HashSet;
 use std::fs::{File, Metadata};

@@ -1,5 +1,3 @@
-//! `test/asb-windows.test.mjs`: the claude.ai cache.
-
 use std::fs;
 
 use asb_core::claude::desktop::DesktopLoad;

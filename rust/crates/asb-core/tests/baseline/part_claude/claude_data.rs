@@ -1,5 +1,4 @@
-//! `test/claude-data.test.mjs`. `a Claude title cut keeps whole emoji` is in `tests/baseline/claude_data.rs`. The parts of these tests about
-//! rows, marks, sounds, and the panel go with those modules: here, `lifecycle_running` stands for Working, Idle, and Unknown.
+//! `lifecycle_running` stands for Working, Idle, and Unknown here.
 
 use std::fs;
 use std::sync::{Arc, Mutex};

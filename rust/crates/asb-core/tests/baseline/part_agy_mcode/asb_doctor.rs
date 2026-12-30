@@ -1,5 +1,3 @@
-//! `test/asb-doctor.test.mjs`: the kitty line. The command that prints it is in a later part.
-
 use std::fs;
 use std::io;
 use std::sync::Mutex;

@@ -1,5 +1,3 @@
-//! `test/kitty-paste.test.mjs`. `node_values.rs` has more cases, which the baseline function answered.
-
 use asb_core::kitty_paste::typed_as_one;
 
 /// Made-up texts only. The markers copy the folded pastes of agy and mcode 0.8.9.

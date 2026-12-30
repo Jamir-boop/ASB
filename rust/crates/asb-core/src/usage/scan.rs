@@ -1,4 +1,4 @@
-//! The usage of each transcript file, and its cache on disk (port of `src/usage-scan-cache.mjs`).
+//! The usage of each transcript file, and its cache on disk.
 //!
 //! Ported from T3 Code (<https://github.com/pingdotgg/t3code>), apps/server/src/usage/usageScanCache.ts, commit 3cb16cf. MIT License,
 //! Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.

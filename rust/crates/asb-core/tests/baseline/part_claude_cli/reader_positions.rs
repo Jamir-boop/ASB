@@ -1,6 +1,4 @@
-//! `test/reader-positions.test.mjs`: the positions file itself and its section `remote`. The rest of the record tests of each reader are in
-//! `part_codex` and `part_claude`, with their records in memory, and the tests of the board rows are in 2A.
-//! A new `Engine` is a new engine: its caches are empty.
+//! The positions file and its section `remote`. A new `Engine` is a new engine: its caches are empty.
 
 use std::fs;
 use std::sync::atomic::{AtomicI64, Ordering};

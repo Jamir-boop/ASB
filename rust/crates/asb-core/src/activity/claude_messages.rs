@@ -1,4 +1,4 @@
-//! The messages between sessions in the Claude transcripts (`src/claude-messages.mjs`). Bodies exist only while a line is parsed or a text request is
+//! The messages between sessions in the Claude transcripts. Bodies exist only while a line is parsed or a text request is
 //! answered, never in the cache. The saved cache also has no path and no name.
 
 use std::collections::{HashMap, HashSet};

@@ -1,4 +1,4 @@
-//! The messages between the sessions of this machine and of its group (`src/activity-messages.mjs`, `src/claude-messages.mjs`), read-only.
+//! The messages between the sessions of this machine and of its group, read-only.
 
 use std::cmp::Ordering;
 

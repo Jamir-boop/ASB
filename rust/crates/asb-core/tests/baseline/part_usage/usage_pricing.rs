@@ -1,4 +1,4 @@
-//! `test/usage-pricing.test.mjs`. Cases from T3 Code's usagePricing.test.ts (MIT, Copyright (c) 2026 T3 Tools Inc.) that apply to the standard
+//! Cases from T3 Code's usagePricing.test.ts (MIT, Copyright (c) 2026 T3 Tools Inc.) that apply to the standard
 //! rates.
 
 use asb_core::usage::Tokens;

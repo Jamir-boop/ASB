@@ -1,4 +1,4 @@
-//! The AI accounts of `asb connector`: their apps and titles (`src/connector-accounts.mjs`).
+//! The AI accounts of `asb connector`: their apps and titles.
 
 use std::sync::LazyLock;
 

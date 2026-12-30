@@ -1,4 +1,4 @@
-//! No baseline test: `src/usage-opencode.mjs` keeps `opencode.db` open over many pages, and a scan of the board in a pause reads the same file.
+//! A usage read keeps `opencode.db` open over many pages, and a scan of the board in a pause reads the same file.
 
 use asb_core::opencode::rows::OpenCodeReader;
 use asb_core::usage::sql_opencode::{OPENCODE_PAGE_ROWS, open_usage_database, read_open_code_usage};

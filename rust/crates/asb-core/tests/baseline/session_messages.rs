@@ -1,8 +1,3 @@
-//! `test/session-messages.test.mjs`: the Bridge reader. In later parts: the Claude tests (1A), the Codex dashboard tests (1C; the waits of
-//! "the Codex dashboard shows a Bridge approval wait ..." are here), and "session messages ..." (2A).
-//!
-//! The two tests of `test/codex-data.test.mjs` about the one open of a read are unit tests of `bridge_rows`.
-
 use std::fs::{File, FileTimes};
 use std::time::{Duration, UNIX_EPOCH};
 
