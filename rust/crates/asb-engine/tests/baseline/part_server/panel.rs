@@ -151,7 +151,7 @@ fn the_panel_is_a_local_get_route_with_the_summary_of_the_shared_list() {
     run(async {
         let threads =
             json!([{ "id": "alpha", "title": "Alpha", "pending": true, "state": "working", "updatedAtMs": 12 }]);
-        let engine = setup("machines", threads.clone()).start().await;
+        let engine = setup(threads.clone()).start().await;
         let machines = [machine("alpha", "Alpha é", true), machine("bravo", "Bravo", false)];
         let mut wanted = panel_summary(&board_of(&json!({ "threads": threads }), NOW), &machines);
         wanted["accent"] = "".into();
@@ -183,7 +183,7 @@ fn each_dashboard_event_has_the_tag_of_the_panel_reply_with_the_current_accent()
     run(async {
         let threads =
             json!([{ "id": "alpha", "title": "Alpha", "pending": true, "state": "working", "updatedAtMs": 12 }]);
-        let engine = setup("machines", threads).start().await;
+        let engine = setup(threads).start().await;
         let board = engine.server.dashboard(false).await.unwrap();
         tick().await;
         let events = engine.events("").await;
@@ -218,12 +218,10 @@ fn each_dashboard_event_has_the_tag_of_the_panel_reply_with_the_current_accent()
 
 /// `asb-server.test.mjs` 700
 #[test]
-fn the_panel_needs_its_machines_and_hides_the_error_of_a_read() {
+fn the_panel_hides_the_error_of_a_read() {
     run(async {
-        let plain = setup("", json!([])).start().await;
-        assert_eq!(plain.get(PANEL).await.error(), (404, NO_ROUTE.to_owned()));
         for name in ["machines", "load"] {
-            let engine = setup("machines", json!([])).start().await;
+            let engine = setup(json!([])).start().await;
             engine.fakes.fail(name, 0, "synthetic failure");
             let failed = engine.get(PANEL).await;
             assert_eq!(failed.error(), (500, "ASB cannot read the sessions.".to_owned()));

@@ -36,7 +36,7 @@ pub(super) fn desktop() -> Value {
 }
 
 async fn start(threads: Value) -> Engine {
-    let engine = setup("phone relay bind", threads).start().await;
+    let engine = setup(threads).start().await;
     engine.fakes.turn("message", true);
     engine.fakes.turn("sendText", true);
     engine
@@ -384,7 +384,7 @@ fn the_409_replies_for_no_live_inbox_and_no_relay_and_the_not_sent_mappings() {
 #[test]
 fn a_known_not_sent_or_relay_refusal_refunds_the_device_slot() {
     run(async {
-        let start = setup("phone relay bind", desktop());
+        let start = setup(desktop());
         let engine = start.start_with(|_, options| options.platform = Platform::Windows).await;
         engine.fakes.turn("message", true);
         for number in 0..119 {

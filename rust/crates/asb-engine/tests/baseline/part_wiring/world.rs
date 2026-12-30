@@ -1,13 +1,12 @@
 //! A switchboard with made-up rows in place of the readers, behind its real server.
 
 use asb_core::activity::messages::Machine;
-use asb_engine::gateway::{Gateway, GatewayOptions, ReferenceScopes};
-use asb_engine::group::{GroupOptions, MachineGroup};
+use asb_engine::gateway::ReferenceScopes;
 use asb_engine::wiring::LoadRows;
 
 use super::*;
 use crate::part_group::machine_peers::{self, exported};
-use crate::part_group::{TestClient, TestGateway, TestTimers, id, pin, reply};
+use crate::part_group::{TestClient, TestTimers, id, pin, reply};
 use crate::part_server::board_of;
 
 /// The rows of the next scan.
@@ -97,7 +96,7 @@ impl World {
         let (rows, group) = (Rows::default(), members.group());
         let load_rows = made_up(&rows, &clock);
         let world = Self::of(home, clock, rows, |home, options| {
-            options.group = Some(group);
+            options.parts.group = group;
             options.load_rows = Some(load_rows);
             with_phone(home, options);
             change(home, options);
@@ -118,7 +117,7 @@ impl World {
         let mut options = options_in(&home, &clock, &logs);
         options.machine = Rc::new(|| Machine { machine_id: id("a"), name: "desk".into() });
         options.reference_scopes = Rc::new(|| ReferenceScopes::new(b"made-up secret"));
-        options.relay = Some(relay.clone());
+        options.parts.relay = relay.clone();
         change(&home, &mut options);
         let requests = options.requests.clone();
         let board = Switchboard::new(options);
@@ -159,6 +158,13 @@ impl World {
         let board = self.board.server().snapshot().load(true).await.unwrap();
         let board = board.borrow();
         exported(&board)
+    }
+
+    /// A window of the board reports.
+    pub async fn show_window(&self, client_id: &str) {
+        let report = json!({ "clientId": client_id, "sourcesRevision": null, "profilesRevision": null,
+            "profilesVisible": false, "dirty": false });
+        assert_eq!(self.post("/api/agent/ui", &report).await.0, 200);
     }
 
     /// The rows of the reply to a member of the group.

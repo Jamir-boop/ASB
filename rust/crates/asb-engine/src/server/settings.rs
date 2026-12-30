@@ -81,14 +81,13 @@ fn are_good_phone_settings(body: &Lossless, own_port: u16) -> bool {
 impl Inner {
     pub(super) async fn phone_settings(&self, exchange: &mut Exchange, route: &Route) -> Answer {
         const GENERAL: &str = "Cannot update ASB phone access.";
-        let Some(phone) = &self.options.phone else { return Answer::no_route() };
         if !self.is_token_allowed(&exchange.request) {
             return Answer::error(403, "Use phone access settings from the ASB window.");
         }
         let result = match route {
-            Route::Service => Ok(json!({ "service": self.is_service, "pid": std::process::id() }).into()),
-            Route::Phone => self.phone_status(&**phone).await,
-            Route::PhoneFiles => file_status(&**phone, false).await,
+            Route::Service => Ok(json!({ "service": true, "pid": std::process::id() }).into()),
+            Route::Phone => self.phone_status().await,
+            Route::PhoneFiles => file_status(&*self.options.phone, false).await,
             _ => {
                 let body = match exchange.body().await {
                     Ok(body) => body,
@@ -97,7 +96,7 @@ impl Inner {
                         return Answer::error(status, if status == 400 { INVALID_PHONE_ACTION } else { GENERAL });
                     }
                 };
-                match self.change_phone(&**phone, route, body).await {
+                match self.change_phone(&*self.options.phone, route, body).await {
                     Ok(result) => result,
                     Err(refusal) => return refusal,
                 }
@@ -110,11 +109,11 @@ impl Inner {
     }
 
     /// The status of the gateway and of the two hooks. The gateway never forwards this Preferences route.
-    async fn phone_status(&self, phone: &dyn PhoneActions) -> Result<Lossless, HttpError> {
-        let mut status = phone.status().await?;
+    async fn phone_status(&self) -> Result<Lossless, HttpError> {
+        let mut status = self.options.phone.status().await?;
         let hooks = [("claudeHook", &self.options.claude_hook_status), ("codexHook", &self.options.codex_hook_status)];
         for (name, hook) in hooks {
-            if let (Lossless::Object(status), Some(hook)) = (&mut status, hook) {
+            if let Lossless::Object(status) = &mut status {
                 status.insert(name.into(), hook_list(hook).await);
             }
         }
@@ -163,7 +162,7 @@ impl Inner {
 
     /// The machine group. `None` is `GET /api/group`.
     pub(super) async fn group(&self, exchange: &mut Exchange, action: Option<GroupAction>) -> Answer {
-        let Some(group) = &self.options.group else { return Answer::no_route() };
+        let group = &self.options.group;
         if !self.is_token_allowed(&exchange.request) {
             return Answer::error(403, "Use machine group actions from ASB.");
         }
@@ -175,8 +174,8 @@ impl Inner {
             let mut json = status.json;
             // Only a group with another machine runs the relay.
             let has_other = status.members.iter().any(|member| !member.is_self);
-            if let (Some(relay), true, Lossless::Object(json)) = (&self.options.relay, has_other, &mut json) {
-                json.insert("relay".into(), relay.status());
+            if let (true, Lossless::Object(json)) = (has_other, &mut json) {
+                json.insert("relay".into(), self.options.relay.status());
             }
             return Answer::lossless(200, &json);
         };
@@ -216,7 +215,7 @@ impl Inner {
     pub(super) async fn relay(self: &Rc<Self>, exchange: &mut Exchange, route: &Route) -> Answer {
         const INVALID: &str = "Invalid relay request.";
         const GENERAL: &str = "Cannot answer the relay request.";
-        let Some(relay) = &self.options.relay else { return Answer::no_route() };
+        let relay = &self.options.relay;
         if !self.has_token(&exchange.request) {
             return Answer::error(403, "Use the relay routes from the ASB message relay.");
         }
@@ -253,15 +252,13 @@ impl Inner {
     }
 
     pub(super) async fn bridge(&self, exchange: &mut Exchange) -> Answer {
-        let Some(bridge) = &self.options.bridge else { return Answer::no_route() };
-        match bridge.status(exchange.url.get("refresh") == Some("1")).await {
+        match self.options.bridge.status(exchange.url.get("refresh") == Some("1")).await {
             Ok(status) => Answer::lossless(200, &status),
             Err(_) => Answer::error(500, "ASB cannot check ASB Bridge."),
         }
     }
 
     pub(super) async fn bridge_install(&self, exchange: &mut Exchange) -> Answer {
-        let Some(bridge) = &self.options.bridge else { return Answer::no_route() };
         if !self.has_token(&exchange.request) {
             return Answer::error(403, "Use the current ASB source token to install ASB Bridge.");
         }
@@ -269,7 +266,7 @@ impl Inner {
             Ok(body) => body,
             Err(error) => return Answer::error(limit_status(&error), "Invalid install request."),
         };
-        match bridge.install(body).await {
+        match self.options.bridge.install(body).await {
             Ok(reply) => reply.into(),
             Err(_) => Answer::error(500, "ASB cannot install ASB Bridge."),
         }
@@ -278,12 +275,11 @@ impl Inner {
     /// The report of the app sources; after a change `saved` is its new revision, and the scan is a new one.
     pub(super) async fn sources(&self, saved: Option<String>) -> Answer {
         const GENERAL: &str = "Cannot update the ASB profiles.";
-        let Some(sources) = &self.options.sources else { return Answer::no_route() };
         let board = match self.snapshot.load(saved.is_some()).await {
             Ok(board) => board,
             Err(_) => return Answer::error(500, GENERAL),
         };
-        let list = match sources.list(board).await {
+        let list = match self.options.sources.list(board).await {
             Ok(list) => list,
             Err(error) => {
                 let is_known = matches!(error.status_code, 400 | 409);
@@ -302,7 +298,6 @@ impl Inner {
     pub(super) async fn change_source(&self, exchange: &mut Exchange, removed: Option<String>) -> Answer {
         const INVALID: &str = "Invalid app source action.";
         const GENERAL: &str = "Cannot update the ASB profiles.";
-        let Some(sources) = &self.options.sources else { return Answer::no_route() };
         if !self.is_token_allowed(&exchange.request) {
             return Answer::error(403, "Use app source actions from the ASB window.");
         }
@@ -328,10 +323,10 @@ impl Inner {
             }
         };
         let saved = match removed {
-            Some(id) => sources.remove(id, revision).await,
+            Some(id) => self.options.sources.remove(id, revision).await,
             None => {
                 let source = body.get("source").cloned().unwrap_or(Lossless::Null);
-                sources.update(source, revision).await
+                self.options.sources.update(source, revision).await
             }
         };
         match saved {
@@ -361,8 +356,7 @@ impl Inner {
                 Err(_) => return Answer::error(500, GENERAL),
             },
         };
-        let Some(rows) = &self.options.rows else { return Answer::error(500, GENERAL) };
-        if let Err(error) = rows.set_persistent_unread(is_on, board.clone()).await {
+        if let Err(error) = self.options.rows.set_persistent_unread(is_on, board.clone()).await {
             return Answer::error(error.status_code, GENERAL);
         }
         self.snapshot.invalidate("asb-unread-settings", Invalidation::HARD);

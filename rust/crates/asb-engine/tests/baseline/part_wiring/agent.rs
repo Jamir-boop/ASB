@@ -120,16 +120,15 @@ fn agent_status_returns_saved_and_cached_revisions_separately_with_runtime_metad
         })
         .await;
         let status = async || world.client.get("/api/agent/status").await;
+        let board = world.client.get("/api/dashboard").await.json();
         let initial = status().await;
         assert_eq!((initial.status, initial.header("cache-control")), (200, Some("no-store")));
         let saved = app_sources_revision(&registry.read());
-        let wanted = json!({ "apiVersion": 1, "pid": std::process::id(), "mode": "desktop", "appVersion": "1.26.0",
-            "rootDir": world.home.at("asb"), "sourcesPath": registry.config_path(), "sourcesRevision": saved, "backendRevision": null,
+        let wanted = json!({ "apiVersion": 1, "pid": std::process::id(), "mode": "service", "appVersion": "1.26.0",
+            "rootDir": world.home.at("asb"), "sourcesPath": registry.config_path(), "sourcesRevision": saved, "backendRevision": saved,
             "ui": { "clients": [] } });
         assert_eq!(initial.json(), wanted);
         assert!(!initial.body.contains(TOKEN));
-        assert_eq!(loads.get(), 0);
-        let board = world.client.get("/api/dashboard").await.json();
         assert_eq!(board["sourcesRevision"], saved);
         rename(&registry, "Changed profile");
         let changed = status().await.json();
@@ -343,9 +342,9 @@ fn reference_at(letter: &str) -> String {
 
 /// 739
 #[test]
-fn the_engine_answers_a_member_send_without_a_group_as_not_sent_never_404() {
+fn the_engine_answers_a_member_send_without_a_group_as_not_sent() {
     run(async {
-        let world = World::new(&[codex_row()], |_, options| options.relay = None).await;
+        let world = World::new(&[codex_row()], |_, _| {}).await;
         let reply = world.client.post(SEND, &send_body(&world.home, &reference_at("b"))).await;
         assert_eq!((reply.status, reply.header("cache-control")), (200, Some("no-store")));
         let wanted = json!({ "apiVersion": 1, "pid": std::process::id(), "msgId": MESSAGE, "outcome": "not-sent", "code": "unknown-machine",

@@ -507,6 +507,9 @@ fn the_load_gives_rows_the_found_scheme_only_for_local_opencode_rows_with_one_lo
             });
         })
         .await;
+        // The first scan of the engine ends.
+        world.scan().await;
+        lookups.store(0, Ordering::SeqCst);
         for scans in 1..=2 {
             let row = world.scan().await.remove(0);
             assert_eq!([&row["canOpen"], &row["opensInRune"]], [true, true]);

@@ -193,9 +193,9 @@ impl Inner {
     /// The chat of a row of another machine, from that machine. A phone needs both text switches.
     async fn remote_chat(&self, row: &Row, query: &ChatQuery, is_phone: bool) -> PeerReply {
         let is_open = !is_phone || (self.options.send_text_ready)() && row.hidden.member_phone_chat;
-        let Some(group) = self.options.group.as_ref().filter(|_| is_open && row.flag(key::CHAT)) else {
+        if !is_open || !row.flag(key::CHAT) {
             return no_chat();
-        };
+        }
         let machine_id = row.text(key::MACHINE_ID);
         let prefix = format!("m:{machine_id}:").len();
         let mut path = Serializer::new(String::new());
@@ -210,7 +210,8 @@ impl Inner {
         if let Some(before) = &query.before {
             path.append_pair("before", before);
         }
-        let reply = group.fetch_chat(machine_id.to_owned(), format!("/peer/v1/chat?{}", path.finish())).await;
+        let reply =
+            self.options.group.fetch_chat(machine_id.to_owned(), format!("/peer/v1/chat?{}", path.finish())).await;
         match reply {
             Some(reply) if !is_phone && reply.status == 404 => no_chat(),
             Some(reply) if query.before.is_some() && reply.status == 400 => invalid_cursor(),

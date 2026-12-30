@@ -87,15 +87,13 @@ fn bad_callers() -> Vec<Value> {
     ]
 }
 
-/// An engine with no token refuses the route; one with no function has none. An error of the function shows no text.
-async fn needs_its_function(path: &str, name: &str, body: &Value, error: &str) {
-    let engine = setup("agent", json!([])).start().await;
+/// An engine with no token refuses the route. An error of the function shows no text.
+async fn needs_the_engine_token(path: &str, name: &str, body: &Value, error: &str) {
+    let engine = setup(json!([])).start().await;
     engine.fakes.fail(name, 0, "/synthetic/secret");
     let failed = engine.post(path, body).await;
     assert_eq!((failed.error(), failed.header("cache-control")), ((500, error.to_owned()), Some("no-store")));
-    let plain = setup("", json!([])).start().await;
-    assert_eq!(plain.post(path, body).await.error(), (404, NO_ROUTE.to_owned()));
-    let open = Setup { token: "", ..setup("agent", json!([])) }.start().await;
+    let open = Setup { token: "", ..setup(json!([])) }.start().await;
     assert_eq!(open.post(path, body).await.status, 403);
     assert_eq!(open.calls(), NONE);
 }
@@ -103,11 +101,11 @@ async fn needs_its_function(path: &str, name: &str, body: &Value, error: &str) {
 #[test]
 fn agent_status_has_the_saved_and_the_cached_revision_and_no_token() {
     run(async {
-        let engine = setup("", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let initial = engine.get("/api/agent/status").await;
         assert_eq!((initial.status, initial.header("cache-control")), (200, Some("no-store")));
         let mut wanted = json!({
-            "apiVersion": 1, "pid": std::process::id(), "mode": "desktop", "appVersion": "1.26.0", "rootDir": "/made-up/asb",
+            "apiVersion": 1, "pid": std::process::id(), "mode": "service", "appVersion": "1.26.0", "rootDir": "/made-up/asb",
             "sourcesPath": "/made-up/sources.json", "sourcesRevision": services::hex(), "backendRevision": null, "ui": { "clients": [] },
         });
         assert_eq!(initial.body, js::stringify(&wanted));
@@ -121,10 +119,9 @@ fn agent_status_has_the_saved_and_the_cached_revision_and_no_token() {
 }
 
 #[test]
-fn agent_status_reports_the_service_mode_and_hides_internal_errors() {
+fn agent_status_hides_internal_errors() {
     run(async {
-        let engine = Setup { is_service: true, ..setup("", json!([])) }.start().await;
-        assert_eq!(engine.get("/api/agent/status").await.json()["mode"], "service");
+        let engine = setup(json!([])).start().await;
         engine.fakes.fail("revision", 0, "private token");
         let failed = engine.get("/api/agent/status").await;
         assert_eq!(failed.error(), (500, "Cannot read ASB agent state.".to_owned()));
@@ -135,7 +132,7 @@ fn agent_status_reports_the_service_mode_and_hides_internal_errors() {
 fn agent_routes_need_a_token_in_the_engine_and_in_the_request() {
     run(async {
         for token in [TOKEN, ""] {
-            let engine = Setup { token, ..setup("", json!([])) }.start().await;
+            let engine = Setup { token, ..setup(json!([])) }.start().await;
             let body = js::stringify(&report(1));
             for (path, method) in [("/api/agent/status", "GET"), ("/api/agent/ui", "POST")] {
                 let body = (method == "POST").then_some(&*body);
@@ -153,7 +150,7 @@ fn agent_routes_need_a_token_in_the_engine_and_in_the_request() {
 #[test]
 fn agent_routes_enforce_the_local_host_the_origin_the_fetch_site_and_the_method() {
     run(async {
-        let engine = setup("", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let status = "/api/agent/status";
         for header in [
             ("host", "example.invalid"),
@@ -177,7 +174,7 @@ fn agent_routes_enforce_the_local_host_the_origin_the_fetch_site_and_the_method(
 #[test]
 fn the_resolve_route_is_a_token_only_action() {
     run(async {
-        let engine = setup("agent rows sources stop", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let body = json!({ "reference": format!("codex/{SESSION}") });
         is_token_only(&engine, RESOLVE, &body).await;
         let bad = [
@@ -209,14 +206,14 @@ fn the_resolve_route_is_a_token_only_action() {
             // No other function runs.
             assert_eq!(engine.calls(), [json!(["resolveSession", body, 0])]);
         }
-        needs_its_function(RESOLVE, "resolveSession", &body, "Cannot resolve the session reference.").await;
+        needs_the_engine_token(RESOLVE, "resolveSession", &body, "Cannot resolve the session reference.").await;
     });
 }
 
 #[test]
 fn the_resolve_bound_route_is_a_token_only_action_with_an_exact_body() {
     run(async {
-        let engine = setup("agent", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let body = bound();
         is_token_only(&engine, BOUND, &body).await;
         let mut bad = vec![
@@ -249,14 +246,14 @@ fn the_resolve_bound_route_is_a_token_only_action_with_an_exact_body() {
             assert_eq!((reply.status, reply.header("cache-control")), (200, Some("no-store")));
             assert_eq!(engine.calls(), [json!(["resolveBound", body, 0])]);
         }
-        needs_its_function(BOUND, "resolveBound", &body, "Cannot resolve the session reference.").await;
+        needs_the_engine_token(BOUND, "resolveBound", &body, "Cannot resolve the session reference.").await;
     });
 }
 
 #[test]
 fn the_list_references_route_is_a_token_only_action_with_exactly_the_caller() {
     run(async {
-        let engine = setup("agent", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let body = json!({ "caller": caller() });
         is_token_only(&engine, LIST, &body).await;
         let mut bad = vec![with(&body, json!({ "extra": 1 })), with(&body, json!({ "reference": "asb:1/x" }))];
@@ -280,7 +277,7 @@ fn the_list_references_route_is_a_token_only_action_with_exactly_the_caller() {
             assert_eq!((reply.status, reply.header("cache-control")), (200, Some("no-store")));
             assert_eq!(engine.calls(), [json!(["listReferences", body, 0])]);
         }
-        needs_its_function(LIST, "listReferences", &body, "Cannot resolve the session reference.").await;
+        needs_the_engine_token(LIST, "listReferences", &body, "Cannot resolve the session reference.").await;
     });
 }
 
@@ -288,7 +285,7 @@ fn the_list_references_route_is_a_token_only_action_with_exactly_the_caller() {
 fn the_send_member_route_is_a_token_only_action_with_an_exact_body_of_up_to_2_mib() {
     run(async {
         // A slow read of the board: its time comes out of the delivery budget.
-        let engine = setup("agent", json!([]))
+        let engine = setup(json!([]))
             .start_with(|snapshot, _| {
                 let load = snapshot.load.clone();
                 snapshot.load = Rc::new(move |scans| {
@@ -329,14 +326,14 @@ fn the_send_member_route_is_a_token_only_action_with_an_exact_body_of_up_to_2_mi
         let (reply, ()) = tokio::join!(engine.post(SEND, &large), slow);
         assert_eq!((reply.status, reply.header("cache-control")), (200, Some("no-store")));
         assert_eq!(engine.calls(), [json!(["sendMember", with(&large, json!({ "remainingMs": 9_700 })), 0])]);
-        needs_its_function(SEND, "sendMember", &body, "Cannot send the message.").await;
+        needs_the_engine_token(SEND, "sendMember", &body, "Cannot send the message.").await;
     });
 }
 
 #[test]
 fn the_reference_routes_take_each_combination_of_their_optional_fields_and_no_other_key() {
     run(async {
-        let engine = setup("agent", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let flags = json!({ "hostCheck": true, "pipeProof": true });
         for (path, required, optional) in [
             (LIST, json!({ "caller": caller() }), with(&flags, json!({ "compact": true }))),

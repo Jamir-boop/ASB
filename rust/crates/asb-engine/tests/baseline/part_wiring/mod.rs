@@ -21,7 +21,8 @@ use asb_core::path::dirname;
 use asb_core::platform::{Env, Platform};
 use asb_core::process::process_start;
 use asb_core::sources::AppSource;
-use asb_engine::gateway::PeerReply;
+use asb_engine::gateway::{Gateway, GatewayOptions, PeerReply};
+use asb_engine::group::{GroupOptions, MachineGroup};
 use asb_engine::questions::{RequestStore, SOCKET_GRACE};
 use asb_engine::relay::checks::Outcome as SendOutcome;
 use asb_engine::relay::{ExactSend, OnDemandSession, RelayError};
@@ -30,14 +31,14 @@ use asb_engine::targets::Binding;
 use asb_engine::usage::{Clock, LocalFuture};
 use asb_engine::wake::{DesktopWake, WakeOptions};
 use asb_engine::watchers::{FileWatch, OnEvent, Watch};
-use asb_engine::wiring::{BoardRelay, Switchboard, SwitchboardOptions};
+use asb_engine::wiring::{BoardParts, BoardRelay, Switchboard, SwitchboardOptions};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 
-use crate::part_group::ready;
+use crate::part_group::{TestGateway, ready};
 use crate::part_server::Answer;
 use crate::support::{at, env, short_folder};
 
@@ -340,7 +341,19 @@ impl FileWatch for NoWatch {
 fn options_in(home: &Home, clock: &TestClock, logs: &Rc<RefCell<Vec<String>>>) -> SwitchboardOptions {
     let env = home.env();
     let version = AsbVersion { version: "1.26.0".to_owned(), ..AsbVersion::default() };
-    let mut options = SwitchboardOptions::new(&env, home.path(), &home.at("asb"), version).unwrap();
+    let group =
+        GroupOptions { now: clock.clock(), ..GroupOptions::new(&home.at("group.json"), version.clone(), "desk") };
+    let group = MachineGroup::new(group);
+    group.set_gateway(Rc::new(TestGateway::new("a", "10.0.0.1")));
+    let phone = GatewayOptions::new(9, &version.version, "desk", env.clone(), home.path());
+    let parts = BoardParts {
+        claude_registry: Arc::default(),
+        group,
+        relay: TestRelay::new(home),
+        phone: Rc::new(Gateway::new(phone).unwrap()),
+        run_bridge: Rc::new(|_| ready(Err(io::Error::other("no bridge")))),
+    };
+    let mut options = SwitchboardOptions::new(&env, home.path(), &home.at("asb"), version, parts).unwrap();
     options.platform = Platform::Linux;
     options.now = clock.clock();
     options.requests = RequestStore::new(clock.clock(), SOCKET_GRACE);
@@ -372,7 +385,7 @@ fn isolate(options: &mut SwitchboardOptions, home: &Home, clock: &TestClock, log
     let find_rune = Arc::new(move || find_open_code_rune_handler(&rune_env, &rune_home, Platform::Linux));
     options.load_tools.find_rune = find_rune.clone();
     options.open_tools.find_rune = find_rune;
-    options.wake = DesktopWake::new(wake_options(home, clock, logs, options.claude_registry.clone()));
+    options.wake = DesktopWake::new(wake_options(home, clock, logs, options.parts.claude_registry.clone()));
 }
 
 fn wake_options(

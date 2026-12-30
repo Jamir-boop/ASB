@@ -33,7 +33,7 @@ fn default_grok_and_pi_roots_exact_grok_file_name_and_archived_codex_usage() {
         bench.write("codex/archived_sessions/old.jsonl", &[codex_rollout(BASE - 60_000, 5, 0, 2)]);
         bench.add_source("codex", "codex", "");
         bench.add_source("codex", "codex", "");
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         usage.refresh().await;
         let members = [member("member", "", 0, vec![record("pi", "mimo-v2.6-pro", BASE - HOUR, tokens(1, 0, 0, 1))])];
         let report = report(&usage, "7d", &members);
@@ -59,13 +59,14 @@ fn environment_roots_expand_home_and_the_explicit_pi_session_directory_wins() {
         let bench = Bench::new();
         let service = |env: &[(&str, &str)]| {
             let env = env.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
-            UsageService::new(UsageOptions { env, ledger_file: None, ..bench.options() })
+            UsageService::new(UsageOptions { env, ..bench.options() })
         };
         bench.write("grok-custom/sessions/a/updates.jsonl", &[grok()]);
         bench.write("pi-agent/sessions/a.jsonl", &[pi()]);
         let from_agent = service(&[("GROK_HOME", " ~/grok-custom "), ("PI_CODING_AGENT_DIR", "~/pi-agent")]);
         from_agent.refresh().await;
         assert_eq!(apps(&hourly(&from_agent, "24h")["usage"]), sorted(&json!([["grok"], ["pi"]])));
+        fs::remove_file(bench.ledger_file()).unwrap();
         bench.write("pi-explicit/x.jsonl", &[pi()]);
         let explicit =
             service(&[("PI_CODING_AGENT_DIR", "~/missing"), ("PI_CODING_AGENT_SESSION_DIR", " ~/pi-explicit ")]);
@@ -84,7 +85,7 @@ fn scan_cache_and_report_never_retain_message_text_or_transcript_paths() {
         bench.add_source("opencode", "opencode", "");
         let data = json!({ "model": "grok-test", "tokens": { "input": 3 }, "text": SECRET });
         write_open_code(&bench.path("opencode/opencode.db"), &[("m-test", "s", BASE - 60_000, data)]);
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         usage.refresh().await;
         let report = report(&usage, "7d", &[]);
         assert_eq!(length(&report["records"]), 3);
@@ -95,12 +96,12 @@ fn scan_cache_and_report_never_retain_message_text_or_transcript_paths() {
 }
 
 #[test]
-fn open_code_refresh_detects_new_changed_and_removed_named_databases() {
+fn open_code_refresh_detects_new_and_changed_named_databases_and_keeps_the_usage_of_a_removed_one() {
     run(async {
         let bench = Bench::new();
         bench.add_source("opencode", "opencode", "");
         fs::create_dir(bench.path("opencode")).unwrap();
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         let hours = async || {
             usage.refresh().await;
             rows(&hourly(&usage, "24h")["usage"], &["tokens"])
@@ -130,6 +131,6 @@ fn open_code_refresh_detects_new_changed_and_removed_named_databases() {
         drop(database);
         fs::remove_file(&file).unwrap();
         bench.move_clock(60_000);
-        assert_eq!(hours().await, json!([]));
+        assert_eq!(hours().await, json!([[token_value(2, 0, 0, 0)]]));
     });
 }

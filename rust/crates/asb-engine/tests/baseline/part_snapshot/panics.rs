@@ -30,11 +30,7 @@ fn a_scan_that_panics_is_a_failed_scan_and_the_next_one_comes_after_5_seconds() 
         };
         let world = World::default();
         world.make("/w/codex");
-        let service = |changed: &mut SnapshotOptions| {
-            options(changed);
-            changed.is_service = true;
-        };
-        let engine = Engine::new(world, vec![watched("/w/codex", "codex")], load, service).start().await;
+        let engine = Engine::new(world, vec![watched("/w/codex", "codex")], load, options).start().await;
         settle_files().await;
         assert_eq!((scans.get(), engine.snapshot.cached().is_none()), (1, true));
         engine.time(4_900).await;
@@ -103,7 +99,7 @@ fn an_event_whose_panel_tag_panics_goes_out_without_the_tag_and_the_next_one_has
                 })
             }));
         };
-        let engine = Engine::new(World::default(), Vec::new(), |now_ms, _| ready(board(now_ms)), change).start().await;
+        let engine = Engine::new(World::default(), Vec::new(), |now_ms, _| ready(board(now_ms)), change);
         let clients = Clients::new(&engine.snapshot, json!({})).await;
         let client = clients.connect().await;
         client.take(&engine.snapshot).await;

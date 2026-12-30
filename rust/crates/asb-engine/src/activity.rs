@@ -28,7 +28,7 @@ pub type Loading<T> = Pin<Box<dyn Future<Output = Result<T, LoadError>>>>;
 /// A reply that depends on the period.
 pub type LoadingPeriod<T> = Box<dyn Fn(Period) -> Loading<T>>;
 
-/// The services that the messages need. `new` has none of the optional ones.
+/// The services that the messages need.
 pub struct ActivityServices {
     /// The bridge databases and transcripts of this machine.
     pub local: Arc<LocalMessages>,
@@ -36,14 +36,14 @@ pub struct ActivityServices {
     pub dashboard: Box<dyn Fn() -> Loading<MessageBoard>>,
     pub machine: Box<dyn Fn() -> Machine>,
     /// The checked activity replies of the group members, in name order. An error counts as no members.
-    pub group: Option<LoadingPeriod<Vec<MemberActivity>>>,
+    pub group: LoadingPeriod<Vec<MemberActivity>>,
     /// The hourly usage of this machine as the member reply has it: `usage`, `sessions`, and `scan`.
-    pub local_hourly: Option<LoadingPeriod<Value>>,
+    pub local_hourly: LoadingPeriod<Value>,
     pub now: Box<dyn Fn() -> i64>,
     /// A session works now.
     pub busy: Box<dyn Fn() -> bool>,
-    /// The number of the changes that the file watchers saw. Without it, each request reads again.
-    pub changes: Option<Box<dyn Fn() -> u64>>,
+    /// The number of the changes that the file watchers saw.
+    pub changes: Box<dyn Fn() -> u64>,
 }
 
 impl ActivityServices {
@@ -58,11 +58,11 @@ impl ActivityServices {
             sources,
             dashboard,
             machine,
-            group: None,
-            local_hourly: None,
+            group: Box::new(|_| Box::pin(async { Ok(Vec::new()) })),
+            local_hourly: Box::new(|_| Box::pin(async { Ok(Value::Null) })),
             now: Box::new(js::now_ms),
             busy: Box::new(|| false),
-            changes: None,
+            changes: Box::new(|| 0),
         }
     }
 }
@@ -71,7 +71,7 @@ impl ActivityServices {
 struct Kept<T> {
     at_ms: i64,
     since_ms: f64,
-    changes: Option<u64>,
+    changes: u64,
     values: Arc<Vec<T>>,
 }
 
@@ -93,16 +93,11 @@ impl ActivityMessages {
         Self { services, records: RefCell::default(), replies: RefCell::default() }
     }
 
-    fn changes(&self) -> Option<u64> {
-        self.services.changes.as_ref().map(|changes| changes())
-    }
-
     fn reusable<T>(&self, kept: Option<&Kept<T>>, since_ms: f64) -> Option<Arc<Vec<T>>> {
-        let changes = self.changes()?;
         let kept = kept.filter(|kept| kept.since_ms <= since_ms)?;
         let age_ms = (self.services.now)() - kept.at_ms;
         let is_new = age_ms < BUSY_REUSE_MS
-            || (!(self.services.busy)() && kept.changes == Some(changes) && age_ms < IDLE_REUSE_MS);
+            || (!(self.services.busy)() && kept.changes == (self.services.changes)() && age_ms < IDLE_REUSE_MS);
         is_new.then(|| kept.values.clone())
     }
 
@@ -111,14 +106,12 @@ impl ActivityMessages {
         if let Some(records) = self.reusable(self.records.borrow().as_ref(), since_ms) {
             return Ok(records);
         }
-        let (at_ms, changes) = ((self.services.now)(), self.changes());
+        let (at_ms, changes) = ((self.services.now)(), (self.services.changes)());
         let sources = (self.services.sources)().await?;
         let local = self.services.local.clone();
         let now_ms = (self.services.now)() as f64;
         let values = Arc::new(blocking(move || local.read(&sources, since_ms, now_ms)).await?);
-        if changes.is_some() {
-            self.records.replace(Some(Kept { at_ms, since_ms, changes, values: values.clone() }));
-        }
+        self.records.replace(Some(Kept { at_ms, since_ms, changes, values: values.clone() }));
         Ok(values)
     }
 
@@ -134,7 +127,7 @@ impl ActivityMessages {
             let is_in_period = |record: &&Value| js::number_of(&record["atMs"]) >= since_ms;
             return Ok(records.iter().filter(is_in_period).cloned().collect());
         }
-        let (at_ms, changes) = ((self.services.now)(), self.changes());
+        let (at_ms, changes) = ((self.services.now)(), (self.services.changes)());
         let records = self.local_messages(since_ms).await?;
         let local = self.services.local.clone();
         let values = blocking(move || {
@@ -142,10 +135,9 @@ impl ActivityMessages {
             local.records_with_texts(records)
         });
         let values = Arc::new(values.await?);
-        if changes.is_some() {
-            self.replies.borrow_mut().insert(period, Kept { at_ms, since_ms, changes, values: values.clone() });
-        }
-        Ok(Arc::unwrap_or_clone(values))
+        let list = values.to_vec();
+        self.replies.borrow_mut().insert(period, Kept { at_ms, since_ms, changes, values });
+        Ok(list)
     }
 
     /// Gives `answer` all records of the period over the group.
@@ -158,12 +150,7 @@ impl ActivityMessages {
         let buckets: PeriodBuckets = period_buckets(period, now_ms, None, None);
         let start_ms = buckets.starts_ms.first().copied().unwrap_or_default();
         let machine = (self.services.machine)();
-        let members = async {
-            match &self.services.group {
-                Some(group) => group(period).await.unwrap_or_default(),
-                None => Vec::new(),
-            }
-        };
+        let members = async { (self.services.group)(period).await.unwrap_or_default() };
         let (board, records, members) =
             tokio::join!((self.services.dashboard)(), self.local_messages(start_ms), members);
         let (board, records, local) = (board?, records?, self.services.local.clone());
@@ -183,25 +170,11 @@ impl ActivityMessages {
         self.merged(period, move |activity, local| activity.thread(local, &filter, limit)).await
     }
 
-    /// GET /peer/v1/activity: local records, and the local hourly usage when the usage service is there.
+    /// GET /peer/v1/activity: the local records and the local hourly usage.
     pub async fn member_reply(&self, period: Period) -> Result<Value, LoadError> {
-        let hourly = async {
-            match &self.services.local_hourly {
-                Some(local_hourly) => local_hourly(period).await,
-                None => Ok(Value::Null),
-            }
-        };
-        let (messages, hourly) = tokio::join!(self.local_records(period), hourly);
+        let (messages, hourly) = tokio::join!(self.local_records(period), (self.services.local_hourly)(period));
         let (messages, mut hourly) = (messages?, hourly?);
-        let mut list = |key: &str| Some(hourly[key].take()).filter(Value::is_array);
-        let (usage, sessions) = (list("usage"), list("sessions"));
-        let mut reply = json!({ "messages": messages, "usage": usage.unwrap_or_else(|| json!([])) });
-        if let Some(sessions) = sessions {
-            reply["sessions"] = sessions;
-        }
-        let scan = hourly["scan"].take();
-        let is_scan = js::truthy(&scan);
-        reply["scan"] = if is_scan { scan } else { json!({ "complete": true, "files": 0, "scannedFiles": 0 }) };
-        Ok(reply)
+        let mut take = |key: &str| hourly[key].take();
+        Ok(json!({ "messages": messages, "usage": take("usage"), "sessions": take("sessions"), "scan": take("scan") }))
     }
 }

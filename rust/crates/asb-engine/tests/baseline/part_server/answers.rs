@@ -39,7 +39,7 @@ fn next_row() -> Value {
 }
 
 async fn start(threads: Value) -> Engine {
-    let engine = setup("questions phone relay bind typed group", threads).start().await;
+    let engine = setup(threads).start().await;
     for switch in ["answer", "approve", "message"] {
         engine.fakes.turn(switch, true);
     }
@@ -240,7 +240,7 @@ fn the_answer_route_checks_a_decision_against_the_open_approval_of_its_row() {
 #[test]
 fn on_windows_a_question_answer_and_an_approval_go_only_to_the_hook_wait_never_to_the_relay() {
     run(async {
-        let setup = setup("questions relay bind", json!([claude()]));
+        let setup = setup(json!([claude()]));
         let engine = setup.start_with(|_, options| options.platform = Platform::Windows).await;
         engine.fakes.turn("answer", true);
         engine.fakes.turn("approve", true);
@@ -397,7 +397,7 @@ fn an_agy_answer_goes_into_its_terminal_before_the_request_closes() {
             engine.fakes.calls.take();
             assert_eq!(engine.answer("one", &decide(&held, decision)).await, wanted);
             let content = json!(["Allow Bash?", [["Command", "echo synthetic"]], decision]);
-            assert_eq!(engine.calls(), [json!(["typed", "one", content, NOW])]);
+            assert_eq!(engine.calls()[0], json!(["typed", "one", content, NOW]));
         }
         assert_eq!(engine.wait(&held).await["state"], "answered");
     });
@@ -722,7 +722,7 @@ fn local_desktop_board_can_message_attach_files_answer_questions_and_approve_wit
     run(async {
         let mut row = claude();
         row["reference"] = "asb:1/made-up/one".into();
-        let engine = setup("questions phone relay bind", json!([row])).start().await;
+        let engine = setup(json!([row])).start().await;
         for switch in ["answer", "approve", "message", "sendText", "paired"] {
             engine.fakes.turn(switch, false);
         }

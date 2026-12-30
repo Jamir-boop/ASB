@@ -116,7 +116,6 @@ async fn tagged(exchange: &Exchange, report: Value) -> Answer {
 impl Inner {
     /// The bridge databases, the cached rows, and the member replies. It only reads.
     pub(super) async fn activity_messages(&self, exchange: &mut Exchange) -> Answer {
-        let Some(messages) = &self.options.messages else { return Answer::no_route() };
         let period = match period_of(&exchange.url, Period::Days7, &Period::ALL[..3]) {
             Ok(period) => period,
             Err(refusal) => return refusal,
@@ -126,14 +125,13 @@ impl Inner {
         if !texts.is_empty() && texts != ["0"] {
             return Answer::error(400, "Invalid query.");
         }
-        match messages.report(period, texts.is_empty()).await {
+        match self.options.messages.report(period, texts.is_empty()).await {
             Ok(report) => tagged(exchange, report).await,
             Err(_) => Answer::error(500, FAILED),
         }
     }
 
     pub(super) async fn activity_thread(&self, exchange: &mut Exchange) -> Answer {
-        let Some(messages) = &self.options.messages else { return Answer::no_route() };
         let period = match period_of(&exchange.url, Period::Days7, &Period::ALL[..3]) {
             Ok(period) => period,
             Err(refusal) => return refusal,
@@ -142,7 +140,7 @@ impl Inner {
             Ok(query) => query,
             Err(refusal) => return refusal,
         };
-        match messages.thread(period, filter, limit).await {
+        match self.options.messages.thread(period, filter, limit).await {
             Ok(Some(thread)) => Answer::json(200, &thread),
             // A time thread outside the period has no reply.
             Ok(None) => Answer::error(400, "Invalid query."),
@@ -151,12 +149,11 @@ impl Inner {
     }
 
     pub(super) async fn activity_usage(&self, exchange: &mut Exchange) -> Answer {
-        let Some(usage) = &self.options.usage else { return Answer::no_route() };
         let period = match period_of(&exchange.url, Period::Days30, &Period::ALL) {
             Ok(period) => period,
             Err(refusal) => return refusal,
         };
-        match usage.report(period).await {
+        match self.options.usage.report(period).await {
             Ok(report) => tagged(exchange, report).await,
             Err(_) => Answer::error(500, FAILED),
         }
@@ -165,11 +162,10 @@ impl Inner {
     /// The usage ledger file of `asb usage export`.
     pub(super) async fn usage_export(&self, exchange: &mut Exchange) -> Answer {
         const FAILED: &str = "ASB cannot export the usage.";
-        let Some(usage) = &self.options.usage else { return Answer::no_route() };
         if !self.has_token(&exchange.request) {
             return Answer::error(403, "Use the current ASB source token to export usage.");
         }
-        match usage.export_all().await {
+        match self.options.usage.export_all().await {
             // The records of some years are a long text.
             Ok(document) => match spawn_blocking(move || document.to_text()).await {
                 Ok(text) => Answer::json_text(200, text),
@@ -181,7 +177,6 @@ impl Inner {
     }
 
     pub(super) async fn usage_import(&self, exchange: &mut Exchange) -> Answer {
-        let Some(usage) = &self.options.usage else { return Answer::no_route() };
         if !self.has_token(&exchange.request) {
             return Answer::error(403, "Use the current ASB source token to import usage.");
         }
@@ -192,7 +187,7 @@ impl Inner {
             }
             Err(_) => return Answer::error(400, NOT_AN_EXPORT),
         };
-        match usage.import_all(document).await {
+        match self.options.usage.import_all(document).await {
             Ok(reply) => Answer::json(200, &reply),
             Err(error) if error.status_code == 400 => Answer::error(400, NOT_AN_EXPORT),
             Err(error) if error.expose => Answer::error(500, &error.message),
@@ -201,25 +196,23 @@ impl Inner {
     }
 
     pub(super) async fn usage_backup(&self, exchange: &mut Exchange) -> Answer {
-        let Some(backup) = &self.options.usage_backup else { return Answer::no_route() };
         if !self.has_token(&exchange.request) {
             return Answer::error(403, "Use the current ASB source token to read usage backups.");
         }
-        match backup.status().await {
+        match self.options.usage_backup.status().await {
             Ok(status) => Answer::json(200, &status),
             Err(_) => Answer::error(500, "ASB cannot read the usage backups."),
         }
     }
 
     pub(super) async fn usage_backup_settings(&self, exchange: &mut Exchange) -> Answer {
-        let Some(backup) = &self.options.usage_backup else { return Answer::no_route() };
         if !self.has_token(&exchange.request) {
             return Answer::error(403, "Use the current ASB source token to change usage backups.");
         }
         let Ok(body) = exchange.request.body.json(8 * 1024).await else {
             return Answer::error(400, "Invalid backup settings.");
         };
-        match backup.save_settings(body).await {
+        match self.options.usage_backup.save_settings(body).await {
             Ok(status) => Answer::json(200, &status),
             Err(error) if error.status_code == 400 => Answer::error(400, &error.message),
             Err(_) => Answer::error(500, "ASB cannot save the backup settings."),
@@ -227,7 +220,6 @@ impl Inner {
     }
 
     pub(super) async fn usage_backup_now(&self, exchange: &mut Exchange) -> Answer {
-        let Some(backup) = &self.options.usage_backup else { return Answer::no_route() };
         if !self.has_token(&exchange.request) {
             return Answer::error(403, "Use the current ASB source token to back up usage.");
         }
@@ -235,7 +227,7 @@ impl Inner {
         if !body.is_ok_and(|body| exact_keys(&body, &[], &[])) {
             return Answer::error(400, "Invalid backup request.");
         }
-        match backup.run_now().await {
+        match self.options.usage_backup.run_now().await {
             Ok(status) => Answer::json(200, &status),
             Err(error) if matches!(error.status_code, 409 | 500) => Answer::error(error.status_code, &error.message),
             Err(_) => Answer::error(500, "ASB cannot make the usage backup."),

@@ -80,7 +80,7 @@ impl Wakes {
                 poll: Duration::from_millis(25),
                 grace: Duration::from_millis(300),
                 idle: Duration::from_secs(20),
-                ..wake_options(home, &clock, &logs, options.claude_registry.clone())
+                ..wake_options(home, &clock, &logs, options.parts.claude_registry.clone())
             };
             change_wake(home, &mut wake);
             options.wake = DesktopWake::new(wake);
@@ -609,7 +609,7 @@ impl Sender {
         let board_relay: Rc<dyn BoardRelay> = Rc::new(relay.relay.clone());
         let (world, members) = World::with_members(&[("b", "test")], |home, options| {
             home.folder("<home>/.claude/sessions", 0o700);
-            options.relay = Some(board_relay);
+            options.parts.relay = board_relay;
         })
         .await;
         let export = wakes.world.export().await;

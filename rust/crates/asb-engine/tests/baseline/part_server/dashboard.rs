@@ -53,7 +53,7 @@ fn gnome() -> Value {
 #[test]
 fn the_dashboard_reply_has_a_content_tag_and_an_equal_tag_gets_304_with_no_body() {
     run(async {
-        let mut start = setup("", json!([]));
+        let mut start = setup(json!([]));
         start.board = json!({
             "providers": [{ "id": "codex", "message": "ok" }], "threads": [{ "id": "one", "title": "A" }], "refreshIntervalMs": 5_000,
             "persistentUnread": false,
@@ -121,7 +121,7 @@ fn the_dashboard_reply_has_a_content_tag_and_an_equal_tag_gets_304_with_no_body(
 #[test]
 fn each_action_on_a_cached_row_gives_a_new_reply_and_only_some_need_a_new_scan() {
     run(async {
-        let engine = setup("rows", json!([{ "id": "one" }])).start().await;
+        let engine = setup(json!([{ "id": "one" }])).start().await;
         let mut previous = engine.list("", &[]).await;
         for headers in [&[][..], &[("if-none-match", "\"other\"")]] {
             assert_eq!(engine.list("", headers).await, previous);
@@ -170,7 +170,7 @@ fn the_list_goes_as_one_gzip_member_to_a_client_that_asks() {
             let row = |index| json!({ "id": format!("row-{index}"), "title": format!("{title} {index}"), "cwd": format!("/made-up/{index}") });
             (0..200).map(row).collect()
         };
-        let engine = setup("", rows("Made-up 1")).start().await;
+        let engine = setup(rows("Made-up 1")).start().await;
         let plain = engine.list("", &[]).await;
         assert_eq!((plain.header("content-encoding"), plain.header("vary")), (None, None));
         let zipped = engine.list("", &[("accept-encoding", "gzip, deflate")]).await;
@@ -196,7 +196,7 @@ fn the_list_goes_as_one_gzip_member_to_a_client_that_asks() {
 #[test]
 fn a_change_in_place_from_outside_gives_a_new_reply_and_an_event_with_a_new_panel_tag() {
     run(async {
-        let engine = setup("machines", json!([{ "id": "one", "title": "A", "pending": true }])).start().await;
+        let engine = setup(json!([{ "id": "one", "title": "A", "pending": true }])).start().await;
         let first = engine.list("", &[]).await;
         tick().await;
         let events = engine.events("").await;
@@ -222,7 +222,7 @@ fn a_change_in_place_from_outside_gives_a_new_reply_and_an_event_with_a_new_pane
 #[test]
 fn only_requests_of_this_pc_read_and_no_web_page_has_a_route() {
     run(async {
-        let engine = setup("sources", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         for path in
             ["/", "/index.html", "/app.js", "/api/reviews", "/api/search", "/api/notifications", "/api/prompt-packs"]
         {
@@ -286,9 +286,9 @@ fn make_private(path: &str) {
 }
 
 /// A new service engine with a saved list of these rows, whose first scan waits.
-async fn with_saved_list(has: &str, saved: Value) -> Engine {
+async fn with_saved_list(saved: Value) -> Engine {
     let row = json!({ "id": "new", "title": "Fresh", "state": "idle", "pending": true });
-    let start = Setup { is_service: true, holds_scan: true, ..setup(has, json!([row])) };
+    let start = Setup { holds_scan: true, ..setup(json!([row])) };
     start
         .start_with(|snapshot, options| {
             let folder = at(&options.env["XDG_STATE_HOME"], "asb");
@@ -310,7 +310,7 @@ async fn with_saved_list(has: &str, saved: Value) -> Engine {
 #[test]
 fn a_new_engine_answers_stale_1_at_once_with_a_tag_of_its_own_until_the_first_scan_ends() {
     run(async {
-        let engine = with_saved_list("machines", json!([saved_row()])).await;
+        let engine = with_saved_list(json!([saved_row()])).await;
         let stale = engine.get("/api/dashboard?stale=1").await;
         let body = stale.json();
         assert_eq!((&body["stale"], &body["savedAtMs"]), (&json!(true), &json!(NOW - 5_000)));
@@ -380,7 +380,7 @@ fn the_phone_lists_leave_out_only_unused_fields_and_the_archived_rows() {
         let mut archived = row.clone();
         archived["id"] = "local:2".into();
         archived["archived"] = true.into();
-        let engine = setup("", json!([row, archived])).start().await;
+        let engine = setup(json!([row, archived])).start().await;
         engine.fakes.turn("message", true);
         for query in ["?", "?text=1"] {
             let local = engine.list(query, &[]).await;
@@ -433,7 +433,7 @@ fn the_rights_of_a_device_decide_which_cards_its_rows_have() {
             { "id": "question", "provider": "claude-desktop-code", "canMessage": true, "hidden": { "cliSessionIds": ["synthetic"] } },
             { "id": "next", "provider": "claude-desktop-code", "hidden": { "nextStep": next } },
         ]);
-        let engine = setup("phone questions", threads).start().await;
+        let engine = setup(threads).start().await;
         for switch in ["answer", "approve", "message"] {
             engine.fakes.turn(switch, true);
         }
@@ -491,7 +491,7 @@ fn only_the_list_with_text_has_the_open_requests_and_the_question_text() {
             { "id": "cli:one", "hidden": { "cliSessionIds": ["other", "one"] } },
             { "id": "offer", "hidden": { "questionText": "Start this? Synthetic side task" } },
         ]);
-        let engine = setup("machines questions", threads).start().await;
+        let engine = setup(threads).start().await;
         engine.fakes.turn("answer", true);
         engine.fakes.turn("approve", true);
         let (before, plain) = (engine.list("?text=1", &[]).await, engine.list("", &[]).await);
@@ -533,7 +533,7 @@ fn the_palette_route_needs_the_token_the_origin_and_exactly_a_palette() {
     run(async {
         let folder = short_folder();
         let file = at(&folder, "state/asb/palette.json");
-        let engine = setup("", json!([])).start_with(|_, options| options.palette_path.clone_from(&file)).await;
+        let engine = setup(json!([])).start_with(|_, options| options.palette_path.clone_from(&file)).await;
         let path = "/api/palette";
         let good = js::stringify(&gnome());
         for headers in [
@@ -590,7 +590,7 @@ fn a_palette_is_saved_in_lower_case_for_its_owner_only_and_a_new_engine_reads_it
         let folder = short_folder();
         let file = at(&folder, "state/asb/palette.json");
         let start =
-            || setup("", json!([])).start_with(|_, options: &mut ServerOptions| options.palette_path.clone_from(&file));
+            || setup(json!([])).start_with(|_, options: &mut ServerOptions| options.palette_path.clone_from(&file));
         let engine = start().await;
         let before = engine.list("", &[]).await;
         let events = engine.events("").await;
@@ -620,7 +620,7 @@ fn a_palette_is_saved_in_lower_case_for_its_owner_only_and_a_new_engine_reads_it
             std::fs::write(&file, text).unwrap();
             let warnings = Rc::<Cell<usize>>::default();
             let count = warnings.clone();
-            let engine = setup("", json!([]))
+            let engine = setup(json!([]))
                 .start_with(|_, options| {
                     options.palette_path.clone_from(&file);
                     options.log = Box::new(move |_| count.set(count.get() + 1));
@@ -638,7 +638,7 @@ fn a_palette_is_saved_in_lower_case_for_its_owner_only_and_a_new_engine_reads_it
 #[test]
 fn local_clients_read_the_dashboard_activity_reports_inbox_summary_and_panel_without_credentials() {
     run(async {
-        let engine = setup("machines messages usage bridge sources rows", json!([{ "id": "one" }])).start().await;
+        let engine = setup(json!([{ "id": "one" }])).start().await;
         for path in [
             "/api/dashboard",
             "/api/connector/inbox",
@@ -680,7 +680,7 @@ fn a_connection_that_comes_at_the_close_does_not_hold_the_end() {
     // The turn in which the socket becomes ready changes with the turns before it.
     for turns in 0..70 {
         run(async {
-            let engine = setup("", json!([])).start().await;
+            let engine = setup(json!([])).start().await;
             for _ in 0..turns {
                 yield_now().await;
             }

@@ -303,7 +303,7 @@ impl Bench {
         let clock = Arc::clone(&self.clock);
         let (logs, fetches) = (Rc::clone(&self.logs), Rc::clone(&self.fetches));
         let sources = Rc::clone(&self.sources);
-        let busy = Rc::clone(&self.busy);
+        let (busy, changes) = (Rc::clone(&self.busy), Rc::clone(&self.changes));
         let fetch = Rc::new(move |_url, _accept| {
             fetches.set(fetches.get() + 1);
             let rates = json!({ "claude-test-5": {
@@ -324,18 +324,13 @@ impl Bench {
             cache_dir: self.path("cache"),
             now: Arc::new(move || clock.load(Ordering::Relaxed)),
             log: Rc::new(move |line| logs.borrow_mut().push(line.to_owned())),
-            ledger_file: Some(self.ledger_file()),
+            ledger_file: self.ledger_file(),
             busy: Rc::new(move || busy.get()),
+            changes: Rc::new(move || changes.get()),
             time_zone: Some(TimeZone::UTC),
             yield_timers: still_yield_timers,
             ..UsageOptions::new(Env::new(), Platform::CURRENT, home, fetch)
         }
-    }
-
-    /// The function of local row changes for `UsageOptions::changes`.
-    fn changes(&self) -> Option<Rc<dyn Fn() -> u64>> {
-        let changes = Rc::clone(&self.changes);
-        Some(Rc::new(move || changes.get()))
     }
 
     fn service(&self) -> UsageService {
@@ -345,10 +340,6 @@ impl Bench {
     /// A service with another cache folder.
     fn service_with_cache(&self, cache: &str) -> UsageService {
         UsageService::new(UsageOptions { cache_dir: self.path(cache), ..self.options() })
-    }
-
-    fn service_without_ledger(&self) -> UsageService {
-        UsageService::new(UsageOptions { ledger_file: None, ..self.options() })
     }
 }
 

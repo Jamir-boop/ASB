@@ -22,7 +22,7 @@ use asb_core::usage::buckets::{HourRecord, Period};
 use asb_core::usage::format_antigravity::{AntigravityCache, antigravity_roots, read_antigravity_usage};
 use asb_core::usage::ledger::{
     ExportDocument, ExportMachine, Ledger, LoadedLedger, NOT_AN_EXPORT, Records, encode_ledger, load_ledger,
-    merge_records, rekey_records, valid_record,
+    merge_records, rekey_records, usage_ledger_path, valid_record,
 };
 use asb_core::usage::rates::{MAX_RATES_BYTES, RATES_FETCH_TIMEOUT_MS, RateLoad, RateLoader};
 use asb_core::usage::report::{
@@ -89,13 +89,13 @@ pub struct UsageOptions {
     pub refresh_ms: i64,
     pub log: Rc<dyn Fn(&str)>,
     pub max_cache_files: usize,
-    pub ledger_file: Option<String>,
+    pub ledger_file: String,
     /// The group members with their usage of all time, for the background refresh of the ledger.
-    pub members: Option<Rc<dyn Fn() -> LocalFuture<Vec<Member>>>>,
+    pub members: Rc<dyn Fn() -> LocalFuture<Vec<Member>>>,
     /// A local session works.
     pub busy: Rc<dyn Fn() -> bool>,
     /// A number that changes with the local rows.
-    pub changes: Option<Rc<dyn Fn() -> u64>>,
+    pub changes: Rc<dyn Fn() -> u64>,
     /// The clock, the CPU time, and the rests of the scan.
     pub yield_timers: fn() -> YieldTimers<'static>,
 }
@@ -106,6 +106,7 @@ impl UsageOptions {
             read_sources: Rc::new(|| Box::pin(async { Ok(Vec::new()) })),
             machine: Rc::new(Machine::default),
             cache_dir: cache_dir(&env, platform, &home),
+            ledger_file: usage_ledger_path(&env, platform, &home),
             now: Arc::new(js::now_ms),
             fetch,
             home,
@@ -115,10 +116,9 @@ impl UsageOptions {
             refresh_ms: REFRESH_MS,
             log: Rc::new(log_error),
             max_cache_files: MAX_CACHE_FILES,
-            ledger_file: None,
-            members: None,
+            members: Rc::new(|| Box::pin(async { Vec::new() })),
             busy: Rc::new(|| false),
-            changes: None,
+            changes: Rc::new(|| 0),
             yield_timers: YieldTimers::default,
         }
     }
@@ -550,7 +550,6 @@ impl UsageService {
         let file = |name: &str| path::join(&[&options.cache_dir, "usage", name]);
         let now = Arc::clone(&options.now);
         let rates = RateLoader::new(&file("usage-model-rates.json"), options.platform, move || now() as f64);
-        let tiers_from_ms = if options.ledger_file.is_some() { None } else { Some(0.0) };
         Self(Rc::new(Inner {
             cache_file: file("usage-cache.json.gz"),
             sessions_file: file("usage-sessions.json.gz"),
@@ -558,7 +557,7 @@ impl UsageService {
             antigravity_cache: Arc::default(),
             is_stopped: Arc::default(),
             imports: tokio::sync::Mutex::default(),
-            state: RefCell::new(State { tiers_from_ms, ..State::default() }),
+            state: RefCell::default(),
             options,
         }))
     }
@@ -584,7 +583,7 @@ impl UsageService {
         if let Some(load) = load {
             state.price_load = Some(this.load_prices(load));
         }
-        let views = if this.has_ledger() { state.ledger_views() } else { Rc::default() };
+        let views = state.ledger_views();
         let (parts, session_parts) = (state.all_parts(), state.session_parts());
         let member_records: Vec<_> = members.iter().map(|member| state.member_records(member)).collect();
         usage_report(&ReportInput {
@@ -612,13 +611,12 @@ impl UsageService {
         this.request_scan();
         let now_ms = this.now() as f64;
         let mut state = this.state.borrow_mut();
-        let views = this.has_ledger().then(|| state.ledger_views());
+        let views = state.ledger_views();
         let (parts, session_parts) = (state.all_parts(), state.session_parts());
-        let hourly = views.as_ref().map(|views| views.hourly.as_slice());
-        local_hourly(period, now_ms, &parts, &session_parts, hourly, title_of, state.scan_state())
+        local_hourly(period, now_ms, &parts, &session_parts, Some(&views.hourly), title_of, state.scan_state())
     }
 
-    /// This machine, the members with records, then the imported-only machines: every hour, in the export file form. Only with a ledger.
+    /// This machine, the members with records, then the imported-only machines: every hour, in the export file form.
     pub async fn export_all(&self, members: &[Member]) -> Result<ExportDocument, HttpError> {
         let this = &self.0;
         this.ask();
@@ -660,7 +658,7 @@ impl UsageService {
         Ok(ExportDocument { exported_at_ms: now_ms, machines })
     }
 
-    /// Adds the machines of an export file to the ledger. Only with a ledger.
+    /// Adds the machines of an export file to the ledger.
     pub async fn import_all(&self, document: Value) -> Result<Value, HttpError> {
         let this = &self.0;
         this.ask();
@@ -697,7 +695,7 @@ impl UsageService {
     /// The background ledger refresh waits for idle, at most an hour after it is due.
     pub fn start(&self) {
         let mut state = self.0.state.borrow_mut();
-        if !self.0.has_ledger() || state.is_started {
+        if state.is_started {
             return;
         }
         state.is_started = true;
@@ -706,9 +704,6 @@ impl UsageService {
 
     pub async fn stop(&self) {
         let this = &self.0;
-        if !this.has_ledger() {
-            return;
-        }
         this.is_stopped.store(true, Ordering::Relaxed);
         let ticking = {
             let mut state = this.state.borrow_mut();
@@ -736,15 +731,11 @@ impl UsageService {
         if let Some(load) = load {
             load.wait().await;
         }
-        if this.has_ledger() {
-            this.ensure_ledger().wait().await;
-        }
+        this.ensure_ledger().wait().await;
     }
 
     pub async fn flush(&self) {
-        if self.0.has_ledger() {
-            self.0.save_ledger().wait().await;
-        }
+        self.0.save_ledger().wait().await;
     }
 
     /// Starts a scan now (or joins the running one) and waits for it.
@@ -782,19 +773,13 @@ impl Inner {
         (self.options.log)(text);
     }
 
-    fn has_ledger(&self) -> bool {
-        self.options.ledger_file.is_some()
-    }
-
     fn is_stopped(&self) -> bool {
         self.is_stopped.load(Ordering::Relaxed)
     }
 
     async fn scan(self: &Rc<Self>) -> Option<()> {
         // The cache needs the tier start of the ledger.
-        if self.has_ledger() {
-            self.ensure_ledger().wait().await;
-        }
+        self.ensure_ledger().wait().await;
         let platform = self.options.platform;
         let tiers_from_ms = self.state.borrow().tiers_from_ms;
         let has_cache = self.state.borrow().cache.is_some();
@@ -896,7 +881,7 @@ impl Inner {
     }
 
     async fn load_ledger(self: Rc<Self>) {
-        let Some(file) = self.options.ledger_file.clone() else { return };
+        let file = self.options.ledger_file.clone();
         let platform = self.options.platform;
         let tiers_file = path::join(&[path::dirname(&file), "usage-tiers.json"]);
         let now = Arc::clone(&self.options.now);
@@ -945,17 +930,17 @@ impl Inner {
     }
 
     async fn write_ledger(&self) {
-        let (ledger, file) = {
+        let ledger = {
             let mut state = self.state.borrow_mut();
-            let (Some(ledger), Some(file)) = (state.ledger.clone(), self.options.ledger_file.clone()) else { return };
+            let Some(ledger) = state.ledger.clone() else { return };
             if !state.ledger_dirty || state.ledger_blocked {
                 return;
             }
             state.ledger_dirty = false;
             state.ledger_saved_at_ms = Some(self.now());
-            (ledger, file)
+            ledger
         };
-        let platform = self.options.platform;
+        let (file, platform) = (self.options.ledger_file.clone(), self.options.platform);
         let write = move || {
             let text = encode_ledger(&ledger);
             write_private_file(&file, platform, |handle| handle.write_all(text.as_bytes()))
@@ -975,7 +960,7 @@ impl Inner {
             return running.clone();
         }
         state.last_scan_start_ms = self.now();
-        state.scan_changes = self.options.changes.as_ref().map(|changes| changes());
+        state.scan_changes = Some((self.options.changes)());
         let this = Rc::clone(self);
         let running = Shared::spawn(async move {
             if this.scan().await.is_none() {
@@ -995,16 +980,12 @@ impl Inner {
         let is_needed = {
             let state = self.state.borrow();
             let has_scan = state.stats.scans > 0;
-            let is_fresh = match &self.options.changes {
-                Some(_) if self.has_ledger() && (self.options.busy)() => {
-                    has_scan || state.ledger.as_ref().is_some_and(|ledger| !ledger.records.is_empty())
-                }
-                Some(changes) if self.has_ledger() => {
-                    has_scan
-                        && state.scan_changes == Some(changes())
-                        && self.now() - state.last_scan_start_ms < 5 * MINUTE_MS
-                }
-                _ => false,
+            let is_fresh = if (self.options.busy)() {
+                has_scan || state.ledger.as_ref().is_some_and(|ledger| !ledger.records.is_empty())
+            } else {
+                has_scan
+                    && state.scan_changes == Some((self.options.changes)())
+                    && self.now() - state.last_scan_start_ms < 5 * MINUTE_MS
             };
             let is_due = state.last_scan_end_ms.is_none_or(|at_ms| self.now() - at_ms >= self.options.refresh_ms);
             !is_fresh && is_due
@@ -1014,11 +995,11 @@ impl Inner {
         }
     }
 
-    /// With a ledger, each usage request (re)starts one release timer; it fires when no request came for `RELEASE_AFTER_MS`.
+    /// Each usage request (re)starts one release timer; it fires when no request came for `RELEASE_AFTER_MS`.
     fn ask(self: &Rc<Self>) {
         let mut state = self.state.borrow_mut();
         state.last_ask_ms = Some(self.now());
-        if self.has_ledger() && !self.is_stopped() {
+        if !self.is_stopped() {
             state.release_timer = Some(self.timer(RELEASE_AFTER_MS, |this| {
                 this.state.borrow_mut().release_timer = None;
                 spawn_local(this.release_idle());
@@ -1162,20 +1143,18 @@ impl Inner {
             return;
         }
         // The newest usage of the online members, so the ledger and the backups keep it while a member is offline.
-        if let Some(members) = &self.options.members {
-            let replies = members().await;
-            if self.is_stopped() {
-                return;
-            }
-            let own_id = (self.options.machine)().machine_id;
-            let is_dirty = {
-                let mut state = self.state.borrow_mut();
-                state.keep_members(&replies, &own_id, self.now());
-                state.ledger_dirty
-            };
-            if is_dirty {
-                self.save_ledger().wait().await;
-            }
+        let replies = (self.options.members)().await;
+        if self.is_stopped() {
+            return;
+        }
+        let own_id = (self.options.machine)().machine_id;
+        let is_dirty = {
+            let mut state = self.state.borrow_mut();
+            state.keep_members(&replies, &own_id, self.now());
+            state.ledger_dirty
+        };
+        if is_dirty {
+            self.save_ledger().wait().await;
         }
         let is_idle = self.is_idle(&self.state.borrow());
         if is_idle {

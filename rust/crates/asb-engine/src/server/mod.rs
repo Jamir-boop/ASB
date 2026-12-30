@@ -1,6 +1,6 @@
 //! The HTTP server of the engine on `127.0.0.1` (`src/asb-server.mjs`): the board, the phone gateway, ASB Bridge, the relay, and the top bar use it.
 //!
-//! A route exists only when the engine gives its function. Each request runs in its own task to its end, also when its client goes away. No borrow of the
+//! Each request runs in its own task to its end, also when its client goes away. No borrow of the
 //! state lives over an `await`.
 
 mod activity;
@@ -32,9 +32,7 @@ use asb_core::js::Lossless;
 use asb_core::machine_group::{object, text};
 use asb_core::opener::OpenError;
 use asb_core::platform::{Env, Platform};
-use asb_core::program::log_error;
 use asb_core::reader::LoadError;
-use asb_core::requests::MAX_WAIT_MS;
 use asb_core::row::Row;
 use asb_core::runtime_text::{address_text, listen_message};
 use asb_core::sources::AppSource;
@@ -62,7 +60,7 @@ use ui::Windows;
 pub use panel::panel_summary;
 pub use services::*;
 
-/// What the engine gives the server. `new` has no service, so only the board routes exist.
+/// What the engine gives the server.
 pub struct ServerOptions {
     /// The token of the ASB window and of `asb`; empty for none. Never in a log, an error, or a reply.
     pub source_token: String,
@@ -77,21 +75,21 @@ pub struct ServerOptions {
     pub home: String,
     pub log: Box<dyn Fn(&str)>,
     /// Stops the engine after the reply of `/api/engine/stop`.
-    pub on_stop: Option<Rc<dyn Fn()>>,
-    pub panel_machines: Option<PanelMachines>,
-    pub rows: Option<Rc<dyn RowActions>>,
+    pub on_stop: Rc<dyn Fn()>,
+    pub panel_machines: PanelMachines,
+    pub rows: Rc<dyn RowActions>,
     pub open_row: OpenRow,
-    pub sources: Option<Rc<dyn SourceActions>>,
+    pub sources: Rc<dyn SourceActions>,
     pub read_sources: Rc<dyn Fn() -> LocalFuture<io::Result<Vec<AppSource>>>>,
-    pub phone: Option<Rc<dyn PhoneActions>>,
-    pub claude_hook_status: Option<HookStatus>,
-    pub codex_hook_status: Option<HookStatus>,
-    pub group: Option<Rc<dyn GroupActions>>,
-    pub relay: Option<Rc<dyn RelayActions>>,
-    pub bridge: Option<Rc<dyn BridgeActions>>,
-    pub messages: Option<Rc<dyn MessageActions>>,
-    pub usage: Option<Rc<dyn UsageActions>>,
-    pub usage_backup: Option<Rc<dyn BackupActions>>,
+    pub phone: Rc<dyn PhoneActions>,
+    pub claude_hook_status: HookStatus,
+    pub codex_hook_status: HookStatus,
+    pub group: Rc<dyn GroupActions>,
+    pub relay: Rc<dyn RelayActions>,
+    pub bridge: Rc<dyn BridgeActions>,
+    pub messages: Rc<dyn MessageActions>,
+    pub usage: Rc<dyn UsageActions>,
+    pub usage_backup: Rc<dyn BackupActions>,
     pub agent: Option<Rc<dyn AgentActions>>,
     /// The open questions and approvals for the phone.
     pub requests: Option<RequestStore>,
@@ -104,10 +102,8 @@ pub struct ServerOptions {
     /// A phone was here in the last milliseconds.
     pub phone_seen_within: Rc<dyn Fn(i64) -> Outcome<bool>>,
     pub watch_agy: Option<WatchAgy>,
-    /// `None`: no row can take a phone message.
-    pub bind_row: Option<BindRow>,
-    /// `None`: no answer goes into agy or mcode.
-    pub type_answer: Option<TypeAnswer>,
+    pub bind_row: BindRow,
+    pub type_answer: TypeAnswer,
     /// The machine ID of the scans; empty for none.
     pub machine_id: Rc<dyn Fn() -> String>,
     /// The reader of the scans, for the transcripts of the chat route.
@@ -117,56 +113,6 @@ pub struct ServerOptions {
     pub question_tick: Duration,
     /// The time between two forced scans while a question is open.
     pub question_reload_ms: i64,
-}
-
-impl ServerOptions {
-    pub fn new(env: &Env, platform: Platform, home: &str) -> Self {
-        Self {
-            source_token: String::new(),
-            app_version: String::new(),
-            root_dir: String::new(),
-            sources_path: String::new(),
-            palette_path: String::new(),
-            max_usage_import_bytes: 64 * 1024 * 1024,
-            env: env.clone(),
-            platform,
-            home: home.to_owned(),
-            log: Box::new(log_error),
-            on_stop: None,
-            panel_machines: None,
-            rows: None,
-            open_row: Rc::new(|_, _| {
-                Box::pin(async { Err(OpenError("This session cannot open from ASB.".to_owned())) })
-            }),
-            sources: None,
-            read_sources: Rc::new(|| Box::pin(async { Ok(Vec::new()) })),
-            phone: None,
-            claude_hook_status: None,
-            codex_hook_status: None,
-            group: None,
-            relay: None,
-            bridge: None,
-            messages: None,
-            usage: None,
-            usage_backup: None,
-            agent: None,
-            requests: None,
-            answer_ready: Rc::new(|| false),
-            approve_ready: Rc::new(|| false),
-            message_ready: Rc::new(|| false),
-            send_text_ready: Rc::new(|| false),
-            phone_paired: Rc::new(|| Box::pin(async { Ok(false) })),
-            phone_seen_within: Rc::new(|_| Box::pin(async { Ok(false) })),
-            watch_agy: None,
-            bind_row: None,
-            type_answer: None,
-            machine_id: Rc::new(String::new),
-            claude_reader: Arc::default(),
-            question_wait_ms: MAX_WAIT_MS,
-            question_tick: Duration::from_secs(5),
-            question_reload_ms: 30_000,
-        }
-    }
 }
 
 /// `setInterval`: it ends when the value goes away.
@@ -195,7 +141,6 @@ struct Inner {
     options: ServerOptions,
     now: Clock,
     watch: Rc<dyn FileWatch>,
-    is_service: bool,
     sources_revision: ReadRevision,
     snapshot: Snapshot,
     server: OnceCell<Rc<Server>>,
@@ -239,21 +184,18 @@ impl Inner {
 pub struct AsbServer(Rc<Inner>);
 
 impl AsbServer {
-    /// The clock, the file watches, and the service mode are the ones of `snapshot`, and the server sets its `event_fields`.
+    /// The clock and the file watches are the ones of `snapshot`, and the server sets its `event_fields`.
     pub fn new(mut snapshot: SnapshotOptions, options: ServerOptions) -> Self {
         let palette = PaletteStore::read(&options.palette_path, &options.log);
         Self(Rc::new_cyclic(|inner: &Weak<Inner>| {
-            if options.panel_machines.is_some() {
-                let inner = inner.clone();
-                snapshot.event_fields = Some(Rc::new(move |board| {
-                    let inner = inner.upgrade();
-                    Box::pin(async move { inner?.panel_fields(board?).await })
-                }));
-            }
+            let server = inner.clone();
+            snapshot.event_fields = Some(Rc::new(move |board| {
+                let inner = server.upgrade();
+                Box::pin(async move { inner?.panel_fields(board?).await })
+            }));
             Inner {
                 now: snapshot.now.clone(),
                 watch: snapshot.watch.clone(),
-                is_service: snapshot.is_service,
                 sources_revision: snapshot.sources_revision.clone(),
                 snapshot: Snapshot::new(snapshot),
                 server: OnceCell::new(),

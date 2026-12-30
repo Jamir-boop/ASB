@@ -315,7 +315,7 @@ impl Inner {
 
     /// Why this device may not do it.
     pub(super) fn denial(&self, device_id: &str, right: Right) -> Option<&'static str> {
-        self.options.phone.as_ref()?.device_denial(device_id, right)
+        self.options.phone.device_denial(device_id, right)
     }
 
     fn is_denied(&self, exchange: &Exchange, right: Right) -> bool {

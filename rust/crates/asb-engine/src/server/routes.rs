@@ -230,56 +230,48 @@ pub(super) fn is_source_id(text: &str) -> bool {
 }
 
 impl Route {
-    /// The route of a path, when the engine gives its function.
     fn find(path: &str, method: &str, server: &Inner) -> Option<Self> {
         let options = &server.options;
         let parts: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
+        let has_requests = options.requests.is_some();
         let only = |has: bool, route: Self| has.then_some(route);
-        let (has_group, has_relay) = (options.group.is_some(), options.relay.is_some());
-        let (has_bridge, has_agent) = (options.bridge.is_some(), options.agent.is_some());
-        let (has_phone, has_messages) = (options.phone.is_some(), options.messages.is_some());
-        let has_files = || options.phone.as_ref().is_some_and(|phone| phone.files().is_some());
-        let (has_usage, has_backup) = (options.usage.is_some(), options.usage_backup.is_some());
-        let (has_requests, has_sources) = (options.requests.is_some(), options.sources.is_some());
         match *parts.as_slice() {
             ["dashboard"] => Some(Self::Dashboard),
             ["events"] => Some(Self::Events),
             ["connector", "inbox"] => Some(Self::Inbox),
-            ["panel"] => only(options.panel_machines.is_some(), Self::Panel),
-            ["activity", "messages"] => only(has_messages, Self::ActivityMessages),
-            ["activity", "thread"] => only(has_messages, Self::ActivityThread),
-            ["activity", "usage"] => only(has_usage, Self::ActivityUsage),
-            ["usage", "export"] => only(has_usage, Self::UsageExport),
-            ["usage", "import"] => only(has_usage, Self::UsageImport),
-            ["usage", "backup"] => only(has_backup, Self::UsageBackup),
-            ["usage", "backup", "settings"] => only(has_backup, Self::UsageBackupSettings),
-            ["usage", "backup", "now"] => only(has_backup, Self::UsageBackupNow),
-            ["engine", "stop"] => only(options.on_stop.is_some(), Self::EngineStop),
+            ["panel"] => Some(Self::Panel),
+            ["activity", "messages"] => Some(Self::ActivityMessages),
+            ["activity", "thread"] => Some(Self::ActivityThread),
+            ["activity", "usage"] => Some(Self::ActivityUsage),
+            ["usage", "export"] => Some(Self::UsageExport),
+            ["usage", "import"] => Some(Self::UsageImport),
+            ["usage", "backup"] => Some(Self::UsageBackup),
+            ["usage", "backup", "settings"] => Some(Self::UsageBackupSettings),
+            ["usage", "backup", "now"] => Some(Self::UsageBackupNow),
+            ["engine", "stop"] => Some(Self::EngineStop),
             ["engine", "show-window"] => Some(Self::ShowWindow),
-            ["bridge"] => only(has_bridge, Self::Bridge),
-            ["bridge", "install"] => only(has_bridge, Self::BridgeInstall),
-            ["agent", "send-member"] => only(has_agent, Self::SendMember),
-            ["agent", "open-session"] => only(has_agent, Self::OpenSession),
-            ["agent", "resolve-session"] => only(has_agent, Self::ResolveSession),
-            ["agent", "resolve-bound"] => only(has_agent, Self::ResolveBound),
-            ["agent", "list-references"] => only(has_agent, Self::ListReferences),
+            ["bridge"] => Some(Self::Bridge),
+            ["bridge", "install"] => Some(Self::BridgeInstall),
+            ["agent", "send-member"] => Some(Self::SendMember),
+            ["agent", "open-session"] => Some(Self::OpenSession),
+            ["agent", "resolve-session"] => Some(Self::ResolveSession),
+            ["agent", "resolve-bound"] => Some(Self::ResolveBound),
+            ["agent", "list-references"] => Some(Self::ListReferences),
             ["agent", "status"] => Some(Self::AgentStatus),
             ["agent", "ui"] => Some(Self::AgentUi),
             ["agent", "wait"] => only(has_requests, Self::Wait { is_claude: false }),
             // This one stays for the Claude client of the last version.
             ["agent", "claude-wait"] => only(has_requests, Self::Wait { is_claude: true }),
             ["agent", "wait" | "claude-wait", id] if is_hex(id, 32) => only(has_requests, Self::Poll(id.to_owned())),
-            ["phone"] => only(has_phone, Self::Phone),
-            ["service"] => only(has_phone, Self::Service),
-            ["phone", "files"] => only(has_files(), Self::PhoneFiles),
-            ["phone", "files", "delete"] => only(has_files(), Self::PhoneFilesDelete),
-            ["phone", "settings"] => only(has_phone, Self::PhoneSettings),
-            ["phone", "pairing"] => only(has_phone, Self::PhonePairing),
-            ["phone", "devices", id, "revoke"] if is_hex(id, 12) => only(has_phone, Self::PhoneRevoke(id.to_owned())),
-            ["phone", "devices", id, "permissions"] if is_hex(id, 12) => {
-                only(has_phone, Self::PhonePermissions(id.to_owned()))
-            }
-            ["group"] => only(has_group, Self::GroupStatus),
+            ["phone"] => Some(Self::Phone),
+            ["service"] => Some(Self::Service),
+            ["phone", "files"] => only(options.phone.files().is_some(), Self::PhoneFiles),
+            ["phone", "files", "delete"] => only(options.phone.files().is_some(), Self::PhoneFilesDelete),
+            ["phone", "settings"] => Some(Self::PhoneSettings),
+            ["phone", "pairing"] => Some(Self::PhonePairing),
+            ["phone", "devices", id, "revoke"] if is_hex(id, 12) => Some(Self::PhoneRevoke(id.to_owned())),
+            ["phone", "devices", id, "permissions"] if is_hex(id, 12) => Some(Self::PhonePermissions(id.to_owned())),
+            ["group"] => Some(Self::GroupStatus),
             ["group", action] => {
                 let action = match action {
                     "invite" => GroupAction::Invite,
@@ -290,17 +282,17 @@ impl Route {
                     "update" => GroupAction::Update,
                     _ => return None,
                 };
-                only(has_group, Self::Group(action))
+                Some(Self::Group(action))
             }
-            ["relay", "homes"] => only(has_relay, Self::RelayHomes),
-            ["relay", "remote-peers"] => only(has_relay, Self::RelayPeers),
-            ["relay", "send"] => only(has_relay, Self::RelaySend),
-            ["relay", "receipt"] => only(has_relay, Self::RelayReceipt),
+            ["relay", "homes"] => Some(Self::RelayHomes),
+            ["relay", "remote-peers"] => Some(Self::RelayPeers),
+            ["relay", "send"] => Some(Self::RelaySend),
+            ["relay", "receipt"] => Some(Self::RelayReceipt),
             ["palette"] => Some(Self::Palette),
-            ["sources"] => only(has_sources, if method == "GET" { Self::Sources } else { Self::SaveSource }),
-            ["sources", id, "remove"] if is_source_id(id) => only(has_sources, Self::RemoveSource(id.to_owned())),
+            ["sources"] => Some(if method == "GET" { Self::Sources } else { Self::SaveSource }),
+            ["sources", id, "remove"] if is_source_id(id) => Some(Self::RemoveSource(id.to_owned())),
             ["settings", "unread"] => Some(Self::UnreadSetting),
-            ["files"] => only(has_files(), Self::Files),
+            ["files"] => only(options.phone.files().is_some(), Self::Files),
             ["threads", id, action] if !id.is_empty() => match action {
                 "open" => Some(Self::Open(id.to_owned())),
                 // The path is ASCII, so its bytes are the characters of the baseline.
@@ -381,10 +373,10 @@ impl Inner {
         let answer = self.answer(route.clone(), &mut exchange).await;
         let is_stop = route == Route::EngineStop && answer.status == 200;
         let sent = exchange.send(answer);
-        if is_stop && let Some(on_stop) = &self.options.on_stop {
+        if is_stop {
             // The reply goes out before the engine closes its connections.
             sent.done().await;
-            on_stop();
+            (self.options.on_stop)();
         }
     }
 

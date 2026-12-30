@@ -166,7 +166,7 @@ impl Inner {
             &json!({
                 "apiVersion": 1,
                 "pid": std::process::id(),
-                "mode": if self.is_service { "service" } else { "desktop" },
+                "mode": "service",
                 "appVersion": options.app_version,
                 "rootDir": options.root_dir,
                 "sourcesPath": options.sources_path,

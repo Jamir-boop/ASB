@@ -565,17 +565,17 @@ fn bridge_status(home: &Home, live: &[&str]) -> CliRun {
 
 /// `asb-server.test.mjs` 568 and 596
 #[test]
-fn the_switchboard_has_bridge_coverage_only_with_a_bridge_runner_and_gives_it_the_rows_and_the_machine() {
+fn the_switchboard_gives_the_bridge_coverage_the_rows_and_the_machine() {
     run(async {
         let row = json!({ "id": "r1", "externalId": "r1", "provider": "codex", "sourceId": "codex", "state": "idle" });
         let calls = Rc::<RefCell<Vec<CliCall>>>::default();
         let seen = calls.clone();
         let world = World::new(&[row], |home, options| {
             let status = bridge_status(home, &["r1"]);
-            options.run_bridge = Some(Rc::new(move |call| {
+            options.parts.run_bridge = Rc::new(move |call| {
                 seen.borrow_mut().push(call);
                 ready(Ok(status.clone()))
-            }));
+            });
         })
         .await;
         let reply = world.client.get("/api/bridge").await.json();
@@ -592,7 +592,7 @@ fn the_switchboard_has_bridge_coverage_only_with_a_bridge_runner_and_gives_it_th
         let codex = machine["apps"].as_array().unwrap().iter().find(|app| app["sourceId"] == "codex").unwrap();
         assert_eq!(fields(codex, ["state", "live"]), json!(["missing", 1]));
         // The report to a member.
-        let report = world.board.coverage().unwrap().report().await;
+        let report = world.board.coverage().report().await;
         let body = report.body.to_value();
         assert_eq!(
             (report.status, fields(&body, ["api", "asbVersion", "expectedVersion"])),
@@ -603,11 +603,6 @@ fn the_switchboard_has_bridge_coverage_only_with_a_bridge_runner_and_gives_it_th
             "live": 0, "command": "asb bridge install --opencode" });
         assert_eq!(*opencode, wanted);
         world.stop().await;
-
-        let plain = World::new(&[], |_, _| {}).await;
-        assert_eq!(plain.client.get("/api/bridge").await.status, 404);
-        assert!(plain.board.coverage().is_none());
-        plain.stop().await;
     });
 }
 
@@ -761,12 +756,7 @@ fn the_mute_route_takes_exactly_one_allowed_duration_and_sets_the_end_with_the_s
 #[test]
 fn the_settings_route_toggles_phone_switches_independently() {
     run(async {
-        let world = World::new(&[], |home, options| {
-            let options_of_phone =
-                asb_engine::gateway::GatewayOptions::new(9, "1.26.0", "desk", home.env(), home.path());
-            options.phone = Some(Rc::new(asb_engine::gateway::Gateway::new(options_of_phone).unwrap()));
-        })
-        .await;
+        let world = World::new(&[], |_, _| {}).await;
         let post = async |change: Value| {
             let body = with(json!({ "enabled": false, "bindAddresses": [], "port": 4630 }), change);
             world.post("/api/phone/settings", &body).await
@@ -1072,14 +1062,13 @@ fn a_close_cancels_the_read_of_the_claude_app_cache_of_a_running_scan() {
                 mknodat(CWD, &**pipe, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
             }
             let world = World::of(home, TestClock::new(), Rc::default(), |_, _| {}).await;
-            let client = world.client;
-            let scan = tokio::task::spawn_local(async move { client.get("/api/dashboard").await });
+            let scan = tokio::task::spawn_local(world.board.server().snapshot().load(false));
             // This open works only while the reader has the pipe open, and the scan cannot end before the second one opens too.
             until("the read", || open(&*pipes[0], OFlags::WRONLY | OFlags::NONBLOCK, Mode::empty()).is_ok()).await;
             let closed = is_closed.then(|| world.board.close());
             // Linux opens both ends with no wait.
             let _open = pipes.each_ref().map(|pipe| open(&**pipe, OFlags::RDWR, Mode::empty()).unwrap());
-            let list = scan.await.unwrap().json();
+            let list = js::parse(&scan.await.unwrap().unwrap().borrow().to_json()).unwrap();
             assert_eq!(list["threads"].as_array().unwrap().len(), 1, "the sessions on this PC stay");
             let provider = find(list["providers"].as_array().unwrap(), CLAUDE);
             assert_eq!(provider["status"], if is_closed { "warning" } else { "ready" }, "{provider}");
@@ -1099,7 +1088,6 @@ fn a_service_with_no_client_sees_the_end_of_a_task_at_its_next_scan_and_a_close_
         let scans = Rc::<Cell<u32>>::default();
         let count = scans.clone();
         let world = World::new(&[row("working", 0)], |_, options| {
-            options.is_service = true;
             options.on_scan_done = Box::new(move || count.set(count.get() + 1));
         })
         .await;

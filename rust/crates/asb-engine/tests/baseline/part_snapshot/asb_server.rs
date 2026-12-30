@@ -279,20 +279,6 @@ fn a_user_action_changes_its_row_in_place_with_a_new_list_text_and_no_scan() {
 }
 
 #[test]
-fn only_a_service_engine_advertises_events_for_every_list_change_in_the_connected_event() {
-    run(async {
-        for is_service in [true, false] {
-            let load = |now_ms, _| ready(Ok(titled("A", now_ms)));
-            let engine = Engine::new(World::default(), vec![], load, |options| options.is_service = is_service);
-            let clients = Clients::new(&engine.snapshot, json!({ "uiClient": false })).await;
-            let client = clients.connect().await;
-            let data = json!({ "reason": "connected", "listEvents": is_service, "uiClient": false });
-            assert_eq!(client.events.take(), [format!("connected\ndata: {data}")]);
-        }
-    });
-}
-
-#[test]
 fn each_dashboard_event_carries_the_panel_tag_of_the_list_that_a_reader_gets_then() {
     run(async {
         let shown: Rc<RefCell<Option<Snapshot>>> = Rc::default();
@@ -338,39 +324,6 @@ fn each_dashboard_event_carries_the_panel_tag_of_the_list_that_a_reader_gets_the
     });
 }
 
-/// A scan can close a waiting approval and send its event. The list of this scan is not there yet.
-#[test]
-fn an_event_that_a_scan_sends_has_no_panel_tag_of_the_list_that_comes_after_it() {
-    run(async {
-        let shown: Rc<RefCell<Option<Snapshot>>> = Rc::default();
-        let of_load = shown.clone();
-        let load = move |now_ms, _| {
-            if let Some(snapshot) = &*of_load.borrow() {
-                snapshot.invalidate("asb-agent-wait", Invalidation::SOFT);
-            }
-            ready(Ok(titled("A", now_ms)))
-        };
-        let fields: EventFields = Rc::new(|board| {
-            Box::pin(async move { board.map(|_| Map::from_iter([("panel".to_owned(), json!("tag"))])) })
-        });
-        let engine = Engine::new(World::default(), vec![], load, |options| options.event_fields = Some(fields));
-        let snapshot = &engine.snapshot;
-        engine.load().await;
-        let clients = Clients::new(snapshot, json!({})).await;
-        let client = clients.connect().await;
-        client.take(snapshot).await;
-        snapshot.invalidate("asb-sources", Invalidation::HARD);
-        *shown.borrow_mut() = Some(snapshot.clone());
-        snapshot.load(true).await.unwrap();
-        shown.borrow_mut().take();
-        settle().await;
-        let events = client.take(snapshot).await;
-        let texts = [r#"{"reason":"asb-sources"}"#, r#"{"reason":"asb-agent-wait"}"#];
-        assert_eq!(events[..2], texts.map(|data| format!("dashboard\ndata: {data}")));
-        assert!(events[2..].iter().all(|event| event.contains(r#""panel":"tag""#)) && events.len() > 2, "{events:?}");
-    });
-}
-
 #[test]
 fn a_scan_that_runs_at_the_close_ends_with_no_timer() {
     run(async {
@@ -384,7 +337,7 @@ fn a_scan_that_runs_at_the_close_ends_with_no_timer() {
                 Ok(board_of(&list, now_ms))
             })
         };
-        let engine = Engine::new(World::default(), vec![], load, |options| options.is_service = true).start().await;
+        let engine = Engine::new(World::default(), vec![], load, |_| {}).start().await;
         let reader = engine.snapshot.load(false);
         engine.snapshot.close();
         release.send(()).unwrap();

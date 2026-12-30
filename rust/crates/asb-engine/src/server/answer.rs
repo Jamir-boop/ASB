@@ -134,10 +134,7 @@ impl Inner {
 
     /// The machine of the row answers with its own switches and checks. Only a next-step answer has the device.
     async fn answer_elsewhere(&self, row: Row, body: &Lossless, device: Option<PeerDevice>) -> PeerReply {
-        match &self.options.group {
-            Some(group) => group.answer_member(row, body.clone(), device).await,
-            None => refusal(409, CLOSED),
-        }
+        self.options.group.answer_member(row, body.clone(), device).await
     }
 
     /// The checks of an answer in the order of 1.26.0. An error is a 500.
@@ -258,11 +255,10 @@ impl Inner {
             // `answer_of` gives the answer of the same kind.
             _ => return Ok(Err(unavailable)),
         };
-        let Some(type_answer) = &self.options.type_answer else { return Ok(Err(unavailable)) };
         if !self.answers.borrow_mut().typing.insert(id.clone()) {
             return Ok(Err(unavailable));
         }
-        let outcome = type_answer(row.clone(), typed, open.created_at_ms).await;
+        let outcome = (self.options.type_answer)(row.clone(), typed, open.created_at_ms).await;
         self.answers.borrow_mut().typing.remove(id);
         match outcome.map_err(|error| HttpError::new(500, error.to_string()))? {
             KeyOutcome::Done => {

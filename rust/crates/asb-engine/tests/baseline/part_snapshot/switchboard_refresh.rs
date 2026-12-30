@@ -110,15 +110,9 @@ fn adaptive_clock_uses_every_unarchived_root_and_expires_working_without_file_ev
 }
 
 #[test]
-fn healthy_watchers_reuse_clean_active_scans_and_reconcile_missed_events_at_five_seconds() {
+fn a_claude_registry_record_write_makes_the_next_scan_reload() {
     run(async {
         let engine = engine(|_, now_ms| Ok(working(now_ms))).await;
-        for (wait_ms, loads) in [(0, 1), (2_000, 1), (2_999, 1), (1, 2)] {
-            engine.time(wait_ms).await;
-            engine.load().await;
-            assert_eq!(engine.loads(), loads);
-        }
-        // A Claude registry record write makes the next scan reload, so live waiting state is current.
         let paths = paths();
         let registry = paths.iter().find(|path| path.path == norm(REGISTRY)).unwrap();
         assert_eq!((registry.source, registry.recursive, registry.optional), (Some("claude"), false, true));
@@ -131,7 +125,7 @@ fn healthy_watchers_reuse_clean_active_scans_and_reconcile_missed_events_at_five
         engine.world.change(REGISTRY, "123.json");
         engine.time(2_000).await;
         engine.load().await;
-        assert_eq!(engine.loads(), 3);
+        assert_eq!(engine.loads(), 2);
         assert_eq!(engine.hints.take(), [format!("claude {} false", norm(&format!("{REGISTRY}/123.json")))]);
     });
 }
@@ -151,8 +145,7 @@ fn a_missing_optional_remote_cache_preserves_local_watch_coverage_and_retries_di
         engine.world.make(CACHE);
         engine.time(58_000).await;
         assert!(engine.world.open().contains(&norm(CACHE)));
-        engine.load().await;
-        assert_eq!((engine.loads(), engine.retry()), (2, None));
+        assert_eq!(engine.retry(), None);
     });
 }
 
@@ -163,7 +156,7 @@ fn a_pc_without_the_claude_app_folder_keeps_full_watch_coverage_and_watches_the_
         engine.world.remove("/w/app");
         engine.world.rename(DESKTOP, "claude-code-sessions");
         // The root event makes the load dirty, and a dirty load reconciles first.
-        engine.load().await;
+        engine.time(2_000).await;
         assert!(!engine.world.open().contains(&norm(DESKTOP)));
         assert_eq!(engine.retry(), Some(60_000));
         engine.world.make(DESKTOP);
@@ -266,7 +259,7 @@ fn watch_failures_use_active_fallback_retry_missing_stores_and_follow_atomic_dir
         paths().iter().for_each(|path| world.make(&path.path));
         // A moved or removed watch root reports its own name, as inotify does.
         old(WatchEvent::Rename(Some(".codex".to_owned())));
-        engine.load().await;
+        engine.time(2_000).await;
         let watches = |path: &str| -> Vec<bool> {
             let path = norm(path);
             let watches = world.watches.borrow();
@@ -310,7 +303,7 @@ fn unsupported_recursive_watch_covers_new_child_directories_and_closes_every_own
 
 /// A test of `app-sources.test.mjs`.
 #[test]
-fn dynamic_source_paths_retain_recursive_fallback_and_discover_new_directories_on_the_existing_retry_clock() {
+fn a_missing_store_keeps_the_recursive_fallback_and_the_retry_finds_new_directories() {
     run(async {
         let (root, child) = ("/w/.codex/sessions", "/w/.codex/sessions/new/nested");
         // The other stores are missing, so the retry timer runs.
@@ -330,13 +323,10 @@ fn dynamic_source_paths_retain_recursive_fallback_and_discover_new_directories_o
         assert_eq!(recursive_tries(), [format!("watch {} true", norm(root))]);
         engine.world.make(child);
         engine.world.rename(root, "new");
-        assert_eq!(timers_of(&engine.snapshot), [Some(250), Some(5_000), None, None]);
-        engine.time(4_999).await;
-        assert!(!engine.world.open().contains(&norm(child)));
-        engine.time(1).await;
+        assert_eq!(timers_of(&engine.snapshot)[..2], [Some(250), Some(5_000)]);
+        engine.time(5_000).await;
         assert!(engine.world.open().contains(&norm(child)));
-        assert_eq!(recursive_tries().len(), 1);
-        assert_eq!((engine.loads(), timers_of(&engine.snapshot)), (0, [None, Some(5_000), None, None]));
+        assert_eq!((recursive_tries().len(), engine.retry()), (1, Some(5_000)));
     });
 }
 
@@ -354,7 +344,7 @@ fn linux_watches_each_directory_once_never_recursively_and_still_sees_nested_fil
         let month = "/w/.codex/sessions/2026/10";
         engine.world.make(month);
         engine.world.rename(root, "2026");
-        engine.load().await;
+        engine.time(2_000).await;
         let mut open: Vec<String> = paths().into_iter().map(|path| path.path).collect();
         open.extend([year, month].map(norm));
         open.sort();
@@ -410,7 +400,6 @@ async fn service(load: impl Fn(i64) -> Board + 'static) -> (Engine, Clients, Cli
     let world = World::default();
     world.make(CODEX);
     let options = |options: &mut SnapshotOptions| {
-        options.is_service = true;
         options.debounce_ms = 250.0;
     };
     let engine = Engine::new(world, vec![watched(CODEX, "codex")], move |now_ms, _| ready(Ok(load(now_ms))), options);

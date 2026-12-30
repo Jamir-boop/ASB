@@ -368,14 +368,12 @@ impl Inner {
 
     /// The live target of the row now. The message has the same ID as its binding, because the relay refuses another one.
     pub(super) async fn bind(&self, row: &Row, message_id: &str) -> Result<Binding, BindRefusal> {
-        let unavailable = BindRefusal { code: "target-unavailable", message: None };
-        let bind_row = self.options.bind_row.as_ref().ok_or(unavailable)?;
         let (reference, message_id) = (row.text(key::REFERENCE).to_owned(), message_id.to_owned());
-        bind_row(RowBind { reference, message_id, remaining_ms: BIND_MS }).await
+        (self.options.bind_row)(RowBind { reference, message_id, remaining_ms: BIND_MS }).await
     }
 
     pub(super) fn is_relay_running(&self) -> bool {
-        self.options.relay.as_ref().is_some_and(|relay| relay.is_running())
+        self.options.relay.is_running()
     }
 
     /// One write with the phone as its sender. The error is the reason why nothing went out. A write with an unknown end is good, because the text can
@@ -388,7 +386,6 @@ impl Inner {
         input: Units,
     ) -> Result<(), &'static str> {
         const NO_RELAY: &str = "relay-unavailable";
-        let relay = self.options.relay.as_ref().ok_or(NO_RELAY)?;
         let name = device.name.to_string_lossy();
         let sender = object([
             ("machineId", text(&(self.options.machine_id)())),
@@ -402,7 +399,7 @@ impl Inner {
             ("text", input.clone().into()),
             ("hopChain", Lossless::Array(Vec::new())),
         ]);
-        match relay.deliver_bound_phone(binding, sender, message, input).await {
+        match self.options.relay.deliver_bound_phone(binding, sender, message, input).await {
             Ok(Outcome::NotSent(reason)) => Err(reason),
             // The relay refused the request before any write.
             Err(error) if matches!(error.status, Some(400 | 401 | 404)) => Err(NO_RELAY),
@@ -485,7 +482,7 @@ impl Inner {
 
     /// `None`: a file is missing.
     async fn claim(&self, owner: &str, ids: Vec<String>) -> Result<Option<Arc<FileClaim>>, HttpError> {
-        let Some(files) = self.options.phone.as_ref().and_then(|phone| phone.files()) else { return Ok(None) };
+        let Some(files) = self.options.phone.files() else { return Ok(None) };
         let owner = owner.to_owned();
         let claim = blocking(move || files.claim_for_send(&owner, &ids)).await?;
         Ok(claim.map_err(|error| HttpError::new(500, error.to_string()))?.map(Arc::new))
@@ -507,7 +504,7 @@ impl Inner {
         let is_allowed = (from.caller == Caller::Board || row.hidden.member_phone_message)
             && row.can_message() == Some(true)
             && (!has_files || row.flag(key::CAN_ATTACH));
-        if !is_allowed || self.options.group.is_none() {
+        if !is_allowed {
             return refusal(409, NOT_ROW);
         }
         {
@@ -537,7 +534,6 @@ impl Inner {
         key: &MessageKey,
     ) -> PeerReply {
         let device = &from.device;
-        let Some(group) = &self.options.group else { return refusal(409, NOT_ROW) };
         if !message.files.is_empty() {
             *claim = match self.claim(&device.id, message.files).await {
                 Ok(Some(claim)) => Some(claim),
@@ -556,7 +552,7 @@ impl Inner {
             files: claim.as_ref().map(|claim| claim.files.clone()).unwrap_or_default(),
             is_from_board: from.caller == Caller::Board,
         };
-        let reply = group.send_phone_message(row.clone(), message).await;
+        let reply = self.options.group.send_phone_message(row.clone(), message).await;
         if reply.status == 200 {
             if !(has_fields(&reply.body, &["sent"]) && is_true(reply.body.get("sent"))) {
                 return refusal(503, NOT_CONFIRMED);

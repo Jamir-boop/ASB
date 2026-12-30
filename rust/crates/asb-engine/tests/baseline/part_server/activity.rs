@@ -14,7 +14,7 @@ const BACKUP_NOW: &str = "/api/usage/backup/now";
 fn an_activity_report_has_a_tag_that_its_time_does_not_change() {
     run(async {
         for (kind, fake) in [("messages", "report"), ("usage", "usage")] {
-            let engine = setup(kind, json!([])).start().await;
+            let engine = setup(json!([])).start().await;
             let path = format!("/api/activity/{kind}");
             let first = engine.get(&path).await;
             let mut content = first.json();
@@ -76,7 +76,7 @@ impl Engine {
 #[test]
 fn the_activity_routes_check_the_period_the_seats_and_the_text_query() {
     run(async {
-        let engine = setup("messages", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         for (query, period, with_labels) in [
             ("?period=24h", "24h", true),
             ("", "7d", true),
@@ -136,10 +136,8 @@ fn the_activity_routes_check_the_period_the_seats_and_the_text_query() {
             assert_eq!(engine.get_with(path, &[("sec-fetch-site", "cross-site")]).await.status, 403);
             assert_eq!(engine.post(path, &json!({})).await.status, 405);
         }
-        for path in ["/api/activity/unknown", "/api/activity/usage?period=30d"] {
-            assert_eq!(engine.get(path).await.status, 404);
-        }
-        let engine = setup("usage", json!([])).start().await;
+        assert_eq!(engine.get("/api/activity/unknown").await.status, 404);
+        let engine = setup(json!([])).start().await;
         for (query, period) in [("?period=90d", "90d"), ("?period=all", "all"), ("", "30d"), ("?period=24h", "24h")] {
             let answer = engine.get(&format!("/api/activity/usage{query}")).await;
             assert_eq!((answer.status, answer.header("cache-control")), (200, Some("no-store")));
@@ -153,7 +151,7 @@ fn the_activity_routes_check_the_period_the_seats_and_the_text_query() {
 #[test]
 fn a_thread_takes_one_status_a_limit_and_a_span_of_all_messages() {
     run(async {
-        let engine = setup("messages", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         for status in ["written", "held", "not-sent", "unknown"] {
             let wanted = json!({ "limit": 60, "status": status });
             assert_eq!(engine.thread(&format!("period=24h&status={status}")).await, wanted);
@@ -212,19 +210,13 @@ async fn needs_the_token(engine: &Engine, routes: &[(&str, &str, &str, &str)]) {
         assert_eq!((answer.status, answer.header("allow")), (405, Some(*method)), "{path}");
     }
     assert_eq!(engine.calls(), NONE);
-    // Without its service a route does not exist.
-    let plain = setup("", json!([])).start().await;
-    for (path, method, body, _) in routes {
-        let answer = plain.request(method, path, &[], (*method == "POST").then_some(*body)).await;
-        assert_eq!(answer.error(), (404, NO_ROUTE.to_owned()), "{path}");
-    }
 }
 
 /// `usage-ledger-routes.test.mjs`, without the ledger
 #[test]
 fn the_usage_export_and_import_need_the_token_and_show_only_known_errors() {
     run(async {
-        let engine = setup("usage", json!([])).start_with(|_, options| options.max_usage_import_bytes = 1024).await;
+        let engine = setup(json!([])).start_with(|_, options| options.max_usage_import_bytes = 1024).await;
         let routes = [(EXPORT, "GET", "", "export usage"), (IMPORT, "POST", "{}", "import usage")];
         needs_the_token(&engine, &routes).await;
         let exported = engine.get(EXPORT).await;
@@ -261,7 +253,7 @@ fn the_usage_export_and_import_need_the_token_and_show_only_known_errors() {
 #[test]
 fn the_backup_routes_need_the_token_and_show_only_known_errors() {
     run(async {
-        let engine = setup("usage backup", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let settings = json!({ "enabled": true, "time": "02:30", "keep": 3, "folder": "" });
         let body = js::stringify(&settings);
         let routes = [

@@ -37,14 +37,17 @@ fn report_and_local_hourly_match_the_contract_shapes_with_dedupe_cost_and_unpric
         write_open_code(&bench.path("opencode/opencode.db"), &[("x", "s", BASE - HOUR, data)]);
 
         // The member route never loads prices.
-        let options = || UsageOptions { ledger_file: None, ..bench.options() };
-        let member = UsageService::new(UsageOptions { cache_dir: bench.path("member-cache"), ..options() });
+        let member = UsageService::new(UsageOptions {
+            ledger_file: bench.path("member/usage-ledger.json"),
+            cache_dir: bench.path("member-cache"),
+            ..bench.options()
+        });
         assert_eq!(hourly(&member, "24h")["scan"], json!({ "complete": false, "files": 0, "scannedFiles": 0 }));
         member.idle().await;
         assert_eq!(length(&hourly(&member, "24h")["usage"]), 3);
         assert_eq!(bench.fetches.get(), 0);
 
-        let usage = UsageService::new(options());
+        let usage = bench.service();
         let first = report(&usage, "30d", &[]);
         assert_eq!(first["scan"]["complete"], false);
         let loading = json!({ "source": "LiteLLM", "status": "loading", "fetchedAtMs": null, "models": 0 });
@@ -103,19 +106,19 @@ fn report_and_local_hourly_match_the_contract_shapes_with_dedupe_cost_and_unpric
             ],
             "scan": { "complete": true, "files": 3, "scannedFiles": 3 },
         });
-        assert_eq!(js::stringify(&hourly(&usage, "24h")), js::stringify(&expected));
+        assert_eq!(hourly(&usage, "24h"), expected);
         assert_eq!(Period::from_name("1y"), None);
 
-        // A new engine starts warm from the disk cache; a deleted file drops out after the next full scan.
+        // A new engine starts warm from the disk cache; the ledger keeps the usage of a deleted file.
         fs::remove_file(bench.path("codex/sessions/2026/10/rollout-a.jsonl")).unwrap();
-        let warm = UsageService::new(options());
+        let warm = bench.service();
         assert_eq!(report(&warm, "30d", &[])["scan"]["complete"], false);
         warm.idle().await;
         warm.prices_idle().await;
         assert_eq!(warm.stats().bytes_read, 0);
         let after = report(&warm, "30d", &[]);
         assert_eq!(after["scan"], json!({ "complete": true, "files": 2, "scannedFiles": 2 }));
-        assert_eq!(rows(&after["records"], &["app"]), json!([["claude"], ["opencode"]]));
+        assert_eq!(rows(&after["records"], &["app"]), json!([["claude"], ["codex"], ["opencode"]]));
         // Rates younger than 24 hours come from the disk cache.
         assert_eq!((&after["prices"]["status"], bench.fetches.get()), (&json!("cached"), 1));
         let saved = js::parse(&read_gzip(&bench.path("cache/usage/usage-cache.json.gz"))).unwrap();
@@ -136,7 +139,7 @@ fn the_scan_is_lazy_and_does_not_block_the_event_loop() {
         }
         let (go, wait) = mpsc::channel::<()>();
         let busy = tokio::task::spawn_blocking(move || wait.recv());
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         for _ in 0..100 {
             let report = report(&usage, "7d", &[]);
             assert_eq!(report["scan"], json!({ "complete": false, "files": 0, "scannedFiles": 0 }));
@@ -157,7 +160,7 @@ fn report_merges_the_group_members_into_local_buckets_machines_and_the_scan_sum(
     run(async {
         let bench = Bench::new();
         bench.claude("a", &[claude_line(BASE - 60_000, 1, 7)]);
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         load(&usage).await;
         let start = report(&usage, "7d", &[])["buckets"]["startsMs"][0].as_i64().unwrap();
         let hour = |bucket: i64, hours: i64| start + bucket * DAY + (1 + hours) * HOUR;
@@ -219,7 +222,7 @@ fn the_disk_cache_is_saved_after_the_first_scan_then_at_most_once_in_5_minutes()
         let bench = Bench::new();
         let mut lines = vec![claude_line(BASE - HOUR, 1, 7)];
         bench.claude("a", &lines);
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         usage.refresh().await;
         assert_eq!(usage.stats().saves, 1);
         for (ms, saves) in [(60_000, 1), (4 * 60_000, 2)] {
@@ -231,7 +234,7 @@ fn the_disk_cache_is_saved_after_the_first_scan_then_at_most_once_in_5_minutes()
         }
         assert_eq!(output_sum(&report(&usage, "7d", &[])["records"]), 13);
         // A restart with an unchanged cache writes nothing.
-        let restart = bench.service_without_ledger();
+        let restart = bench.service();
         restart.refresh().await;
         assert_eq!((restart.stats().bytes_read, restart.stats().saves), (0, 0));
         assert_eq!(output_sum(&report(&restart, "7d", &[])["records"]), 13);
@@ -247,7 +250,7 @@ fn the_open_code_query_runs_again_only_when_the_database_or_its_wal_changed() {
         let file = bench.path("opencode/opencode.db");
         let data = json!({ "tokens": { "input": 1, "output": 2 }, "model": "oc-test" });
         write_open_code(&file, &[("x", "s", BASE - HOUR, data)]);
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         usage.refresh().await;
         bench.move_clock(60_000);
         usage.refresh().await;
@@ -275,13 +278,12 @@ fn local_hourly_keeps_the_newest_50_000_records() {
             )
         };
         bench.claude("many", &(0..50_010).map(line).collect::<Vec<_>>());
-        for usage in [bench.service_without_ledger(), bench.service()] {
-            usage.refresh().await;
-            let hours = &hourly(&usage, "90d")["usage"];
-            assert_eq!(length(hours), 50_000);
-            assert_eq!(hours[49_999]["hourMs"], hour_of(BASE) - 2 * HOUR);
-            assert_eq!(hours[0]["hourMs"], hour_of(BASE) - 2 * HOUR - 1999 * HOUR);
-        }
+        let usage = bench.service();
+        usage.refresh().await;
+        let hours = &hourly(&usage, "90d")["usage"];
+        assert_eq!(length(hours), 50_000);
+        assert_eq!(hours[49_999]["hourMs"], hour_of(BASE) - 2 * HOUR);
+        assert_eq!(hours[0]["hourMs"], hour_of(BASE) - 2 * HOUR - 1999 * HOUR);
     });
 }
 

@@ -9,6 +9,7 @@ use asb_core::agy::request::{Decision, KeyOutcome};
 use asb_core::hook_install::HookResult;
 use asb_core::js::Units;
 use asb_core::phone_files::{ClaimedFile, PhoneFiles, PhoneFilesOptions};
+use asb_core::platform::Env;
 use asb_core::sources::{AppSource, SourceError};
 use asb_core::usage::buckets::Period;
 use asb_core::usage::ledger::ExportDocument;
@@ -237,112 +238,99 @@ impl Services {
         })
     }
 
-    /// Gives the engine the services with these names.
-    pub(super) fn give(
-        &self,
-        names: &[String],
-        folder: &TempDir,
-        snapshot: &mut SnapshotOptions,
-        options: &mut ServerOptions,
-    ) {
-        let own = self.clone();
-        snapshot.sources_revision = Rc::new(move || {
-            let result = own.0.call("revision", json!([]), hex().into());
-            Box::pin(async { result.map(|value| Some(str(&value).to_owned())).map_err(LoadError::from) })
-        });
-        options.app_version = "1.26.0".to_owned();
-        options.root_dir = "/made-up/asb".to_owned();
-        options.sources_path = "/made-up/sources.json".to_owned();
-        // A tick or a scan of the open requests is a step of its own test.
-        options.question_tick = Duration::from_secs(1_000_000);
-        for switch in ["answer", "approve", "message", "sendText"] {
-            let own = self.0.clone();
-            let is_ready: Rc<dyn Fn() -> bool> = Rc::new(move || own.is_on(switch));
-            match switch {
-                "answer" => options.answer_ready = is_ready,
-                "approve" => options.approve_ready = is_ready,
-                "sendText" => options.send_text_ready = is_ready,
-                _ => options.message_ready = is_ready,
-            }
-        }
-        let (own, seen, open) = (self.clone(), self.clone(), self.clone());
-        options.phone_paired = Rc::new(move || {
-            let is_paired = own.0.is_on("paired");
-            own.run("phonePaired", json!([]), is_paired.into(), |value| value == true)
-        });
-        options.phone_seen_within = Rc::new(move |ms| {
-            let is_seen = seen.0.is_on("seen");
-            seen.run("phoneSeen", json!([ms]), is_seen.into(), |value| value == true)
-        });
-        options.open_row = Rc::new(move |row, request| open.open(&row, &request));
-        options.machine_id = Rc::new(|| "fedcba9876543210".to_owned());
-        let own = self.clone();
-        options.read_sources = Rc::new(move || {
-            let read = |list: Value| list.as_array().unwrap().iter().map(AppSource::from_fields).collect();
-            own.run("readSources", json!([]), json!([{ "id": "codex" }]), read)
-        });
-        for name in names {
+    pub(super) fn revision(&self) -> LocalFuture<Result<Option<String>, LoadError>> {
+        let result = self.0.call("revision", json!([]), hex().into());
+        Box::pin(async { result.map(|value| Some(str(&value).to_owned())).map_err(LoadError::from) })
+    }
+
+    fn switch(&self, name: &'static str) -> Rc<dyn Fn() -> bool> {
+        let own = self.0.clone();
+        Rc::new(move || own.is_on(name))
+    }
+
+    /// The options of a server with these services.
+    pub(super) fn options(&self, env: Env, folder: &TempDir) -> ServerOptions {
+        let mut files = PhoneFilesOptions::new(at(folder, "phone-files"));
+        let clock = self.0.clock.clock();
+        files.now = Box::new(move || clock());
+        let store = RequestStore::new(self.0.clock.clock(), Duration::from_secs(5));
+        let hook = |name: &'static str, list: Value| -> HookStatus {
             let own = self.clone();
-            match name.as_str() {
-                "stop" => options.on_stop = Some(Rc::new(move || own.0.log("stop", json!([])))),
-                "machines" => {
-                    options.panel_machines = Some(Rc::new(move || {
-                        let machines = json!([
-                            { "id": "alpha", "name": "Alpha é", "self": true, "online": true },
-                            { "id": "bravo", "name": "Bravo", "self": false, "online": false },
-                        ]);
-                        own.run("machines", json!([]), machines, |list| {
-                            list.as_array().unwrap().iter().map(machine).collect()
-                        })
-                    }));
+            Rc::new(move || {
+                own.run(name, json!([]), list.clone(), |list| {
+                    let hook = |hook: &Value| HookResult { dir: str(&hook["dir"]).to_owned(), state: "installed" };
+                    list.as_array().unwrap().iter().map(hook).collect()
+                })
+            })
+        };
+        let own = || self.clone();
+        let (paired, seen, open, sources, machines) = (own(), own(), own(), own(), own());
+        let (stop, bind, typed, watch) = (own(), own(), own(), own());
+        ServerOptions {
+            source_token: String::new(),
+            app_version: "1.26.0".to_owned(),
+            root_dir: "/made-up/asb".to_owned(),
+            sources_path: "/made-up/sources.json".to_owned(),
+            palette_path: String::new(),
+            max_usage_import_bytes: 64 * 1024 * 1024,
+            env,
+            platform: Platform::Linux,
+            home: at(folder, "home"),
+            log: Box::new(|_| {}),
+            on_stop: Rc::new(move || stop.0.log("stop", json!([]))),
+            panel_machines: Rc::new(move || {
+                let list = json!([
+                    { "id": "alpha", "name": "Alpha é", "self": true, "online": true },
+                    { "id": "bravo", "name": "Bravo", "self": false, "online": false },
+                ]);
+                machines.run("machines", json!([]), list, |list| list.as_array().unwrap().iter().map(machine).collect())
+            }),
+            rows: Rc::new(own()),
+            open_row: Rc::new(move |row, request| open.open(&row, &request)),
+            sources: Rc::new(own()),
+            read_sources: Rc::new(move || {
+                let read = |list: Value| list.as_array().unwrap().iter().map(AppSource::from_fields).collect();
+                sources.run("readSources", json!([]), json!([{ "id": "codex" }]), read)
+            }),
+            phone: Rc::new(Phone { own: own(), files: PhoneFiles::new(files).unwrap() }),
+            claude_hook_status: hook("claudeHook", json!([{ "dir": "/made-up", "state": "installed" }])),
+            codex_hook_status: hook("codexHook", json!([])),
+            group: Rc::new(own()),
+            relay: Rc::new(own()),
+            bridge: Rc::new(own()),
+            messages: Rc::new(own()),
+            usage: Rc::new(own()),
+            usage_backup: Rc::new(own()),
+            agent: Some(Rc::new(own())),
+            requests: Some(self.0.requests.get_or_init(|| store).clone()),
+            answer_ready: self.switch("answer"),
+            approve_ready: self.switch("approve"),
+            message_ready: self.switch("message"),
+            send_text_ready: self.switch("sendText"),
+            phone_paired: Rc::new(move || {
+                let is_paired = paired.0.is_on("paired");
+                paired.run("phonePaired", json!([]), is_paired.into(), |value| value == true)
+            }),
+            phone_seen_within: Rc::new(move |ms| {
+                let is_seen = seen.0.is_on("seen");
+                seen.run("phoneSeen", json!([ms]), is_seen.into(), |value| value == true)
+            }),
+            watch_agy: Some(Rc::new(move |id, session, approval| {
+                watch.0.ids.borrow_mut().push(id.to_owned());
+                watch.0.log("watchAgy", json!([id, session, approval.to_value()]));
+                if watch.0.is_on("isTalk") {
+                    watch.0.requests.get().unwrap().set_on_screen(id, true);
                 }
-                "rows" => options.rows = Some(Rc::new(own)),
-                "sources" => options.sources = Some(Rc::new(own)),
-                "phone" => {
-                    let mut files = PhoneFilesOptions::new(at(folder, "phone-files"));
-                    let clock = self.0.clock.clock();
-                    files.now = Box::new(move || clock());
-                    options.phone = Some(Rc::new(Phone { own, files: PhoneFiles::new(files).unwrap() }));
-                }
-                "bind" => options.bind_row = Some(Rc::new(move |bind| own.bind(bind))),
-                "typed" => {
-                    options.type_answer = Some(Rc::new(move |row, answer, at_ms| own.type_answer(&row, answer, at_ms)));
-                }
-                "hooks" => {
-                    let codex = self.clone();
-                    let read = |list: Value| -> Vec<HookResult> {
-                        let hook = |hook: &Value| HookResult { dir: str(&hook["dir"]).to_owned(), state: "installed" };
-                        list.as_array().unwrap().iter().map(hook).collect()
-                    };
-                    let list = json!([{ "dir": "/made-up", "state": "installed" }]);
-                    options.claude_hook_status =
-                        Some(Rc::new(move || own.run("claudeHook", json!([]), list.clone(), read)));
-                    options.codex_hook_status =
-                        Some(Rc::new(move || codex.run("codexHook", json!([]), json!([]), read)));
-                }
-                "group" => options.group = Some(Rc::new(own)),
-                "relay" => options.relay = Some(Rc::new(own)),
-                "bridge" => options.bridge = Some(Rc::new(own)),
-                "messages" => options.messages = Some(Rc::new(own)),
-                "usage" => options.usage = Some(Rc::new(own)),
-                "backup" => options.usage_backup = Some(Rc::new(own)),
-                "agent" => options.agent = Some(Rc::new(own)),
-                "questions" => {
-                    let store = RequestStore::new(self.0.clock.clock(), Duration::from_secs(5));
-                    options.requests = Some(self.0.requests.get_or_init(|| store).clone());
-                }
-                "watchAgy" => {
-                    options.watch_agy = Some(Rc::new(move |id, session, approval| {
-                        own.0.ids.borrow_mut().push(id.to_owned());
-                        own.0.log("watchAgy", json!([id, session, approval.to_value()]));
-                        if own.0.is_on("isTalk") {
-                            own.0.requests.get().unwrap().set_on_screen(id, true);
-                        }
-                        Some(Box::new(AgyWatch(own.0.clone(), id.to_owned())))
-                    }));
-                }
-                name => panic!("{name}"),
-            }
+                Some(Box::new(AgyWatch(watch.0.clone(), id.to_owned())))
+            })),
+            bind_row: Rc::new(move |row| bind.bind(row)),
+            type_answer: Rc::new(move |row, answer, at_ms| typed.type_answer(&row, answer, at_ms)),
+            machine_id: Rc::new(|| "fedcba9876543210".to_owned()),
+            claude_reader: Arc::default(),
+            question_wait_ms: asb_core::requests::MAX_WAIT_MS,
+            // A tick or a scan of the open requests is a step of its own test.
+            question_tick: Duration::from_secs(1_000_000),
+            question_reload_ms: 30_000,
         }
     }
 

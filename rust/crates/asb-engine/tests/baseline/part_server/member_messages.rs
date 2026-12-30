@@ -17,7 +17,7 @@ fn remote() -> Value {
 async fn start() -> Engine {
     let local =
         json!({ "id": "one", "provider": "claude-desktop-code", "surface": "app", "reference": "asb:1/made-up/one" });
-    let engine = setup("relay bind group", json!([local, remote()])).start().await;
+    let engine = setup(json!([local, remote()])).start().await;
     engine.fakes.turn("message", true);
     engine
 }

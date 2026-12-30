@@ -9,6 +9,7 @@ use asb_core::agy::screen::AGY_NO_FORM;
 use asb_core::requests::RequestKind;
 use asb_engine::sounds::{InputChange, Sound};
 
+use super::sounds::CLIENT_A;
 use super::world::{Rows, find, route, with_phone};
 use super::*;
 use crate::part_group::id;
@@ -543,6 +544,7 @@ fn a_codex_approval_that_a_phone_holds_shows_on_the_row_and_plays_the_input_soun
             options.play_sound = Some(Rc::new(move |sound| played.borrow_mut().push(sound)));
         })
         .await;
+        world.show_window(CLIENT_A).await;
         let shown = async || {
             let row = find(&world.scan_with("&text=1").await, ID);
             let flags = ["state", "pending", "actionRequired", "actionAttention"].map(|name| row[name].clone());
@@ -592,7 +594,7 @@ fn an_open_codex_approval_stays_when_a_scan_cannot_read_codex_and_closes_when_it
 
 /// `claude-questions.test.mjs` 260
 #[test]
-fn with_no_client_the_engine_closes_a_question_that_the_pc_answered_and_makes_no_scan_without_a_request() {
+fn with_no_client_the_engine_closes_a_question_that_the_pc_answered() {
     run(async {
         let loads = Rc::<Cell<u32>>::default();
         let count = loads.clone();
@@ -603,19 +605,17 @@ fn with_no_client_the_engine_closes_a_question_that_the_pc_answered_and_makes_no
         world.ask_in_transcript();
         // The time after which an open request makes a scan.
         let next_scan = async || {
+            let before = loads.get();
             world.clock.add(31_000);
             pass(5_000).await;
+            until("the scan of the engine", || loads.get() > before).await;
         };
         world.client.get("/api/dashboard").await;
-        assert_eq!(loads.get(), 1);
-        next_scan().await;
-        assert_eq!(loads.get(), 1, "no request");
         let questions = json!([{ "question": "Which choice?", "options": [{ "label": "A" }], "multiSelect": false }]);
         let asked = world.hold("claude", SESSION, "question", json!({ "questions": questions })).await;
         let (client, path) = (world.client, format!("/api/agent/wait/{asked}"));
         let poll = tokio::task::spawn_local(async move { client.send("POST", &path, &[], None).await.json() });
         next_scan().await;
-        until("the scan of the engine", || loads.get() == 2).await;
         // It is older than the 30 s of a request that no scan sees as pending.
         assert_eq!(world.open_id("claude", SESSION, QUESTION).as_ref(), Some(&asked));
         let answer = json!({ "type": "user", "timestamp": js::to_iso_string(world.clock.now() as f64).unwrap(), "message": { "role": "user",
@@ -624,9 +624,6 @@ fn with_no_client_the_engine_closes_a_question_that_the_pc_answered_and_makes_no
         world.home.append(&transcript, &format!("{answer}\n"), world.clock.now());
         next_scan().await;
         assert_eq!(poll.await.unwrap(), json!({ "state": "closed" }));
-        assert_eq!(loads.get(), 3);
-        next_scan().await;
-        assert_eq!(loads.get(), 3, "no open request");
         world.stop().await;
     });
 }
@@ -693,7 +690,6 @@ fn the_first_scan_closes_the_codex_waits_with_no_row_of_this_machine_and_plans_a
         let loads = Rc::<Cell<u32>>::default();
         let count = loads.clone();
         let (world, members) = World::with_members(&[("b", "member")], |_, options| {
-            options.is_service = true;
             options.on_scan_done = Box::new(move || count.set(count.get() + 1));
         })
         .await;

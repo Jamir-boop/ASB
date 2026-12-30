@@ -33,11 +33,14 @@ use asb_core::path;
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::{cache_dir, find_executable, state_dir};
 use asb_core::positions::ReaderPositions;
+use asb_core::program::log_error;
 use asb_core::reader::LoadError;
+use asb_core::requests::MAX_WAIT_MS;
 use asb_core::resume::{OpenLimit, ResumeTools};
 use asb_core::row::local_machine_name;
 use asb_core::sources::{AppSource, AppSourceRegistry, RegistryOptions, app_sources_revision};
 use asb_core::usage::buckets::Period;
+use asb_core::usage::ledger::usage_ledger_path;
 use asb_core::usage::report::UsageSource;
 
 use crate::activity::{ActivityMessages, ActivityServices};
@@ -56,7 +59,9 @@ use crate::snapshot::{Invalidation, SnapshotOptions};
 use crate::sounds::{Sound, SoundWatcher, sounds_on};
 use crate::sources::SourceRegistry;
 use crate::targets::{GroupMember, ReferenceContext};
-use crate::usage::{BackupOptions, Clock, FetchRates, LocalFuture, UsageBackup, UsageOptions, UsageService};
+use crate::usage::{
+    BackupOptions, Clock, FetchRates, LocalFuture, UsageBackup, UsageOptions, UsageService, usage_backup_path,
+};
 use crate::wake::{DesktopWake, WakeOptions};
 use crate::watch_paths::{WatchOptions, source_watch_paths};
 use crate::watchers::{FileWatch, SystemWatch, WatchedPath};
@@ -95,8 +100,17 @@ impl BoardRelay for RelaySupervisor {
 pub type LoadRows = Rc<dyn Fn() -> LocalFuture<Result<Board, LoadError>>>;
 pub type RunBridge = Rc<dyn Fn(CliCall) -> LocalFuture<io::Result<CliRun>>>;
 
-/// What the switchboard gets. `new` has the values of an engine with no phones, no group, and no relay; the engine sets the rest, and tests change
-/// single members.
+/// The other parts of the engine that the switchboard uses.
+pub struct BoardParts {
+    pub claude_registry: Arc<ClaudeRegistry>,
+    pub group: MachineGroup,
+    pub relay: Rc<dyn BoardRelay>,
+    pub phone: Rc<dyn PhoneActions>,
+    /// Runs `asb bridge`.
+    pub run_bridge: RunBridge,
+}
+
+/// What the switchboard gets. `new` has the values of an engine with no phones; the engine sets the rest, and tests change single members.
 pub struct SwitchboardOptions {
     pub env: Env,
     pub home: String,
@@ -106,10 +120,8 @@ pub struct SwitchboardOptions {
     pub root: String,
     pub asb: AsbVersion,
     pub source_token: String,
-    /// The engine scans also when nobody reads.
-    pub is_service: bool,
     pub registry: SourceRegistry,
-    pub claude_registry: Arc<ClaudeRegistry>,
+    pub parts: BoardParts,
     pub codex: Arc<CodexReader>,
     pub claude: ClaudeSources,
     pub load_rows: Option<LoadRows>,
@@ -121,7 +133,6 @@ pub struct SwitchboardOptions {
     pub saved_list_file: String,
     /// `layout.json` with the Sounds switch; empty for none.
     pub layout_file: String,
-    /// Empty for no ledger, and then there are no message cache and no backups.
     pub usage_ledger_file: String,
     pub usage_backup_file: String,
     pub usage_cache_dir: String,
@@ -141,25 +152,19 @@ pub struct SwitchboardOptions {
     pub wake: DesktopWake,
     /// The longest wait of a send for a session that it wakes.
     pub wake_wait: Duration,
-    pub group: Option<MachineGroup>,
-    pub relay: Option<Rc<dyn BoardRelay>>,
-    pub phone: Option<Rc<dyn PhoneActions>>,
     /// The paired phones.
     pub devices: Rc<dyn Fn() -> Outcome<Vec<Rc<Device>>>>,
     pub answer_ready: Rc<dyn Fn() -> bool>,
     pub approve_ready: Rc<dyn Fn() -> bool>,
     pub message_ready: Rc<dyn Fn() -> bool>,
     pub send_text_ready: Rc<dyn Fn() -> bool>,
-    /// Runs `asb bridge`.
-    pub run_bridge: Option<RunBridge>,
-    pub on_stop: Option<Rc<dyn Fn()>>,
+    pub on_stop: Rc<dyn Fn()>,
 }
 
 impl SwitchboardOptions {
-    pub fn new(env: &Env, home: &str, root: &str, asb: AsbVersion) -> io::Result<Self> {
+    pub fn new(env: &Env, home: &str, root: &str, asb: AsbVersion, parts: BoardParts) -> io::Result<Self> {
         let platform = Platform::CURRENT;
         let registry = AppSourceRegistry::new(&RegistryOptions::new(home, env, platform))?;
-        let claude_registry = Arc::new(ClaudeRegistry::default());
         let state = state_dir(env, platform, home);
         let now: Clock = Arc::new(js::now_ms);
         let search_env = env.clone();
@@ -176,10 +181,9 @@ impl SwitchboardOptions {
             root: root.to_owned(),
             asb,
             source_token: String::new(),
-            is_service: false,
             registry: SourceRegistry::new(Arc::new(registry)),
-            wake: DesktopWake::new(WakeOptions::new(env, home, claude_registry.clone())),
-            claude_registry,
+            wake: DesktopWake::new(WakeOptions::new(env, home, parts.claude_registry.clone())),
+            parts,
             codex: Arc::default(),
             claude: ClaudeSources::default(),
             load_rows: None,
@@ -188,8 +192,8 @@ impl SwitchboardOptions {
             palette_file: path::join(&[&state, "palette.json"]),
             saved_list_file: String::new(),
             layout_file: String::new(),
-            usage_ledger_file: String::new(),
-            usage_backup_file: String::new(),
+            usage_ledger_file: usage_ledger_path(env, platform, home),
+            usage_backup_file: usage_backup_path(env, platform, home),
             usage_cache_dir: cache_dir(env, platform, home),
             fetch_rates: Rc::new(|_, _| Box::pin(async { None })),
             load_tools: LoadTools::system(home, env),
@@ -205,16 +209,12 @@ impl SwitchboardOptions {
             requests: RequestStore::new(now.clone(), SOCKET_GRACE),
             now,
             wake_wait: WAKE_WAIT,
-            group: None,
-            relay: None,
-            phone: None,
             devices: Rc::new(|| Box::pin(async { Ok(Vec::new()) })),
             answer_ready: Rc::new(|| false),
             approve_ready: Rc::new(|| false),
             message_ready: Rc::new(|| false),
             send_text_ready: Rc::new(|| false),
-            run_bridge: None,
-            on_stop: None,
+            on_stop: Rc::new(|| {}),
         })
     }
 }
@@ -236,11 +236,11 @@ struct Inner {
     opener: Opener,
     open_limit: OpenLimit,
     tracker: PendingTracker,
-    board_sync: Option<BoardSync>,
+    board_sync: BoardSync,
     usage: UsageService,
-    backup: Option<UsageBackup>,
+    backup: UsageBackup,
     messages: Rc<ActivityMessages>,
-    coverage: Option<Coverage>,
+    coverage: Coverage,
     sounds: RefCell<Option<SoundWatcher>>,
     /// The state, the time, and the archive mark of each local row of the last scan.
     local_rows: RefCell<HashMap<String, scan::RowMark>>,
@@ -366,8 +366,8 @@ impl Switchboard {
         &self.0.tracker
     }
 
-    pub fn board_sync(&self) -> Option<&BoardSync> {
-        self.0.board_sync.as_ref()
+    pub fn board_sync(&self) -> &BoardSync {
+        &self.0.board_sync
     }
 
     pub fn usage(&self) -> &UsageService {
@@ -375,8 +375,8 @@ impl Switchboard {
     }
 
     /// The Bridge coverage: the member route, and the updates after a machine update.
-    pub fn coverage(&self) -> Option<&Coverage> {
-        self.0.coverage.as_ref()
+    pub fn coverage(&self) -> &Coverage {
+        &self.0.coverage
     }
 
     pub fn wake(&self) -> &DesktopWake {
@@ -407,17 +407,13 @@ impl Switchboard {
     /// The ledger and the backups start after the group.
     pub fn start_usage(&self) {
         self.0.usage.start();
-        if let Some(backup) = &self.0.backup {
-            let backup = backup.clone();
-            // The read of its settings starts now, so its log line comes before the one of the engine that runs.
-            drop(crate::tasks::run_from_now(async move { backup.start().await }));
-        }
+        let backup = self.0.backup.clone();
+        // The read of its settings starts now, so its log line comes before the one of the engine that runs.
+        drop(crate::tasks::run_from_now(async move { backup.start().await }));
     }
 
     pub async fn stop_usage(&self) {
-        if let Some(backup) = &self.0.backup {
-            backup.stop().await;
-        }
+        self.0.backup.stop().await;
         self.0.usage.stop().await;
     }
 
@@ -440,10 +436,7 @@ impl Switchboard {
     pub(crate) async fn context(&self) -> io::Result<Context> {
         let sources = self.sources().await?;
         let (machine, tagger) = self.identity();
-        let members = match &self.0.options.group {
-            Some(group) => group.status().await.map_err(io::Error::other)?.members,
-            None => Vec::new(),
-        };
+        let members = self.0.options.parts.group.status().await.map_err(io::Error::other)?.members;
         Ok(Context {
             tags: self.scope_tags(&sources, tagger.as_ref()),
             sources,
@@ -482,7 +475,6 @@ impl Switchboard {
             })),
             platform: options.platform,
             debounce_ms: WATCH_DEBOUNCE_MS,
-            is_service: options.is_service,
             saved_list_file: options.saved_list_file.clone(),
             machine_id: Rc::new(move || machine().machine_id),
             sources_revision: Rc::new(move || {
@@ -506,33 +498,31 @@ impl Switchboard {
             sources_path: options.registry.registry.config_path().to_owned(),
             palette_path: options.palette_file.clone(),
             on_stop: options.on_stop.clone(),
-            panel_machines: Some(Rc::new(move || {
+            panel_machines: Rc::new(move || {
                 let board = panel.clone();
                 Box::pin(async move { Ok(board.panel_machines().await) })
-            })),
-            rows: Some(services.clone()),
+            }),
+            rows: services.clone(),
             open_row: Rc::new(move |row, request| {
                 let board = open.clone();
                 Box::pin(async move { board.open_row(row, request).await })
             }),
-            sources: Some(services.clone()),
+            sources: services.clone(),
             read_sources: Rc::new(move || {
                 let board = read.clone();
                 Box::pin(async move { board.sources().await })
             }),
-            phone: options.phone.clone(),
-            claude_hook_status: Some(
-                self.hook_status(&asb_core::hook_install::claude::HOOK, asb_core::hook_install::claude::hook_targets),
-            ),
-            codex_hook_status: Some(
-                self.hook_status(&asb_core::hook_install::codex::HOOK, asb_core::hook_install::codex::hook_targets),
-            ),
-            group: options.group.clone().map(|group| Rc::new(group) as _),
-            relay: options.relay.clone().map(|relay| relay as _),
-            bridge: self.0.coverage.clone().map(|coverage| Rc::new(coverage) as _),
-            messages: Some(Rc::new(self.0.messages.clone())),
-            usage: Some(services.clone()),
-            usage_backup: self.0.backup.clone().map(|backup| Rc::new(backup) as _),
+            phone: options.parts.phone.clone(),
+            claude_hook_status: self
+                .hook_status(&asb_core::hook_install::claude::HOOK, asb_core::hook_install::claude::hook_targets),
+            codex_hook_status: self
+                .hook_status(&asb_core::hook_install::codex::HOOK, asb_core::hook_install::codex::hook_targets),
+            group: Rc::new(options.parts.group.clone()),
+            relay: options.parts.relay.clone(),
+            bridge: Rc::new(self.0.coverage.clone()),
+            messages: Rc::new(self.0.messages.clone()),
+            usage: services.clone(),
+            usage_backup: Rc::new(self.0.backup.clone()),
             agent: Some(services),
             requests: Some(options.requests.clone()),
             answer_ready: options.answer_ready.clone(),
@@ -552,11 +542,18 @@ impl Switchboard {
                 Box::pin(async move { Ok(devices.await?.iter().any(was_seen)) })
             }),
             watch_agy: Some(self.agy_watcher()),
-            bind_row: Some(self.row_binder()),
-            type_answer: Some(self.answer_typer()),
+            bind_row: self.row_binder(),
+            type_answer: self.answer_typer(),
             machine_id: Rc::new(move || machine().machine_id),
             claude_reader: options.claude.local.clone(),
-            ..ServerOptions::new(&options.env, options.platform, &options.home)
+            max_usage_import_bytes: 64 * 1024 * 1024,
+            env: options.env.clone(),
+            platform: options.platform,
+            home: options.home.clone(),
+            log: Box::new(log_error),
+            question_wait_ms: MAX_WAIT_MS,
+            question_tick: Duration::from_secs(5),
+            question_reload_ms: 30_000,
         }
     }
 }
@@ -565,7 +562,7 @@ impl Switchboard {
 fn sound_watcher(options: &SwitchboardOptions, server: &ServerCell) -> Option<SoundWatcher> {
     let play_here = options.play_sound.clone()?;
     // On Windows, the board that runs plays: a PowerShell player costs about 60 MB for 5 minutes after each sound.
-    let board_plays = options.is_service && options.platform.is_windows();
+    let board_plays = options.platform.is_windows();
     let (player, window) = (server.clone(), server.clone());
     let play = move |sound: Sound| {
         if board_plays {
@@ -574,42 +571,32 @@ fn sound_watcher(options: &SwitchboardOptions, server: &ServerCell) -> Option<So
             play_here(sound);
         }
     };
-    let (is_service, layout_file) = (options.is_service, options.layout_file.clone());
+    let layout_file = options.layout_file.clone();
     // The switch is read at each sound, so a change needs no restart.
-    let can_play = move || {
-        (!is_service || server_in(&window).is_board_open()) && (layout_file.is_empty() || sounds_on(&layout_file))
-    };
+    let can_play = move || server_in(&window).is_board_open() && (layout_file.is_empty() || sounds_on(&layout_file));
     Some(SoundWatcher::new(play, can_play))
 }
 
-fn board_sync(options: &SwitchboardOptions, tracker: &PendingTracker, server: &ServerCell) -> Option<BoardSync> {
-    let group = options.group.clone()?;
+fn board_sync(options: &SwitchboardOptions, tracker: &PendingTracker, server: &ServerCell) -> BoardSync {
     let file = match tracker.file() {
         "" => String::new(),
         file => path::join(&[path::dirname(file), BOARD_SYNC_FILE]),
     };
     let server = server.clone();
-    Some(BoardSync::new(BoardSyncOptions {
+    BoardSync::new(BoardSyncOptions {
         file,
         tracker: tracker.clone(),
-        group: Rc::new(group),
+        group: Rc::new(options.parts.group.clone()),
         now: options.now.clone(),
         on_change: Box::new(move || server_in(&server).invalidate_dashboard("board-sync", Invalidation::SOFT)),
-        log: Box::new(asb_core::program::log_error),
-    }))
+        log: Box::new(log_error),
+    })
 }
 
 /// The token usage of the registered sources and the group. It scans and downloads only when asked.
 fn usage_service(options: &SwitchboardOptions, readers: &Rc<Loader>, changes: &Rc<Cell<u64>>) -> UsageService {
-    let ledger_file = Some(options.usage_ledger_file.clone()).filter(|file| !file.is_empty());
     let (registry, home, machine) = (options.registry.clone(), options.home.clone(), options.machine.clone());
-    let (loader, changes) = (readers.clone(), changes.clone());
-    let members = options.group.clone().map(|group| -> Rc<dyn Fn() -> LocalFuture<Vec<_>>> {
-        Rc::new(move || {
-            let group = group.clone();
-            Box::pin(async move { group.activity(Period::All).await.iter().map(|member| member.usage()).collect() })
-        })
-    });
+    let (loader, changes, group) = (readers.clone(), changes.clone(), options.parts.group.clone());
     UsageService::new(UsageOptions {
         read_sources: Rc::new(move || {
             let (registry, home) = (registry.clone(), home.clone());
@@ -623,33 +610,29 @@ fn usage_service(options: &SwitchboardOptions, readers: &Rc<Loader>, changes: &R
         }),
         cache_dir: options.usage_cache_dir.clone(),
         now: options.now.clone(),
-        members,
+        members: Rc::new(move || {
+            let group = group.clone();
+            Box::pin(async move { group.activity(Period::All).await.iter().map(|member| member.usage()).collect() })
+        }),
         busy: Rc::new(move || loader.rows().is_working()),
-        changes: ledger_file.is_some().then(|| Rc::new(move || changes.get()) as _),
-        ledger_file,
+        changes: Rc::new(move || changes.get()),
+        ledger_file: options.usage_ledger_file.clone(),
         ..UsageOptions::new(options.env.clone(), options.platform, options.home.clone(), options.fetch_rates.clone())
     })
 }
 
 /// The document of an export has every member of the group.
 async fn export_all(
-    group: Option<MachineGroup>,
+    group: MachineGroup,
     usage: UsageService,
 ) -> Result<asb_core::usage::ledger::ExportDocument, crate::HttpError> {
-    let members = match group {
-        Some(group) => group.activity(Period::All).await,
-        None => Vec::new(),
-    };
+    let members = group.activity(Period::All).await;
     usage.export_all(&members.iter().map(|member| member.usage()).collect::<Vec<_>>()).await
 }
 
-/// The daily backups exist only with a ledger.
-fn usage_backup(options: &SwitchboardOptions, usage: &UsageService) -> Option<UsageBackup> {
-    if options.usage_ledger_file.is_empty() || options.usage_backup_file.is_empty() {
-        return None;
-    }
-    let (group, usage, machine) = (options.group.clone(), usage.clone(), options.machine.clone());
-    Some(UsageBackup::new(BackupOptions {
+fn usage_backup(options: &SwitchboardOptions, usage: &UsageService) -> UsageBackup {
+    let (group, usage, machine) = (options.parts.group.clone(), usage.clone(), options.machine.clone());
+    UsageBackup::new(BackupOptions {
         now: options.now.clone(),
         ..BackupOptions::new(
             options.usage_backup_file.clone(),
@@ -657,7 +640,7 @@ fn usage_backup(options: &SwitchboardOptions, usage: &UsageService) -> Option<Us
             Rc::new(move || machine().machine_id),
             Rc::new(move || Box::pin(export_all(group.clone(), usage.clone()))),
         )
-    }))
+    })
 }
 
 /// The Messages window: the bridge databases of the registered sources, the cached rows (never a forced scan), and the group.
@@ -668,36 +651,29 @@ fn activity_services(
     usage: &UsageService,
     server: &ServerCell,
 ) -> ActivityServices {
-    let has_ledger = !options.usage_ledger_file.is_empty();
     let cache_file = path::join(&[&options.usage_cache_dir, "usage", "claude-message-cache.json"]);
-    let claude = ClaudeMessages::new(ClaudeMessagesOptions::new(
-        &*options.home,
-        if has_ledger { cache_file } else { String::new() },
-    ));
+    let claude = ClaudeMessages::new(ClaudeMessagesOptions::new(&*options.home, cache_file));
     let state_dir = default_open_code_state_dir(&options.env, &options.home);
     let local = Arc::new(LocalMessages::new(state_dir, Some(Box::new(claude))));
     let (registry, machine, now) = (options.registry.clone(), options.machine.clone(), options.now.clone());
     let (rows, titles, loader, changes) = (server.clone(), server.clone(), readers.clone(), changes.clone());
-    let usage = usage.clone();
-    let group = options.group.clone().map(|group| -> crate::activity::LoadingPeriod<Vec<_>> {
-        Box::new(move |period| {
+    let (usage, group) = (usage.clone(), options.parts.group.clone());
+    ActivityServices {
+        group: Box::new(move |period| {
             let group = group.clone();
             Box::pin(async move { Ok(group.activity(period).await.iter().map(|member| member.messages()).collect()) })
-        })
-    });
-    ActivityServices {
-        group,
-        local_hourly: Some(Box::new(move |period| {
+        }),
+        local_hourly: Box::new(move |period| {
             let (usage, titles) = (usage.clone(), titles.clone());
             Box::pin(async move {
                 usage.ready().await;
                 let titles = session_titles(&titles).await;
                 Ok(usage.local_hourly(period, &|app, id| titles.title_of(app, id)))
             })
-        })),
+        }),
         now: Box::new(move || now()),
         busy: Box::new(move || loader.rows().is_working()),
-        changes: has_ledger.then(|| Box::new(move || changes.get()) as _),
+        changes: Box::new(move || changes.get()),
         ..ActivityServices::new(
             local,
             Box::new(move || {
@@ -721,12 +697,12 @@ async fn session_titles(server: &OnceCell<AsbServer>) -> crate::board::SessionTi
     }
 }
 
-fn coverage(options: &SwitchboardOptions, server: &ServerCell) -> Option<Coverage> {
-    let run_bridge = options.run_bridge.clone()?;
+fn coverage(options: &SwitchboardOptions, server: &ServerCell) -> Coverage {
     let (registry, machine, server) = (options.registry.clone(), options.machine.clone(), server.clone());
     let asb_version = options.asb.version.clone();
-    Some(Coverage::new(CoverageOptions {
-        group: options.group.clone().map(|group| Rc::new(group) as _),
+    let run_bridge = options.parts.run_bridge.clone();
+    Coverage::new(CoverageOptions {
+        group: Some(Rc::new(options.parts.group.clone())),
         now: options.now.clone(),
         ..CoverageOptions::new(
             Box::new(move |call| run_bridge(call)),
@@ -742,5 +718,5 @@ fn coverage(options: &SwitchboardOptions, server: &ServerCell) -> Option<Coverag
             options.platform,
             &options.home,
         )
-    }))
+    })
 }

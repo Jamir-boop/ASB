@@ -92,20 +92,15 @@ impl Switchboard {
 
     /// Sends an action of the user to the group.
     pub(super) async fn record(&self, place: &BoardRow, mark: Option<SyncMark>, with_pin_order: bool) {
-        if let Some(sync) = self.board_sync() {
-            let id = place.row().text(asb_core::row::key::ID).to_owned();
-            // The pushes go on alone.
-            drop(sync.record(&id, mark, with_pin_order).await);
-        }
+        let id = place.row().text(asb_core::row::key::ID).to_owned();
+        // The pushes go on alone.
+        drop(self.board_sync().record(&id, mark, with_pin_order).await);
     }
 
     pub(super) async fn panel_machines(&self) -> Vec<GroupMember> {
         let machine = (self.options().machine)();
         let own = GroupMember { machine_id: machine.machine_id, name: machine.name, is_online: true, is_self: true };
-        let members = match &self.options().group {
-            Some(group) => group.status().await.map(|status| status.members).unwrap_or_default(),
-            None => Vec::new(),
-        };
+        let members = self.options().parts.group.status().await.map(|status| status.members).unwrap_or_default();
         let mut members: Vec<_> = members.into_iter().filter(|member| !member.is_self).collect();
         let sort_key = |member: &GroupMember| format!("{}\0{}", member.name.to_lowercase(), member.machine_id);
         members.sort_by(|a, b| js::utf16_compare(&sort_key(a), &sort_key(b)));
@@ -232,12 +227,7 @@ impl UsageActions for Switchboard {
         Box::pin(async move {
             let usage = board.usage();
             usage.ready().await;
-            let members = async {
-                match &board.options().group {
-                    Some(group) => group.activity(period).await,
-                    None => Vec::new(),
-                }
-            };
+            let members = board.options().parts.group.activity(period);
             let (members, titles) = tokio::join!(members, session_titles(&board.0.server));
             let members: Vec<_> = members.iter().map(|member| member.usage()).collect();
             Ok(usage.report(period, &members, &|app, id| titles.title_of(app, id)))
@@ -245,7 +235,7 @@ impl UsageActions for Switchboard {
     }
 
     fn export_all(&self) -> Outcome<ExportDocument> {
-        Box::pin(export_all(self.options().group.clone(), self.usage().clone()))
+        Box::pin(export_all(self.options().parts.group.clone(), self.usage().clone()))
     }
 
     fn import_all(&self, document: Value) -> Outcome<Value> {
@@ -310,9 +300,9 @@ impl AgentActions for Switchboard {
         let switchboard = self.clone();
         Box::pin(async move {
             let rows = switchboard.request_board(&board).await.map_err(internal)?;
-            let peers = switchboard.options().relay.as_ref().map(|relay| listed_peers(&relay.remote_peers()));
+            let peers = listed_peers(&switchboard.options().parts.relay.remote_peers());
             let (caller, context) = (caller_of(&request.caller), rows.context.with(&rows.threads));
-            let (io, peers) = (BoundIo(&switchboard), peers.unwrap_or_default());
+            let io = BoundIo(&switchboard);
             reply_of(references_for_list(caller, request.skills, request.is_compact, &context, &io, &peers).await)
         })
     }
@@ -347,10 +337,6 @@ impl AgentActions for Switchboard {
                     return Ok(reply(outcome, code));
                 }
             };
-            let Some(relay) = &switchboard.options().relay else {
-                let (outcome, code) = not_sent("unknown-machine");
-                return Ok(reply(outcome, code));
-            };
             let sender = object([
                 ("sessionId", text(&caller.runtime_session_id)),
                 ("name", Lossless::String(target.name)),
@@ -366,7 +352,7 @@ impl AgentActions for Switchboard {
                 return_to: target.return_to,
                 receipt_reference: Some(reference),
             };
-            let outcome = relay.send_exact(send).await;
+            let outcome = switchboard.options().parts.relay.send_exact(send).await;
             Ok(reply(outcome.name(), outcome.reason()))
         })
     }
@@ -414,30 +400,22 @@ impl GroupServer for Switchboard {
     }
 
     fn board_pull(&self, machine_id: &str) -> LocalFuture<()> {
-        let (sync, machine_id) = (self.board_sync().cloned(), machine_id.to_owned());
-        crate::tasks::run_to_end(async move {
-            if let Some(sync) = sync {
-                sync.pull(&machine_id).await;
-            }
-        })
+        let (sync, machine_id) = (self.board_sync().clone(), machine_id.to_owned());
+        crate::tasks::run_to_end(async move { sync.pull(&machine_id).await })
     }
 
     fn board_resume(&self) -> LocalFuture<()> {
-        let sync = self.board_sync().cloned();
-        Box::pin(async move {
-            if let Some(sync) = sync {
-                sync.resume().await;
-            }
-        })
+        let sync = self.board_sync().clone();
+        Box::pin(async move { sync.resume().await })
     }
 
     fn board_peer_push(&self, value: Lossless, caller_id: &str) -> Option<LocalFuture<BoardReply>> {
-        let (sync, caller_id) = (self.board_sync()?.clone(), caller_id.to_owned());
+        let (sync, caller_id) = (self.board_sync().clone(), caller_id.to_owned());
         Some(Box::pin(async move { sync.peer_push(&value, &caller_id).await }))
     }
 
     fn board_peer_pull(&self, since_ms: i64) -> Option<LocalFuture<BoardReply>> {
-        let sync = self.board_sync()?.clone();
+        let sync = self.board_sync().clone();
         Some(Box::pin(async move { sync.peer_pull(since_ms as f64).await }))
     }
 }

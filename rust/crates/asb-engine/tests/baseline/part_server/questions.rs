@@ -7,6 +7,7 @@ use asb_core::requests::{
     CODEX_FIRST_MS, RequestKind, answers_for, checked_approval, checked_decision, checked_questions,
 };
 use asb_engine::questions::RequestAnswer;
+use asb_engine::watchers::WatchedPath;
 
 use super::*;
 
@@ -33,8 +34,8 @@ pub(super) fn ask(provider: &str, key: &str) -> Value {
 }
 
 /// All switches are on, and a phone is there.
-async fn start(has: &str) -> Engine {
-    let engine = setup(has, json!([{ "id": "cli:one", "hidden": { "cliSessionIds": ["one"] } }])).start().await;
+async fn start() -> Engine {
+    let engine = setup(json!([{ "id": "cli:one", "hidden": { "cliSessionIds": ["one"] } }])).start().await;
     engine.fakes.turn("answer", true);
     engine.fakes.turn("approve", true);
     engine
@@ -90,7 +91,7 @@ fn decision() -> RequestAnswer {
 #[test]
 fn the_wait_routes_check_the_caller_and_the_body_and_open_even_with_switches_off() {
     run(async {
-        let engine = start("questions").await;
+        let engine = start().await;
         let body = json!({ "sessionId": "one", "questions": questions() });
         let text = js::stringify(&body);
         for (path, text) in [(CLAUDE_WAIT, &*text), (WAIT, &js::stringify(&tool("claude", "one")))] {
@@ -164,7 +165,7 @@ fn the_wait_routes_check_the_caller_and_the_body_and_open_even_with_switches_off
 #[test]
 fn a_held_wait_ends_with_its_time_the_answer_or_the_close() {
     run(async {
-        let engine = start("questions").await;
+        let engine = start().await;
         let id = engine.open(&tool("claude", "one")).await;
         assert_eq!(engine.wait(&id).await, json!({ "state": "open" }));
         assert!(engine.requests().answer(&id, decision()));
@@ -183,7 +184,7 @@ fn a_held_wait_ends_with_its_time_the_answer_or_the_close() {
 #[test]
 fn a_request_whose_waiting_client_left_closes_after_a_short_time_and_another_client_still_gets_its_reply() {
     run(async {
-        let engine = start("questions").await;
+        let engine = start().await;
         let id = engine.open(&tool("claude", "one")).await;
         let head = |port| {
             format!(
@@ -216,7 +217,7 @@ fn a_request_whose_waiting_client_left_closes_after_a_short_time_and_another_cli
 #[test]
 fn a_wait_opens_regardless_of_switches_and_needs_a_body_with_exactly_one_kind() {
     run(async {
-        let engine = start("questions").await;
+        let engine = start().await;
         for (answer, approve) in [(true, false), (false, true), (false, false)] {
             engine.fakes.turn("answer", answer);
             engine.fakes.turn("approve", approve);
@@ -264,7 +265,7 @@ fn a_wait_opens_regardless_of_switches_and_needs_a_body_with_exactly_one_kind() 
 #[test]
 fn codex_approvals_open_without_a_recently_seen_phone_while_phone_approval_recently_seen_still_tracks_phones() {
     run(async {
-        let engine = start("questions group").await;
+        let engine = start().await;
         for (paired, seen) in [(false, false), (true, false), (true, true)] {
             engine.fakes.turn("paired", paired);
             engine.fakes.turn("seen", seen);
@@ -313,7 +314,7 @@ fn only_a_codex_approval_of_the_hook_closes_by_itself() {
 #[test]
 fn the_check_of_open_code_opens_nothing_and_uses_the_same_rules() {
     run(async {
-        let engine = start("questions").await;
+        let engine = start().await;
         let check = |key: &str| json!({ "provider": "opencode", "sessionKey": key, "checkApproval": true });
         let with = |change: Value| {
             let mut body = check("new");
@@ -352,7 +353,7 @@ fn the_check_of_open_code_opens_nothing_and_uses_the_same_rules() {
 #[test]
 fn a_session_can_have_a_question_and_an_approval_and_each_one_its_own_replacement() {
     run(async {
-        let engine = start("questions").await;
+        let engine = start().await;
         let (asked, held) = (engine.open(&ask("claude", "one")).await, engine.open(&tool("claude", "one")).await);
         let newer = engine.open(&ask("claude", "one")).await;
         assert!(engine.requests().was_replaced(&asked) && !engine.requests().was_replaced(&held));
@@ -373,31 +374,31 @@ fn a_session_can_have_a_question_and_an_approval_and_each_one_its_own_replacemen
 
 /// `phone-approvals.test.mjs` 573: only Codex shows its approval in the list of the board by itself.
 #[test]
-fn a_codex_request_sends_one_event_for_its_open_and_one_for_its_end() {
+fn a_codex_request_makes_one_scan_for_its_open_and_one_for_its_end() {
     run(async {
-        let engine = start("questions").await;
-        let events = engine.events("").await;
-        let changes = async || {
-            engine.time(1000).await;
-            let changes = events.data(&engine, "dashboard").await;
-            changes.iter().filter(|change| change["reason"] == "asb-agent-wait").count()
+        let engine = start().await;
+        let _ = engine.server.dashboard(false).await;
+        let scans = async || {
+            let before = engine.fakes.loads.get();
+            engine.time(300).await;
+            engine.fakes.loads.get() - before
         };
         for is_answered in [true, false] {
             let id = engine.open(&tool("codex", "key")).await;
-            assert_eq!(changes().await, 1);
+            assert_eq!(scans().await, 1);
             if is_answered {
                 engine.requests().answer(&id, decision());
             } else {
                 engine.requests().close(&id);
                 engine.requests().close(&id);
             }
-            assert_eq!(changes().await, 1);
+            assert_eq!(scans().await, 1);
         }
         for provider in ["claude", "opencode", "antigravity"] {
             let id = engine.open(&tool(provider, "key")).await;
             engine.requests().close(&id);
         }
-        assert_eq!(changes().await, 0);
+        assert_eq!(scans().await, 0);
     });
 }
 
@@ -405,8 +406,25 @@ fn a_codex_request_sends_one_event_for_its_open_and_one_for_its_end() {
 #[test]
 fn the_engine_scans_by_itself_only_while_a_request_is_open_and_closes_one_that_nobody_waits_for() {
     run(async {
-        let start = setup("questions", json!([]));
-        let engine = start.start_with(|_, options| options.question_tick = Duration::from_secs(5)).await;
+        let folder = short_folder();
+        let path = WatchedPath {
+            path: at(&folder, ""),
+            source: None,
+            recursive: false,
+            optional: false,
+            accepts: Rc::new(|_, _| true),
+        };
+        let start = setup(json!([])).start_with(|snapshot, options| {
+            // With good watches, the engine scans each 5 minutes.
+            snapshot.watch_paths = Some(Rc::new(move || {
+                let paths = vec![path.clone()];
+                Box::pin(async { Ok(paths) })
+            }));
+            options.question_tick = Duration::from_secs(5);
+        });
+        let engine = start.await;
+        settle_files().await;
+        engine.server.dashboard(true).await.unwrap();
         engine.fakes.turn("answer", true);
         let ticks = async |count| {
             let loads = engine.loads();
@@ -435,7 +453,7 @@ fn the_engine_scans_by_itself_only_while_a_request_is_open_and_closes_one_that_n
 #[test]
 fn an_agy_approval_starts_a_watch_of_its_screen_that_ends_with_the_server() {
     run(async {
-        let engine = start("questions watchAgy").await;
+        let engine = start().await;
         engine.open(&ask("antigravity", "one")).await;
         engine.open(&tool("claude", "one")).await;
         assert_eq!(engine.calls(), NONE);

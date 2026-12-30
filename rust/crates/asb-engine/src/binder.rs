@@ -104,7 +104,7 @@ impl TargetIo for BoundIo<'_> {
 
     /// Windows has no mode bits: there ASB Bridge proves the user of the target at the write.
     async fn registry(&self, config_dir: &str) -> Option<Registry> {
-        let (registry, platform) = (self.0.options().claude_registry.clone(), self.platform());
+        let (registry, platform) = (self.0.options().parts.claude_registry.clone(), self.platform());
         let folder = path::join(&[config_dir, "sessions"]);
         let read = move || {
             let root = real_path(&folder).ok()?;
@@ -143,9 +143,8 @@ impl TargetIo for BoundIo<'_> {
                 vec![found.unwrap_or_else(|_| claude_config_home(&options.env, &options.home))]
             }
             ReferenceType::Codex | ReferenceType::Agy | ReferenceType::Pi | ReferenceType::Mcode => {
-                let Some(relay) = &options.relay else { return Vec::new() };
                 let sources = self.0.sources().await.unwrap_or_default();
-                relay.home_paths(sources).await.unwrap_or_default()
+                options.parts.relay.home_paths(sources).await.unwrap_or_default()
             }
             ReferenceType::ClaudeRemote => Vec::new(),
         }

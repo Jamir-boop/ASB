@@ -1,8 +1,8 @@
 //! The rows of a group member in the list of the home, over the real merge.
 
-use asb_engine::group::{GroupOptions, MachineGroup};
 use asb_engine::sounds::Sound;
 
+use super::sounds::CLIENT_A;
 use super::world::{Members, route};
 use super::*;
 use crate::part_group::id;
@@ -180,6 +180,7 @@ fn a_task_of_a_member_that_ended_before_a_short_outage_plays_no_done_sound_again
         };
         let scan = async || {
             world.clock.add(10_000);
+            world.show_window(CLIENT_A).await;
             members.poll().await;
             world.scan().await.remove(0)
         };
@@ -214,6 +215,7 @@ fn the_switchboard_panel_lists_this_machine_first_and_sorts_members_by_lowercase
         members.list("c", Some((&[desktop()], json!({}))));
         members.list("b", None);
         members.start(&world.board).await;
+        world.scan().await;
         let panel = async || {
             let answer = world.client.get("/api/panel").await;
             assert_eq!(answer.status, 200);
@@ -224,16 +226,14 @@ fn the_switchboard_panel_lists_this_machine_first_and_sorts_members_by_lowercase
         let wanted = [desk.clone(), machine("Alpha", false, 0), machine("bravo", true, 1), machine("Zulu", true, 0)];
         assert_eq!(panel().await, json!(wanted));
         finish(world, &members).await;
-        // A group that cannot give its state, and no group.
-        for is_broken in [true, false] {
-            let home = Home::new();
-            let group = MachineGroup::new(GroupOptions::new(&home.at("group.json"), AsbVersion::default(), "desk"));
-            assert!(group.status().await.is_err());
-            let own = json!({ "id": "local", "machineId": id("a"), "state": "idle" });
-            let world = World::in_home(home, &[own], |_, options| options.group = is_broken.then_some(group)).await;
-            assert_eq!(world.client.get("/api/panel").await.json()["machines"], json!([desk]));
-            world.stop().await;
-        }
+        // A group that cannot give its state.
+        let home = Home::new();
+        let group = MachineGroup::new(GroupOptions::new(&home.at("group.json"), AsbVersion::default(), "desk"));
+        assert!(group.status().await.is_err());
+        let own = json!({ "id": "local", "machineId": id("a"), "state": "idle" });
+        let world = World::in_home(home, &[own], |_, options| options.parts.group = group).await;
+        assert_eq!(world.client.get("/api/panel").await.json()["machines"], json!([desk]));
+        world.stop().await;
     });
 }
 

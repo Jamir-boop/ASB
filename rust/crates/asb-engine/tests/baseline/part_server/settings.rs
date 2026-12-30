@@ -13,7 +13,7 @@ const RECEIPT: &str = "/api/relay/receipt";
 fn a_change_of_an_app_source_needs_the_window_token_when_the_engine_has_one() {
     run(async {
         for token in [TOKEN, ""] {
-            let engine = Setup { token, ..setup("sources", json!([])) }.start().await;
+            let engine = Setup { token, ..setup(json!([])) }.start().await;
             for (path, body, call) in [
                 (SOURCES, "{\"source\":{\"id\":\"a\"}}", json!(["update", { "id": "a" }, null])),
                 (REMOVE, "{}", json!(["remove", "a", null])),
@@ -50,7 +50,7 @@ fn a_change_of_an_app_source_needs_the_window_token_when_the_engine_has_one() {
 #[test]
 fn a_source_change_takes_an_exact_body_and_one_quoted_revision_and_hides_an_unknown_error() {
     run(async {
-        let engine = setup("sources", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let good = "{\"source\":{}}";
         let revision = "b".repeat(64);
         let error = "If-Match must contain one quoted app source revision.";
@@ -101,7 +101,7 @@ fn a_source_change_takes_an_exact_body_and_one_quoted_revision_and_hides_an_unkn
 #[test]
 fn a_source_change_during_a_scan_answers_with_a_scan_from_after_the_change() {
     run(async {
-        let engine = Setup { holds_scan: true, ..setup("sources", json!([])) }.start().await;
+        let engine = Setup { holds_scan: true, ..setup(json!([])) }.start().await;
         let body = json!({ "source": { "id": "added" } });
         let (first, changed, ()) = tokio::join!(engine.get("/api/dashboard"), engine.post(SOURCES, &body), async {
             let is_changed = |call: &Value| call[0] == "update";
@@ -119,7 +119,7 @@ fn a_source_change_during_a_scan_answers_with_a_scan_from_after_the_change() {
 #[test]
 fn persistent_unread_takes_exactly_one_switch_and_gives_the_cached_list() {
     run(async {
-        let engine = setup("rows sources", json!([{ "id": "one" }])).start().await;
+        let engine = setup(json!([{ "id": "one" }])).start().await;
         for headers in [
             ("origin", ""),
             ("origin", "https://example.com"),
@@ -167,7 +167,7 @@ fn persistent_unread_takes_exactly_one_switch_and_gives_the_cached_list() {
 #[test]
 fn the_relay_routes_need_the_token_the_local_host_and_for_a_send_the_origin() {
     run(async {
-        let engine = setup("relay", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         for (path, wanted) in
             [("/api/relay/homes", json!({ "homes": [] })), ("/api/relay/remote-peers", json!({ "peers": [] }))]
         {
@@ -198,8 +198,6 @@ fn the_relay_routes_need_the_token_the_local_host_and_for_a_send_the_origin() {
             let status = if status == 0 { 500 } else { status };
             assert_eq!(engine.get("/api/relay/homes").await.error(), (status, shown.to_owned()));
         }
-        let plain = setup("", json!([])).start().await;
-        assert_eq!(plain.get("/api/relay/homes").await.error(), (404, NO_ROUTE.to_owned()));
     });
 }
 
@@ -207,7 +205,7 @@ fn the_relay_routes_need_the_token_the_local_host_and_for_a_send_the_origin() {
 #[test]
 fn the_receipt_route_needs_the_same_and_takes_a_small_body() {
     run(async {
-        let engine = setup("relay", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let body = json!({ "machineId": "b", "control": { "action": "peer_message_status", "status": "delivered" } });
         let text = js::stringify(&body);
         for header in [
@@ -238,7 +236,7 @@ fn the_group_status_has_the_relay_state_only_with_another_machine_and_only_on_th
         let status = |members: Value| json!({ "groupId": "g", "self": own, "networkEnabled": true, "members": members, "phones": [] });
         let alone = status(json!([member(&"a".repeat(16), "alpha", true)]));
         let both = status(json!([member(&"a".repeat(16), "alpha", true), member(&"b".repeat(16), "beta", false)]));
-        let engine = setup("group relay", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let reply = |name: &str, value: Value| drop(engine.fakes.replies.borrow_mut().insert(name.into(), value));
         let get = async || {
             let answer = engine.get("/api/group").await;
@@ -258,11 +256,6 @@ fn the_group_status_has_the_relay_state_only_with_another_machine_and_only_on_th
         reply("relayStatus", json!({ "state": "running" }));
         assert_eq!(get().await.1["relay"], json!({ "state": "running" }));
         assert_eq!(engine.get_with("/api/group", &[("x-asb-source-token", "")]).await.status, 403);
-        // A server without the relay leaves the reply as it was.
-        let plain = setup("group", json!([])).start().await;
-        plain.fakes.replies.borrow_mut().insert("groupStatus".into(), both.clone());
-        let answer = plain.get("/api/group").await;
-        assert_eq!((answer.status, answer.json()), (200, both));
     });
 }
 
@@ -270,8 +263,9 @@ fn the_group_status_has_the_relay_state_only_with_another_machine_and_only_on_th
 #[test]
 fn a_group_action_needs_the_token_its_own_body_and_shows_the_errors_for_the_user() {
     run(async {
-        let engine = setup("group", json!([])).start().await;
-        let events = engine.events("").await;
+        let engine = setup(json!([])).start().await;
+        let _ = engine.server.dashboard(false).await;
+        engine.calls();
         let machine = json!({ "machineId": "bravo" });
         for (action, body, call, name) in [
             ("invite", json!({}), json!(["invite"]), "invite"),
@@ -307,8 +301,9 @@ fn a_group_action_needs_the_token_its_own_body_and_shows_the_errors_for_the_user
             let answer = engine.post(&path, &body).await;
             assert_eq!((answer.status, answer.header("cache-control")), (200, Some("no-store")), "{action}");
             assert_eq!(engine.calls(), [call]);
-            engine.time(1000).await;
-            assert_eq!(events.data(&engine, "dashboard").await[0]["reason"], "asb-group");
+            let loads = engine.fakes.loads.get();
+            engine.time(300).await;
+            assert!(engine.fakes.loads.get() > loads, "{action}");
             for (status, is_shown) in [(400, true), (409, true), (502, true), (0, false)] {
                 engine.fakes.fail(name, status, "Made up.");
                 let answer = engine.post(&path, &body).await;
@@ -337,7 +332,7 @@ fn a_group_action_needs_the_token_its_own_body_and_shows_the_errors_for_the_user
 #[test]
 fn the_bridge_routes_read_the_coverage_and_install_with_the_token() {
     run(async {
-        let engine = setup("bridge", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let (path, install) = ("/api/bridge", "/api/bridge/install");
         // A read needs no token.
         let answer = engine.get_with(path, &[("x-asb-source-token", "")]).await;
@@ -369,9 +364,6 @@ fn the_bridge_routes_read_the_coverage_and_install_with_the_token() {
         assert_eq!(engine.get(path).await.error(), (500, "ASB cannot check ASB Bridge.".to_owned()));
         let failed = engine.post_with(install, good, &[]).await;
         assert_eq!(failed.error(), (500, "ASB cannot install ASB Bridge.".to_owned()));
-        let plain = setup("", json!([])).start().await;
-        assert_eq!(plain.get(path).await.status, 404);
-        assert_eq!(plain.post(install, &json!({ "all": true })).await.status, 404);
     });
 }
 
@@ -379,7 +371,7 @@ fn the_bridge_routes_read_the_coverage_and_install_with_the_token() {
 #[test]
 fn the_engine_stops_after_its_reply_and_only_with_the_token_and_an_empty_body() {
     run(async {
-        let engine = setup("stop", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let path = "/api/engine/stop";
         let refused = engine.post_with(path, "{}", &[("x-asb-source-token", "")]).await;
         assert_eq!(refused.error(), (403, "Use the current ASB source token to stop ASB.".to_owned()));
@@ -394,7 +386,5 @@ fn the_engine_stops_after_its_reply_and_only_with_the_token_and_an_empty_body() 
         let stopped = engine.post(path, &json!({})).await;
         assert_eq!((stopped.status, stopped.json()), (200, json!({ "stopping": true })));
         until("stop", || engine.fakes.calls.borrow().last() == Some(&json!(["stop"]))).await;
-        let plain = setup("", json!([])).start().await;
-        assert_eq!(plain.post(path, &json!({})).await.status, 404);
     });
 }

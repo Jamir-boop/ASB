@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use asb_core::activity::messages::Machine;
 use asb_core::claude::registry::ClaudeRegistry;
-use asb_core::machine_group::{AsbVersion, group_path, object, text};
+use asb_core::claude::remote::ClaudeSources;
+use asb_core::js;
+use asb_core::machine_group::{AsbVersion, group_path};
 use asb_core::memory_trim::{MemoryTrim, forget_malloc_env, resident_bytes, system_trim};
 use asb_core::path;
 use asb_core::platform::{Env, Platform};
@@ -20,15 +22,14 @@ use asb_core::process::{RunOptions, run_command};
 use asb_core::program::log_error;
 use asb_core::requests::RequestKind;
 use asb_core::row::local_machine_name;
-use asb_core::usage::ledger::usage_ledger_path;
 use tokio::sync::Mutex;
 use tokio::task::{spawn_blocking, spawn_local};
 use tokio::time::Instant;
 
-use super::{BoardRelay, RunBridge, Switchboard, SwitchboardOptions};
+use super::{BoardParts, RunBridge, Switchboard, SwitchboardOptions};
 use crate::HttpError;
 use crate::coverage::{CliCall, CliRun};
-use crate::gateway::{Device, Gateway, GatewayOptions, PeerReply, PhoneEvents, ReferenceScopes, host_name};
+use crate::gateway::{Device, Gateway, GatewayOptions, PhoneEvents, ReferenceScopes, host_name};
 use crate::group::{GroupOptions, MachineGroup, MemberClient, NetworkClient, Reply};
 use crate::http::tls::web_client;
 use crate::questions::{RequestStore, SOCKET_GRACE};
@@ -38,7 +39,7 @@ use crate::sounds::Sound;
 use crate::targets::Binding;
 use crate::tasks::scan_work;
 use crate::update::{MachineUpdate, UpdateOptions};
-use crate::usage::{LocalFuture, fetch_rates, usage_backup_path};
+use crate::usage::{LocalFuture, fetch_rates};
 
 /// The output limit of one run of `asb bridge`.
 const MAX_BRIDGE_OUTPUT: usize = 4 * 1024 * 1024;
@@ -260,8 +261,7 @@ impl Engine {
         (options.change_group)(&mut group);
         let group = MachineGroup::new(group);
 
-        let mut board = SwitchboardOptions::new(&env, &home, &root, asb.clone())?;
-        let registry: Arc<ClaudeRegistry> = board.claude_registry.clone();
+        let (claude_registry, claude) = (Arc::<ClaudeRegistry>::default(), ClaudeSources::default());
         let (state, config) = (state_dir(&env, platform, &home), config_dir(&env, platform, &home));
 
         let wanted = late.clone();
@@ -280,13 +280,20 @@ impl Engine {
         let mut relay = RelayOptions {
             env: env.clone(),
             platform,
-            ..RelayOptions::new(relay_engine, Rc::new(group.clone()), client.clone(), binder, registry, for_answers)
+            ..RelayOptions::new(
+                relay_engine,
+                Rc::new(group.clone()),
+                client.clone(),
+                binder,
+                claude_registry.clone(),
+                for_answers,
+            )
         };
         (options.change_relay)(&mut relay);
         let relay = RelaySupervisor::new(relay);
         let _ = late.relay.set(relay.clone());
 
-        let requests = RequestStore::new(board.now.clone(), SOCKET_GRACE);
+        let requests = RequestStore::new(Arc::new(js::now_ms), SOCKET_GRACE);
         let mut gateway = GatewayOptions {
             platform,
             files_dir: Some(path::join(&[&state, "phone-files"])),
@@ -295,7 +302,7 @@ impl Engine {
                 late: late.clone(),
                 group: group.clone(),
                 requests: requests.clone(),
-                claude: board.claude.local.clone(),
+                claude: claude.local.clone(),
             }),
             ..GatewayOptions::new(port, &asb.version, &host_name, env.clone(), &home)
         };
@@ -303,6 +310,15 @@ impl Engine {
         let gateway = Gateway::new(gateway).map_err(io::Error::other)?;
         let _ = late.gateway.set(gateway.clone());
 
+        let parts = BoardParts {
+            claude_registry,
+            group: group.clone(),
+            relay: Rc::new(relay.clone()),
+            phone: Rc::new(gateway.clone()),
+            run_bridge: bridge_runner(bridge_command, env.clone()),
+        };
+        let mut board = SwitchboardOptions::new(&env, &home, &root, asb, parts)?;
+        board.claude = claude;
         let (positions_key, key) = mpsc::channel();
         let file = reader_positions_path(&env, platform, &home);
         let positions = PositionOptions {
@@ -321,12 +337,9 @@ impl Engine {
         };
         let phones = gateway.clone();
         board.source_token = source_token;
-        board.is_service = true;
         board.platform = platform;
         board.saved_list_file = path::join(&[&state, "last-list.json"]);
         board.layout_file = path::join(&[&config, "layout.json"]);
-        board.usage_ledger_file = usage_ledger_path(&env, platform, &home);
-        board.usage_backup_file = usage_backup_path(&env, platform, &home);
         board.fetch_rates = fetch_rates(web_client(&env).map_err(io::Error::other)?);
         board.play_sound = options.play_sound;
         board.machine = Rc::new(move || Machine { machine_id: own_id.borrow().clone(), name: own_group.self_name() });
@@ -334,9 +347,6 @@ impl Engine {
         board.positions = Some(positions.clone());
         board.on_scan_done = memory_trim();
         board.requests = requests;
-        board.group = Some(group.clone());
-        board.relay = Some(Rc::new(relay.clone()) as Rc<dyn BoardRelay>);
-        board.phone = Some(Rc::new(gateway.clone()));
         board.devices = Rc::new(move || {
             let gateway = phones.clone();
             Box::pin(async move { gateway.devices().await })
@@ -345,23 +355,17 @@ impl Engine {
         board.approve_ready = switch(Gateway::approve_ready);
         board.message_ready = switch(Gateway::message_ready);
         board.send_text_ready = switch(Gateway::send_text_ready);
-        board.run_bridge = Some(bridge_runner(bridge_command, env));
-        board.on_stop = Some(options.on_stop);
+        board.on_stop = options.on_stop;
         (options.change_board)(&mut board);
         let board = Switchboard::new(board);
         let _ = late.board.set(board.clone());
 
         group.set_gateway(Rc::new(gateway.clone()));
         group.set_server(Rc::new(board.clone()));
-        let coverage = board.coverage().cloned();
+        let coverage = board.coverage().clone();
         let bridge = Box::new(move || -> Reply {
             let coverage = coverage.clone();
-            Box::pin(async move {
-                match coverage {
-                    Some(coverage) => Ok(coverage.report().await),
-                    None => Ok(PeerReply { status: 404, body: object([("error", text("Route is not available."))]) }),
-                }
-            })
+            Box::pin(async move { Ok(coverage.report().await) })
         });
         group.set_relay(Rc::new(MemberRelay { relay: relay.clone(), bridge }));
         Ok(Self(Rc::new(Parts {
@@ -464,14 +468,8 @@ impl Engine {
     pub fn finish_update(&self) {
         let (update, board) = (self.0.update.clone(), self.0.board.clone());
         spawn_local(async move {
-            let refresh = async {
-                match board.coverage() {
-                    Some(coverage) => {
-                        coverage.update_old().await.map_err(|error| HttpError::new(500, error.to_string()))
-                    }
-                    None => Ok(()),
-                }
-            };
+            let refresh =
+                async { board.coverage().update_old().await.map_err(|error| HttpError::new(500, error.to_string())) };
             if let Err(error) = update.refresh_bridge(refresh).await {
                 log_error(&format!("ASB cannot update ASB Bridge: {}", error.message));
             }

@@ -48,7 +48,7 @@ fn closed(number: usize) -> Value {
 #[test]
 fn reports_reject_unknown_fields_bad_values_malformed_json_and_large_bodies() {
     run(async {
-        let engine = setup("", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let invalid = (400, "Invalid ASB UI report.".to_owned());
         for body in ["{", "null", "[]", "false", "{}"] {
             assert_eq!(engine.post_with(UI, body, &[]).await.error(), invalid, "{body}");
@@ -77,7 +77,7 @@ fn reports_reject_unknown_fields_bad_values_malformed_json_and_large_bodies() {
 #[test]
 fn a_report_replaces_the_last_one_of_its_window_and_16_windows_stay_for_45_seconds() {
     run(async {
-        let engine = setup("", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let answer = engine.report(&report(0)).await;
         assert_eq!(answer.json(), json!({ "received": true, "reportedAtMs": NOW }));
         engine.clock.add(1);
@@ -108,7 +108,7 @@ fn a_report_replaces_the_last_one_of_its_window_and_16_windows_stay_for_45_secon
 #[test]
 fn an_open_event_stream_keeps_its_window_and_the_45_seconds_start_at_its_end() {
     run(async {
-        let engine = setup("", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         engine.report(&report(1)).await;
         let stream = engine.events(&format!("?ui={}", window(1))).await;
         assert_eq!(stream.data(&engine, "connected").await[0]["uiClient"], true);
@@ -133,7 +133,7 @@ fn an_open_event_stream_keeps_its_window_and_the_45_seconds_start_at_its_end() {
 #[test]
 fn a_final_report_removes_only_its_window_and_reports_still_in_flight_do_nothing() {
     run(async {
-        let engine = setup("", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         engine.report(&report(1)).await;
         engine.report(&report(2)).await;
         let mut full = report(1);
@@ -166,7 +166,7 @@ fn a_final_report_removes_only_its_window_and_reports_still_in_flight_do_nothing
 #[test]
 fn show_window_needs_the_token_and_one_known_window_and_goes_only_to_a_reporting_board() {
     run(async {
-        let engine = setup("", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let events = engine.events("").await;
         let path = "/api/engine/show-window";
         for token in ["", "wrong"] {
@@ -223,7 +223,7 @@ fn show_window_needs_the_token_and_one_known_window_and_goes_only_to_a_reporting
 #[test]
 fn the_sound_of_the_engine_goes_to_the_board_that_reported_last() {
     run(async {
-        let engine = setup("", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let events = engine.events("").await;
         assert!(!engine.server.play_board_sound("/made-up/done.wav"));
         engine.report(&report(1)).await;
@@ -241,13 +241,11 @@ fn the_sound_of_the_engine_goes_to_the_board_that_reported_last() {
 }
 
 #[test]
-fn only_a_service_engine_tells_that_each_change_of_the_list_has_an_event() {
+fn the_engine_tells_that_each_change_of_the_list_has_an_event() {
     run(async {
-        for is_service in [true, false] {
-            let engine = Setup { is_service, ..setup("", json!([])) }.start().await;
-            let client = engine.events("").await;
-            assert_eq!(client.data(&engine, "connected").await[0]["listEvents"], is_service);
-        }
+        let engine = setup(json!([])).start().await;
+        let client = engine.events("").await;
+        assert_eq!(client.data(&engine, "connected").await[0]["listEvents"], true);
     });
 }
 
@@ -255,7 +253,7 @@ fn only_a_service_engine_tells_that_each_change_of_the_list_has_an_event() {
 #[test]
 fn event_streams_enforce_the_host_the_origin_and_the_method_and_give_no_cors_permission() {
     run(async {
-        let engine = setup("", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let path = "/api/events";
         let base = engine.base();
         for header in [
@@ -305,7 +303,7 @@ fn event_streams_enforce_the_host_the_origin_and_the_method_and_give_no_cors_per
 #[test]
 fn the_connector_inbox_is_read_only_and_tells_the_board_of_each_message() {
     run(async {
-        let engine = setup("", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let path = "/api/connector/inbox";
         let env = env(&[
             ("XDG_CONFIG_HOME", &at(&engine.folder, "config")),
@@ -375,7 +373,7 @@ fn the_connector_inbox_is_read_only_and_tells_the_board_of_each_message() {
 #[test]
 fn the_end_of_the_last_window_stream_ends_the_inbox_watch_at_once() {
     run(async {
-        let engine = setup("", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let env = env(&[("XDG_STATE_HOME", &at(&engine.folder, "state"))]);
         let folder = connector_inbox_dir(&env, Platform::Linux, "");
         std::fs::create_dir_all(&folder).unwrap();

@@ -17,7 +17,7 @@ fn plain_wins_over_its_compressed_copy_archived_and_valid_files_survive_a_corrup
         fs::create_dir(bench.path("codex/archived_sessions")).unwrap();
         let archived = bench.path("codex/archived_sessions/b.jsonl.zst");
         fs::write(&archived, compressed(7)).unwrap();
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         let output = async || {
             usage.refresh().await;
             output_sum(&hourly(&usage, "24h")["usage"])
@@ -32,6 +32,6 @@ fn plain_wins_over_its_compressed_copy_archived_and_valid_files_survive_a_corrup
         fs::File::options().append(true).open(&archived).unwrap().set_modified(later).unwrap();
         assert_eq!(output().await, 85);
         fs::write(&archived, "broken").unwrap();
-        assert_eq!(output().await, 5, "a corrupt replacement does not retain old usage");
+        assert_eq!(output().await, 85, "the ledger keeps the old usage");
     });
 }

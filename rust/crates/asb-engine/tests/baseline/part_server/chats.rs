@@ -42,7 +42,7 @@ fn write(path: &str, content: impl AsRef<[u8]>) {
 /// An engine whose home is this folder.
 async fn start(folder: &TempDir, threads: Value) -> Engine {
     let home = at(folder, "").trim_end_matches('/').to_owned();
-    let engine = setup("group", threads).start_with(|_, options| options.home = home).await;
+    let engine = setup(threads).start_with(|_, options| options.home = home).await;
     engine.fakes.turn("sendText", true);
     engine
 }
@@ -586,7 +586,8 @@ fn only_the_board_can_read_and_send_member_chat_with_home_phone_switches_off() {
         let body = js::stringify(&hello("b"));
         let send = format!("/api/threads/{member}/message");
         assert_eq!(engine.post_with(&send, &body, &[("origin", "https://foreign.invalid")]).await.status, 403);
-        assert_eq!(engine.say("local", &hello("b")).await.status, 409);
+        assert_eq!(engine.say("local", &hello("b")).await.status, 200);
+        engine.calls();
         assert_eq!(engine.say_as("local", &hello("b"), &device("phone", "Pixel")).await.status, 404);
         assert_eq!(engine.chat("local", "").await.status, 404);
         assert_eq!(engine.say_as(member, &hello("b"), &device("phone", "Pixel")).await.status, 404);

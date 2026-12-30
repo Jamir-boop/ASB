@@ -270,25 +270,16 @@ impl Client {
     }
 }
 
-/// What a test wants of its engine. The default one has the token, no service, and an empty board.
+/// What a test wants of its engine. The default one has the token and an empty board.
 struct Setup {
     token: &'static str,
-    is_service: bool,
-    /// The names of the services: see `Services::give`.
-    has: Vec<String>,
     board: Value,
     /// The first scan waits for `Fakes::release("load")`.
     holds_scan: bool,
 }
 
-fn setup(has: &str, threads: Value) -> Setup {
-    Setup {
-        token: TOKEN,
-        is_service: false,
-        has: has.split_whitespace().map(str::to_owned).collect(),
-        board: json!({ "threads": threads }),
-        holds_scan: false,
-    }
+fn setup(threads: Value) -> Setup {
+    Setup { token: TOKEN, board: json!({ "threads": threads }), holds_scan: false }
 }
 
 /// A server with made-up services.
@@ -321,15 +312,21 @@ impl Setup {
         let load = services.clone();
         let watch = Rc::<SystemWatch>::default();
         let mut snapshot = SnapshotOptions::new(&env, watch, clock.clock(), Rc::new(move |_| load.board()));
-        snapshot.is_service = self.is_service;
         // The value of the engine.
         snapshot.debounce_ms = 250.0;
-        let mut options = ServerOptions::new(&env, Platform::Linux, &at(&folder, "home"));
-        options.source_token = self.token.to_owned();
-        services.give(&self.has, &folder, &mut snapshot, &mut options);
+        let own = services.clone();
+        snapshot.sources_revision = Rc::new(move || own.revision());
+        let mut options = ServerOptions { source_token: self.token.to_owned(), ..services.options(env, &folder) };
         change(&mut snapshot, &mut options);
         let server = AsbServer::new(snapshot, options);
         let port = server.listen(0).await.unwrap().port();
+        if !self.holds_scan {
+            // A test starts after the first scan of the engine, with no list.
+            let _ = server.dashboard(false).await;
+            server.invalidate_dashboard("start", Invalidation::HARD);
+            fakes.loads.set(0);
+            fakes.calls.take();
+        }
         Engine { server, port, fakes, clock, folder }
     }
 }
@@ -481,10 +478,10 @@ impl Engine {
         settle().await;
     }
 
-    /// The calls of the services since the last one, apart from the reads of the board and the revision.
+    /// The calls of the services since the last one, apart from the reads of the board, the revision, and the machines of the panel.
     fn calls(&self) -> Vec<Value> {
         let calls = self.fakes.calls.take().into_iter();
-        calls.filter(|call| !["load", "revision"].contains(&str(&call[0]))).collect()
+        calls.filter(|call| !["load", "revision", "machines"].contains(&str(&call[0]))).collect()
     }
 
     fn requests(&self) -> &RequestStore {

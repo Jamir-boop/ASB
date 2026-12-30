@@ -68,7 +68,7 @@ fn session_sums_of_made_up_codex_claude_grok_pi_and_open_code_transcripts_with_b
         bench.add_source("codex", "codex", "");
         let member_sources = bench.sources.borrow().clone();
         bench.add_source("opencode", "opencode", "");
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         load(&usage).await;
         let title = |app: &str, id: &str| {
             let title = match app {
@@ -139,7 +139,7 @@ fn session_sums_of_made_up_codex_claude_grok_pi_and_open_code_transcripts_with_b
         // A member with no price table: its reply has no cost, and the asking side prices its sessions with the table of its records.
         *bench.sources.borrow_mut() = member_sources;
         let laptop = UsageService::new(UsageOptions {
-            ledger_file: None,
+            ledger_file: bench.path("member/usage-ledger.json"),
             cache_dir: bench.path("member-cache"),
             ..bench.options()
         });
@@ -180,7 +180,7 @@ fn the_report_keeps_the_50_sessions_with_the_most_cost_and_the_50_with_the_most_
 {
     run(async {
         let bench = Bench::new();
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         let session = |number: i64| {
             let models = json!([{ "model": "free-test", "tokens": token_value(10_000 - number, 0, 0, 0) }]);
             json!({ "id": format!("s{number:03}"), "app": "codex", "title": format!("task {number}"), "models": models })
@@ -206,7 +206,7 @@ fn the_report_keeps_the_50_sessions_with_the_most_cost_and_the_50_with_the_most_
 fn member_sessions_valid_entries_only_and_a_member_that_sends_none_has_all_its_usage_with_no_session() {
     run(async {
         let bench = Bench::new();
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         let reply = || vec![record("claude", "claude-test-5", hour_of(BASE) - HOUR, tokens(1, 2, 3, 4))];
         let models = json!([{ "model": "claude-test-5", "tokens": token_value(1, 2, 3, 4) }]);
         let sent = json!([{ "id": "docs", "app": "claude", "title": "", "models": models }, { "id": "bad" }]);
@@ -247,7 +247,7 @@ fn one_mcode_session_counts_once_in_activity_usage_even_with_a_duplicate_source(
         }
         bench.add_source("mcode", "mcode", "");
         bench.add_source("mcode", "mcode", "");
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         usage.refresh().await;
         assert_eq!(usage.stats().mcode_queries, 1);
         let report = report(&usage, "all", &[]);

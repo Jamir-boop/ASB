@@ -16,9 +16,7 @@ use super::{Inner, blocking};
 impl Inner {
     /// `POST /api/files`
     pub(super) async fn upload(&self, exchange: &mut Exchange) -> Answer {
-        let Some(files) = self.options.phone.as_ref().and_then(|phone| phone.files()) else {
-            return Answer::no_route();
-        };
+        let Some(files) = self.options.phone.files() else { return Answer::no_route() };
         if super::message::Caller::of(exchange) != super::message::Caller::Board && !(self.options.message_ready)() {
             return Answer::error(404, SWITCH_OFF);
         }

@@ -16,7 +16,7 @@ fn all_time_uses_local_and_member_weeks_including_a_120_day_old_transcript_and_i
         let bench = Bench::new();
         bench.claude("old", &[claude_line(OLD, "old", 5)]);
         set_file_time(bench.path("claude/projects/project/old.jsonl"), OLD).unwrap();
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         usage.refresh().await;
         let member_at = at("2025-12-15T12:00:00Z");
         let invalid = Tokens { output: f64::NAN, ..Tokens::default() };
@@ -37,7 +37,7 @@ fn all_time_uses_local_and_member_weeks_including_a_120_day_old_transcript_and_i
         assert_eq!(rows(&all["records"], &["machineId", "app", "bucket"]), expected);
         assert_eq!(report(&usage, "90d", &[])["records"], json!([]));
         let hours = json!([{ "app": "claude", "model": "claude-test-5", "hourMs": hour_of(OLD), "tokens": token_value(10, 1000, 50, 5) }]);
-        assert_eq!(js::stringify(&hourly(&usage, "all")["usage"]), js::stringify(&hours));
+        assert_eq!(hourly(&usage, "all")["usage"], hours);
         assert_eq!(hourly(&usage, "90d")["usage"], json!([]));
     });
 }
@@ -49,7 +49,7 @@ fn all_time_starts_at_the_first_real_usage_bad_member_hours_and_zero_token_parts
         let zero =
             usage_line(at("2026-01-10"), "zero", "claude-test", &json!({ "input_tokens": 0, "output_tokens": 0 }));
         bench.claude("a", &[zero, claude_line(at("2026-03-10"), "march", 5)]);
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         usage.refresh().await;
         let mut records: Vec<_> = [0.0, -1e17, 8.64e15 + 1.0]
             .map(|hour_ms| HourRecord { hour_ms, ..record("pi", "m", 0, tokens(2, 3, 4, 5)) })
@@ -67,7 +67,7 @@ fn all_time_starts_at_the_first_real_usage_bad_member_hours_and_zero_token_parts
 fn all_time_with_no_records_has_one_day_today_and_no_first_time() {
     run(async {
         let bench = Bench::new();
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         usage.refresh().await;
         let all = report(&usage, "all", &[]);
         assert_eq!(
@@ -87,7 +87,7 @@ fn the_newest_file_limit_is_applied_before_reading_and_unchanged_scans_read_no_b
             bench.claude(&index.to_string(), &[claude_line(OLD, index, 5)]);
             set_file_time(bench.path(&format!("claude/projects/project/{index}.jsonl")), OLD + index * 1000).unwrap();
         }
-        let service = || UsageService::new(UsageOptions { max_cache_files: 2, ledger_file: None, ..bench.options() });
+        let service = || UsageService::new(UsageOptions { max_cache_files: 2, ..bench.options() });
         let usage = service();
         usage.refresh().await;
         assert_eq!(hourly(&usage, "all")["scan"]["files"], 2);

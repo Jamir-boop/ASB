@@ -95,17 +95,14 @@ fn summed_parts_give_the_same_report_and_local_hourly_records_as_the_single_part
     for zone in ["UTC", "America/New_York", "Asia/Kathmandu"] {
         run(async {
             let zone = TimeZone::get(zone).unwrap();
-            let options = UsageOptions {
-                ledger_file: None,
-                time_zone: Some(zone.clone()),
-                refresh_ms: i64::MAX,
-                ..bench.options()
-            };
+            let options = UsageOptions { time_zone: Some(zone.clone()), refresh_ms: i64::MAX, ..bench.options() };
             // The price list has no model of the test.
             let fetch = Rc::new(|_, _| Box::pin(async { None }) as asb_engine::usage::LocalFuture<_>);
             let usage = UsageService::new(UsageOptions { fetch, ..options });
             usage.refresh().await;
-            let cache = load_usage_cache(&bench.path("cache/usage/usage-cache.json.gz"), Platform::CURRENT, Some(0.0));
+            let tiers_from_ms = read_json(&bench.tiers_file())["fromMs"].as_f64();
+            let cache =
+                load_usage_cache(&bench.path("cache/usage/usage-cache.json.gz"), Platform::CURRENT, tiers_from_ms);
             let open_code =
                 read_open_code_usage(&bench.path("opencode"), 0.0, &open_usage_database, &mut 0, &mut || {});
             let parts = single_parts(&cache, &open_code);
@@ -151,7 +148,7 @@ fn a_scan_that_changed_nothing_keeps_the_parts_and_a_changed_file_builds_them_ag
         bench.add_source("opencode", "opencode", "");
         let data = json!({ "tokens": { "input": 1, "output": 2 }, "model": { "id": "oc-test" } });
         write_open_code(&bench.path("opencode/opencode.db"), &[("o", "s", BASE - HOUR, data)]);
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         for _ in 0..2 {
             usage.refresh().await;
             assert_eq!(length(&report(&usage, "24h", &[])["records"]), 2);
@@ -161,11 +158,11 @@ fn a_scan_that_changed_nothing_keeps_the_parts_and_a_changed_file_builds_them_ag
         usage.refresh().await;
         assert_eq!(report(&usage, "24h", &[])["records"][0]["tokens"]["output"], 10);
         assert_eq!(usage.stats().part_builds, 2);
-        // A database that is gone builds them again too.
+        // A database that is gone builds them again too. The ledger keeps its usage.
         fs::remove_file(bench.path("opencode/opencode.db")).unwrap();
         bench.move_clock(60_000);
         usage.refresh().await;
-        assert_eq!(length(&report(&usage, "24h", &[])["records"]), 1);
+        assert_eq!(length(&report(&usage, "24h", &[])["records"]), 2);
         assert_eq!(usage.stats().part_builds, 3);
     });
 }
@@ -177,7 +174,7 @@ fn two_transcript_files_with_the_same_message_key_count_it_once_with_the_larger_
         // The resumed copy ended while the reply still streamed (output 50); the original has the final count (output 120).
         bench.claude("a", &[line(BASE - HOUR, "k", 50)]);
         bench.claude("b", &[line(BASE - HOUR, "k", 120)]);
-        let usage = bench.service_without_ledger();
+        let usage = bench.service();
         usage.refresh().await;
         let expected = json!([[token_value(3, 5, 7, 120)]]);
         assert_eq!(rows(&report(&usage, "24h", &[])["records"], &["tokens"]), expected);

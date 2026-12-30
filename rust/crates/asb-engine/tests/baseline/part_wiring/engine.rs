@@ -1059,7 +1059,6 @@ fn the_read_of_the_backup_settings_starts_at_the_start_of_the_usage() {
     let runtime = builder.enable_all().max_blocking_threads(1).build().unwrap();
     let test = async {
         let world = World::of(Home::new(), TestClock::new(), Rc::default(), |home, options| {
-            options.usage_ledger_file = home.at("usage-ledger.json");
             options.usage_backup_file = home.at("usage-backup.json");
         })
         .await;

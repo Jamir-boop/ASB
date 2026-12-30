@@ -119,9 +119,8 @@ impl Inner {
             Err(_) => return Answer::error(500, FAILED),
         };
         let now_ms = self.now();
-        let (Some(rows), Some(change)) = (&self.options.rows, change_of(action, &body, now_ms)) else {
-            return Answer::error(500, FAILED);
-        };
+        let rows = &self.options.rows;
+        let Some(change) = change_of(action, &body, now_ms) else { return Answer::error(500, FAILED) };
         match change {
             Change::Mark(mark, reason, change) => {
                 if let Err(error) = rows.mark(row.clone(), mark, now_ms).await {

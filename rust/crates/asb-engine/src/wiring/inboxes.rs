@@ -181,7 +181,7 @@ impl Switchboard {
             })
             .collect();
         let (env, home, registry, platform) =
-            (options.env.clone(), options.home.clone(), options.claude_registry.clone(), options.platform);
+            (options.env.clone(), options.home.clone(), options.parts.claude_registry.clone(), options.platform);
         let providers: Vec<&str> = receivers.iter().map(|(provider, _)| *provider).collect();
         let read = scan_work(move || {
             folders.extend(providers.into_iter().map(|provider| {

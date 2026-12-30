@@ -111,10 +111,9 @@ impl Inner {
 
     /// The top-bar extension of ASB (`gnome-shell/`).
     pub(super) async fn panel(&self) -> Answer {
-        let Some(machines) = &self.options.panel_machines else { return Answer::no_route() };
         let board = async { self.snapshot.load(false).await.map_err(drop) };
         // The first error is the answer.
-        match tokio::try_join!(board, async { machines().await.map_err(drop) }) {
+        match tokio::try_join!(board, async { (self.options.panel_machines)().await.map_err(drop) }) {
             Ok((board, machines)) => Answer::json(200, &self.panel_reply(&board.borrow(), &machines)),
             Err(()) => Answer::error(500, "ASB cannot read the sessions."),
         }
@@ -122,7 +121,7 @@ impl Inner {
 
     /// The short tag of the panel reply for a `dashboard` event. It changes exactly when the reply would change.
     pub(super) async fn panel_fields(&self, board: SharedBoard) -> Option<Map<String, Value>> {
-        let machines = self.options.panel_machines.as_ref()?().await.ok()?;
+        let machines = (self.options.panel_machines)().await.ok()?;
         let hash = hash_of(&js::stringify(&self.panel_reply(&board.borrow(), &machines)));
         Some(Map::from_iter([("panel".to_owned(), hash[..16].into())]))
     }

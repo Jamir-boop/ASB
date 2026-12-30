@@ -39,7 +39,7 @@ impl Engine {
 #[test]
 fn each_action_needs_a_local_origin_its_own_body_and_a_known_row() {
     run(async {
-        let engine = setup("rows", one()).start().await;
+        let engine = setup(one()).start().await;
         let invalid = (400, INVALID.to_owned());
         for action in MARKS.into_iter().chain(["move-pin"]) {
             let path = format!("/api/threads/one/{action}");
@@ -84,7 +84,7 @@ fn each_action_needs_a_local_origin_its_own_body_and_a_known_row() {
 #[test]
 fn a_mute_and_a_drawer_end_after_an_allowed_time_and_a_discard_can_wait_for_the_next_task() {
     run(async {
-        let engine = setup("rows", one()).start().await;
+        let engine = setup(one()).start().await;
         let untimed = |name: &str, end: Value| json!(["mark", "one", name, end, NOW]);
         for (action, durations, name) in [
             ("mute", &[1_800_000, 3_600_000, 28_800_000, 86_400_000][..], "mute"),
@@ -139,7 +139,7 @@ fn a_mute_and_a_drawer_end_after_an_allowed_time_and_a_discard_can_wait_for_the_
 #[test]
 fn a_pin_moves_beside_a_known_row_and_only_an_error_for_the_user_is_shown() {
     run(async {
-        let engine = setup("rows", json!([{ "id": "a" }, { "id": "b" }])).start().await;
+        let engine = setup(json!([{ "id": "a" }, { "id": "b" }])).start().await;
         for (action, body, change, target) in [
             ("pin", "{}", "pin", Value::Null),
             ("move-pin", "{\"targetId\":\"b\",\"placement\":\"after\"}", "after", json!("b")),
@@ -182,7 +182,7 @@ fn a_pin_moves_beside_a_known_row_and_only_an_error_for_the_user_is_shown() {
 #[test]
 fn a_successful_action_sends_one_event_with_its_reason() {
     run(async {
-        let engine = setup("rows", one()).start().await;
+        let engine = setup(one()).start().await;
         engine.get("/api/dashboard").await;
         tick().await;
         let events = engine.events("").await;
@@ -214,7 +214,7 @@ fn a_successful_action_sends_one_event_with_its_reason() {
 #[test]
 fn an_open_takes_an_empty_body_or_a_target_and_one_wayland_token_and_no_other_shape() {
     run(async {
-        let engine = setup("", one()).start().await;
+        let engine = setup(one()).start().await;
         // A program can send no body at all.
         assert_eq!(engine.request("POST", OPEN, &[], None).await.status, 200);
         for body in ["", " \n", "{}"] {
@@ -272,7 +272,7 @@ fn an_open_passes_the_chosen_target_and_refuses_one_that_the_row_does_not_have()
             { "id": "live", "provider": "pi" },
             { "id": "closed", "provider": "pi", "canResume": true, "appDeepLink": "made-up://closed" },
         ]);
-        let engine = setup("", threads).start().await;
+        let engine = setup(threads).start().await;
         for via in ["cli", "rune"] {
             let answer = engine.post(OPEN, &json!({ "via": via, "activationToken": "abc" })).await;
             assert_eq!((answer.status, &answer.json()["provider"]), (200, &json!("opencode")));
@@ -293,7 +293,7 @@ fn an_open_passes_the_chosen_target_and_refuses_one_that_the_row_does_not_have()
 #[test]
 fn a_second_open_shares_the_first_one_and_the_next_read_has_a_scan_from_after_the_open() {
     run(async {
-        let engine = setup("", json!([{ "id": "one", "unread": true }])).start().await;
+        let engine = setup(json!([{ "id": "one", "unread": true }])).start().await;
         let unread = async |query: &str| {
             let answer = engine.get(&format!("/api/dashboard{query}")).await;
             answer.json()["threads"][0]["unread"].clone()
@@ -323,7 +323,7 @@ fn a_second_open_shares_the_first_one_and_the_next_read_has_a_scan_from_after_th
 fn an_open_sends_one_raise_event_for_its_window_and_not_again_in_two_seconds() {
     run(async {
         let threads = json!([{ "id": "one" }, { "id": "claude" }, { "id": "resume" }, { "id": "none" }]);
-        let engine = setup("", threads).start().await;
+        let engine = setup(threads).start().await;
         let events = engine.events("").await;
         let open = async |id: &str| engine.act(id, "open", "{}").await.status;
         assert_eq!(open("none").await, 200);

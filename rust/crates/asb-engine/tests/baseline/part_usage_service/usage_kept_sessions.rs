@@ -28,7 +28,7 @@ fn setup() -> Bench {
 }
 
 fn service(bench: &Bench) -> UsageService {
-    UsageService::new(UsageOptions { changes: bench.changes(), ..bench.options() })
+    bench.service()
 }
 
 fn sessions_file(bench: &Bench) -> String {
@@ -242,7 +242,7 @@ fn a_report_during_the_read_of_a_grown_file_has_its_old_records_with_their_sessi
         let (paused, mut pauses) = tokio::sync::mpsc::unbounded_channel();
         let (go_on, turns) = std::sync::mpsc::channel();
         *TURNS.lock().unwrap() = Some((paused, turns));
-        let options = UsageOptions { changes: bench.changes(), yield_timers: turn_yield_timers, ..bench.options() };
+        let options = UsageOptions { yield_timers: turn_yield_timers, ..bench.options() };
         let usage = UsageService::new(options);
         usage.ready().await;
         titled(&usage);

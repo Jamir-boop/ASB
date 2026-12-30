@@ -341,9 +341,9 @@ impl Switchboard {
             let (session_ids, name) = (session_ids.cloned().unwrap_or_default(), row.text(key::TITLE).into());
             Some(OnDemandSession { identity, session_ids, name })
         });
-        let has_row = match (session, &self.options().relay) {
-            (Some(session), Some(relay)) => relay.open_on_demand(session).await,
-            _ => false,
+        let has_row = match session {
+            Some(session) => self.options().parts.relay.open_on_demand(session).await,
+            None => false,
         };
         // A proxy row that already has a Send name stays live.
         if !has_row && name.is_none() {

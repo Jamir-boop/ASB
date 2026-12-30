@@ -15,7 +15,7 @@ const HOUR: i64 = 3_600_000;
 const MODEL: &str = "claude-test-5";
 /// The scan cache in the folder of the usage.
 const SCAN_CACHE: &str = ".cache/asb/usage/usage-cache.json.gz";
-const LEDGER: &str = "usage/usage-ledger.json";
+const LEDGER: &str = ".config/asb/usage/usage-ledger.json";
 
 /// One reply of a made-up model an hour ago.
 fn put_transcript(home: &Home) {
@@ -166,7 +166,6 @@ fn the_ledger_waits_for_the_working_rows_of_this_machine_and_loads_no_dashboard(
             home.sql("<home>/.codex/state_5.sqlite", &format!("{CODEX_TABLE}{row}"));
             // The rows of the real readers.
             options.load_rows = None;
-            options.usage_ledger_file = home.at(LEDGER);
             options.on_scan_done = Box::new(move || count.set(count.get() + 1));
         })
         .await;
@@ -219,8 +218,7 @@ type Change<'a> = &'a dyn Fn(&mut Vec<Value>);
 #[test]
 fn only_a_change_of_the_id_the_state_the_time_or_the_archive_of_a_local_row_makes_a_usage_request_scan() {
     run(async {
-        let (world, members, _) =
-            with_usage(&[("b", "engine-b")], |home, options| options.usage_ledger_file = home.at(LEDGER)).await;
+        let (world, members, _) = with_usage(&[("b", "engine-b")], |_, _| {}).await;
         let member = |at_ms: i64| {
             let row = json!({ "id": "codex:made-up", "externalId": "made-up", "provider": "codex", "surface": "cli", "title": "Member task",
                 "state": "idle", "updatedAtMs": at_ms });
@@ -262,11 +260,7 @@ fn only_a_change_of_the_id_the_state_the_time_or_the_archive_of_a_local_row_make
 #[test]
 fn a_backup_has_the_members_of_the_group_also_while_a_saved_member_is_offline() {
     run(async {
-        let (world, members, _) = with_usage(&[("b", "homeLP")], |home, options| {
-            options.usage_ledger_file = home.at(LEDGER);
-            options.usage_backup_file = home.at("usage/usage-backup.json");
-        })
-        .await;
+        let (world, members, _) = with_usage(&[("b", "homeLP")], |_, _| {}).await;
         let tokens = json!({ "uncached": 1, "cacheRead": 2, "cacheWrite": 3, "output": 4 });
         let record = json!({ "app": "codex", "model": "gpt-test-1", "hourMs": NOW - HOUR, "tokens": tokens });
         members.activity.replace(Some(json!({ "messages": [], "usage": [record] })));

@@ -146,16 +146,14 @@ impl Switchboard {
         let has_message_rows = (self.options().message_ready)();
         self.set_message_state(&mut board, &sources, has_message_rows).await;
         let options = self.options();
-        if let Some(group) = &options.group {
-            group.merge(&mut board);
-        }
+        options.parts.group.merge(&mut board);
         for row in board.threads.iter_mut().filter(|row| row.flag(key::REMOTE)) {
             take_member_state(row, has_message_rows);
         }
         if board.threads.iter().any(|row| row.hidden.offline_member) {
             check_at(&mut board, js::now_ms() as f64 + OFFLINE_CHECK_MS);
         }
-        let members = options.group.as_ref().and_then(|group| group.known_member_ids());
+        let members = options.parts.group.known_member_ids();
         self.tracker().observe(&mut board, members.as_ref()).await;
         board.sources_revision = Some(Some(app_sources_revision(&sources)));
         self.reconcile(&board);
@@ -352,7 +350,7 @@ impl Switchboard {
     /// `canMessage` of the rows of this machine, also for the group export without phone access: it comes from one read of the registries.
     async fn set_message_state(&self, board: &mut Board, sources: &[AppSource], has_message_rows: bool) {
         let options = self.options();
-        let members = options.group.as_ref().and_then(|group| group.known_member_ids());
+        let members = options.parts.group.known_member_ids();
         let is_checked = has_message_rows || members.is_some_and(|members| !members.is_empty());
         board.threads.iter_mut().for_each(Row::clear_message_state);
         if !is_checked {
@@ -463,11 +461,7 @@ impl Switchboard {
 
     /// The marks from the group come after the sounds: what they change plays no sound and starts none.
     async fn sync_marks(&self, board: &mut Board) {
-        let has_changed = match self.board_sync() {
-            Some(sync) => sync.scan(board).await,
-            None => false,
-        };
-        if !has_changed {
+        if !self.board_sync().scan(board).await {
             return;
         }
         let now_ms = if board.generated_at_ms == 0.0 { js::now_ms() as f64 } else { board.generated_at_ms };
@@ -478,6 +472,6 @@ impl Switchboard {
 
     /// The message relay runs.
     pub(crate) fn has_relay(&self) -> bool {
-        self.options().relay.as_ref().is_some_and(|relay| relay.is_running())
+        self.options().parts.relay.is_running()
     }
 }

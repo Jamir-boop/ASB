@@ -14,7 +14,7 @@ fn the_background_refresh_scans_after_ten_minutes_then_each_hour_frees_the_scan_
         bench.claude("a", &[claude_line(BASE - HOUR, 1, 7), claude_line(BASE - 3 * DAY, 2, 9)]);
         let usage = bench.service();
         let expected = UsageService::new(UsageOptions {
-            ledger_file: None,
+            ledger_file: bench.path("expected/usage-ledger.json"),
             cache_dir: bench.path("expected-cache"),
             ..bench.options()
         });
@@ -29,7 +29,8 @@ fn the_background_refresh_scans_after_ten_minutes_then_each_hour_frees_the_scan_
         // The ledger alone gives the same totals right away, and again after the scan reads the cache.
         load(&expected).await;
         let reference = sums(&report(&expected, "all", &[]), SELF);
-        // A report more than `refresh_ms` after the last scan starts a new one.
+        // After a change of the rows, a report more than `refresh_ms` after the last scan starts a new one.
+        bench.changes.set(1);
         bench.move_clock(10_000);
         let right = report(&usage, "all", &[]);
         assert_eq!(usage.stats().scans, 1);
@@ -212,6 +213,7 @@ fn the_scan_cache_goes_2_minutes_after_the_last_usage_request_saved_when_it_chan
         usage.refresh().await;
         bench.pass(10_000).await;
         open.send(false).unwrap();
+        bench.changes.set(1);
         hourly(&usage, "all");
         bench.pass(2 * RELEASE_AFTER_MS).await;
         assert_eq!((usage.stats().scans, usage.stats().releases), (1, 0));
@@ -247,7 +249,7 @@ fn the_background_refresh_keeps_the_usage_of_the_online_members_each_hour_and_a_
                 Box::pin(async move { replies }) as LocalFuture<_>
             })
         };
-        let usage = UsageService::new(UsageOptions { members: Some(members.clone()), ..bench.options() });
+        let usage = UsageService::new(UsageOptions { members, ..bench.options() });
         usage.start();
         bench.pass(LEDGER_FIRST_MS).await;
         assert_eq!(calls.get(), 1);
@@ -276,11 +278,6 @@ fn the_background_refresh_keeps_the_usage_of_the_online_members_each_hour_and_a_
         bench.pass(LEDGER_REFRESH_MS).await;
         assert_eq!(calls.get(), 4);
         usage.stop().await;
-        let without_ledger =
-            UsageService::new(UsageOptions { members: Some(members), ledger_file: None, ..bench.options() });
-        without_ledger.start();
-        bench.pass(3 * LEDGER_REFRESH_MS).await;
-        assert_eq!((calls.get(), without_ledger.stats().scans), (4, 0));
     });
 }
 
@@ -319,7 +316,7 @@ fn ledger_requests_use_saved_totals_while_busy() {
     for method in ["report", "localHourly"] {
         run(async {
             let bench = Bench::new();
-            let service = || UsageService::new(UsageOptions { changes: bench.changes(), ..bench.options() });
+            let service = || bench.service();
             bench.claude("a", &[claude_line(BASE - HOUR, 1, 7)]);
             let usage = service();
             usage.ready().await;
@@ -355,7 +352,7 @@ fn a_busy_new_install_scans_on_its_first_ledger_request() {
         let bench = Bench::new();
         bench.claude("a", &[claude_line(BASE - HOUR, 1, 7)]);
         bench.busy.set(true);
-        let usage = UsageService::new(UsageOptions { changes: bench.changes(), ..bench.options() });
+        let usage = bench.service();
         usage.ready().await;
         assert_eq!(report(&usage, "all", &[])["scan"]["complete"], false);
         usage.idle().await;
@@ -369,7 +366,7 @@ fn idle_ledger_requests_scan_only_for_local_changes_or_5_minutes_since_scan_star
     run(async {
         let bench = Bench::new();
         bench.claude("a", &[claude_line(BASE - HOUR, 1, 7)]);
-        let usage = UsageService::new(UsageOptions { changes: bench.changes(), ..bench.options() });
+        let usage = bench.service();
         usage.ready().await;
         report(&usage, "all", &[]);
         usage.idle().await;
@@ -387,26 +384,10 @@ fn idle_ledger_requests_scan_only_for_local_changes_or_5_minutes_since_scan_star
 }
 
 #[test]
-fn ledger_requests_without_changes_keep_the_10_second_refresh_rule() {
-    run(async {
-        let bench = Bench::new();
-        bench.busy.set(true);
-        let usage = bench.service();
-        usage.refresh().await;
-        for (ms, scans) in [(9999, 1), (1, 2), (10_000, 3)] {
-            bench.move_clock(ms);
-            report(&usage, "all", &[]);
-            usage.idle().await;
-            assert_eq!(usage.stats().scans, scans);
-        }
-    });
-}
-
-#[test]
 fn the_ledger_tick_and_export_still_scan_while_request_scans_are_gated() {
     run(async {
         let bench = Bench::new();
-        let usage = UsageService::new(UsageOptions { changes: bench.changes(), ..bench.options() });
+        let usage = bench.service();
         usage.ready().await;
         usage.refresh().await;
         usage.start();

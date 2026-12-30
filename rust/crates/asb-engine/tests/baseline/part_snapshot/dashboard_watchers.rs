@@ -2,7 +2,7 @@
 
 use asb_core::reader::FileChange;
 
-use super::world::{Engine, LoadResult, World, norm, ready, timers_of, watched};
+use super::world::{Engine, LoadResult, World, norm, ready, watched};
 use super::*;
 
 const ROOT: &str = "/w/sessions";
@@ -18,7 +18,7 @@ fn folders() -> World {
     world
 }
 
-/// A snapshot that is no service, with a list that never changes.
+/// A snapshot with a list that never changes.
 async fn engine(world: World, paths: Vec<WatchedPath>) -> Engine {
     Engine::new(world, paths, |now_ms, _| ready(Ok(board_of(&json!({}), now_ms))), |_| {}).start().await
 }
@@ -35,7 +35,7 @@ fn steady_state_dirty_loads_and_change_events_cause_no_stat_readdir_or_walk() {
             engine.load().await;
             engine.time(5_000).await;
         }
-        assert_eq!(engine.loads(), 5);
+        assert_eq!(engine.loads(), 6);
         assert_eq!((world.looks(), world.watches.borrow().len()), ([0, 0], 4));
     });
 }
@@ -44,11 +44,11 @@ fn steady_state_dirty_loads_and_change_events_cause_no_stat_readdir_or_walk() {
 fn full_coverage_with_no_failures_arms_no_retry_timer_and_10_quiet_minutes_read_and_walk_nothing() {
     run(async {
         let engine = engine(folders(), vec![root()]).await;
-        assert_eq!(timers_of(&engine.snapshot), [None; 4]);
+        assert_eq!(engine.retry(), None);
         let reads = engine.path_reads.get();
         engine.time(600_000).await;
         assert_eq!((engine.path_reads.get() - reads, engine.world.looks()), (0, [0, 0]));
-        assert_eq!(timers_of(&engine.snapshot), [None; 4]);
+        assert_eq!(engine.retry(), None);
     });
 }
 
@@ -84,8 +84,8 @@ fn the_scan_that_follows_a_directory_creation_event_has_the_new_watcher_before_i
         engine.world.rename(ROOT, "new");
         engine.load().await;
         let scans = engine.scans.borrow();
-        assert_eq!(scans.len(), 1);
-        assert!(scans[0].open.contains(&norm("/w/sessions/new")));
+        assert_eq!(scans.len(), 2);
+        assert!(scans[1].open.contains(&norm("/w/sessions/new")));
     });
 }
 
@@ -383,7 +383,6 @@ async fn service_with(
     world.make("/w/codex");
     let paths = is_covered.then(|| watched("/w/codex", "codex")).into_iter().collect();
     let options = |options: &mut SnapshotOptions| {
-        options.is_service = true;
         options.debounce_ms = 250.0;
         change(options);
     };

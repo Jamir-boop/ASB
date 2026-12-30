@@ -17,7 +17,7 @@ fn local() -> Value {
 }
 
 async fn start(threads: Value) -> Engine {
-    let engine = setup("phone relay bind group", threads).start().await;
+    let engine = setup(threads).start().await;
     engine.fakes.turn("message", true);
     engine
 }

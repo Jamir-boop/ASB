@@ -4,7 +4,7 @@ use asb_engine::sounds::Sound;
 
 use super::*;
 
-const CLIENT_A: &str = "123e4567-e89b-12d3-a456-426614174000";
+pub const CLIENT_A: &str = "123e4567-e89b-12d3-a456-426614174000";
 const CLIENT_B: &str = "223e4567-e89b-12d3-a456-426614174000";
 
 fn row(id: &str, state: &str) -> Value {
@@ -35,9 +35,7 @@ impl SoundWorld {
         let events = world.client.stream("/api/events").await;
         assert_eq!(world.row("a").await["state"], "working");
         for client in clients {
-            let report = json!({ "clientId": client, "sourcesRevision": null, "profilesRevision": null,
-                "profilesVisible": false, "dirty": false });
-            assert_eq!(world.post("/api/agent/ui", &report).await.0, 200);
+            world.show_window(client).await;
             world.clock.add(1);
         }
         assert!(played.borrow().is_empty());
@@ -71,25 +69,12 @@ impl SoundWorld {
     }
 }
 
-fn service_on(platform: Platform) -> impl FnOnce(&Home, &mut SwitchboardOptions) {
-    move |_, options| {
-        options.is_service = true;
-        options.platform = platform;
-    }
+fn on_windows(_: &Home, options: &mut SwitchboardOptions) {
+    options.platform = Platform::Windows;
 }
 
 fn event(file: &str, client: &str) -> String {
     format!(r#"{{"file":"{file}","clientId":"{client}"}}"#)
-}
-
-/// 409
-#[test]
-fn the_switchboard_server_plays_the_injected_player_once_after_a_working_to_idle_completion() {
-    run(async {
-        let sounds = SoundWorld::new(&[], |_, _| {}).await;
-        sounds.done().await;
-        assert_eq!(sounds.end().await, (vec![], vec![Sound::Done]));
-    });
 }
 
 /// 432
@@ -104,7 +89,7 @@ fn the_engine_obeys_the_sounds_switch_of_layout_json() {
             (Some(r#"{"version":1,"columnWidth":240}"#), vec![Sound::Done]),
             (Some(r#"{"version":1,"columnWidth":240,"sounds":"off"}"#), vec![Sound::Done]),
         ] {
-            let sounds = SoundWorld::new(&[], |home, options| {
+            let sounds = SoundWorld::new(&[CLIENT_A], |home, options| {
                 options.layout_file = home.at("layout.json");
                 if let Some(text) = text {
                     home.put("<home>/layout.json", text, NOW, 0o600);
@@ -122,7 +107,7 @@ fn the_engine_obeys_the_sounds_switch_of_layout_json() {
 fn the_engine_plays_a_completion_sound_only_with_a_reporting_window() {
     run(async {
         for (clients, wanted) in [(&[][..], vec![]), (&[CLIENT_A][..], vec![Sound::Done])] {
-            let sounds = SoundWorld::new(clients, service_on(Platform::Linux)).await;
+            let sounds = SoundWorld::new(clients, |_, _| {}).await;
             sounds.done().await;
             assert_eq!(sounds.end().await, (vec![], wanted), "{clients:?}");
         }
@@ -134,7 +119,7 @@ fn the_engine_plays_a_completion_sound_only_with_a_reporting_window() {
 fn the_windows_engine_sends_its_sound_to_the_board_that_reported_last_and_does_not_play_it() {
     run(async {
         for clients in [&[CLIENT_A][..], &[CLIENT_A, CLIENT_B]] {
-            let sounds = SoundWorld::new(clients, service_on(Platform::Windows)).await;
+            let sounds = SoundWorld::new(clients, on_windows).await;
             sounds.done().await;
             let last = clients.last().unwrap();
             assert_eq!(sounds.end().await, (vec![event("opencode_staplebops_01.wav", last)], vec![]));
@@ -146,7 +131,7 @@ fn the_windows_engine_sends_its_sound_to_the_board_that_reported_last_and_does_n
 #[test]
 fn the_windows_engine_sends_the_question_approval_and_failed_files_in_priority_order() {
     run(async {
-        let sounds = SoundWorld::new(&[CLIENT_A], service_on(Platform::Windows)).await;
+        let sounds = SoundWorld::new(&[CLIENT_A], on_windows).await;
         let live = row("w", "working");
         let question = with(row("a", "waiting"), &json!({ "questionPending": true }));
         let failed = |id, after| with(row(id, "idle"), &json!({ "failedAtMs": NOW + after }));
@@ -170,19 +155,9 @@ fn the_windows_engine_sends_the_question_approval_and_failed_files_in_priority_o
 #[test]
 fn the_windows_engine_sends_no_sound_without_a_reporting_board() {
     run(async {
-        let sounds = SoundWorld::new(&[], service_on(Platform::Windows)).await;
+        let sounds = SoundWorld::new(&[], on_windows).await;
         sounds.done().await;
         assert!(!sounds.world.board.server().play_board_sound("opencode_staplebops_01.wav"));
         assert_eq!(sounds.end().await, (vec![], vec![]));
-    });
-}
-
-/// 729
-#[test]
-fn windows_without_service_mode_keeps_the_injected_player() {
-    run(async {
-        let sounds = SoundWorld::new(&[], |_, options| options.platform = Platform::Windows).await;
-        sounds.done().await;
-        assert_eq!(sounds.end().await, (vec![], vec![Sound::Done]));
     });
 }

@@ -26,12 +26,11 @@ use crate::usage::{Clock, LocalFuture, Shared};
 use crate::watchers::{FileWatch, FolderChange, ReadWatchPaths, Timeout, Watchers};
 
 const DEFAULT_DEBOUNCE_MS: f64 = 500.0;
-/// Service mode without full watch coverage: the age of the last full scan that starts the next one. Also the time between two checks of the active
+/// Without full watch coverage: the age of the last full scan that starts the next one. Also the time between two checks of the active
 /// sources.
 pub const SERVICE_SAFETY_SCAN_MS: f64 = 30_000.0;
 /// The safety scan with full watch coverage, also while a local row works.
 const SERVICE_REST_SCAN_MS: f64 = 300_000.0;
-const DESKTOP_SCAN_MS: f64 = 5_000.0;
 const BUSY_MS: f64 = 2_000.0;
 const IDLE_MS: f64 = 5_000.0;
 const RETRY_MS: f64 = 5_000.0;
@@ -71,10 +70,8 @@ pub struct SnapshotOptions {
     pub platform: Platform,
     pub debounce_ms: f64,
     pub now: Clock,
-    /// The engine scans also when nobody reads.
-    pub is_service: bool,
     pub event_fields: Option<EventFields>,
-    /// `last-list.json`; empty for none. Only a service has one.
+    /// `last-list.json`; empty for none.
     pub saved_list_file: String,
     /// Empty while the engine has none.
     pub machine_id: Rc<dyn Fn() -> String>,
@@ -95,7 +92,6 @@ impl SnapshotOptions {
                 DEFAULT_DEBOUNCE_MS,
             ),
             now,
-            is_service: false,
             event_fields: None,
             saved_list_file: String::new(),
             machine_id: Rc::new(String::new),
@@ -260,10 +256,13 @@ async fn result_of(
 
 impl Snapshot {
     pub fn new(options: SnapshotOptions) -> Self {
-        let SnapshotOptions { platform, is_service, .. } = options;
-        let file = if is_service { options.saved_list_file.clone() } else { String::new() };
-        let (machine_id, sources_revision) = (options.machine_id.clone(), options.sources_revision.clone());
-        let saved_list = SavedList::new(file, machine_id, sources_revision, options.now.clone());
+        let platform = options.platform;
+        let saved_list = SavedList::new(
+            options.saved_list_file.clone(),
+            options.machine_id.clone(),
+            options.sources_revision.clone(),
+            options.now.clone(),
+        );
         let state = State {
             scan: None,
             forced_scan: None,
@@ -301,13 +300,11 @@ impl Snapshot {
         }))
     }
 
-    /// The server listens: reads the saved list, and starts the scans of a service and the watches.
+    /// The server listens: reads the saved list, and starts the scans and the watches.
     pub fn start(&self) {
         let inner = &self.0;
         inner.saved_list.start();
-        if inner.options.is_service {
-            inner.poll();
-        }
+        inner.poll();
         if inner.options.watch_paths.is_some() {
             inner.watchers.retry();
         }
@@ -402,7 +399,7 @@ impl Snapshot {
             .header("connection", "keep-alive");
         drop(response.send(reply.stream(body)));
         sender.write("\n");
-        let mut data = json!({ "reason": "connected", "listEvents": self.0.options.is_service });
+        let mut data = json!({ "reason": "connected", "listEvents": true });
         data.as_object_mut().into_iter().for_each(|data| data.extend(connected.clone()));
         sender.write(event_text("connected", &data));
         let id = {
@@ -435,7 +432,7 @@ impl Snapshot {
 /// What a snapshot waits for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Activity {
-    /// The time until each timer runs: the follow-up scan, the retry of the watches, the scan of the service, and the check of the active sources.
+    /// The time until each timer runs: the follow-up scan, the retry of the watches, the next scan, and the check of the active sources.
     pub timers: [Option<Duration>; 4],
     /// The open event streams.
     pub clients: usize,
@@ -456,11 +453,7 @@ impl Inner {
 
     /// The last scan decides between rest and work, so a change takes effect at the next scan.
     fn full_scan_interval_ms(&self) -> f64 {
-        match (self.options.is_service, self.watchers.has_coverage()) {
-            (false, _) => DESKTOP_SCAN_MS,
-            (true, true) => SERVICE_REST_SCAN_MS,
-            (true, false) => SERVICE_SAFETY_SCAN_MS,
-        }
+        if self.watchers.has_coverage() { SERVICE_REST_SCAN_MS } else { SERVICE_SAFETY_SCAN_MS }
     }
 
     fn is_full_scan_due(&self, state: &State) -> bool {
@@ -716,13 +709,10 @@ impl Inner {
                 (state.cache, state.list) = (None, None);
             }
         }
-        let is_service = self.options.is_service;
-        // A service sends a soft dirty change after its follow-up scan, only when the list changed.
-        if !is_service || hard || !dirty {
+        if hard || !dirty {
             self.announce(reason);
-        }
-        // No file event follows a peer change: the service gets the follow-up scan of a source event, also with no reader.
-        if is_service && dirty && !hard && !self.state.borrow().is_closed {
+        } else if !self.state.borrow().is_closed {
+            // The follow-up scan sends this change, only when the list changed. No file event follows a peer change.
             self.schedule_invalidation(reason);
         }
     }
@@ -761,8 +751,7 @@ impl Inner {
             }
             // One shared follow-up scan covers the burst before clients read the snapshot.
             // The scan sends the event itself, only when the list changed. A read that already scanned leaves no dirty mark.
-            let has_reader = !state.clients.is_empty() || self.options.is_service;
-            (state.cache.is_some() && state.is_dirty && has_reader, state.cache.is_none() || state.is_dirty)
+            (state.cache.is_some() && state.is_dirty, state.cache.is_none())
         };
         if has_scan_to_make {
             let (board, inner) = (self.load(false).map_err(Shared::wait), self.clone());
@@ -802,8 +791,7 @@ impl Inner {
             let is_on = |key| row.fields.get(key).is_some_and(js::truthy);
             !is_on(key::REMOTE) && !is_on(key::ARCHIVED) && matches!(row.text(key::STATE), "working" | "waiting")
         };
-        let has_active_row =
-            self.options.is_service && board.is_some_and(|board| board.borrow().threads.iter().any(is_active));
+        let has_active_row = board.is_some_and(|board| board.borrow().threads.iter().any(is_active));
         let mut state = self.state.borrow_mut();
         if !has_active_row {
             state.status_timer = None;
@@ -868,7 +856,7 @@ impl Inner {
         state.service_timer = Some(self.timer(delay_ms, Self::poll));
     }
 
-    /// The scans of a service with no reader.
+    /// The scans with no reader.
     fn poll(self: &Rc<Self>) {
         {
             let mut state = self.state.borrow_mut();

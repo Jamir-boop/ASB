@@ -12,25 +12,6 @@ use super::*;
 const SAVE_ERROR: &str = "ASB could not save the usage ledger. Keep the export file and try again.";
 
 #[test]
-fn without_a_ledger_file_nothing_changes_a_deleted_transcript_drops_out_and_no_config_file_appears() {
-    run(async {
-        let bench = Bench::new();
-        bench.claude("a", &[claude_line(BASE - HOUR, 1, 7)]);
-        let usage = bench.service_without_ledger();
-        usage.start();
-        load(&usage).await;
-        assert_eq!(length(&report(&usage, "30d", &[])["records"]), 1);
-        bench.remove_claude("a");
-        usage.refresh().await;
-        assert_eq!(report(&usage, "30d", &[])["records"], json!([]));
-        assert_eq!(hourly(&usage, "all")["usage"], json!([]));
-        usage.stop().await;
-        usage.flush().await;
-        assert!(!fs::exists(bench.path("config")).unwrap());
-    });
-}
-
-#[test]
 fn a_91d_report_merges_the_machines_of_90d_with_one_more_first_day_and_lists_the_members_whose_first_day_may_miss_usage()
  {
     run(async {
@@ -184,14 +165,9 @@ fn a_transcript_that_falls_out_of_the_newest_file_limit_still_counts() {
         let old = bench.path("claude/projects/project/old.jsonl");
         asb_core::safe_file::set_file_time(old, BASE - 2 * DAY).unwrap();
         let usage = UsageService::new(UsageOptions { max_cache_files: 1, ..bench.options() });
-        let cache_dir = bench.path("plain-cache");
-        let plain =
-            UsageService::new(UsageOptions { max_cache_files: 1, ledger_file: None, cache_dir, ..bench.options() });
         load(&usage).await;
-        load(&plain).await;
         bench.claude("new", &[claude_line(BASE - HOUR, 2, 6)]);
         usage.refresh().await;
-        plain.refresh().await;
         let hours = rows(&hourly(&usage, "all")["usage"], &["hourMs", "tokens"]);
         let expected = json!([
             [hour_of(BASE - 2 * DAY), token_value(10, 1000, 50, 5)],
@@ -199,7 +175,6 @@ fn a_transcript_that_falls_out_of_the_newest_file_limit_still_counts() {
         ]);
         assert_eq!(hours, expected);
         assert_eq!(output_sum(&report(&usage, "30d", &[])["records"]), 11);
-        assert_eq!(output_sum(&hourly(&plain, "all")["usage"]), 6);
     });
 }
 
@@ -485,7 +460,7 @@ fn export_lists_this_machine_the_members_then_the_imported_only_machines_once_ea
         let anonymous = UsageService::new(UsageOptions {
             machine: Rc::new(Machine::default),
             cache_dir: bench.path("anonymous-cache"),
-            ledger_file: Some(bench.path("anonymous/usage-ledger.json")),
+            ledger_file: bench.path("anonymous/usage-ledger.json"),
             ..bench.options()
         });
         let refused = anonymous.export_all(&[]).await;

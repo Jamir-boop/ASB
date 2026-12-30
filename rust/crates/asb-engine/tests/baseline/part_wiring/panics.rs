@@ -69,6 +69,8 @@ fn a_panic_in_a_scan_an_open_a_resume_or_a_wake_ends_only_that_work() {
         rows.iter_mut().for_each(|row| row["cwd"] = home.at("work").into());
         let (clock, made_up_rows) = (TestClock::new(), Rc::new(RefCell::new(rows)));
         let load_rows = world::made_up(&made_up_rows, &clock);
+        // The first scan of the engine finds this one.
+        plant("search");
         let world = World::of(home, clock.clone(), made_up_rows, |home, options| {
             options.load_rows = Some(load_rows);
             let here = panic_at.clone();
@@ -92,13 +94,13 @@ fn a_panic_in_a_scan_an_open_a_resume_or_a_wake_ends_only_that_work() {
                     here("wake");
                     start_cat(claude)
                 }),
-                ..wake_options(home, &clock, &logs, options.claude_registry.clone())
+                ..wake_options(home, &clock, &logs, options.parts.claude_registry.clone())
             });
         })
         .await;
 
-        plant("search");
-        assert_eq!(find(&world.scan().await, CLI).get("canResume"), None);
+        let first = world.client.get("/api/dashboard").await.json();
+        assert_eq!(find(first["threads"].as_array().unwrap(), CLI).get("canResume"), None);
         assert_eq!(find(&world.scan().await, CLI)["canResume"], true);
 
         // An open in an app: the reply has the words of 1.26.0, and the next open works.

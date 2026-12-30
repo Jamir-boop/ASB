@@ -93,18 +93,6 @@ fn a_failed_save_of_the_tier_start_logs_once_and_keeps_the_value_for_the_run() {
 }
 
 #[test]
-fn without_a_ledger_file_the_tiers_start_at_0_and_no_tier_file_is_written() {
-    run(async {
-        let bench = Bench::new();
-        bench.claude("a", &[long_line(BASE - HOUR, "1")]);
-        let usage = bench.service_without_ledger();
-        usage.refresh().await;
-        assert_eq!(models(&usage), json!([["claude-test-5[200k+]"]]));
-        assert!(!fs::exists(bench.path("config")).unwrap());
-    });
-}
-
-#[test]
 fn no_double_count_an_untagged_ledger_hour_before_the_tier_start_and_the_live_scan_of_the_same_transcript_count_once() {
     run(async {
         let bench = Bench::new();

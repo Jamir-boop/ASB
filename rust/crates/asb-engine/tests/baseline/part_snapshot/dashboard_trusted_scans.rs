@@ -53,13 +53,12 @@ fn prompt(at_ms: i64) -> Value {
 struct Setup {
     codex: usize,
     claude: usize,
-    is_service: bool,
     is_covered: bool,
     /// The first time after the start at which a row can change with no file change.
     status_after_ms: i64,
 }
 
-const SERVICE: Setup = Setup { codex: 3, claude: 3, is_service: true, is_covered: true, status_after_ms: i64::MAX };
+const COVERED: Setup = Setup { codex: 3, claude: 3, is_covered: true, status_after_ms: i64::MAX };
 
 /// Sessions of Codex and of Claude that have ended, and the engine that shows them.
 struct Sessions {
@@ -159,7 +158,6 @@ impl Sessions {
             })
         };
         let engine = Engine::new(world, paths, load, |options| {
-            options.is_service = setup.is_service;
             options.source_changed = Box::new(move |source, change| invalidated.readers.invalidate(source, change));
         });
         let sessions = Self { folder, engine: engine.start().await, has_fault };
@@ -241,7 +239,7 @@ fn metadata(home: &str, number: usize) -> String {
 #[test]
 fn trusted_no_file_scans_miss_an_unreported_edit_only_until_the_service_full_scan_deadline() {
     run(async {
-        let sessions = Sessions::new(SERVICE).await;
+        let sessions = Sessions::new(COVERED).await;
         sessions.wait(3_000);
         sessions.scan().await;
         assert_eq!(sessions.last_full(), [false, false]);
@@ -258,7 +256,7 @@ fn trusted_no_file_scans_miss_an_unreported_edit_only_until_the_service_full_sca
             (["working", "working"].map(str::to_owned), [true, true])
         );
 
-        let expiring = Sessions::new(Setup { status_after_ms: 299_000, ..SERVICE }).await;
+        let expiring = Sessions::new(Setup { status_after_ms: 299_000, ..COVERED }).await;
         let scans = expiring.engine.loads();
         expiring.time(299_000).await;
         assert_eq!((expiring.engine.loads(), expiring.last_full()), (scans + 1, [false, false]));
@@ -272,7 +270,7 @@ fn trusted_no_file_scans_miss_an_unreported_edit_only_until_the_service_full_sca
 #[test]
 fn a_lost_append_of_an_active_rollout_is_found_by_the_30_s_source_check_without_a_full_scan() {
     run(async {
-        let sessions = Sessions::new(SERVICE).await;
+        let sessions = Sessions::new(COVERED).await;
         sessions.wait(3_000);
         sessions.codex_edit(0, "task_started");
         sessions.emit(&sessions.rollout(0));
@@ -289,7 +287,7 @@ fn a_lost_append_of_an_active_rollout_is_found_by_the_30_s_source_check_without_
 #[test]
 fn a_waiting_rollout_with_a_lost_append_is_checked_without_a_working_row() {
     run(async {
-        let sessions = Sessions::new(SERVICE).await;
+        let sessions = Sessions::new(COVERED).await;
         sessions.wait(3_000);
         sessions.codex_edit(0, "task_started");
         let question = json!({ "type": "function_call", "name": "request_user_input", "call_id": "question",
@@ -321,7 +319,7 @@ fn an_ended_registry_process_with_no_file_event_makes_its_cli_card_leave_working
             fs::write(transcript(home, 0), format!("{}\n", prompt(NOW - 60_000))).unwrap();
             append(&format!("{home}/{record_name}"), &record);
         };
-        let sessions = Sessions::with(Setup { codex: 0, claude: 1, ..SERVICE }, change).await;
+        let sessions = Sessions::with(Setup { codex: 0, claude: 1, ..COVERED }, change).await;
         assert_eq!(sessions.state(&uuid(0)), "working");
         child.kill().unwrap();
         child.wait().unwrap();
@@ -335,7 +333,7 @@ fn an_ended_registry_process_with_no_file_event_makes_its_cli_card_leave_working
 #[test]
 fn unknown_hints_coverage_loss_hard_invalidation_force_and_desktop_deadlines_give_full_scans() {
     run(async {
-        let sessions = Sessions::new(SERVICE).await;
+        let sessions = Sessions::new(COVERED).await;
         let folder = at(sessions.home(), "codex/sessions");
         sessions.wait(3_000);
         sessions.scan().await;
@@ -354,25 +352,17 @@ fn unknown_hints_coverage_loss_hard_invalidation_force_and_desktop_deadlines_giv
         sessions.engine.load().await;
         assert_eq!(sessions.last_full(), [true, true]);
 
-        let uncovered = Sessions::new(Setup { is_covered: false, ..SERVICE }).await;
+        let uncovered = Sessions::new(Setup { is_covered: false, ..COVERED }).await;
         uncovered.wait(3_000);
         uncovered.scan().await;
         assert_eq!(uncovered.last_full(), [true, true]);
-
-        let desktop = Sessions::new(Setup { is_service: false, ..SERVICE }).await;
-        desktop.wait(3_000);
-        desktop.scan().await;
-        assert_eq!(desktop.last_full(), [false, false]);
-        desktop.wait(2_000);
-        desktop.engine.load().await;
-        assert_eq!(desktop.last_full(), [true, true]);
     });
 }
 
 #[test]
 fn a_failed_due_full_scan_makes_the_service_poll_wait_for_the_retry_window_then_scan_in_full() {
     run(async {
-        let sessions = Sessions::new(SERVICE).await;
+        let sessions = Sessions::new(COVERED).await;
         sessions.time(299_000).await;
         // The wall clock is 1 s before the timer of the poll.
         sessions.wait(1_000);
@@ -392,7 +382,7 @@ fn a_failed_due_full_scan_makes_the_service_poll_wait_for_the_retry_window_then_
 #[test]
 fn events_each_second_cannot_move_the_full_scan_deadline_and_rename_hints_read_new_rollouts() {
     run(async {
-        let sessions = Sessions::new(SERVICE).await;
+        let sessions = Sessions::new(COVERED).await;
         let first_scans = sessions.engine.loads();
         for second in 1..=40 {
             sessions.wait(1_000);

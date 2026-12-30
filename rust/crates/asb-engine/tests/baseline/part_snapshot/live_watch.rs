@@ -83,7 +83,6 @@ fn real_watches_follow_a_new_directory_a_file_written_into_it_at_once_and_a_repl
             let paths = vec![watched.clone()];
             Box::pin(async { Ok(paths) })
         }));
-        options.is_service = true;
         options.debounce_ms = 1.0;
         options.platform = Platform::CURRENT;
         let hints = Events::default();
@@ -92,7 +91,8 @@ fn real_watches_follow_a_new_directory_a_file_written_into_it_at_once_and_a_repl
         options.source_changed = Box::new(move |_, change| log.borrow_mut().push(change.file_path.clone()));
         let snapshot = Snapshot::new(options);
         snapshot.start();
-        until("first scan", || snapshot.cached().is_some() && snapshot.activity().timers[1].is_none()).await;
+        // Until all folders have a watch, the engine scans each 5 s.
+        until("full watch coverage", || snapshot.activity().timers[2].is_some_and(|left| left.as_secs() > 5)).await;
         let saw = async |parts: &[&str]| {
             let file = path::join(&[&[&*root], parts].concat());
             until(&file, || hints.borrow().contains(&file)).await;

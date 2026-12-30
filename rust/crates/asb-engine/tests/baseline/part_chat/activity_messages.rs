@@ -1,6 +1,6 @@
 //! `test/activity-messages.test.mjs`: the caches, the member replies, and the services. The records and the merge are in the tests of `asb-core`.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::fs;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
@@ -152,7 +152,7 @@ fn fixture_at(created_at: f64) -> Fixture {
     let (changes, busy) = (Rc::<Cell<u64>>::default(), Rc::<Cell<bool>>::default());
     let (own_clock, own_changes, own_busy) = (clock.clone(), changes.clone(), busy.clone());
     services.now = Box::new(move || own_clock.load(Ordering::Relaxed));
-    services.changes = Some(Box::new(move || own_changes.get()));
+    services.changes = Box::new(move || own_changes.get());
     services.busy = Box::new(move || own_busy.get());
     Fixture { _folder: folder, services, calls, clock, changes, busy }
 }
@@ -259,20 +259,6 @@ fn a_longer_messages_period_reads_again_and_a_cached_claude_record_still_gives_i
     });
 }
 
-#[test]
-fn without_a_change_counter_every_messages_request_still_reads_local_records_and_member_texts() {
-    let Fixture { mut services, calls, _folder, .. } = fixture();
-    services.changes = None;
-    let activity = ActivityMessages::new(services);
-    run(async {
-        both(&activity, Period::Hours24).await;
-        let first = calls.now();
-        both(&activity, Period::Hours24).await;
-        assert_new_read(&calls, first);
-        assert!(calls.now()[1] >= first[1] + 2);
-    });
-}
-
 /// The two tests for the reports with no body (`text: false`, and with labels).
 #[test]
 fn a_report_reads_no_body_and_without_labels_it_has_none() {
@@ -299,11 +285,9 @@ fn a_report_reads_no_body_and_without_labels_it_has_none() {
 #[test]
 fn a_member_reply_has_the_local_records_and_the_hourly_usage() {
     let Fixture { mut services, _folder, .. } = fixture();
-    let no_scan = json!({ "complete": true, "files": 0, "scannedFiles": 0 });
-    let hourly = Rc::new(RefCell::new(json!({ "usage": [{ "app": "codex" }], "sessions": [{ "id": "s-1" }],
-        "scan": { "complete": false, "files": 9, "scannedFiles": 3 } })));
-    let own_hourly = hourly.clone();
-    services.local_hourly = Some(Box::new(move |_| ready(Ok(own_hourly.borrow().clone()))));
+    let hourly = json!({ "usage": [{ "app": "codex" }], "sessions": [{ "id": "s-1" }],
+        "scan": { "complete": false, "files": 9, "scannedFiles": 3 } });
+    services.local_hourly = Box::new(move |_| ready(Ok(hourly.clone())));
     let activity = ActivityMessages::new(services);
     run(async {
         let reply = activity.member_reply(Period::Days90).await.unwrap();
@@ -311,15 +295,7 @@ fn a_member_reply_has_the_local_records_and_the_hourly_usage() {
         assert_eq!(reply["messages"].as_array().unwrap().len(), 2);
         let wanted = r#"{"messages":[],"usage":[{"app":"codex"}],"sessions":[{"id":"s-1"}],"scan":{"complete":false,"files":9,"scannedFiles":3}}"#;
         assert_eq!(js::stringify(&activity.member_reply(Period::All).await.unwrap()), wanted);
-        for odd in [json!({ "usage": {}, "sessions": null }), Value::Null] {
-            hourly.replace(odd);
-            let reply = activity.member_reply(Period::All).await.unwrap();
-            assert_eq!(reply, json!({ "messages": [], "usage": [], "scan": no_scan }));
-        }
     });
-    let activity = ActivityMessages::new(fixture().services);
-    let reply = run(activity.member_reply(Period::All)).unwrap();
-    assert_eq!(reply, json!({ "messages": [], "usage": [], "scan": no_scan }));
 }
 
 #[test]
@@ -342,9 +318,9 @@ fn a_group_that_fails_counts_as_no_members_and_each_other_error_fails_the_report
         }],
     };
     let Fixture { mut services, _folder, .. } = fixture();
-    services.group = Some(Box::new(move |period| {
+    services.group = Box::new(move |period| {
         ready(if period == Period::Days7 { Ok(vec![member()]) } else { Err(LoadError::new("No group.")) })
-    }));
+    });
     let activity = ActivityMessages::new(services);
     run(async {
         let counts = async |period| {

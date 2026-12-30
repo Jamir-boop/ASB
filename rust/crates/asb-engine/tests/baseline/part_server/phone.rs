@@ -31,7 +31,7 @@ fn body_for(path: &str) -> Value {
 #[test]
 fn the_phone_routes_give_the_replies_of_the_gateway() {
     run(async {
-        let engine = setup("phone hooks", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let status = engine.get("/api/phone").await;
         assert_eq!((status.status, status.header("cache-control")), (200, Some("no-store")));
         let hook = json!([{ "dir": "/made-up", "state": "installed" }]);
@@ -53,10 +53,8 @@ fn the_phone_routes_give_the_replies_of_the_gateway() {
         ];
         assert_eq!(engine.calls(), wanted);
         let service = engine.get("/api/service").await;
-        assert_eq!(service.json(), json!({ "service": false, "pid": std::process::id() }));
+        assert_eq!(service.json(), json!({ "service": true, "pid": std::process::id() }));
         assert_eq!(engine.loads(), 0);
-        let service = Setup { is_service: true, ..setup("phone", json!([])) }.start().await;
-        assert_eq!(service.get("/api/service").await.json()["service"], true);
     });
 }
 
@@ -64,7 +62,7 @@ fn the_phone_routes_give_the_replies_of_the_gateway() {
 #[test]
 fn the_phone_files_are_counted_and_deleted_all_at_once() {
     run(async {
-        let engine = setup("phone", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         assert_eq!(engine.get("/api/phone/files").await.json(), json!({ "count": 0, "bytes": 0 }));
         let folder = at(&engine.folder, &format!("phone-files/{}", "a".repeat(32)));
         std::fs::create_dir_all(&folder).unwrap();
@@ -77,23 +75,10 @@ fn the_phone_files_are_counted_and_deleted_all_at_once() {
 }
 
 #[test]
-fn no_phone_route_exists_without_a_gateway() {
-    run(async {
-        let engine = Setup { is_service: true, ..setup("", json!([])) }.start().await;
-        for path in GETS {
-            assert_eq!(engine.get(path).await.status, 404, "{path}");
-        }
-        for path in POSTS {
-            assert_eq!(engine.post(path, &body_for(path)).await.status, 404, "{path}");
-        }
-    });
-}
-
-#[test]
 fn the_phone_routes_need_the_window_token_when_the_engine_has_one() {
     run(async {
         for token in [TOKEN, ""] {
-            let engine = Setup { token, ..setup("phone", json!([])) }.start().await;
+            let engine = Setup { token, ..setup(json!([])) }.start().await;
             let routes = GETS.map(|path| ("GET", path)).into_iter().chain(POSTS.map(|path| ("POST", path)));
             for (method, path) in routes {
                 let body = js::stringify(&body_for(path));
@@ -117,7 +102,7 @@ fn the_phone_routes_need_the_window_token_when_the_engine_has_one() {
 #[test]
 fn the_phone_routes_check_the_host_the_origin_the_fetch_site_and_the_method_first() {
     run(async {
-        let engine = setup("phone", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let base = engine.base();
         let bad = [
             ("host", "example.invalid"),
@@ -154,7 +139,7 @@ fn the_phone_routes_check_the_host_the_origin_the_fetch_site_and_the_method_firs
 #[test]
 fn a_phone_action_needs_exactly_its_own_body() {
     run(async {
-        let engine = setup("phone", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let invalid = (400, "Invalid phone action.".to_owned());
         for path in POSTS {
             for body in ["{", "null", "[]", "false", "\"text\"", "{\"extra\":true}", "{\"enabled\":true}"] {
@@ -184,7 +169,7 @@ fn a_phone_action_needs_exactly_its_own_body() {
 #[test]
 fn the_phone_settings_check_the_switches_the_addresses_and_the_port() {
     run(async {
-        let engine = setup("phone", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         for change in [
             json!({ "enabled": 1 }),
             json!({ "enabled": null }),
@@ -231,7 +216,7 @@ fn the_phone_settings_check_the_switches_the_addresses_and_the_port() {
 #[test]
 fn an_error_for_the_user_keeps_its_text_and_another_one_is_hidden() {
     run(async {
-        let engine = setup("phone", json!([])).start().await;
+        let engine = setup(json!([])).start().await;
         let actions = [
             ("phoneStatus", "GET", "/api/phone"),
             ("phoneSettings", "POST", SETTINGS),

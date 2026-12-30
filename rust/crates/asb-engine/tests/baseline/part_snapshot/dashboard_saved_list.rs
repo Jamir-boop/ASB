@@ -110,7 +110,7 @@ impl Folder {
     }
 
     /// An engine whose scans end when `gate` is open.
-    fn engine_with(&self, is_service: bool, list: &Rc<RefCell<Value>>, gate: &Gate) -> Snapshot {
+    fn engine_with(&self, list: &Rc<RefCell<Value>>, gate: &Gate) -> Snapshot {
         let (clock, list, gate) = (self.clock.clone(), list.clone(), gate.clone());
         let load = move |_| -> LocalFuture<Result<Board, LoadError>> {
             let (clock, list, gate) = (clock.clone(), list.clone(), gate.clone());
@@ -122,7 +122,6 @@ impl Folder {
         };
         let mut options =
             SnapshotOptions::new(&Env::new(), Rc::new(World::default()), self.clock.clock(), Rc::new(load));
-        options.is_service = is_service;
         options.saved_list_file = self.file.clone();
         options.machine_id = Rc::new(|| MACHINE.to_owned());
         options.sources_revision = Rc::new(|| Box::pin(async { Ok(Some(revision())) }));
@@ -132,12 +131,12 @@ impl Folder {
     }
 
     fn engine(&self, list: Value) -> Snapshot {
-        self.engine_with(true, &Rc::new(RefCell::new(list)), &open_gate())
+        self.engine_with(&Rc::new(RefCell::new(list)), &open_gate())
     }
 
     /// The list of the file for a new engine whose first scan does not end.
     async fn stale(&self) -> Option<Value> {
-        let engine = self.engine_with(true, &Rc::new(RefCell::new(fresh())), &closed_gate());
+        let engine = self.engine_with(&Rc::new(RefCell::new(fresh())), &closed_gate());
         let stale = engine.stale_list().await;
         engine.close();
         stale.map(|stale| js::parse(&stale.text).unwrap())
@@ -180,7 +179,7 @@ fn the_saved_row_list_keeps_the_model_and_effort_of_a_row_and_no_message_text() 
 fn the_saved_list_has_no_question_text_of_a_row() {
     run(async {
         let folder = Folder::new();
-        let engine = folder.engine_with(true, &Rc::new(RefCell::new(list())), &open_gate());
+        let engine = folder.engine_with(&Rc::new(RefCell::new(list())), &open_gate());
         let board = engine.load(true).await.unwrap();
         // Before the write, which is a later task.
         board.borrow_mut().threads[0].hidden.question_text = Some("MARKERQUESTION".to_owned());
@@ -255,7 +254,7 @@ fn a_second_scan_with_the_same_list_writes_nothing_and_at_most_one_write_runs_in
     run(async {
         let folder = Folder::new();
         let shown = Rc::new(RefCell::new(list()));
-        let engine = folder.engine_with(true, &shown, &open_gate());
+        let engine = folder.engine_with(&shown, &open_gate());
         let saved_after = async |wait_ms: i64| {
             folder.clock.add(wait_ms);
             engine.load(true).await.unwrap();
@@ -273,22 +272,6 @@ fn a_second_scan_with_the_same_list_writes_nothing_and_at_most_one_write_runs_in
     });
 }
 
-/// `npm start and a test without the option write nothing and read nothing`
-#[test]
-fn an_engine_that_is_no_service_writes_nothing_and_reads_nothing() {
-    run(async {
-        let mut old = record();
-        old["savedAtMs"] = (NOW - 60_000).into();
-        let folder = Folder::with_file(&old);
-        let engine = folder.engine_with(false, &Rc::new(RefCell::new(list())), &open_gate());
-        assert_eq!(engine.stale_list().await, None);
-        engine.load(true).await.unwrap();
-        settle_files().await;
-        assert_eq!(engine.stale_list().await, None);
-        assert_eq!(folder.saved(), old);
-    });
-}
-
 /// `a new engine answers ?stale=1 at once while a plain read waits for the first scan`, and `the startup list is the saved file once, and the first scan
 /// replaces it`.
 #[test]
@@ -296,7 +279,7 @@ fn the_startup_list_is_the_saved_file_once_and_the_first_scan_replaces_it() {
     run(async {
         let folder = Folder::with_file(&record());
         let gate = closed_gate();
-        let engine = folder.engine_with(true, &Rc::new(RefCell::new(fresh())), &gate);
+        let engine = folder.engine_with(&Rc::new(RefCell::new(fresh())), &gate);
         for _ in 0..2 {
             let stale = engine.stale_list().await.unwrap();
             assert_eq!(stale.saved_at_ms, (NOW - 5_000) as f64);
@@ -374,7 +357,7 @@ fn an_engine_that_closes_during_its_scan_writes_no_list() {
     run(async {
         let folder = Folder::new();
         let gate = closed_gate();
-        let engine = folder.engine_with(true, &Rc::new(RefCell::new(list())), &gate);
+        let engine = folder.engine_with(&Rc::new(RefCell::new(list())), &gate);
         let reader = engine.load(false);
         settle().await;
         engine.close();
