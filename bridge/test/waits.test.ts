@@ -21,7 +21,7 @@ const waits = (path: string) => {
   finally { db.close(); }
 };
 
-test('an unknown runtime and a new session clear the waits', () => {
+test('an unknown runtime and a new session clear the waits', async () => {
   const stateDir = mkdtempSync(join(tmpdir(), 'asb-waits-'));
   const threadId = randomUUID();
   const file = join(stateDir, `${threadId}.sqlite`);
@@ -38,7 +38,7 @@ test('an unknown runtime and a new session clear the waits', () => {
     expect(waits(file)).toEqual({ approvals: 1, questions: 0, approval_at: 1000, question_at: null });
     bridge.beginSession();
     expect(waits(file)).toEqual({ approvals: 0, questions: 0, approval_at: null, question_at: null });
-  } finally { void bridge.close(); rmSync(stateDir, { recursive: true }); }
+  } finally { await bridge.close(); rmSync(stateDir, { recursive: true }); }
 });
 
 test('a state database from an older Bridge gets the wait columns', async () => {

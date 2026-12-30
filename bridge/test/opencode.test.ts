@@ -1149,7 +1149,7 @@ test('a bidi, a zero-width, or a C1 character in the command, the path, or the f
     expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt' }), `/work/pro${mark}ject`, false)?.display[1]?.text).toBe('/work/project');
     expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt', workdir: `su${mark}b` }), FOLDER, false)?.display[1]?.text).toBe('sub');
     const path = `b${mark}.txt`;
-    expect(opencodeApproval(askData({ action: 'edit', resources: [path] }), { name: 'write', input: { path, content: 'x' } }, FOLDER, false)?.display[0]?.text).toBe(join(FOLDER, 'b.txt'));
+    expect(opencodeApproval(askData({ action: 'edit', resources: [path] }), { name: 'write', input: { path, content: 'x' } }, FOLDER, false)?.display[0]?.text).toBe(resolve(FOLDER, 'b.txt'));
   }
 });
 
