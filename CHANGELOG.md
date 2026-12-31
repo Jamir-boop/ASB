@@ -58,6 +58,7 @@ ASB has its own release series.
 - Fixed: a tap on a **Needs input** notification opens the right chat also when another chat, Usage, or Settings is open.
 - Fixed: you can attach a file of any type. Before, the file picker refused many types.
 - Fixed: a next-step card goes away when you answer it.
+- Fixed: a card that comes under a resting mouse pointer when the list changes takes clicks again after 0.4 s (the double-click time). Before, it ignored each click until the mouse moved.
 
 ## ASB 2.0.0 - 2026-12-29
 

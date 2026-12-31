@@ -1036,14 +1036,20 @@ pub fn a_press_after_a_held_change_goes_only_to_the_card_under_the_still_pointer
     let (board, list) = board_with_hold();
     let (window, hold) = (&board.window, &board.window.state().hold);
     let (motion, first) = (gtk::EventControllerMotion::new(), order(window)[0].clone());
+    let guarded = || hold.press_guard.borrow().as_ref().map(|(_, identity)| identity.clone());
     window.board_pointer_motion(&motion, 50.0, 10.0);
     let (list, moved) = order_change(window, &list);
     board.take_list(list.clone());
     assert!(hold.is_pending.get());
     window.release_order_hold();
-    assert_eq!(hold.press_guard.borrow().as_deref(), Some(&*first));
+    assert_eq!(guarded().as_ref(), Some(&first));
     settle(window);
     assert_eq!(window.card_at((50.0, 10.0)), Some(moved));
+    // The still pointer gets its presses back after the time of a double click.
+    hold.press_guard.replace(Some((Instant::now(), first.clone())));
+    assert!(window.is_press_guarded(50.0, 10.0));
+    hold.press_guard.replace(Some((Instant::now() - Duration::from_secs(1), first)));
+    assert!(!window.is_press_guarded(50.0, 10.0));
     // No card: each card is another one.
     window.board_pointer_leave();
     let between = f64::from(window.state().geometry.column_pixel_width.get()) + 6.0;
@@ -1051,7 +1057,7 @@ pub fn a_press_after_a_held_change_goes_only_to_the_card_under_the_still_pointer
     board.take_list(order_change(window, &list).0);
     assert!(hold.is_pending.get());
     window.release_order_hold();
-    assert_eq!(hold.press_guard.borrow().as_deref(), Some(""));
+    assert_eq!(guarded().as_deref(), Some(""));
     window.board_pointer_leave();
     assert!(hold.press_guard.borrow().is_none() && !hold.is_pointer_inside.get());
 }

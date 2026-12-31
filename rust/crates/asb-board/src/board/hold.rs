@@ -10,6 +10,7 @@ use gtk::prelude::*;
 use serde_json::Value;
 
 use super::keys::card_row;
+use super::panel::double_click;
 use super::render::RenderOptions;
 use super::state::Source;
 use super::window::SwitchboardWindow;
@@ -100,8 +101,8 @@ pub struct OrderHold {
     /// The pointer on the surface, and on the strip
     pub pointer: Cell<Option<(f64, f64)>>,
     pub point: Cell<Option<(f64, f64)>>,
-    /// The card that was under the still pointer; an empty text is no card.
-    pub press_guard: RefCell<Option<String>>,
+    /// The time of a held change, and the card that was under the still pointer; an empty text is no card.
+    pub press_guard: RefCell<Option<(Instant, String)>>,
     pub is_pointer_inside: Cell<bool>,
     pub is_pending: Cell<bool>,
     pub pointer_at: Cell<Option<Instant>>,
@@ -168,14 +169,18 @@ impl SwitchboardWindow {
     }
 
     /// Comes after `board_pointer_event` for the same press. After a held change, a card that glided under the still pointer takes no press (open,
-    /// corner button, Read) until the pointer has real motion: the user did not aim at it.
+    /// corner button, Read) for the time of a double click, or until the pointer has real motion: the user did not aim at it.
     pub fn order_press_guarded(&self, gesture: &gtk::GestureClick, x: f64, y: f64) {
-        let guarded = self.state().hold.press_guard.borrow().clone();
-        if let Some(guarded) = guarded
-            && self.card_at((x, y)).is_some_and(|identity| identity != guarded)
-        {
+        if self.is_press_guarded(x, y) {
             gesture.set_state(gtk::EventSequenceState::Claimed);
         }
+    }
+
+    pub fn is_press_guarded(&self, x: f64, y: f64) -> bool {
+        let limit = Duration::from_millis(double_click(self).time_ms as u64);
+        self.state().hold.press_guard.borrow().as_ref().is_some_and(|(changed_at, guarded)| {
+            changed_at.elapsed() < limit && self.card_at((x, y)).is_some_and(|identity| identity != *guarded)
+        })
     }
 
     pub fn cancel_order_hold(&self) {
@@ -195,7 +200,7 @@ impl SwitchboardWindow {
         }
         if let Some(point) = hold.point.get().filter(|_| hold.is_pointer_inside.get()) {
             // The card that the still pointer aims at now; "" when it is on no card.
-            hold.press_guard.replace(Some(self.card_at(point).unwrap_or_default()));
+            hold.press_guard.replace(Some((Instant::now(), self.card_at(point).unwrap_or_default())));
         }
         self.render(RenderOptions { order_now: true, ..RenderOptions::default() });
     }
