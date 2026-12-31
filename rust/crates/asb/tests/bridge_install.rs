@@ -3,7 +3,7 @@
 //! In other places: the tests of a fault while Claude registries are linked, and of a foreign owner (unit tests of `bridge_install/registry.rs`, which
 //! let each file call fail), and the search on the Windows PATH (`asb-core`). The import of the built Pi extension stays a JavaScript test.
 //!
-//! agy, mcode, and Pi start a private copy of `asb`, and an entry that starts Bun, as those of 1.x do, is never current.
+//! agy, mcode, and Pi start a private copy of `asb`.
 #![cfg(unix)]
 
 use std::cell::RefCell;
@@ -1824,44 +1824,6 @@ fn the_doctor_line_names_the_extension_state_and_is_absent_without_pi_and_the_ex
     f.run(&["install", "--pi", "--force"]).passed();
     fs::remove_file(f.copy()).unwrap();
     assert_eq!(line(&f), row("warn", "Pi extension: current; ASB helper: not found"));
-}
-
-/// Also with the bundles of this version, an entry of 1.x is not current, and an install replaces it.
-#[test]
-fn an_entry_that_starts_bun_is_not_current_until_the_next_install() {
-    let agy = agy_and_mcode();
-    let f = &agy.f;
-    let install = || f.run(&["install", "--agy", "--mcode", "--pi"]).passed();
-    let current = || {
-        let report = f.report();
-        let matches = |name: &str| report[name]["versionMatches"] == true;
-        [matches("agy"), matches("mcode"), report["pi"]["extension"] == "current"]
-    };
-    install();
-    assert_eq!(current(), [true; 3]);
-    f.program("bun", "");
-    let bun = format!("{}/bun", f.bin);
-    let mcode = f.at("home/.minimax/mcp.json");
-    let pi = f.at("home/.pi/agent/extensions/asb-bridge/asb-bridge.json");
-    let record = f.at("home/.pi/agent/extensions/asb-bridge/.asb-bridge.json");
-    for (command, saved) in [(&*bun, Some(&*bun)), ("bun", None), (r"C:\x\Bun.exe", Some(r"C:\x\Bun.exe"))] {
-        for config in [&agy.config, &mcode] {
-            let mut value = read_json(config);
-            value["mcpServers"]["asb-bridge"]["command"] = command.into();
-            write(config, value.to_string());
-        }
-        let mut settings = read_json(&pi);
-        settings["bun"] = saved.into();
-        write(&pi, settings.to_string());
-        let mut owner = read_json(&record);
-        owner["files"]["asb-bridge.json"] = sha256_hex(settings.to_string().as_bytes()).into();
-        write(&record, owner.to_string());
-        assert_eq!(current(), [false; 3], "{command}");
-        assert_eq!(f.report()["pi"]["extension"], "old", "{command}");
-        install();
-        assert_eq!(current(), [true; 3], "{command}");
-        assert_eq!(read_json(&mcode)["mcpServers"]["asb-bridge"]["command"], f.copy(), "{command}");
-    }
 }
 
 /// A made-up Codex 0.180.0. It copies the plugin of its marketplace into its cache and refuses a second source. The user trusts the hooks for the files

@@ -1,7 +1,7 @@
 //! `asb bridge`: installs, removes, and checks ASB Bridge in the agent apps.
 //!
 //! The entries of the apps start `asb` itself: Codex starts the program inside its plugin folder, and agy, mcode, Pi, and OpenCode start the private copy of
-//! `program_copy`. An entry of 1.x starts Bun: it is never current, so an install replaces it.
+//! `program_copy`.
 
 use std::fs::{self, Metadata};
 use std::io;
@@ -208,12 +208,6 @@ fn bundle_version(bytes: Option<&[u8]>) -> Option<String> {
     Some(VERSION.captures(&String::from_utf8_lossy(bytes?))?[1].to_owned())
 }
 
-/// The last part of a path of either system names Bun.
-fn is_bun(command: &str) -> bool {
-    let name = command.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
-    name == "bun" || name == "bun.exe"
-}
-
 /// The entry of ASB in an MCP file of agy or mcode has exactly this argument.
 fn is_own_server(server: &Value, bundle: &str) -> bool {
     server["args"] == json!([bundle])
@@ -224,11 +218,6 @@ fn mcp_entry(config_file: &str) -> Option<(Value, String)> {
     let server = read_json(config_file)?["mcpServers"]["asb-bridge"].clone();
     let command = server["command"].as_str()?.to_owned();
     Some((server, command))
-}
-
-/// The entry is one of 1.x.
-fn entry_starts_bun(config_file: &str) -> bool {
-    mcp_entry(config_file).is_some_and(|(_, command)| is_bun(&command))
 }
 
 /// The program of the entry is there. Without an entry of ASB nothing is missing.

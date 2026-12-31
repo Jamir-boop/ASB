@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use super::program_copy::ProgramCopy;
 use super::skill::{Files, SkillState, check_skill, copy_skill, skill_state};
 use super::status::{LiveRows, session_ids};
-use super::{BridgeOptions, absolute, bundle_version, entry_can_start, entry_starts_bun, info, runtime_file};
+use super::{BridgeOptions, absolute, bundle_version, entry_can_start, info, runtime_file};
 
 const BUNDLE: &str = "bridge/dist/mcode.js";
 const CONSOLE_HELPER: &str = "scripts/asb-console-input.ps1";
@@ -173,7 +173,7 @@ pub fn status_mcode(
         registered: current == McpState::Own { installed: true },
         foreign: current == McpState::Foreign,
         expected_version: bundle_version(shipped.as_deref()).unwrap_or_else(|| expected_version.to_owned()),
-        version_matches: shipped.is_some() && installed == shipped && !entry_starts_bun(&mcp_file),
+        version_matches: shipped.is_some() && installed == shipped,
         live_receivers: live.len(),
         live_receiver_sessions: session_ids(&live),
     })

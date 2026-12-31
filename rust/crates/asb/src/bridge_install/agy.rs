@@ -18,10 +18,7 @@ use serde_json::{Value, json};
 use super::program_copy::ProgramCopy;
 use super::skill::{SkillState, check_skill, copy_skill, skill_state};
 use super::status::{LiveRows, session_ids};
-use super::{
-    BridgeOptions, absolute, bundle_version, entry_can_start, entry_starts_bun, info, is_own_server, run_program,
-    runtime_file,
-};
+use super::{BridgeOptions, absolute, bundle_version, entry_can_start, info, is_own_server, run_program, runtime_file};
 
 const BUNDLE: &str = "bridge/dist/agy.js";
 
@@ -235,7 +232,7 @@ pub fn status_agy(
     }
     let shipped = if files == SkillState::Ok { contents(&path::join(&[root, BUNDLE]))? } else { None };
     let installed = if files == SkillState::Ok { contents(&paths.bundle).unwrap_or_default() } else { None };
-    let version_matches = shipped.is_some() && installed == shipped && !entry_starts_bun(&paths.config);
+    let version_matches = shipped.is_some() && installed == shipped;
     let package_version = bundle_version(shipped.as_deref()).unwrap_or_else(|| expected_version.to_owned());
     let version = if version_matches { Some(package_version.clone()) } else { bundle_version(installed.as_deref()) };
     let live = rows.of("agy-asb-bridge");

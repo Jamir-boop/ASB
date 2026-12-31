@@ -15,7 +15,7 @@ use super::opencode::pretty_file;
 use super::program_copy::ProgramCopy;
 use super::skill::{Files, SkillState, check_skill, has_files, replace_folder, skill_state};
 use super::status::{LiveRows, session_ids};
-use super::{BridgeOptions, absolute, is_bun, package_version, read_json};
+use super::{BridgeOptions, absolute, package_version, read_json};
 
 /// Each file of the package with its name in the extension.
 const BUNDLES: [(&str, &str); 2] = [("bridge/dist/pi.js", "index.js"), ("bridge/dist/pi-host.js", "host.js")];
@@ -161,8 +161,7 @@ pub fn status_pi(options: &BridgeOptions, root: &str, rows: &LiveRows) -> io::Re
         read_json(&path::join(&[&directory, file])).and_then(|file| Some(file[name].as_str()?.to_owned()))
     };
     let saved = field(SETTINGS, "bun").unwrap_or_default();
-    // The extension of 1.x starts Bun.
-    is_current &= path::is_absolute(&saved) && !is_bun(&saved);
+    is_current &= path::is_absolute(&saved);
     let live = rows.of("pi-asb-bridge");
     Ok(PiStatus {
         detected: find_executable("pi", options.platform, options.env)?.is_some(),
