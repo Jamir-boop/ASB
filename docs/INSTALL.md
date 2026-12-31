@@ -310,7 +310,7 @@ ASB also lists OpenCode 2 sessions from the local OpenCode database. OpenCode ca
 
 ## CLI sessions
 
-On Linux, ASB can resume local Claude Code CLI, Codex CLI, agy, and Pi sessions in kitty. See [CLI sessions](../ASB.md#cli-sessions). On Windows, ASB opens Pi sessions in a new tab of Windows Terminal with PowerShell 7. See [Pi](../README.md#pi).
+On Linux, ASB can resume local Claude Code CLI, Codex CLI, agy, Pi, and MiniMax Code sessions in kitty. See [CLI sessions](../ASB.md#cli-sessions). On Windows, ASB opens Pi and MiniMax Code sessions in a new tab of Windows Terminal with PowerShell 7. See [Pi](../README.md#pi) and [MiniMax Code](../README.md#minimax-code).
 
 ## Local agent commands
 

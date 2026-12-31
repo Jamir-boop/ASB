@@ -52,7 +52,7 @@ In Preferences > Phone, use the three switches below a paired phone to limit wha
 
 ## Answer questions from the phone
 
-The Android app can answer questions from the Codex app, Codex CLI, Claude Desktop Code, Claude Code CLI, Antigravity CLI (agy), and OpenCode 2 on the paired PC or on another machine in its group. Antigravity CLI phone answers need Linux and kitty remote control. Not tested end to end on Windows.
+The Android app can answer questions from the Codex app, Codex CLI, Claude Desktop Code, Claude Code CLI, Antigravity CLI (agy), MiniMax Code, and OpenCode 2 on the paired PC or on another machine in its group. Antigravity CLI phone answers need Linux and kitty remote control. Not tested end to end on Windows.
 
 1. In Preferences > Phone, turn on **Send message text to phones**, then **Answer questions from phones** (on by default). Phone access must be on. Pair a phone with this PC or another machine in its group.
 2. Run `asb agent claude-hook install` for Claude, `asb agent agy-hook install` for agy, or `asb bridge install --opencode` for OpenCode 2. The Claude install adds one hook to the Claude settings of each Claude profile that ASB reads, and keeps the old file as `settings.json.asb-backup`. `asb agent claude-hook status` shows the state, and `asb agent claude-hook remove` takes the hook out.
@@ -118,7 +118,7 @@ In Preferences > Phone, turn on **Send messages from phones** (on by default). Y
 A phone message arrives as input from you:
 
 - Codex Desktop and CLI get a user turn. OpenCode gets a user prompt.
-- ASB types the text into Antigravity CLI (agy).
+- ASB types the text into Antigravity CLI (agy) and MiniMax Code.
 - Pi gets a user message from the ASB Pi extension. During a turn, the message steers the turn, as typing in Pi does.
 - On Linux, Claude Desktop Code gets a user turn through its `stream-json` input with a human origin. This needs `kernel.yama.ptrace_scope` set to `0`. ASB types into Claude Code CLI in kitty or tmux. In another terminal, ASB types through the terminal's side of the session's pty. This also needs `kernel.yama.ptrace_scope` set to `0`, and it works only while the session is the foreground job of its terminal.
 
@@ -280,6 +280,7 @@ On Windows, ASB types into the console of the live mcode with a small helper (`s
 | Antigravity CLI | ✓ with the hook | ✓ with the hook | ✓ with the hook | ✓ Linux, with the hook and kitty remote control | ✓ Linux, with the hook and kitty remote control | ✓ Linux kitty; a live session needs remote control | ✓ ASB Bridge; idle kitty with a file socket or at Stop | ✓ subagents only | ✓ | ✗ Not checked | ✗ Not checked | ✓ cards and status, with the hook |
 | Pi | ✓ | ✓ with the ASB Pi extension | ✗ Pi: no question tool | ✗ Pi: no approval gate | ✗ Pi: no question tool | ✓ Linux kitty, Windows Terminal | ✓ with the ASB Pi extension | ✗ Not checked | ✓ | ✗ Not planned | ✗ Not planned | ✓ no kitty focus |
 | MiniMax Code | ✓ | ✓ SQLite and turn leases | ✓ with the hook | ✓ with the hook: Linux kitty remote control, Windows console | ✓ with the hook: Linux kitty remote control, Windows console | ✓ Linux kitty, Windows Terminal | ✓ with the opt-in hook and ASB Bridge; on Windows one line, phone only | ✓ live mcode only | ✓ | ✗ Not planned | ✗ Not planned | ✓ no Other text answers |
+| Grok Build | ✗ ASB work | ✗ ASB work | ✗ ASB work | ✗ ASB work | ✗ ASB work | ✗ ASB work | ✗ ASB work | ✗ ASB work | ✓ older versions only: 2.0.31 saves its tokens in a new file | ✗ Not planned | ✗ Not planned | ✗ ASB work |
 | Claude Code on the web | ✓ Claude app cache | ✓ fresh cache only | ✓ one signal | ✓ one signal | ✗ Not planned: login | ✓ | ✗ Anthropic: cloud only | ✗ Anthropic: cloud only | ✗ Anthropic: cloud only | ✗ Not planned: login | ✗ Not planned: login | ✗ ASB work: cache format |
 
 ✓ works. ✗ not yet: the note says what it waits on. "ASB work" means only ASB code is missing. Rename and Archive mean from the board.
